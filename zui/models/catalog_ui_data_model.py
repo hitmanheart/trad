@@ -11,18 +11,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
+# 向后兼容导入
+from share.types import DataStatusLevel
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
-
-
-class DataStatusLevel(Enum):
-    """数据状态暂定义"""
-
-    COMPLETE = "complete"  # 完整
-    PARTIAL = "partial"  # 部分
-    MISSING = "missing"  # 缺失
-    ERROR = "error"  # 错误
 
 
 class CoverageMetricType(Enum):

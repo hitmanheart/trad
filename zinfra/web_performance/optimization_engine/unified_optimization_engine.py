@@ -741,10 +741,11 @@ class UnifiedOptimizationEngine(IOptimizer):
         self.logger.info("性能缓存已清除")
 
     @st.cache_data(ttl=300)  # 缓存5分钟
-    def cached_data_loader(self, data_source: str, **kwargs: Any) -> Any:
+    def cached_data_loader(_self, data_source: str, **kwargs: Any) -> Any:
         """缓存数据加载器
 
         Args:
+            _self: 实例引用（不参与哈希）
             data_source: 数据源名称
             **kwargs: 其他参数
 

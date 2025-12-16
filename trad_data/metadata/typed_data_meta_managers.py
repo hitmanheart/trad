@@ -26,7 +26,7 @@ import pandas as pd
 sys.path.insert(0, "/app")
 
 from config.data_config import get_data_config
-from share.types.data_types import DataType
+from share.types import DataType
 from trad_data.metadata.unified_data_meta_manager import (
     UnifiedDataGap,
     UnifiedDataMetaManager,
@@ -38,9 +38,9 @@ class StockDataMetaManager(UnifiedDataMetaManager):
 
     专门处理股票相关数据类型：
     - STOCK: 股票数据（通用类型）
-    - STOCK_DAILY: 股票日线数据
+        - STOCK: 股票日线数据
     - STOCK_BASIC: 股票基本信息
-    - STOCK_MINUTE: 股票分钟数据
+    # - STOCK_MINUTE: 股票分钟数据 【已删除 - 无消费者】
     - STOCK_FUNDAMENTAL: 股票基本面数据
     - STOCK_TECHNICAL: 股票技术指标数据
     """
@@ -65,9 +65,9 @@ class StockDataMetaManager(UnifiedDataMetaManager):
     def _get_stock_file_pattern(self) -> str:
         """获取股票文件匹配模式"""
         patterns = {
-            DataType.STOCK_DAILY: r".*\.csv$",
+            DataType.STOCK: r".*\.csv$",
             DataType.STOCK_BASIC: r"stock_basic_.*\.csv$",
-            DataType.STOCK_MINUTE: r".*_minute_.*\.csv$",
+            # DataType.STOCK_MINUTE: r".*_minute_.*\.csv$",  # 已删除
             DataType.STOCK_FUNDAMENTAL: r".*_fundamental_.*\.csv$",
             DataType.STOCK_TECHNICAL: r".*_technical_.*\.csv$",
         }
@@ -80,9 +80,9 @@ class StockDataMetaManager(UnifiedDataMetaManager):
     def _get_expected_columns(self) -> list[str]:
         """获取预期的数据列"""
         columns = {
-            DataType.STOCK_DAILY: ["ts_code", "trade_date", "open", "high", "low", "close", "vol"],
+            DataType.STOCK: ["ts_code", "trade_date", "open", "high", "low", "close", "vol"],
             DataType.STOCK_BASIC: ["ts_code", "symbol", "name", "area", "industry", "list_date"],
-            DataType.STOCK_MINUTE: ["ts_code", "trade_time", "open", "high", "low", "close", "vol"],
+            # DataType.STOCK_MINUTE: ["ts_code", "trade_time", "open", "high", "low", "close", "vol"],  # 已删除
             DataType.STOCK_FUNDAMENTAL: ["ts_code", "end_date", "total_revenue", "net_profit"],
             DataType.STOCK_TECHNICAL: ["ts_code", "trade_date", "macd", "rsi", "kdj"],
         }
@@ -114,8 +114,8 @@ class StockDataMetaManager(UnifiedDataMetaManager):
         try:
             # 根据数据类型选择日期列
             date_columns = {
-                DataType.STOCK_DAILY: "trade_date",
-                DataType.STOCK_MINUTE: "trade_time",
+                DataType.STOCK: "trade_date",
+                # DataType.STOCK_MINUTE: "trade_time",  # 已删除
                 DataType.STOCK_FUNDAMENTAL: "end_date",
                 DataType.STOCK_TECHNICAL: "trade_date",
             }

@@ -7,7 +7,7 @@
 
 from datetime import datetime
 
-from contracts.evolution_monitoring_contracts import (
+from share.contracts.evolution_monitoring_contracts import (
     EvolutionGenerationRecord,
     EvolutionSummaryStats,
     EvolutionTimeRange,
@@ -16,7 +16,7 @@ from contracts.evolution_monitoring_contracts import (
     EvolutionVisualizationResponse,
     EvolutionVisualizationType,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 
 
 class TestEvolutionMonitoringContracts:

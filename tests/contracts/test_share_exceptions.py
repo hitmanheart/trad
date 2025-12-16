@@ -6,21 +6,12 @@
 import pytest
 
 from share.exceptions import (
-    BaseError,
     DataError,
     ErrorCategory,
-    ErrorResponse,
-    ErrorResponseBuilder,
     ErrorSeverity,
     ServiceError,
-    StrategyError,
-    StrategyExecutionError,
-    StrategyLoadError,
-    StrategyRegistrationError,
     TradingSystemError,
     convert_exception,
-    get_error_category_mapping,
-    get_error_severity_mapping,
 )
 
 
@@ -259,12 +250,12 @@ class TestErrorTypesContract:
     def test_error_mapping_functions(self):
         """测试错误映射函数"""
         # 分类映射
-        category_mapping = get_error_category_mapping()
-        assert isinstance(category_mapping, dict)
+        from share.types.error_types import ERROR_CATEGORY_MAPPING
+        assert isinstance(ERROR_CATEGORY_MAPPING, dict)
 
         # 严重性映射
-        severity_mapping = get_error_severity_mapping()
-        assert isinstance(severity_mapping, dict)
+        from share.types.error_types import ERROR_SEVERITY_MAPPING
+        assert isinstance(ERROR_SEVERITY_MAPPING, dict)
 
 
 class TestBackwardCompatibility:
@@ -303,9 +294,9 @@ class TestBackwardCompatibility:
 
         # 关键函数必须存在
         required_functions = [
+            'get_error_category',
+            'get_error_severity',
             'convert_exception',
-            'get_error_category_mapping',
-            'get_error_severity_mapping',
         ]
 
         for func_name in required_functions:

@@ -2,90 +2,13 @@
 提供全面的数据质量检查和连续性验证功能，确保下载的数据资产符合质量标准。
 """
 import logging
-from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 # 导入系统唯一权威的验证结果类型
-from share.types.validation_types import ValidationResult
-
-
-class ValidationLevel(Enum):
-    """验证级别枚举"""
-
-    BASIC = "basic"  # 基础验证
-    NORMAL = "normal"  # 标准验证
-    COMPREHENSIVE = "comprehensive"  # 全面验证
-    STRICT = "strict"  # 严格验证
-
-
-class ValidationSeverity(Enum):
-    """数据验证问题严重性级别枚举
-
-    注意：本枚举专门用于标记数据质量框架中的单个验证问题严重程度。
-    不要与 share.types.validation_types.ValidationResult (dataclass) 混淆。
-    """
-
-    PASSED = "passed"  # 通过
-    WARNING = "warning"  # 警告
-    ERROR = "error"  # 错误
-
-
-@dataclass
-class ValidationIssue:
-    """验证问题数据类"""
-
-    severity: ValidationSeverity
-    message: str
-    file_path: str
-    details: dict[str, Any] = None
-
-
-@dataclass
-class ValidationReport:
-    """验证报告数据类"""
-
-    total_files: int
-    passed_files: int
-    warning_files: int
-    error_files: int
-    issues: list[ValidationIssue]
-
-    @property
-    def success_rate(self) -> float:
-        """获取成功率"""
-        if self.total_files > 0:
-            return self.passed_files / self.total_files
-        return 0.0
-
-    def to_validation_result(self) -> ValidationResult:
-        """转换为标准 ValidationResult
-
-        将数据质量报告转换为系统统一的验证结果格式。
-        """
-        return ValidationResult(
-            is_valid=(self.error_files == 0),
-            errors=[
-                issue.message
-                for issue in self.issues
-                if issue.severity == ValidationSeverity.ERROR
-            ],
-            warnings=[
-                issue.message
-                for issue in self.issues
-                if issue.severity == ValidationSeverity.WARNING
-            ],
-            context={
-                "total_files": self.total_files,
-                "passed_files": self.passed_files,
-                "warning_files": self.warning_files,
-                "error_files": self.error_files,
-                "success_rate": self.success_rate,
-            },
-        )
+from share.types import ValidationIssue, ValidationLevel, ValidationReport, ValidationSeverity
 
 
 class DataValidationFramework:

@@ -19,6 +19,13 @@ Date: 2024-12-19
 # åºçæ°æ®ç±»å
 # ç³»ç»å¸¸é
 # 从DI模块导入循环依赖异常
+# 从统一类型管理模块导入
+from share.types import (
+    DataStatus,
+    HealthStatus,
+    ServiceLifecycleState as ServiceStatus,  # 兼容性别名
+    TaskStatus,
+)
 from zinfra.di.exceptions import CircularDependencyError
 
 from .constants import (
@@ -41,12 +48,6 @@ from .exceptions import (
     ConfigurationError,
     ServiceError,
     ValidationError,
-)
-from .types import (
-    DataStatus,
-    HealthStatus,
-    ServiceStatus,
-    TaskStatus,
 )
 
 __all__ = [

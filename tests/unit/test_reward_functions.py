@@ -7,13 +7,13 @@ Ensure all reward functions work correctly in various situations.
 
 import numpy as np
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     RewardCalculationContext,
     RewardFunctionConfig,
     RewardFunctionType,
     RewardResult,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zcore.evaluation import (
     BaseRewardFunction,
     MaxDrawdownPenalty,

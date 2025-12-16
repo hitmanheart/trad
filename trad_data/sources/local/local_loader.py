@@ -26,7 +26,8 @@ class LocalLoader(BaseDataLoader):
             data_root: 数据根目录，默认为项目的trad_data/unified/raw目录
 
         """
-        super().__init__()
+        # 正确调用父类构造函数，传递 name 参数
+        super().__init__(name="LocalLoader", config={}, logger=logger)
 
         if data_root is None:
             # 获取项目根目录
@@ -38,6 +39,24 @@ class LocalLoader(BaseDataLoader):
         self.stock_daily_dir = self.data_root / "stock" / "daily"
 
         logger.info(f"LocalLoader initialized with data_root: {self.data_root}")
+
+    def _load_data(self, source: str | Path, **kwargs) -> pd.DataFrame:
+        """实现抽象方法：从本地文件加载数据
+
+        Args:
+            source: 数据源路径
+            **kwargs: 额外参数（如 start_date, end_date）
+
+        Returns:
+            加载的数据 DataFrame
+
+        """
+        # 直接调用现有的加载逻辑
+        symbol = kwargs.get("symbol", str(source))
+        start_date = kwargs.get("start_date")
+        end_date = kwargs.get("end_date")
+
+        return self._load_from_source(symbol, start_date, end_date, **kwargs)
 
     def _load_from_source(
         self,
@@ -90,29 +109,92 @@ class LocalLoader(BaseDataLoader):
             logger.error(f"从本地加载股票 {symbol} 数据失败: {e}")
             return None
 
+    def _cleanup_old_stock_basic_files(
+        self, basic_dir: Path, all_files: list[Path], latest_file: Path,
+    ) -> None:
+        """清理超过10天的旧股票基础信息文件
+
+        Args:
+            basic_dir: 基础数据目录
+            all_files: 所有stock_basic_*.csv文件列表
+            latest_file: 最新的文件，不会被删除
+
+        """
+        try:
+            from datetime import datetime, timedelta
+
+            # 计算10天前的时间戳
+            cutoff_time = datetime.now() - timedelta(days=10)
+            cutoff_timestamp = cutoff_time.timestamp()
+
+            deleted_count = 0
+            for file in all_files:
+                # 跳过最新文件
+                if file == latest_file:
+                    continue
+
+                # 检查文件修改时间
+                file_mtime = file.stat().st_mtime
+                if file_mtime < cutoff_timestamp:
+                    try:
+                        file.unlink()
+                        deleted_count += 1
+                        logger.info(f"Deleted old stock basic file: {file.name}")
+                    except Exception as e:
+                        logger.warning(f"Failed to delete old file {file.name}: {e}")
+
+            if deleted_count > 0:
+                logger.info(f"Cleaned up {deleted_count} old stock basic files (older than 10 days)")
+
+        except Exception as e:
+            logger.warning(f"Failed to cleanup old stock basic files: {e}")
+
     def load_stock_basic(self) -> pd.DataFrame:
         """从本地文件加载股票基本信息
-        优先读取basic目录下的stock_basic.csv文件，如果不存在则从daily目录扫描
+        优先读取basic目录下的最新stock_basic_*.csv文件，如果不存在则从daily目录扫描
+        自动清理超过10天的旧文件
 
         Returns:
             包含股票基本信息的DataFrame
 
         """
         try:
-            # 首先尝试读取basic目录下的stock_basic.csv文件
+            # 首先尝试读取basic目录下的stock_basic_*.csv文件
             basic_dir = self.data_root / "stock" / "basic"
-            basic_file = basic_dir / "stock_basic.csv"
+            logger.info(f"🔍 [LocalLoader] 开始加载股票基本信息")
+            logger.info(f"🔍 [LocalLoader] 数据根目录: {self.data_root}")
+            logger.info(f"🔍 [LocalLoader] 基础数据目录: {basic_dir}")
 
-            if basic_file.exists():
-                logger.info(f"Loading stock basic info from: {basic_file}")
-                df = pd.read_csv(basic_file)
-                if not df.empty:
-                    logger.info(f"Successfully loaded {len(df)} stocks from basic file")
-                    return df
-                logger.warning(f"Basic file is empty: {basic_file}")
+            # 查找所有 stock_basic_*.csv 文件
+            if basic_dir.exists():
+                logger.info(f"🔍 [LocalLoader] 基础数据目录存在，查找 stock_basic_*.csv 文件")
+                stock_basic_files = list(basic_dir.glob("stock_basic_*.csv"))
+                logger.info(f"🔍 [LocalLoader] 找到 {len(stock_basic_files)} 个文件: {[f.name for f in stock_basic_files]}")
+
+                if stock_basic_files:
+                    # 按文件修改时间排序，获取最新的文件
+                    latest_file = max(stock_basic_files, key=lambda f: f.stat().st_mtime)
+                    logger.info(f"🔍 [LocalLoader] 选择最新文件: {latest_file.name}")
+
+                    logger.info(f"Loading stock basic info from: {latest_file}")
+                    df = pd.read_csv(latest_file)
+                    logger.info(f"🔍 [LocalLoader] CSV 读取完成，行数: {len(df)}")
+
+                    if not df.empty:
+                        logger.info(f"Successfully loaded {len(df)} stocks from {latest_file.name}")
+                        logger.info(f"🔍 [LocalLoader] DataFrame 列名: {df.columns.tolist()}")
+
+                        # 自动清理超过10天的旧文件
+                        self._cleanup_old_stock_basic_files(basic_dir, stock_basic_files, latest_file)
+
+                        logger.info(f"✅ [LocalLoader] 成功返回包含 {len(df)} 只股票的 DataFrame")
+                        return df
+                    logger.warning(f"Basic file is empty: {latest_file}")
+                else:
+                    logger.info(f"No stock_basic_*.csv files found in {basic_dir}, falling back to daily directory scan")
             else:
                 logger.info(
-                    f"Basic file not found: {basic_file}, falling back to daily directory scan",
+                    f"Basic directory not found: {basic_dir}, falling back to daily directory scan",
                 )
 
             # 回退方案：扫描daily目录下的所有CSV文件

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import streamlit as st
 
-from contracts.data_management_components_contract import (
+from share.contracts.data_management_components_contract import (
     ComponentError,
     ComponentInitializationError,
     ComponentInitParams,

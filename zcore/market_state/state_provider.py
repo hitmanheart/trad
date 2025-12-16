@@ -1,28 +1,43 @@
-"""统一市场状态提供器
+"""市场状态提供器
 
-为新闻模块和其他下游模块提供标准化的市场状态获取接口
+为新闻模块提供标准化的市场状态数据
 """
 
+import logging
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
+# 延迟导入避免循环依赖
+# from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 
 class MarketStateProvider:
     """统一市场状态提供器, 封装市场环境官的调用"""
 
-    def __init__(self, market_env_judge: MarketEnvJudgeService | None = None):
+    def __init__(self, market_env_judge=None):
         """初始化市场状态提供器
 
         Args:
             market_env_judge: 市场环境官实例, 如果为None则创建新实例
 
         """
-        self.market_env_judge = market_env_judge or MarketEnvJudgeService()
+        self.market_env_judge = market_env_judge or self._create_market_env_judge()
         self._cache: dict[str, Any] = {}
+
+    def _create_market_env_judge(self):
+        """创建市场环境判断服务实例，使用服务注册机制避免循环依赖"""
+        try:
+            from share.di import get_global_registry
+            registry = get_global_registry()
+            market_judge_service = registry.get_service("market_env_judge_service")
+            if market_judge_service:
+                return market_judge_service
+        except Exception as e:
+            logging.warning(f"无法获取MarketEnvJudgeService: {e}")
+
+        return None
 
     def _generate_cache_key(
         self,
@@ -142,6 +157,9 @@ class MarketStateProvider:
             self._convert_to_market_data(index_data)
 
             # 调用MarketEnvJudgeService的judge_market_state方法
+            if self.market_env_judge is None:
+                raise RuntimeError("MarketEnvJudgeService not available")
+
             result = self.market_env_judge.judge_market_state(
                 index_data=index_data,
                 concept_data=concept_data,

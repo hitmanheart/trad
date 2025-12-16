@@ -99,6 +99,9 @@ class UnifiedCacheManager(ICacheManager):
         # 磁盘缓存目录
         self.disk_cache_dir = Path(f"cache/{strategy.name}")
 
+        # 键映射表（哈希键 -> 原始键）
+        self._key_mapping: dict[str, str] = {}
+
         # 统计信息
         self.hit_count = 0
         self.miss_count = 0
@@ -155,6 +158,8 @@ class UnifiedCacheManager(ICacheManager):
 
                 # 磁盘缓存
                 if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
+                    hashed_key = self._hash_key(key)
+                    self._key_mapping[hashed_key] = key  # 记录键映射
                     self._save_to_disk(key, entry)
 
             return True
@@ -172,6 +177,9 @@ class UnifiedCacheManager(ICacheManager):
 
                 # 删除磁盘缓存
                 if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
+                    hashed_key = self._hash_key(key)
+                    if hashed_key in self._key_mapping:
+                        del self._key_mapping[hashed_key]  # 删除键映射
                     self._remove_from_disk(key)
 
             return True
@@ -187,10 +195,7 @@ class UnifiedCacheManager(ICacheManager):
         """清理缓存 - 返回清理的条目数"""
         try:
             with self._lock:
-                initial_count = len(self.memory_cache)
-                if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
-                    disk_files = list(self.disk_cache_dir.glob("*.json"))
-                    initial_count += len(disk_files)
+                initial_count = self.get_size()
 
                 if pattern:
                     # 清理匹配模式的缓存
@@ -203,16 +208,15 @@ class UnifiedCacheManager(ICacheManager):
                     # 清理所有缓存
                     self.memory_cache.clear()
 
+                    # 清理键映射表
+                    self._key_mapping.clear()
+
                     if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
                         disk_files = list(self.disk_cache_dir.glob("*.json"))
                         for cache_file in disk_files:
                             cache_file.unlink(missing_ok=True)
 
-                final_count = len(self.memory_cache)
-                if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
-                    disk_files = list(self.disk_cache_dir.glob("*.json"))
-                    final_count += len(disk_files)
-
+                final_count = self.get_size()
                 return initial_count - final_count
         except Exception as e:
             self.logger.error(f"清理缓存失败: {e}")
@@ -320,14 +324,34 @@ class UnifiedCacheManager(ICacheManager):
                 "evictions": stats.evictions,
             }
 
+    def get_keys(self) -> list[str]:
+        """获取所有缓存键"""
+        keys = set()
+
+        with self._lock:
+            # 从内存缓存获取键
+            if self.strategy.level in [CacheLevel.MEMORY_ONLY, CacheLevel.HYBRID]:
+                keys.update(self.memory_cache.keys())
+
+            # 从磁盘缓存获取键（通过键映射表）
+            if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
+                keys.update(self._key_mapping.values())
+
+        return list(keys)
+
     def get_size(self) -> int:
         """获取缓存大小"""
         with self._lock:
-            size = len(self.memory_cache)
-            if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
-                disk_entries = len(list(self.disk_cache_dir.glob("*.json")))
-                size += disk_entries
-            return size
+            # 使用键映射表获取唯一键的数量
+            if self.strategy.level == CacheLevel.MEMORY_ONLY:
+                return len(self.memory_cache)
+            elif self.strategy.level == CacheLevel.DISK_ONLY:
+                return len(self._key_mapping)
+            else:  # HYBRID
+                # 合并内存和磁盘的键，去重
+                all_keys = set(self.memory_cache.keys())
+                all_keys.update(self._key_mapping.values())
+                return len(all_keys)
 
     def health_check(self) -> dict[str, Any]:
         """健康检查"""
@@ -407,3 +431,132 @@ class UnifiedCacheManager(ICacheManager):
     def _hash_key(self, key: str) -> str:
         """对键进行哈希以确保文件名安全"""
         return hashlib.md5(key.encode("utf-8")).hexdigest()
+
+
+class CacheStrategyManager:
+    """缓存策略管理器
+
+    负责管理多个缓存策略和缓存管理器实例
+    """
+
+    def __init__(self):
+        self.logger = get_logger("CacheStrategyManager")
+        self._strategies: dict[str, CacheStrategy] = {}
+        self._managers: dict[str, UnifiedCacheManager] = {}
+        self._lock = threading.RLock()
+
+        # 初始化默认策略
+        self._init_default_strategies()
+
+    def _init_default_strategies(self):
+        """初始化默认缓存策略"""
+        default_strategies = [
+            CacheStrategy(
+                name="default",
+                ttl_seconds=3600,
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.MEDIUM,
+                max_size=1000,
+            ),
+            CacheStrategy(
+                name="metadata",
+                ttl_seconds=7200,
+                level=CacheLevel.HYBRID,
+                priority=CachePriority.HIGH,
+                max_size=500,
+            ),
+            CacheStrategy(
+                name="data",
+                ttl_seconds=1800,
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.MEDIUM,
+                max_size=2000,
+            ),
+            CacheStrategy(
+                name="config",
+                ttl_seconds=86400,
+                level=CacheLevel.DISK_ONLY,
+                priority=CachePriority.LOW,
+                max_size=100,
+            ),
+            CacheStrategy(
+                name="indicators",
+                ttl_seconds=1800,
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.MEDIUM,
+                max_size=1500,
+            ),
+        ]
+
+        for strategy in default_strategies:
+            self.register_strategy(strategy)
+
+    def register_strategy(self, strategy: CacheStrategy) -> bool:
+        """注册缓存策略"""
+        try:
+            with self._lock:
+                self._strategies[strategy.name] = strategy
+                self.logger.info(f"注册缓存策略: {strategy.name}")
+                return True
+        except Exception as e:
+            self.logger.error(f"注册缓存策略失败 {strategy.name}: {e}")
+            return False
+
+    def get_cache_manager(self, strategy_name: str) -> UnifiedCacheManager | None:
+        """获取缓存管理器"""
+        try:
+            with self._lock:
+                if strategy_name not in self._managers:
+                    if strategy_name in self._strategies:
+                        strategy = self._strategies[strategy_name]
+                        self._managers[strategy_name] = UnifiedCacheManager(strategy)
+                    else:
+                        self.logger.warning(f"未找到缓存策略: {strategy_name}")
+                        return None
+
+                return self._managers[strategy_name]
+        except Exception as e:
+            self.logger.error(f"获取缓存管理器失败 {strategy_name}: {e}")
+            return None
+
+    def get_strategy(self, name: str) -> CacheStrategy | None:
+        """获取缓存策略"""
+        return self._strategies.get(name)
+
+    def list_strategies(self) -> list[str]:
+        """列出所有策略名称"""
+        return list(self._strategies.keys())
+
+    def remove_strategy(self, name: str) -> bool:
+        """移除缓存策略"""
+        try:
+            with self._lock:
+                if name in self._managers:
+                    # 清理缓存管理器
+                    manager = self._managers[name]
+                    manager.clear()
+                    del self._managers[name]
+
+                if name in self._strategies:
+                    del self._strategies[name]
+                    self.logger.info(f"移除缓存策略: {name}")
+                    return True
+                return False
+        except Exception as e:
+            self.logger.error(f"移除缓存策略失败 {name}: {e}")
+            return False
+
+
+# 全局缓存策略管理器实例
+_cache_strategy_manager = None
+_manager_lock = threading.Lock()
+
+
+def get_cache_strategy_manager() -> "CacheStrategyManager":
+    """获取全局缓存策略管理器实例"""
+    global _cache_strategy_manager
+    if _cache_strategy_manager is None:
+        with _manager_lock:
+            if _cache_strategy_manager is None:
+                _cache_strategy_manager = CacheStrategyManager()
+    return _cache_strategy_manager

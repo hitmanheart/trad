@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from contracts.evaluation_contracts import (
+from share.contracts.evaluation_contracts import (
     EvaluationConfig,
     EvaluationMode,
     EvaluationRequest,

@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from contracts.rl_environment_contracts import EnhancedRLModelConfig
+from share.contracts.rl_environment_contracts import EnhancedRLModelConfig
 from strategies.base_trader import BaseTrader
 from zcore.evaluation.rl_model_manager import RLModelManager
 

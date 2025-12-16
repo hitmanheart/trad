@@ -26,7 +26,9 @@ class LightweightGPTClient:
         self.logger = logging.getLogger(__name__)
 
         if not self.api_key:
-            raise ValueError("OpenAI API key not provided. Set OPENAI_API_KEY environment variable.")
+            raise ValueError(
+                "OpenAI API key not provided. Set OPENAI_API_KEY environment variable."
+            )
 
         # Try to import openai
         try:
@@ -58,7 +60,13 @@ class LightweightGPTClient:
                     response = self.client.chat.completions.create(
                         model=self.model,
                         messages=[
-                            {"role": "system", "content": "You are a helpful assistant that generates concise, meaningful git commit messages."},
+                            {
+                                "role": "system",
+                                "content": (
+                                    "You are a helpful assistant that generates "
+                                    "concise, meaningful git commit messages."
+                                )
+                            },
                             {"role": "user", "content": prompt}
                         ],
                         max_tokens=200,
@@ -150,7 +158,8 @@ Requirements:
             analysis["change_categories"].append("code")
         if any(f.lower().endswith(('.md', '.txt', '.rst')) for f in files):
             analysis["change_categories"].append("documentation")
-        if any("config" in f.lower() or f.endswith(('.json', '.yaml', '.yml', '.toml')) for f in files):
+        config_extensions = ('.json', '.yaml', '.yml', '.toml')
+        if any("config" in f.lower() or f.endswith(config_extensions) for f in files):
             analysis["change_categories"].append("configuration")
 
         # Assess risk level

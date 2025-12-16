@@ -11,7 +11,7 @@
 from dataclasses import fields
 from typing import get_type_hints
 
-from contracts.unified_evaluator_schema import METRIC_TYPE_FIELD_MAP, PerformanceMetrics
+from share.contracts.unified_evaluator_schema import METRIC_TYPE_FIELD_MAP, PerformanceMetrics
 
 
 def validate_metric_mapping() -> dict[str, list[str]]:

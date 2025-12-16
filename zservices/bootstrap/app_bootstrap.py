@@ -10,11 +10,7 @@ import numpy as np
 import pandas as pd
 
 from config.unified_config_v2 import UnifiedConfigManagerV2
-from zcore.interfaces.i_indicator_calculator import IIndicatorCalculator
-from zcore.kernel import ConfigurationError, ValidationError
-from zinfra.interfaces.i_cache_manager import ICacheManager
-from zinfra.interfaces.i_config_manager import IConfigManager
-from zinfra.interfaces.i_data_manager import IDataManager
+from share.interfaces import ICacheManager, IConfigManager, IDataManager, IIndicatorCalculator
 from zinfra.registry.service_registry import ServiceRegistry
 
 logger = logging.getLogger(__name__)
@@ -293,42 +289,26 @@ class AppBootstrap:
 
     def _register_cache_managers(self) -> None:
         """注册缓存管理器"""
-        from zinfra.cache import MemoryCacheManager, MultiLevelCacheManager, RedisCacheManager
+        from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
         cache_config = self._config_manager.get_value("cache", {})
-        cache_type = cache_config.get("type", "multi_level")
+        cache_type = cache_config.get("type", "default")
 
-        if cache_type == "memory":
-            # 纯内存缓存
-            cache_manager = MemoryCacheManager(
-                max_size=cache_config.get("max_size", 1000),
-                default_ttl=cache_config.get("default_ttl", 3600),
-            )
-        elif cache_type == "redis":
-            # Redis缓存
-            cache_manager = RedisCacheManager(
-                host=cache_config.get("redis_host", "redis"),
-                port=cache_config.get("redis_port", 6379),
-                db=cache_config.get("redis_db", 0),
-            )
-        else:
-            # 多级缓存(默认)
-            redis_config = cache_config.get("redis", {})
+        # 创建缓存策略管理器
+        cache_strategy_manager = CacheStrategyManager()
 
-            memory_config = {
-                "max_size": cache_config.get("memory_max_size", 1000),
-                "default_ttl": cache_config.get("memory_default_ttl", 3600),
-            }
+        # 根据配置获取对应的缓存管理器
+        cache_manager = cache_strategy_manager.get_cache_manager(cache_type)
 
-            cache_manager = MultiLevelCacheManager(
-                memory_cache_config=memory_config,
-                redis_cache_config=redis_config if redis_config else None,
-            )
+        if cache_manager is None:
+            # 如果指定策略不存在，使用默认策略
+            cache_manager = cache_strategy_manager.get_cache_manager("default")
+            logger.warning(f"缓存策略 '{cache_type}' 不存在，使用默认策略")
 
-        if self._service_registry is not None:
+        if self._service_registry is not None and cache_manager is not None:
             self._service_registry.register(ICacheManager, cache_manager)
 
-        logger.debug(f"已注册缓存管理器: {cache_type}")
+        logger.debug(f"已注册统一缓存管理器: {cache_type}")
 
     def _register_business_services(self) -> None:
         """注册业务服务"""
@@ -374,6 +354,7 @@ class AppBootstrap:
         if self._service_registry is not None:
             errors = self._service_registry.validate_dependencies()
             if errors:
+                from share.exceptions import ValidationError
                 error_msg = "\n".join(errors)
                 raise ValidationError(f"依赖验证失败:\n{error_msg}")
 
@@ -405,11 +386,13 @@ class AppBootstrap:
             服务实例
         """
         if not self._initialized:
+            from share.exceptions import ConfigurationError
             raise ConfigurationError("应用未初始化")
 
         if self._service_registry is not None:
             return self._service_registry.resolve(service_type, name)
         else:
+            from share.exceptions import ConfigurationError
             raise ConfigurationError("服务注册器未初始化")
 
     def get_config(self, key: str, default: Any = None) -> Any:
@@ -421,6 +404,7 @@ class AppBootstrap:
             配置值
         """
         if not self._initialized:
+            from share.exceptions import ConfigurationError
             raise ConfigurationError("应用未初始化")
 
         return self._config_manager.get_value(key, default)

@@ -15,7 +15,9 @@ from typing import Any
 
 from config.unified_config import UnifiedConfigManager
 from zinfra.base.audit import generate_trace_id
-from zservices.data.data_operation_service import DataOperationService
+
+# 延迟导入避免循环依赖
+# from zservices.data.data_operation_service import DataOperationService
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 
 
@@ -42,7 +44,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         super().__init__(service_name, config_manager)
 
         # 延迟初始化原始服务, 避免循环依赖
-        self._service: DataOperationService | None = None
+        self._service: Any | None = None  # 使用Any类型避免导入依赖
         self._initialization_error: Exception | None = None
 
         # 服务特定配置
@@ -100,7 +102,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             return self.config_manager.get_config(key, default)
         return default
 
-    def _get_service(self) -> DataOperationService:
+    def _get_service(self) -> Any:
         """获取DataOperationService实例（延迟初始化）
         Returns:
             DataOperationService实例
@@ -111,6 +113,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         """
         if self._service is None and self._initialization_error is None:
             try:
+                # 延迟导入避免循环依赖
+                from zservices.data.data_operation_service import DataOperationService
+
                 self.logger.info("正在初始化DataOperationService...")
                 self._service = DataOperationService(config_manager=self.config_manager)
 

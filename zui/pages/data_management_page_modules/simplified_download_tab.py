@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""简化的数据下载标签页
+
+基于新的统一数据下载服务，提供简洁高效的下载管理界面。
+
+核心功能：
+1. 当日数据更新按钮（自动/手动触发）
+2. 近3年数据下载（可自定义年数）
+3. 补充缺失数据（最多10天）
+4. 下载历史记录
+"""
+
+import logging
+from datetime import datetime
+
+import streamlit as st
+
+from zservices.data.data_download_web_service import get_web_service
+
+logger = logging.getLogger(__name__)
+
+
+def render_simplified_download_tab() -> None:
+    """渲染简化的数据下载标签页"""
+    try:
+        st.subheader("📥 数据下载管理")
+
+        web_service = get_web_service()
+
+        # ===== 当日数据更新 =====
+        with st.expander("📅 当日数据更新", expanded=True):
+            st.markdown("### 自动/手动触发当日数据更新")
+
+            # 获取今日状态
+            today_status = web_service.get_today_status()
+
+            col1, col2, col3 = st.columns(3)
+
+            with col1:
+                status = today_status.get("status", "pending")
+                status_text = {
+                    "pending": "待更新",
+                    "running": "更新中",
+                    "completed": "已完成",
+                    "failed": "失败"
+                }.get(status, "未知")
+
+                status_color = {
+                    "pending": "⏰",
+                    "running": "⏳",
+                    "completed": "✅",
+                    "failed": "❌"
+                }.get(status, "❓")
+
+                st.metric("今日状态", f"{status_color} {status_text}")
+
+            with col2:
+                if status == "completed":
+                    success_types = today_status.get("success_types", 0)
+                    total_types = today_status.get("total_types", 7)
+                    st.metric("完成进度", f"{success_types}/{total_types}")
+                else:
+                    st.metric("完成进度", "-")
+
+            with col3:
+                update_time = today_status.get("update_time")
+                if update_time:
+                    st.metric("更新时间", update_time[:10] if len(update_time) > 10 else update_time)
+                else:
+                    st.metric("更新时间", "-")
+
+            # 手动触发按钮
+            st.markdown("---")
+
+            # 按钮状态判断
+            button_disabled = status == "running"
+            button_help = "正在更新中，请稍候..." if button_disabled else "手动触发当日数据更新"
+
+            if st.button(
+                "🚀 手动触发当日更新",
+                type="primary",
+                use_container_width=True,
+                disabled=button_disabled,
+                help=button_help,
+                key="manual_daily_update"
+            ):
+                with st.spinner("正在触发当日更新..."):
+                    result = web_service.trigger_daily_update()
+
+                    if result.get("status") == "success":
+                        st.success(
+                            f"✅ 当日更新已触发！\n\n"
+                            f"成功: {result['success']} 个\n"
+                            f"失败: {result['failed']} 个\n"
+                            f"总计: {result['total']} 个数据类型"
+                        )
+                        st.rerun()
+                    elif result.get("status") == "error":
+                        st.error(f"❌ 更新失败: {result.get('error', '未知错误')}")
+
+            # 显示详细信息
+            if status == "completed" and today_status.get("details"):
+                with st.expander("查看更新详情"):
+                    details = today_status["details"]
+                    for detail in details:
+                        data_type = detail.get("type", "未知")
+                        detail_status = detail.get("status", "unknown")
+
+                        if detail_status == "success":
+                            records = detail.get("records", 0)
+                            time = detail.get("time", "")
+                            st.success(f"✅ {data_type}: {records} 条记录 ({time})")
+                        else:
+                            error = detail.get("error", "未知错误")
+                            st.error(f"❌ {data_type}: {error}")
+
+            st.caption("💡 每交易日17:30自动触发当日数据更新")
+
+        st.markdown("---")
+
+        # ===== 初始数据下载（近N年） =====
+        with st.expander("📊 初始数据下载", expanded=True):
+            st.markdown("### 下载近N年历史数据")
+
+            # 检查是否需要初始下载
+            need_check = web_service.check_need_initial_download()
+            need_download = need_check.get("need_download", False)
+
+            if need_download:
+                st.warning(
+                    "⚠️ 检测到部分数据不足3年，建议执行初始下载\n\n"
+                    f"最早需要的数据日期: {need_check.get('three_years_ago', '未知')}"
+                )
+            else:
+                st.success("✅ 所有数据已覆盖近3年，无需初始下载")
+
+            # 自定义年数
+            col1, col2 = st.columns([2, 1])
+
+            with col1:
+                years = st.slider(
+                    "选择年数",
+                    min_value=0.08,  # 1个月
+                    max_value=5.0,   # 5年
+                    value=3.0,
+                    step=0.08,
+                    help="0.08 = 1个月, 0.25 = 3个月, 1.0 = 1年"
+                )
+
+                # 显示对应的月数
+                months = int(years * 12)
+                st.caption(f"约 {months} 个月")
+
+            with col2:
+                # 预估时间和数据量
+                days_count = int(years * 250)  # 每年约250个交易日
+                estimated_minutes = days_count * 2  # 每天约2分钟
+
+                st.metric("预估交易日", f"{days_count} 天")
+                st.metric("预估时间", f"{estimated_minutes} 分钟")
+
+            # 下载按钮
+            if st.button(
+                f"📥 开始下载近{years:.2f}年数据",
+                type="primary",
+                use_container_width=True,
+                key="initial_download"
+            ):
+                # 显示进度条占位
+                progress_bar = st.progress(0)
+                status_text = st.empty()
+
+                def progress_callback(current, total, message):
+                    """进度回调"""
+                    progress = current / total if total > 0 else 0
+                    progress_bar.progress(progress)
+                    status_text.text(f"{message} ({current}/{total})")
+
+                with st.spinner("正在下载数据..."):
+                    result = web_service.download_initial_data(
+                        years=years,
+                        progress_callback=progress_callback
+                    )
+
+                    if result.get("status") == "success":
+                        st.success(
+                            f"✅ 数据下载完成！\n\n"
+                            f"总交易日: {result['total_days']} 天\n"
+                            f"成功: {result['success_days']} 天\n"
+                            f"失败: {result['failed_days']} 天"
+                        )
+                    elif result.get("status") == "error":
+                        st.error(f"❌ 下载失败: {result.get('error', '未知错误')}")
+
+            st.caption("💡 首次运行建议下载近3年数据，后续通过当日更新维护")
+
+        st.markdown("---")
+
+        # ===== 补充缺失数据 =====
+        with st.expander("🔧 补充缺失数据"):
+            st.markdown("### 检测并补充缺失的交易日数据")
+
+            # 检查缺失数据
+            if st.button("🔍 检测缺失数据", key="check_missing"):
+                with st.spinner("正在检测缺失数据..."):
+                    missing_check = web_service.check_missing_data()
+
+                    missing_count = missing_check.get("missing_count", 0)
+
+                    if missing_count == 0:
+                        st.success("✅ 没有检测到缺失数据！")
+                    elif missing_count > 10:
+                        st.error(
+                            f"❌ 检测到 {missing_count} 天缺失数据，超过限制（最多10天）\n\n"
+                            "建议使用「初始数据下载」功能重新下载近3年数据"
+                        )
+                    else:
+                        st.warning(f"⚠️ 检测到 {missing_count} 天缺失数据")
+
+                        # 显示缺失日期
+                        missing_dates = missing_check.get("missing_dates", [])
+                        st.write("**缺失日期：**")
+                        st.write(", ".join(missing_dates[:10]))
+
+                        # 预估时间
+                        estimated_minutes = missing_check.get("estimated_time_minutes", 0)
+                        st.info(f"预估补充时间: {estimated_minutes} 分钟")
+
+                        # 存储到session_state供下载使用
+                        st.session_state["missing_data_info"] = missing_check
+
+            # 补充按钮
+            if "missing_data_info" in st.session_state:
+                missing_info = st.session_state["missing_data_info"]
+                missing_count = missing_info.get("missing_count", 0)
+
+                if missing_count > 0 and missing_count <= 10:
+                    st.markdown("---")
+
+                    mode = st.radio(
+                        "补充模式",
+                        ["missing_only", "redownload_all"],
+                        format_func=lambda x: "仅缺失数据" if x == "missing_only" else "全部重下",
+                        key="补充_mode"
+                    )
+
+                    if st.button(
+                        f"🚀 开始补充 ({missing_count} 天)",
+                        type="primary",
+                        use_container_width=True,
+                        key="start_补充"
+                    ):
+                        # 显示进度
+                        progress_bar = st.progress(0)
+                        status_text = st.empty()
+
+                        def progress_callback(current, total, message):
+                            """进度回调"""
+                            progress = current / total if total > 0 else 0
+                            progress_bar.progress(progress)
+                            status_text.text(f"{message} ({current}/{total})")
+
+                        with st.spinner("正在补充缺失数据..."):
+                            # 使用新的接口：fill_missing_data(missing_dates)
+                            missing_dates = missing_info.get("missing_dates", [])
+                            result = web_service.fill_missing_data(missing_dates)
+
+                            if result.get("status") == "success":
+                                st.success(
+                                    f"✅ 数据补充完成！\n\n"
+                                    f"补充天数: {result.get('filled_dates', 0)} 天\n"
+                                    f"成功: {result.get('success_count', 0)} 天"
+                                )
+                                # 清除缓存
+                                del st.session_state["missing_data_info"]
+                                st.rerun()
+                            elif result.get("status") == "error":
+                                st.error(f"❌ 补充失败: {result.get('error', '未知错误')}")
+
+            st.caption("💡 补充功能最多支持10天，超过请使用初始数据下载")
+
+        st.markdown("---")
+
+        # ===== 下载历史 =====
+        with st.expander("📋 下载历史记录"):
+            st.markdown("### 最近7天的下载历史")
+
+            # 获取下载历史
+            history = web_service.get_download_history(days=7)
+
+            if not history:
+                st.info("暂无下载历史记录")
+            else:
+                for record in history:
+                    date = record.get("date", "未知")
+                    status = record.get("status", "unknown")
+                    updated = record.get("updated", False)
+
+                    status_icon = "✅" if updated else "⏰"
+
+                    with st.expander(f"{status_icon} {date}", expanded=False):
+                        col1, col2 = st.columns(2)
+
+                        with col1:
+                            st.write(f"**状态**: {status}")
+                            st.write(f"**已更新**: {'是' if updated else '否'}")
+
+                        with col2:
+                            trigger_type = record.get("trigger_type", "未知")
+                            update_time = record.get("update_time", "未知")
+                            st.write(f"**触发方式**: {trigger_type}")
+                            st.write(f"**更新时间**: {update_time}")
+
+                        # 显示详情
+                        details = record.get("details", [])
+                        if details:
+                            st.markdown("**详细结果：**")
+                            for detail in details:
+                                data_type = detail.get("type", "未知")
+                                detail_status = detail.get("status", "unknown")
+
+                                if detail_status == "success":
+                                    records = detail.get("records", 0)
+                                    st.success(f"{data_type}: {records} 条记录")
+                                else:
+                                    error = detail.get("error", "未知错误")
+                                    st.error(f"{data_type}: {error}")
+
+            st.caption("💡 显示最近7个交易日的下载历史")
+
+    except Exception as e:
+        logger.error(f"渲染简化下载标签页失败: {e}", exc_info=True)
+        st.error(f"❌ 页面渲染失败: {str(e)}")
+
+
+# 导出
+__all__ = ["render_simplified_download_tab"]

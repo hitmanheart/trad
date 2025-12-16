@@ -9,96 +9,109 @@ from .core_exceptions import (
     AuthenticationError,
     AuthorizationError,
     BaseError,
+    BusinessError,
     BusinessLogicError,
     CacheError,
     ConfigurationError,
+    ConflictError,
     DatabaseError,
     DataError,
     DataProcessingError,
     ExternalServiceError,
     GapAnalysisException,
     NetworkError,
+    RateLimitError,
     ResourceError,
+    ResourceNotFoundError,
     ServiceError,
+    ServiceRegistrationError,
     StrategyError,
     StrategyExecutionError,
     StrategyLoadError,
     StrategyRegistrationError,
     TimeoutError,
-    # 向后兼容别名
     TradingSystemError,
     UIError,
     ValidationError,
     convert_exception,
-    create_config_error,
+    create_authentication_error,
+    create_authorization_error,
+    create_business_error,
+    create_configuration_error,
+    create_conflict_error,
+    create_data_error,
+    create_rate_limit_error,
+    create_resource_not_found_error,
     create_service_error,
     create_timeout_error,
-    # 异常工厂函数
     create_validation_error,
 )
-from .error_response import (
-    ErrorCode,
-    ErrorResponse,
-    ErrorResponseBuilder,
-    create_error_response,
-    create_system_error,
-    create_validation_error as create_validation_error_response,
-    format_api_error,
-)
 from .error_types import (
+    ERROR_CATEGORY_MAPPING,
+    ERROR_SEVERITY_MAPPING,
     ErrorCategory,
     ErrorSeverity,
-    get_error_category_mapping,
-    get_error_severity_mapping,
+    get_error_category,
+    get_error_severity,
 )
 
 __all__ = [
     # 错误类型和严重性
     "ErrorCategory",
     "ErrorSeverity",
-    "get_error_category_mapping",
-    "get_error_severity_mapping",
+    "ERROR_CATEGORY_MAPPING",
+    "ERROR_SEVERITY_MAPPING",
+    "get_error_category",
+    "get_error_severity",
 
-    # 核心异常类
+    # 基础异常类
     "BaseError",
+    "TradingSystemError",
     "ValidationError",
-    "ConfigurationError",
+    "BusinessError",
+    "BusinessLogicError",
     "DataError",
+    "DataProcessingError",
     "ServiceError",
+    "ExternalServiceError",
+    "ConfigurationError",
+    "AuthenticationError",
+    "AuthorizationError",
+    "ResourceNotFoundError",
+    "ResourceError",
+    "ConflictError",
+    "RateLimitError",
+    "TimeoutError",
     "CacheError",
     "DatabaseError",
     "NetworkError",
-    "AuthenticationError",
-    "AuthorizationError",
-    "TimeoutError",
-    "ResourceError",
-    "BusinessLogicError",
+
+    # 策略相关异常
     "StrategyError",
     "StrategyExecutionError",
     "StrategyLoadError",
     "StrategyRegistrationError",
+
+    # API和UI异常
     "APIError",
     "UIError",
+
+    # 特殊异常
     "GapAnalysisException",
 
-    # 向后兼容别名
-    "TradingSystemError",
-    "DataProcessingError",
-    "ExternalServiceError",
-
-    # 异常工厂函数
+    # 工厂函数
     "create_validation_error",
-    "create_config_error",
+    "create_business_error",
+    "create_data_error",
     "create_service_error",
+    "create_configuration_error",
+    "create_authentication_error",
+    "create_authorization_error",
+    "create_resource_not_found_error",
+    "create_conflict_error",
+    "create_rate_limit_error",
     "create_timeout_error",
-    "convert_exception",
 
-    # 错误响应相关
-    "ErrorCode",
-    "ErrorResponse",
-    "ErrorResponseBuilder",
-    "create_error_response",
-    "create_validation_error_response",
-    "create_system_error",
-    "format_api_error",
+    # 异常转换
+    "convert_exception",
 ]

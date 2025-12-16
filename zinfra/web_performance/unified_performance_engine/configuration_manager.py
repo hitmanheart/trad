@@ -24,16 +24,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TypeVar
 
+# 向后兼容导入
+from share.types.config_types import ConfigurationProfile
+
 T = TypeVar("T")
-
-
-class ConfigurationProfile(Enum):
-    """配置文件"""
-
-    DEVELOPMENT = "development"
-    TESTING = "testing"
-    PRODUCTION = "production"
-    CUSTOM = "custom"
 
 
 @dataclass

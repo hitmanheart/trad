@@ -9,6 +9,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from share.types import AuditLevel
+
 from ..exceptions import AuditError
 
 
@@ -19,15 +21,6 @@ def generate_trace_id() -> str:
         str: 唯一的追踪ID
     """
     return str(uuid.uuid4())
-
-
-class AuditLevel(Enum):
-    """审计级别枚举"""
-
-    INFO = "INFO"
-    WARNING = "WARNING"
-    ERROR = "ERROR"
-    CRITICAL = "CRITICAL"
 
 
 class AuditAction(Enum):
@@ -97,8 +90,12 @@ class AuditRecord:
         Returns:
             str: 字符串格式的审计记录
         """
+        # 处理action可能是字符串或枚举的情况
+        action_str = self.action.value if hasattr(self.action, 'value') else str(self.action)
+        level_str = self.level.value if hasattr(self.level, 'value') else str(self.level)
+
         return (
-            f"[{self.timestamp}] {self.level.value}: {self.action.value} "
+            f"[{self.timestamp}] {level_str}: {action_str} "
             f"{self.resource} by {self.user_id}"
         )
 
@@ -257,6 +254,156 @@ class AuditLogger:
             self._logger.error(log_message)
         elif record.level == AuditLevel.CRITICAL:
             self._logger.critical(log_message)
+
+    def log_exception(
+        self,
+        exception: Exception,
+        context: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+    ) -> None:
+        """记录异常审计日志
+
+        Args:
+            exception: 异常对象
+            context: 上下文信息，默认为None
+            trace_id: 追踪ID，默认为None
+        """
+        details = {
+            "exception_type": type(exception).__name__,
+            "exception_message": str(exception),
+            "trace_id": trace_id or generate_trace_id(),
+        }
+
+        if context:
+            details.update(context)
+
+        self.log(
+            action=AuditAction.EXECUTE,
+            resource="exception_handler",
+            level=AuditLevel.ERROR,
+            details=details,
+        )
+
+    def error(
+        self,
+        stage: str,
+        event: str,
+        data: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+    ) -> str:
+        """记录错误级别审计日志
+
+        Args:
+            stage: 阶段名称
+            event: 事件名称
+            data: 附加数据，默认为None
+            trace_id: 追踪ID，默认为None
+
+        Returns:
+            str: 追踪ID
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        details = {"stage": stage, "event": event, "trace_id": trace_id}
+        if data:
+            details.update(data)
+
+        self.log(
+            action=AuditAction.EXECUTE,
+            resource=f"{stage}_{event}",
+            level=AuditLevel.ERROR,
+            details=details,
+        )
+        return trace_id
+
+    def info(
+        self,
+        stage: str,
+        event: str,
+        data: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+    ) -> str:
+        """记录信息级别审计日志
+
+        Args:
+            stage: 阶段名称
+            event: 事件名称
+            data: 附加数据，默认为None
+            trace_id: 追踪ID，默认为None
+
+        Returns:
+            str: 追踪ID
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        details = {"stage": stage, "event": event, "trace_id": trace_id}
+        if data:
+            details.update(data)
+
+        self.log(
+            action=AuditAction.EXECUTE,
+            resource=f"{stage}_{event}",
+            level=AuditLevel.INFO,
+            details=details,
+        )
+        return trace_id
+
+    def warning(
+        self,
+        stage: str,
+        event: str,
+        data: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+    ) -> str:
+        """记录警告级别审计日志
+
+        Args:
+            stage: 阶段名称
+            event: 事件名称
+            data: 附加数据，默认为None
+            trace_id: 追踪ID，默认为None
+
+        Returns:
+            str: 追踪ID
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        details = {"stage": stage, "event": event, "trace_id": trace_id}
+        if data:
+            details.update(data)
+
+        self.log(
+            action=AuditAction.EXECUTE,
+            resource=f"{stage}_{event}",
+            level=AuditLevel.WARNING,
+            details=details,
+        )
+        return trace_id
+
+    def audit_exception(
+        self,
+        exception: Exception,
+        context: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+    ) -> str:
+        """记录异常审计日志（返回trace_id）
+
+        Args:
+            exception: 异常对象
+            context: 上下文信息，默认为None
+            trace_id: 追踪ID，默认为None
+
+        Returns:
+            str: 追踪ID
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        self.log_exception(exception, context, trace_id)
+        return trace_id
 
     def _setup_logger(self) -> None:
         """配置日志记录器"""

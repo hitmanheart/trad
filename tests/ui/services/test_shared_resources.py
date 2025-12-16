@@ -101,13 +101,6 @@ def shared_resources_module(monkeypatch):
     status_checker_module.DataStatusChecker = Mock()
     monkeypatch.setitem(sys.modules, "zui.utils.data_status_checker", status_checker_module)
 
-    class DummyAdapter(_CountingFactory):
-        pass
-
-    adapter_module = types.ModuleType("services.data_download_adapter")
-    adapter_module.DataDownloadAdapter = DummyAdapter
-    monkeypatch.setitem(sys.modules, "services.data_download_adapter", adapter_module)
-
     class DummyDownloader(_CountingFactory):
         def __init__(self, *, config_manager):
             super().__init__(config_manager=config_manager)
@@ -142,7 +135,6 @@ def shared_resources_module(monkeypatch):
         "catalog_display": DummyCatalogDisplay,
         "service_orchestrator": DummyServiceOrchestrator,
         "status_checker": DummyStatusChecker,
-        "adapter": DummyAdapter,
         "downloader": DummyDownloader,
         "refresh_manager_cls": DummyRefreshManager,
     }

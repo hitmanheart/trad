@@ -3,7 +3,7 @@ E2E tests for UnifiedSymbolService integration
 Verify integration with actual components using fixed dataset and random seed."""
 
 from config.unified_config import UnifiedConfigManager
-from contracts.symbol_service_contracts import (
+from share.contracts.symbol_service_contracts import (
     SymbolResult,
     SymbolServiceConfig,
     SymbolSource,

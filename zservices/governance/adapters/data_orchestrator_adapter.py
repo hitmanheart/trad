@@ -16,7 +16,7 @@ from typing import Any
 # from zinfra.persistence.data_orchestrator import DataOrchestrator  # 模块不存在，暂时注释
 # from zinfra.persistence.data_service_registry import data_service_registry  # 模块不存在，暂时注释
 from config.unified_config import UnifiedConfigManager
-from share.types.data_types import DataType
+from share.types import DataType
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 

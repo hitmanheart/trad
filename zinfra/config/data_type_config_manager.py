@@ -10,35 +10,9 @@
 - 易于扩展，支持新数据类型"""
 
 import logging
-from enum import Enum
 
-
-class DataType(Enum):
-    """数据类型枚举"""
-    STOCK = "stock"
-    STOCK_BASIC = "stock_basic"
-    STOCK_MINUTE = "stock_minute"
-    STOCK_FUNDAMENTAL = "stock_fundamental"
-    STOCK_TECHNICAL = "stock_technical"
-    FUND = "fund"
-    FUND_BASIC = "fund_basic"
-    FUND_DAILY = "fund_daily"
-    FUND_PORTFOLIO = "fund_portfolio"
-    NEWS = "news"
-    NEWS_ANNOUNCEMENT = "news_announcement"
-    NEWS_SENTIMENT = "news_sentiment"
-    INDEX = "index"
-    INDEX_DAILY = "index_daily"
-    INDEX_COMPONENT = "index_component"
-    BOND = "bond"
-    BOND_DAILY = "bond_daily"
-    FUTURES = "futures"
-    FUTURES_DAILY = "futures_daily"
-    OPTIONS = "options"
-    OPTIONS_DAILY = "options_daily"
-    MACRO = "macro"
-    MACRO_ECONOMIC = "macro_economic"
-    MACRO_POLICY = "macro_policy"
+# DataType已迁移至share.types.data_types，请从该模块导入
+from share.types import DataType
 
 
 class DataTypeMapping:
@@ -96,13 +70,7 @@ class DataTypeConfigManager:
                 description="股票基本信息和上市状态",
                 ui_icon="🏢"
             ),
-            DataTypeMapping(
-                DataType.STOCK_MINUTE,
-                "stock_minute",
-                "股票分钟数据",
-                description="股票分钟级价格、成交量等高频数据",
-                ui_icon="⏱️"
-            ),
+            # STOCK_MINUTE已删除 - 数据量巨大(60GB/年)且无消费者
             DataTypeMapping(
                 DataType.STOCK_FUNDAMENTAL,
                 "stock_fundamental",

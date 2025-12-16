@@ -5,27 +5,9 @@
 """
 
 from abc import ABC, abstractmethod
-from enum import Enum
 from typing import Any
 
-
-class OperationType(Enum):
-    """操作类型枚举"""
-
-    FULL_LOAD = "full_load"  # 全量加载
-    INCREMENTAL = "incremental"  # 增量更新
-    UNIFIED_DOWNLOAD = "unified_download"  # 统一下载（基于缺口分析）
-    STATUS_CHECK = "status_check"  # 状态检查
-
-
-class TaskStatus(Enum):
-    """任务状态枚举"""
-
-    PENDING = "pending"  # 待执行
-    RUNNING = "running"  # 执行中
-    COMPLETED = "completed"  # 已完成
-    FAILED = "failed"  # 失败
-    CANCELLED = "cancelled"  # 已取消
+from share.types import OperationType
 
 
 class IDataOperationService(ABC):

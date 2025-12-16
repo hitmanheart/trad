@@ -5,12 +5,12 @@ from datetime import datetime
 
 import pytest
 
-from contracts.evaluation_contracts import (
+from share.contracts.evaluation_contracts import (
     EvaluationMode,
     EvaluationResult,
     EvaluatorType,
-    PerformanceMetrics,
 )
+from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 
 class TestEvaluationResultCompatibilityFields:

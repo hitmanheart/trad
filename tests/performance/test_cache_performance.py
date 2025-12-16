@@ -4,9 +4,9 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from core.cache.cache_compatibility_adapter import CacheCompatibilityAdapter
-from core.cache.cache_strategy_manager import get_cache_strategy_manager
-from core.data.unified_data_manager import UnifiedDataManager
+from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
+from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
 
 class TestCachePerformance:

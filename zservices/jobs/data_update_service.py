@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from zinfra.base.audit import audit_logger, generate_trace_id
+
 # 导入SystemStatus 运行期直接导入 避免测试时触发
 # core.system_status 导入错误
-from zservices.system.system_status import SystemStatus
-
-from zinfra.base.audit import audit_logger, generate_trace_id
+from zservices.governance.service_orchestrator import ServiceOrchestrator
 
 
 class DataUpdateService:
@@ -22,13 +22,13 @@ class DataUpdateService:
         config_manager,  # ConfigManager(避免循环导入)
         data_source_manager,  # EnhancedDataManager
         data_cache,  # DataCache
-        system_status: SystemStatus | None,
+        service_orchestrator: ServiceOrchestrator | None,
     ) -> None:
         self.cm = config_manager
         self.config = self.cm.get_config() if self.cm else {}
         self.dsm = data_source_manager
         self.data_cache = data_cache
-        self.system_status = system_status
+        self.service_orchestrator = service_orchestrator
 
     # ---------------------------- 对外接口(核心测试点) ----------------------------
     def execute_plan(

@@ -26,7 +26,7 @@ from typing import Any
 # Ensure project directory is in sys.path
 sys.path.insert(0, "/app")
 
-from share.types.data_types import DataType
+from share.types import DataType
 from zinfra.base.audit import audit_logger
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zservices.interfaces.i_gap_analysis_service import GateDecision
@@ -687,9 +687,9 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
         # Data type to handler mapping
         self.data_type_mapping = {
             DataType.STOCK: DataTypeCategory.STOCK,
-            DataType.STOCK_DAILY: DataTypeCategory.STOCK,
+            DataType.STOCK: DataTypeCategory.STOCK,
             DataType.STOCK_BASIC: DataTypeCategory.STOCK,
-            DataType.STOCK_MINUTE: DataTypeCategory.STOCK,
+            # DataType.STOCK_MINUTE: DataTypeCategory.STOCK,  # 已删除 - 无消费者
             DataType.STOCK_FUNDAMENTAL: DataTypeCategory.STOCK,
             DataType.STOCK_TECHNICAL: DataTypeCategory.STOCK,
             DataType.FUND_DATA: DataTypeCategory.FUND_DATA,

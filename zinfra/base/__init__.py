@@ -6,6 +6,7 @@
 3. 工厂模式基类
 4. 数据加载器基类
 5. 测试基础设施
+6. 生命周期钩子Mixin
 
 Author: AI Assistant
 Date: 2024-12-19
@@ -25,6 +26,9 @@ from .factory_base import BaseFactory, FactoryRegistry, SingletonFactory
 
 # 工厂测试基础设施
 from .factory_testing import BaseFactoryTestCase, FactoryTestMixin
+
+# 生命周期钩子Mixin
+from .lifecycle_hooks_mixin import LifecycleHooksMixin
 
 # 统一基础管理器
 from .unified_base_manager import UnifiedManager as UnifiedBaseManager
@@ -51,6 +55,8 @@ __all__ = [
     "SingletonFactory",
     "FactoryRegistry",
     "UnifiedBaseManager",
+    # 生命周期钩子
+    "LifecycleHooksMixin",
     # 测试基础设施
     "FactoryTestMixin",
     "BaseFactoryTestCase",

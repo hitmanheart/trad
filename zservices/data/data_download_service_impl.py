@@ -1,6 +1,30 @@
 #!/usr/bin/env python3
 """
-统一数据下载服务
+⚠️ DEPRECATED - 此模块已废弃,将在6个月后移除 (2025-04-18)
+
+请迁移到新的分层架构:
+- 简单使用: from zservices.data.download_facade import DataDownloadFacade
+- 高级使用: from zservices.data.unified_download_service import UnifiedDataDownloadService
+
+迁移指南:
+    # 旧代码 (带MongoDB依赖)
+    service = UnifiedDataDownloadService()
+    result = await service.download_data(...)
+
+    # 新代码 (可选MongoDB)
+    from zservices.data.unified_download_service import UnifiedDataDownloadService
+    service = UnifiedDataDownloadService(
+        enable_task_management=True,
+        enable_breakpoint_resume=True,  # 可选MongoDB后端
+        breakpoint_backend="mongodb"  # 或 "file"
+    )
+    result = service.download_data(...)
+
+查看 DOWNLOADER_REFACTORING_PLAN.md 获取完整迁移指南.
+
+---
+
+统一数据下载服务 (LEGACY)
 
 提供真正统一的数据下载架构，支持股票、资金、新闻等所有数据类型，整合现有的DataGapPlanner、DataValidationFramework等核心能力。
 核心特性：
@@ -10,6 +34,16 @@
 - 进度跟踪器：实时监控下载进度
 - 智能缺口分析：基于DataGapPlanner的缺口检测
 """
+import warnings
+
+# 发出运行时警告
+warnings.warn(
+    "UnifiedDataDownloadService (impl) is deprecated and will be removed in 6 months (2025-04-18). "
+    "Please migrate to the new layered architecture. "
+    "See DOWNLOADER_REFACTORING_PLAN.md for migration guide.",
+    DeprecationWarning,
+    stacklevel=2
+)
 
 import logging
 from abc import abstractmethod
@@ -20,8 +54,8 @@ from typing import Any, Protocol
 
 from pymongo import MongoClient
 
-from share.types.data_types import DataType
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from share.types import DataType
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
 from zservices.data.gap_analysis_service import GapAnalysisService
 
@@ -109,7 +143,6 @@ class DataTypeRegistry:
 
         # 导入新增的AI角色数据增强处理器
         from .handlers.dragon_tiger_handler import DragonTigerListHandler
-        from .handlers.enhanced_money_flow_handler import EnhancedMoneyFlowHandler
         from .handlers.fund_data_handler import FundDataHandler
         from .handlers.index_data_handler import IndexDataHandler
         from .handlers.institutional_flow_handler import InstitutionalFlowHandler
@@ -123,7 +156,6 @@ class DataTypeRegistry:
 
         # 注册新增的AI角色数据增强处理器
         self._handlers[DataType.DRAGON_TIGER_LIST] = DragonTigerListHandler()
-        self._handlers[DataType.ENHANCED_MONEY_FLOW] = EnhancedMoneyFlowHandler()
         self._handlers[DataType.INSTITUTIONAL_FLOW] = InstitutionalFlowHandler()
 
         self.logger.info(f"已注册{len(self._handlers)} 个数据处理器")

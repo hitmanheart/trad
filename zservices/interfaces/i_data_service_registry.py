@@ -10,7 +10,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any
 
-from share.types.data_types import DataType
+from share.types import DataType
 
 from .i_data_orchestrator import IDataService
 

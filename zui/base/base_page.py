@@ -49,6 +49,7 @@ except ImportError:
             """停止管理器"""
             self._started = False
 
+
 try:
     from zinfra.web_performance import get_web_performance_manager
 except ImportError:
@@ -59,11 +60,13 @@ except ImportError:
         def get_refresh_manager(self):
             """获取刷新管理器"""
             from zui.utils import get_refresh_manager
+
             return get_refresh_manager()
 
     def get_web_performance_manager():
         """获取Mock Web性能管理器实例"""
         return MockWebPerformanceManager()
+
 
 from zui.utils.router import get_router
 
@@ -91,8 +94,19 @@ class BasePage(UnifiedBaseManager, ABC):
         super().__init__(page_name, config_manager)
         self.page_name = page_name
         self.title = title or page_name
-        self.web_performance_manager = get_web_performance_manager()
-        self.refresh_manager = self.web_performance_manager.get_refresh_manager()
+
+        # 安全初始化web_performance_manager和refresh_manager
+        try:
+            self.web_performance_manager = get_web_performance_manager()
+            self.refresh_manager = self.web_performance_manager.get_refresh_manager()
+        except (RuntimeError, AttributeError) as e:
+            # 如果web_performance_manager未初始化，使用None（页面可选使用）
+            import logging
+
+            logging.getLogger(__name__).warning(f"Web性能管理器初始化失败，将不使用刷新管理: {e}")
+            self.web_performance_manager = None
+            self.refresh_manager = None
+
         self.router = get_router()
         self._last_render_time = None
         self._render_count = 0
@@ -139,10 +153,12 @@ class BasePage(UnifiedBaseManager, ABC):
         self._render_count += 1
 
         if f"{self.page_name}_page_state" in st.session_state:
-            st.session_state[f"{self.page_name}_page_state"].update({
-                "last_visit": self._last_render_time,
-                "visit_count": self._render_count,
-            })
+            st.session_state[f"{self.page_name}_page_state"].update(
+                {
+                    "last_visit": self._last_render_time,
+                    "visit_count": self._render_count,
+                }
+            )
 
     def should_refresh(self) -> bool:
         """检查页面是否需要刷新
@@ -151,11 +167,14 @@ class BasePage(UnifiedBaseManager, ABC):
             bool: 是否需要刷新
 
         """
+        if self.refresh_manager is None:
+            return False
         return self.refresh_manager.should_refresh_component(self.page_name)
 
     def force_refresh(self):
         """强制刷新页面"""
-        self.refresh_manager.force_refresh_component(self.page_name)
+        if self.refresh_manager is not None:
+            self.refresh_manager.force_refresh_component(self.page_name)
         self.invalidate_cache()
 
     def invalidate_cache(self):
@@ -197,12 +216,14 @@ class BasePage(UnifiedBaseManager, ABC):
         if "navigation_history" not in page_state:
             page_state["navigation_history"] = []
 
-        page_state["navigation_history"].append({
-            "from": self.page_name,
-            "to": route,
-            "timestamp": datetime.now(),
-            "params": params,
-        })
+        page_state["navigation_history"].append(
+            {
+                "from": self.page_name,
+                "to": route,
+                "timestamp": datetime.now(),
+                "params": params,
+            }
+        )
 
         self.update_page_state(page_state)
 

@@ -76,15 +76,16 @@ class TestAppConfig(unittest.TestCase):
             # Some dependencies may not exist, this is normal
             self.assertIsInstance(e, (ImportError, AttributeError))
 
-    @patch("zinfra.app_config.MemoryCacheManager")
-    @patch("zinfra.app_config.RedisCacheManager")
-    def test_register_cache_services(self, mock_redis_cache, mock_memory_cache):
+    @patch("zinfra.app_config.CacheStrategyManager")
+    def test_register_cache_services(self, mock_cache_strategy_manager):
         """Test registering cache services"""
         config = {"cache": {"type": "memory", "redis": {"host": "localhost", "port": 6379}}}
 
-        # Mock cache managers
-        mock_memory_cache.return_value = Mock()
-        mock_redis_cache.return_value = Mock()
+        # Mock cache strategy manager
+        mock_strategy_manager = Mock()
+        mock_cache_manager = Mock()
+        mock_strategy_manager.get_cache_manager.return_value = mock_cache_manager
+        mock_cache_strategy_manager.return_value = mock_strategy_manager
 
         try:
             self.app_config._register_cache_services(config)
@@ -217,12 +218,15 @@ class TestAppConfigIntegration(unittest.TestCase):
         self.app_config = AppConfig()
 
     @patch("zinfra.app_config.ConfigManager")
-    @patch("zinfra.app_config.MemoryCacheManager")
-    def test_full_initialization_flow(self, mock_cache, mock_config):
+    @patch("zinfra.app_config.CacheStrategyManager")
+    def test_full_initialization_flow(self, mock_cache_strategy_manager, mock_config):
         """Test full initialization flow"""
         # Mock dependencies
         mock_config.return_value = Mock()
-        mock_cache.return_value = Mock()
+        mock_strategy_manager = Mock()
+        mock_cache_manager = Mock()
+        mock_strategy_manager.get_cache_manager.return_value = mock_cache_manager
+        mock_cache_strategy_manager.return_value = mock_strategy_manager
 
         config = {
             "cache": {"type": "memory"},

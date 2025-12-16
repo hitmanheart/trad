@@ -13,8 +13,11 @@ from typing import Any
 import numpy as np
 
 from config.unified_config_v2 import get_unified_config
-from contracts.evolution_monitoring_contracts import EvolutionSummaryStats, EvolutionTimeRange
-from zcore.enums import TraderType
+from share.contracts.evolution_monitoring_contracts import (
+    EvolutionSummaryStats,
+    EvolutionTimeRange,
+)
+from share.types.business_types import TraderType
 from zcore.rules.governance.evolution_monitor import EvolutionMonitor
 from zinfra.logging import get_logger
 

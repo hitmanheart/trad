@@ -3,6 +3,8 @@
 提供统一的可视化功能管理，包括服务管理、配置管理、组件协调等功能。
 """
 
+from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
@@ -24,7 +26,7 @@ class VisualizationManager(UnifiedBaseManager):
     def __init__(
         self,
         config: dict[str, Any] | None = None,
-        config_manager: "ConfigManagerProtocol" | None = None,
+        config_manager: ConfigManagerProtocol | None = None,
         **kwargs: Any,
     ) -> None:
         """初始化可视化管理器
@@ -283,7 +285,7 @@ def get_visualization_manager(
     config: dict[str, Any] | None = None,
     config_manager: Any | None = None,
     **kwargs: Any,
-) -> "VisualizationManager":
+) -> VisualizationManager:
     """获取可视化管理器实例
 
     Args:

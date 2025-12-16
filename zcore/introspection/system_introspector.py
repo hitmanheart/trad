@@ -28,51 +28,107 @@ class SystemIntrospector:
 
     def get_registered_ai_roles(self) -> dict[str, Any]:
         """获取已注册的AI角色清单"""
-        return {
-            "ai_roles": [
-                {
-                    "name": "StableTrader",
-                    "type": "stable",
-                    "description": "稳健型交易者，注重风险控制和长期稳定收益",
-                    "features": ["基本面分析", "技术面分析", "新闻情感分析"],
-                    "status": "active",
-                },
-                {
-                    "name": "TrendTrader",
-                    "type": "trend",
-                    "description": "趋势跟踪交易者，捕捉市场趋势",
-                    "features": ["趋势识别", "动量分析", "技术指标"],
-                    "status": "active",
-                },
-                {
-                    "name": "OpportunisticTrader",
-                    "type": "opportunistic",
-                    "description": "机会主义交易者，捕捉短期机会",
-                    "features": ["资金流向分析", "市场异常检测", "快速决策"],
-                    "status": "active",
-                },
-                {
-                    "name": "ExplorerTrader",
-                    "type": "explorer",
-                    "description": "探索型交易者，发现新策略",
-                    "features": ["策略探索", "参数优化", "自适应学习"],
-                    "status": "active",
-                },
-            ],
-            "system_components": [
-                {"name": "MarketEnvJudge", "description": "市场环境判断"},
-                {"name": "RiskManager", "description": "风险管理"},
-                {"name": "TrainingManager", "description": "训练管理"},
-            ],
-            "total_count": 4,
-            "timestamp": datetime.now().isoformat(),
-        }
+        try:
+            # 导入AI角色注册中心
+            from strategies.ai_role_registry import ai_role_registry
+
+            # 获取所有注册的AI角色
+            all_roles = ai_role_registry.get_all_roles()
+
+            # 转换为兼容格式
+            ai_roles = []
+            system_components = []
+
+            for _role_name, role_metadata in all_roles.items():
+                role_info = {
+                    "name": role_metadata.name,
+                    "type": role_metadata.role_type.value,
+                    "description": role_metadata.description,
+                    "features": role_metadata.capabilities,
+                    "status": role_metadata.status.value,
+                    "version": role_metadata.version,
+                    "ml_enabled": role_metadata.ml_enabled,
+                    "evolution_support": role_metadata.evolution_support,
+                    "implementation_file": role_metadata.implementation_file,
+                    "class_name": role_metadata.class_name,
+                }
+
+                # 根据角色类型分类
+                if role_metadata.role_type.value in ["trader", "optimizer", "analyzer", "selector"]:
+                    ai_roles.append(role_info)
+                elif role_metadata.role_type.value in ["manager", "arbitrator"]:
+                    system_components.append(
+                        {
+                            "name": role_metadata.name,
+                            "description": role_metadata.description,
+                            "type": role_metadata.role_type.value,
+                            "ml_enabled": role_metadata.ml_enabled,
+                        }
+                    )
+
+            # 获取注册中心摘要
+            summary = ai_role_registry.get_registry_summary()
+
+            return {
+                "ai_roles": ai_roles,
+                "system_components": system_components,
+                "total_count": summary["total_roles"],
+                "type_distribution": summary["type_distribution"],
+                "ml_enabled_count": summary["ml_enabled_count"],
+                "evolution_support_count": summary["evolution_support_count"],
+                "timestamp": datetime.now().isoformat(),
+                "registry_summary": summary,
+            }
+
+        except Exception as e:
+            # 如果注册中心不可用，回退到硬编码方式
+            logger.warning(f"无法从AI角色注册中心获取角色信息，使用默认配置: {e}")
+            return {
+                "ai_roles": [
+                    {
+                        "name": "StableTrader",
+                        "type": "trader",
+                        "description": "稳健型交易者，注重风险控制和长期稳定收益",
+                        "features": ["基本面分析", "技术面分析", "新闻情感分析"],
+                        "status": "active",
+                    },
+                    {
+                        "name": "TrendTrader",
+                        "type": "trader",
+                        "description": "趋势跟踪交易者，捕捉市场趋势",
+                        "features": ["趋势识别", "动量分析", "技术指标"],
+                        "status": "active",
+                    },
+                    {
+                        "name": "OpportunisticTrader",
+                        "type": "trader",
+                        "description": "机会主义交易者，捕捉短期机会",
+                        "features": ["资金流向分析", "市场异常检测", "快速决策"],
+                        "status": "active",
+                    },
+                    {
+                        "name": "ExplorerTrader",
+                        "type": "trader",
+                        "description": "探索型交易者，发现新策略",
+                        "features": ["策略探索", "参数优化", "自适应学习"],
+                        "status": "active",
+                    },
+                ],
+                "system_components": [
+                    {"name": "MarketEnvJudge", "description": "市场环境判断"},
+                    {"name": "RiskManager", "description": "风险管理"},
+                    {"name": "TrainingManager", "description": "训练管理"},
+                ],
+                "total_count": 4,
+                "timestamp": datetime.now().isoformat(),
+                "error": "Registry unavailable, using fallback data",
+            }
 
     def get_data_consumption_map(self) -> dict[str, Any]:
         """获取数据消费关系图"""
         try:
             # 使用数据治理系统获取消费关系
-            governance_summary = self.governance_manager.get_governance_summary()
+            governance_summary = self.governance_manager.get_data_governance_summary()
 
             return {
                 "data_types": governance_summary.get("data_types_count", 0),
@@ -122,10 +178,23 @@ class SystemIntrospector:
     def get_data_coverage_status(self) -> dict[str, Any]:
         """获取数据覆盖状态"""
         try:
-            coverage_info = self.data_service.get_data_coverage_info()
+            # 获取所有数据类型
+            from share.types.business.data_types import DataType
+
+            # 为每个数据类型获取覆盖信息
+            coverage_by_type = {}
+            for data_type in DataType:
+                try:
+                    coverage_info = self.data_service.get_data_coverage_info(data_type.value)
+                    coverage_by_type[data_type.value] = coverage_info
+                except Exception as e:
+                    logger.debug(f"无法获取 {data_type.value} 的覆盖信息: {e}")
+                    coverage_by_type[data_type.value] = {"status": "unknown", "error": str(e)}
+
             return {
                 "status": "success",
-                "coverage": coverage_info,
+                "coverage": coverage_by_type,
+                "total_types": len(coverage_by_type),
                 "timestamp": datetime.now().isoformat(),
             }
         except Exception as e:
@@ -184,7 +253,7 @@ class SystemIntrospector:
     def _check_governance(self) -> str:
         """检查数据治理状态"""
         try:
-            summary = self.governance_manager.get_governance_summary()
+            summary = self.governance_manager.get_data_governance_summary()
             return f"{summary.get('data_types_count', 0)} data types managed"
         except Exception:
             return "not initialized"

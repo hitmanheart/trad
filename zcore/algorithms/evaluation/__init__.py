@@ -11,7 +11,7 @@
 """
 
 # 导出契约接口
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     IRewardFunction,
     IRewardFunctionRegistry,
     RewardCalculationContext,

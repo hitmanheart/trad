@@ -27,7 +27,7 @@ class ComplexityAnalyzer:
 
     def analyze_project(self) -> dict[str, Any]:
         """Analyze project complexity"""
-        print("🚀 Starting complexity analysis...")
+        print("ð Starting complexity analysis...")
 
         report = {
             "timestamp": datetime.now().isoformat(),
@@ -48,12 +48,12 @@ class ComplexityAnalyzer:
         with open(report_file, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
 
-        print(f"✅ Complexity report generated: {report_file}")
+        print(f"â Complexity report generated: {report_file}")
         return report
 
     def _analyze_cyclomatic_complexity(self) -> dict[str, Any]:
         """Analyze cyclomatic complexity"""
-        print("📊 Analyzing cyclomatic complexity...")
+        print("ð Analyzing cyclomatic complexity...")
 
         try:
             # Try to use radon
@@ -79,7 +79,7 @@ class ComplexityAnalyzer:
 
     def _manual_complexity_analysis(self) -> dict[str, Any]:
         """Manual cyclomatic complexity analysis"""
-        print("🔧 Using manual method to analyze cyclomatic complexity...")
+        print("ð§ Using manual method to analyze cyclomatic complexity...")
 
         complexity_data = {}
         high_complexity = []
@@ -133,7 +133,7 @@ class ComplexityAnalyzer:
         complexity = 1  # Base complexity
 
         for child in ast.walk(node):
-            # 拆分长条件判断以避免行超长
+            # æåé¿æ¡ä»¶å¤æ­ä»¥é¿åè¡è¶é¿
             is_control_structure = (
                 isinstance(child, (ast.If, ast.While, ast.For, ast.AsyncFor))
                 or isinstance(child, ast.ExceptHandler)
@@ -166,7 +166,7 @@ class ComplexityAnalyzer:
 
     def _analyze_cognitive_complexity(self) -> dict[str, Any]:
         """Analyze cognitive complexity (simplified version)"""
-        print("🧠 Analyzing cognitive complexity...")
+        print("ð§  Analyzing cognitive complexity...")
 
         cognitive_data = {}
         high_cognitive = []
@@ -228,7 +228,7 @@ class ComplexityAnalyzer:
 
     def _detect_duplicate_code(self) -> dict[str, Any]:
         """Detect duplicate code (based on line hash)"""
-        print("🔍 Detecting duplicate code...")
+        print("ð Detecting duplicate code...")
 
         line_hashes = defaultdict(list)
         python_files = list(self.project_root.rglob("*.py"))
@@ -282,7 +282,7 @@ class ComplexityAnalyzer:
 
     def _detect_large_functions(self) -> dict[str, Any]:
         """Detect large functions"""
-        print("📏 Detecting large functions...")
+        print("ð Detecting large functions...")
 
         large_functions = []
         python_files = list(self.project_root.rglob("*.py"))
@@ -368,7 +368,7 @@ def main():
     # Print summary
     summary = report["summary"]
     print("\n" + "=" * 50)
-    print("📋 Analysis Summary")
+    print("ð Analysis Summary")
     print("=" * 50)
     print(f"Files analyzed: {summary.get('total_files_analyzed', 0)}")
     print(f"High cyclomatic complexity functions: {summary.get('high_complexity_functions', 0)}")

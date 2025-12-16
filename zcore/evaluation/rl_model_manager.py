@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from contracts.rl_environment_contracts import (
+from share.contracts.rl_environment_contracts import (
     EnhancedRLModelConfig,
     RLAlgorithmType,
     RLModelConfig,

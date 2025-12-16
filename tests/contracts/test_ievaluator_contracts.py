@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.unified_evaluator_schema import IEvaluator
+from share.contracts.unified_evaluator_schema import IEvaluator
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
 

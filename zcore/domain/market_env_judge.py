@@ -4,14 +4,16 @@
 与现有架构完美融合，使用统一的配置管理和日志系统。
 """
 
+import logging
 from enum import Enum
 
 import numpy as np
 import pandas as pd
 
 from config.unified_config_v2 import UnifiedConfigManagerV2
-from zcore.enums import TraderType
-from zinfra.logging import get_logger
+from share.types.business_types import TraderType
+
+logger = logging.getLogger(__name__)
 
 
 class MarketEnvironment(Enum):
@@ -58,8 +60,8 @@ class MarketEnvJudge:
             config_manager: 配置管理器实例，如果为None则创建新实例
 
         """
+        self.logger = logger  # 使用模块级logger
         self.config_manager = config_manager or UnifiedConfigManagerV2()
-        self.logger = get_logger(__name__)
         # 使用向后兼容的配置获取方式
         from config.unified_config_v2 import get_config
         self.env_config = get_config("market_environment", {})

@@ -11,7 +11,7 @@
 import logging
 from typing import Any
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     RewardCalculationContext,
     RewardResult,
 )

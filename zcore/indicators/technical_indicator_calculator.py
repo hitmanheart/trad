@@ -12,8 +12,7 @@ from typing import Any
 import pandas as pd
 
 from indicators.manager import IndicatorManager
-from share.interfaces import IIndicatorCalculator
-from zinfra.interfaces.i_data_manager import IDataManager
+from share.interfaces import IDataManager, IIndicatorCalculator
 
 
 class TechnicalIndicatorCalculator(IIndicatorCalculator):

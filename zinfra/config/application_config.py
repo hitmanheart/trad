@@ -6,9 +6,6 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-# 缓存层实现
-from zinfra.cache import MemoryCacheManager, RedisCacheManager
-
 # 业务服务实现
 from zinfra.di.dependency_injection_container import Container
 
@@ -26,6 +23,14 @@ from zinfra.interfaces.i_data_manager import IDataManager
 from zinfra.persistence import (
     DataLoaderImpl,
     EnhancedDataManagerImpl,
+)
+
+# 缓存层实现
+from zinfra.persistence.cache_strategy_manager import (
+    CacheLevel,
+    CachePriority,
+    CacheStrategy,
+    UnifiedCacheManager,
 )
 
 try:
@@ -147,23 +152,30 @@ class AppConfig:
 
         if cache_type == "memory":
             # 纯内存缓存
+            memory_strategy = CacheStrategy(
+                name="memory_cache",
+                ttl_seconds=config.get("default_ttl", 3600),
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.HIGH,
+                max_size=config.get("max_size", 1000),
+            )
             self._container.register_factory(
                 ICacheManager,
-                lambda container: MemoryCacheManager(
-                    max_size=config.get("max_size", 1000),
-                    default_ttl=config.get("default_ttl", 3600),
-                ),
+                lambda container: UnifiedCacheManager(memory_strategy),
                 allow_override=True,
             )
         elif cache_type == "redis":
             # Redis缓存
+            redis_strategy = CacheStrategy(
+                name="redis_cache",
+                ttl_seconds=config.get("default_ttl", 3600),
+                level=CacheLevel.DISTRIBUTED,
+                priority=CachePriority.HIGH,
+                max_size=config.get("max_size", 10000),
+            )
             self._container.register_factory(
                 ICacheManager,
-                lambda container: RedisCacheManager(
-                    host=config.get("redis_host", "redis"),
-                    port=config.get("redis_port", 6379),
-                    db=config.get("redis_db", 0),
-                ),
+                lambda container: UnifiedCacheManager(redis_strategy),
                 allow_override=True,
             )
         else:
@@ -199,9 +211,9 @@ class AppConfig:
         """注册业务服务"""
         try:
             # 初始化服务定位器
-            from zinfra.di.service_locator import ServiceLocator
+            from zinfra.di.service_locator import get_service_locator
 
-            service_locator = ServiceLocator.get_instance()
+            service_locator = get_service_locator()
             service_locator.set_config(self)
 
             # 注册新闻数据下载器

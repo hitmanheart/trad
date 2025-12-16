@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 
-from ..exceptions import FileOperationError, ValidationError
+from ..exceptions import FileSystemError as FileOperationError, ValidationError
 
 
 class FileUtils:

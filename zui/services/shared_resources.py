@@ -66,16 +66,16 @@ def get_catalog_display():
 
 
 @st.cache_resource(show_spinner=False)
-def get_system_status_service():
-    """Return a shared SystemStatus instance via DI container."""
+def get_service_orchestrator():
+    """Return a shared ServiceOrchestrator instance via DI container."""
     container = get_di_container()
     try:
         # 尝试从DI容器获取
         return container.get("ISystemStatus")
     except (ValueError, KeyError):
         # 降级到直接创建
-        from zservices.system.system_status import SystemStatus
-        return SystemStatus()
+        from zservices.governance.service_orchestrator import ServiceOrchestrator
+    return ServiceOrchestrator()
 
 
 @st.cache_resource(show_spinner=False)
@@ -89,19 +89,6 @@ def get_data_status_checker_service():
         # 降级到直接创建
         from zservices.utils.data_status_checker import DataStatusChecker
         return DataStatusChecker()
-
-
-@st.cache_resource(show_spinner=False)
-def get_data_download_adapter():
-    """Return a shared DataDownloadAdapter instance via DI container."""
-    container = get_di_container()
-    try:
-        # 尝试从DI容器获取
-        return container.get("IDataDownloadAdapter")
-    except (ValueError, KeyError):
-        # 降级到直接创建
-        from zservices.data.data_download_adapter import DataDownloadAdapter
-        return DataDownloadAdapter()
 
 
 @st.cache_resource(show_spinner=False)

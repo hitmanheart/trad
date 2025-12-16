@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from share.interfaces.i_validation_framework import IValidationFramework
-from share.types.data_types import DataType as GapDataType
-from zservices.data.data_download_adapter import DataDownloadAdapter
+from share.types import DataType as GapDataType
+from zservices.data.data_download_service_impl import UnifiedDataDownloadService
 from zservices.data.gap_analysis_service import GapAnalysisService
 
 
@@ -17,13 +17,13 @@ class FundDataHandler:
     负责资金数据的下载、验证、缺口分析和覆盖状态检查
     """
 
-    def __init__(self):
+    def __init__(self, download_service: UnifiedDataDownloadService | None = None, gap_analysis_service: GapAnalysisService | None = None):
         """初始化资金数据处理器"""
         self.logger = logging.getLogger(__name__)
 
         # 初始化依赖组件
-        self.adapter = DataDownloadAdapter()
-        self.gap_analysis_service = GapAnalysisService()
+        self.download_service = download_service or UnifiedDataDownloadService()
+        self.gap_analysis_service = gap_analysis_service or GapAnalysisService()
         # 验证框架将通过依赖注入获取
         self.validation_framework: IValidationFramework = None
 
@@ -67,7 +67,7 @@ class FundDataHandler:
             )
 
             # 使用适配器的资金数据下载接口
-            result = await self.adapter.download_fund_data(
+            result = await self.download_service.download_fund_data(
                 symbols=symbols,
                 start_date=start_date,
                 end_date=end_date,

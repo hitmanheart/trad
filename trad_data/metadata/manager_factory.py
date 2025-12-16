@@ -3,9 +3,12 @@
 提供统一的元数据管理器创建和管理接口，支持多种数据类型的元数据管理。
 """
 
-from ..data_type_definitions import DataType
+from share.types import DataType
+
 from .data_meta_manager import DataMetaManager
+from .dragon_tiger_list_meta_manager import DragonTigerListMetaManager
 from .fund_data_meta_manager import FundDataMetaManager
+from .institutional_flow_meta_manager import InstitutionalFlowMetaManager
 from .news_data_meta_manager import NewsDataMetaManager
 from .policy_data_meta_manager import PolicyDataMetaManager
 from .share_capital_data_meta_manager import ShareCapitalDataMetaManager
@@ -35,9 +38,8 @@ class MetaManagerFactory:
     # 注册的管理器类型映射
     _manager_classes: dict[str, type[DataMetaManager]] = {
         # 原有管理器（保持向后兼容）
-        "stock": StockDataMetaManager,  # 保留原有股票管理器以保持向后兼容
+        "stock": StockDailyDataMetaManager,  # 股票日线数据（主要管理器）
         "stock_data": StockDataMetaManager,  # 添加stock_data映射以支持测试
-        "stock_daily": StockDailyDataMetaManager,
         "stock_minute": StockMinuteDataMetaManager,
         "stock_fundamental": StockFundamentalDataMetaManager,
         "stock_fundamental_data": StockFundamentalDataMetaManager,  # 添加stock_fundamental_data映射
@@ -46,15 +48,19 @@ class MetaManagerFactory:
         "policy": PolicyDataMetaManager,
         "fund_data": FundDataMetaManager,
         "share_capital": ShareCapitalDataMetaManager,
+        # 新增资金增强数据管理器（AI角色数据增强）
+        "dragon_tiger_list": DragonTigerListMetaManager,
+        "institutional_flow": InstitutionalFlowMetaManager,
         # 新的统一架构管理器（基于DataType枚举）
         DataType.STOCK.value: UnifiedStockDataMetaManager,
-        DataType.STOCK_DAILY.value: UnifiedStockDataMetaManager,
         DataType.STOCK_BASIC.value: UnifiedStockDataMetaManager,
-        DataType.STOCK_MINUTE.value: UnifiedStockDataMetaManager,
+        # DataType.STOCK_MINUTE.value: UnifiedStockDataMetaManager,  # 已删除 - 无消费者
         DataType.STOCK_FUNDAMENTAL.value: UnifiedStockDataMetaManager,
         DataType.STOCK_TECHNICAL.value: UnifiedStockDataMetaManager,
         DataType.FUND_DATA.value: UnifiedFundDataMetaManager,
         DataType.INDEX_DAILY.value: UnifiedIndexDataMetaManager,
+        DataType.DRAGON_TIGER_LIST.value: DragonTigerListMetaManager,
+        DataType.INSTITUTIONAL_FLOW.value: InstitutionalFlowMetaManager,
     }
 
     # 管理器实例缓存

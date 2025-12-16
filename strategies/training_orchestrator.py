@@ -18,8 +18,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Any
 
-from contracts.training_contracts import TrainingConfig, TrainingResult
-from contracts.training_orchestrator_schema import (
+from share.contracts.training_contracts import TrainingConfig, TrainingResult
+from share.contracts.training_orchestrator_schema import (
     TrainingTaskConfig,
     TrainingTaskResult,
     TrainingTaskStatus,

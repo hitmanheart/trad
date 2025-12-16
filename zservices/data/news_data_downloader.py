@@ -22,6 +22,8 @@ from typing import Any
 # 确保项目的目录在sys.path中
 sys.path.insert(0, "/app")
 
+from share.types import TaskStatus
+
 # 创建模拟类以避免导入错误
 class INewsDataService:
     pass
@@ -33,13 +35,6 @@ class NewsType:
     COMPANY = "company"
     INDUSTRY = "industry"
 
-class TaskStatus:
-    IDLE = "idle"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
 class DataTypeEnum:
     NEWS = "news"
     STOCK = "stock"
@@ -48,15 +43,7 @@ class DataTypeEnum:
 class IDataDownloadService:
     pass
 
-class SystemStatus:
-    def __init__(self):
-        pass
-
-    def update_status(self, *args, **kwargs):
-        pass
-
-    def get_status(self, *args, **kwargs):
-        return {}
+# Removed temporary SystemStatus class - using ServiceOrchestrator from governance module
 
 class UnifiedDataManager:
     def __init__(self):

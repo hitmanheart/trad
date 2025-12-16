@@ -223,6 +223,7 @@ class DataMetaManager(UnifiedBaseManager):
             "files": [],
             "quality_issues": [],
             "summary": {},
+            "symbol_index": {},  # 新增：symbol -> file_infos 的索引，用于O(1)查询
             "performance_stats": {
                 "incremental_enabled": self.enable_incremental_update,
                 "parallel_enabled": self.enable_parallel_scan,
@@ -257,7 +258,7 @@ class DataMetaManager(UnifiedBaseManager):
         else:
             file_infos = self._process_files_serial(files_to_process)
 
-        # 合并结果
+        # 合并结果并构建symbol索引
         total_size = 0
         min_date = None
         max_date = None
@@ -269,6 +270,13 @@ class DataMetaManager(UnifiedBaseManager):
 
             metadata["files"].append(file_info)
             total_size += file_info.get("size_bytes", 0)
+
+            # 构建symbol索引：从文件路径提取symbol
+            symbol = self._extract_symbol_from_file_info(file_info)
+            if symbol:
+                if symbol not in metadata["symbol_index"]:
+                    metadata["symbol_index"][symbol] = []
+                metadata["symbol_index"][symbol].append(file_info)
 
             # 更新日期范围
             if file_info.get("date_range", {}).get("start"):
@@ -776,3 +784,99 @@ class DataMetaManager(UnifiedBaseManager):
                 self.logger.debug(f"元数据更新事件已提交: {self.data_type}")
         except Exception as event_error:
             self.logger.warning(f"提交元数据更新事件失败 {self.data_type}: {event_error}")
+
+    def _extract_symbol_from_file_info(self, file_info: dict[str, Any]) -> str | None:
+        """从文件信息中提取标的代码
+
+        根据不同数据类型的文件命名规则提取标的代码。
+        支持多种文件组织结构：
+        1. 按标的组织: stock/000001.SZ/20240101.csv
+        2. 单文件多日期: fund_data/159915.SZ_20240101_20240131.csv
+        3. 年度文件: index_daily/000001.SH/2024.csv
+
+        Args:
+            file_info: 文件信息字典，包含 'path' 字段
+
+        Returns:
+            标的代码字符串（如 "000001.SZ"），提取失败返回 None
+        """
+        try:
+            import re
+            from pathlib import Path
+
+            # 从file_info中获取相对路径
+            file_path = file_info.get("path", "")
+            if not file_path:
+                return None
+
+            # 标准化路径
+            path = Path(file_path)
+
+            # 方法1: 从父目录提取 (适用于按标的组织的数据结构)
+            # 例如: stock/000001.SZ/20240101.csv -> 父目录是 000001.SZ
+            if len(path.parts) >= 2:
+                parent_dir = path.parts[-2]
+                # 检查是否为标的代码格式 (6位数字.SZ/SH/BJ)
+                if re.match(r"^\d{6}\.(SZ|SH|BJ)$", parent_dir):
+                    return parent_dir
+
+            # 方法2: 从文件名提取 (适用于单文件包含多日期数据)
+            # 例如: 159915.SZ_20240101_20240131.csv -> 159915.SZ
+            filename = path.stem  # 不含扩展名的文件名
+
+            # 标准格式匹配: 6位数字.交易所后缀
+            symbol_match = re.match(r"^(\d{6}\.(SZ|SH|BJ))", filename)
+            if symbol_match:
+                return symbol_match.group(1)
+
+            # 方法3: 根据数据类型特殊处理
+            # 对于股票类数据，尝试各种可能的格式
+            if self.data_type in ["stock", "stock_basic", "stock_fundamental"]:
+                patterns = [
+                    r"(\d{6}\.(SZ|SH|BJ))",  # 标准格式
+                    r"stock_(\d{6})[_\.]",    # stock_000001_xxx 格式
+                ]
+                for pattern in patterns:
+                    match = re.search(pattern, filename)
+                    if match:
+                        matched_str = match.group(1)
+                        if "." in matched_str:
+                            return matched_str
+                        # 如果只匹配到数字，补充后缀（根据代码规则判断）
+                        code = matched_str
+                        # 简单规则：60开头是SH，其他是SZ
+                        suffix = "SH" if code.startswith("60") else "SZ"
+                        return f"{code}.{suffix}"
+
+            # 对于基金数据
+            elif self.data_type in ["fund_data", "fund_daily"]:
+                patterns = [
+                    r"(\d{6}\.(SZ|SH))",      # 基金代码格式
+                    r"fund_(\d{6})[_\.]",     # fund_159915_xxx 格式
+                ]
+                for pattern in patterns:
+                    match = re.search(pattern, filename)
+                    if match:
+                        matched_str = match.group(1)
+                        if "." in matched_str:
+                            return matched_str
+
+            # 对于指数数据
+            elif self.data_type in ["index", "index_daily"]:
+                patterns = [
+                    r"(\d{6}\.(SH|SZ|CSI))",  # 指数可能有CSI后缀
+                    r"index_(\d{6})[_\.]",    # index_000001_xxx 格式
+                ]
+                for pattern in patterns:
+                    match = re.search(pattern, filename)
+                    if match:
+                        matched_str = match.group(1)
+                        if "." in matched_str:
+                            return matched_str
+
+            # 未能匹配到任何格式
+            return None
+
+        except Exception as e:
+            self.logger.debug(f"从文件信息提取标的代码失败 {file_info.get('path', 'unknown')}: {e}")
+            return None

@@ -60,7 +60,7 @@ def investigate_path_consistency():
 
         # 3. 检查MetaManager的路径配置
         print("\n3. MetaManager路径配置:")
-        stock_manager = MetaManagerFactory.get_manager("stock_daily")
+        stock_manager = MetaManagerFactory.get_manager("stock")
         if stock_manager:
             print(f"StockDailyDataMetaManager数据根路径: {stock_manager.data_root}")
             print(f"StockDailyDataMetaManager文件数量: {stock_manager.get_file_count()}")
@@ -195,7 +195,7 @@ def investigate_system_vs_ground_truth():
 
         # 获取系统状态
         system_status = status_service.get_quick_status(
-            symbols=test_symbols, data_type="stock_daily", use_cache=False,
+            symbols=test_symbols, data_type="stock", use_cache=False,
         )
 
         print(f"系统检测到的缺口数量: {len(system_status.gaps) if system_status.gaps else 0}")

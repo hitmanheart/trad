@@ -9,9 +9,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from share.types.data_types import DataType as GapDataType
+from share.types import DataType as GapDataType
 from zinfra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
-from zservices.data.data_download_adapter import DataDownloadAdapter
+from zservices.data.data_download_service_impl import UnifiedDataDownloadService
 from zservices.data.gap_analysis_service import GapAnalysisService, GateDecision
 
 
@@ -22,11 +22,11 @@ class InstitutionalFlowHandler:
     包括机构类型识别、持仓变化追踪、投资偏好分析等
     """
 
-    def __init__(self):
+    def __init__(self, download_service: UnifiedDataDownloadService | None = None, gap_analysis_service: GapAnalysisService | None = None):
         self.logger = logging.getLogger(__name__)
         # 核心组件初始化
-        self.adapter = DataDownloadAdapter()
-        self.gap_analysis_service = GapAnalysisService()
+        self.download_service = download_service or UnifiedDataDownloadService()
+        self.gap_analysis_service = gap_analysis_service or GapAnalysisService()
         self.validation_framework = DataValidationFramework(ValidationLevel.NORMAL)
         # 数据目录位置 - 统一到fund子目录结构
         self.institutional_flow_data_dir = Path("/app/trad_data/unified/raw/fund/institutional_flow/daily")
@@ -79,7 +79,7 @@ class InstitutionalFlowHandler:
 
             # 使用适配器下载机构资金流数据
             # 注意：这里需要适配器支持机构资金流数据下载，暂时使用通用接口
-            result = await self.adapter.download_generic_data(
+            result = await self.download_service.download_generic_data(
                 data_type="institutional_flow",
                 symbols=symbols,
                 start_date=start_date,

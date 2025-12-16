@@ -8,7 +8,7 @@ from typing import Any
 
 from zinfra.interfaces.i_data_integrity_service import IntegrityLevel
 from zinfra.persistence.data_validation_framework import ValidationLevel
-from zservices.data.data_download_adapter import DataDownloadAdapter
+from zservices.data.data_download_service_impl import UnifiedDataDownloadService
 
 
 class MigratedFundDataHandler:
@@ -18,18 +18,23 @@ class MigratedFundDataHandler:
 
     def __init__(
         self,
+        download_service: UnifiedDataDownloadService | None = None,
+        gap_analysis_service: Any | None = None,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         integrity_level: IntegrityLevel = IntegrityLevel.STANDARD,
     ):
         """初始化迁移后的基础数据服务"""
         """
         Args:
+            download_service: 数据下载服务
+            gap_analysis_service: 缺口分析服务
             validation_level: 数据验证级别
             integrity_level: 数据完整性级别
         """
         self.logger = logging.getLogger(__name__)
         # 使用新的适配器替代原有的实现
-        self.adapter = DataDownloadAdapter()
+        self.download_service = download_service or UnifiedDataDownloadService()
+        self.gap_analysis_service = gap_analysis_service
         # 保持与原版本相同的属性，便于兼容
         self.fund_data_dir = "/app/trad_data/unified/raw/fund"
         # 基金数据类型列表(保持与原版本接口一致)
@@ -65,7 +70,7 @@ class MigratedFundDataHandler:
             )
             # 使用新的下载方法
             # 通过getattr调用方法以避免类型检查错误
-            download_method = self.adapter.download_fund_data
+            download_method = self.download_service.download_fund_data
             result = await download_method(symbols, start_date, end_date, fund_types=fund_types, **kwargs)
             self.logger.info(f"基金数据下载完成: {result.get('status', 'unknown')}")
             return result
@@ -283,72 +288,3 @@ class MigratedFundDataHandler:
         return self.get_data_summary()
 
     # 提供底层数据访问的便捷方法
-    def get_adapter(self) -> DataDownloadAdapter:
-        """获取底层数据服务适配器"""
-        """
-        Returns:
-            DataDownloadAdapter: 数据服务适配器
-        """
-        return self.adapter
-
-    def get_coordinator(self):
-        """获取底层数据服务协调器"""
-        """
-        Returns:
-            DataServiceCoordinator: 数据服务协调器
-        """
-        # 返回适配器中的统一服务
-        return getattr(self.adapter, 'unified_service', None)
-
-# 为了便于使用, 提供工厂函数
-def create_migrated_fund_handler(
-    validation_level: ValidationLevel = ValidationLevel.NORMAL,
-    integrity_level: IntegrityLevel = IntegrityLevel.STANDARD,
-) -> MigratedFundDataHandler:
-    """创建迁移后的基金数据处理器"""
-    """
-    Args:
-        validation_level: 数据验证级别
-        integrity_level: 数据完整性级别
-    Returns:
-        MigratedFundDataHandler: 迁移后的基金数据处理器
-    """
-    return MigratedFundDataHandler(validation_level, integrity_level)
-
-# 迁移指南
-"""
-迁移指南:
-1. 替换旧版本有FundDataHandler:
-   # 旧版本
-   from zservices.data.handlers.fund_data_handler import FundDataHandler
-   handler = FundDataHandler()
-   # 迁移替换
-   from zservices.data.handlers.migrated_fund_data_handler import MigratedFundDataHandler
-   handler = MigratedFundDataHandler()
-   # 或者使用工厂方法
-   from zservices.data.handlers.migrated_fund_data_handler import create_migrated_fund_handler
-   handler = create_migrated_fund_handler()
-2. 接口实现兼容
-   - 原有方法名保持不变
-   - 数据返回格式完全一致
-   - 错误处理格式保持一致
-   - 保持fund_data_types属性和get_supported_fund_types 方法
-3. 功能增强
-   - 统一的缓存机制
-   - 更好的资源管理
-   - 减少不必要的组件初始化
-4. 底层访问
-   - 通过get_adapter()访问底层适配器
-   - 通过get_coordinator()访问底层协调器
-   - 更灵活的配置管理
-5. 逐步迁移覆盖
-   - 第一阶段: 使用MigratedFundDataHandler 替换FundDataHandler
-   - 第二阶段: 逐步使用新功能
-   - 第三阶段: 完全使用DataServiceCoordinator
-   - 第四阶段: 移除旧的Handler
-6. 基金数据类型相关
-   - 保持fund_types 数组
-   - 保持get_supported_fund_types() 方法
-   - 保持fund_type 参数在结果中的使用
-   - 保持fund_types字段在结果中的结构
-"""

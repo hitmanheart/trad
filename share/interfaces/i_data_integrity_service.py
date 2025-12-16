@@ -1,33 +1,16 @@
-"""数据完整性服务接口定义
+"""Data Integrity Service Interface
 
-定义统一的数据完整性检查抽象接口，支持数据验证、完整性检查和修复功能。
-通过接口抽象实现数据完整性服务与业务层的解耦。
+数据完整性服务接口，提供数据质量检查和完整性验证功能。
 """
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
 from pathlib import Path
 from typing import Any
 
-
-class IntegrityLevel(Enum):
-    """完整性检查级别"""
-
-    BASIC = "basic"
-    STANDARD = "standard"
-    COMPREHENSIVE = "comprehensive"
-    STRICT = "strict"
-
-
-class IntegrityStatus(Enum):
-    """完整性状态"""
-
-    VALID = "valid"
-    WARNING = "warning"
-    ERROR = "error"
-    CORRUPTED = "corrupted"
+# 从统一类型包导入枚举
+from share.types import IntegrityLevel, IntegrityStatus
 
 
 @dataclass

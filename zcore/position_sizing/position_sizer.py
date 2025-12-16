@@ -10,7 +10,7 @@ import logging
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
-from zcore.trading_context import TradingContext
+from zcore.domain.trading_context import TradingContext
 
 
 class PositionSizer:
@@ -199,7 +199,23 @@ class PositionSizer:
             return weights
 
     def _risk_parity_optimization(self, symbols: list, weights: np.ndarray) -> np.ndarray:
-        """风险平价优化算法。
+        """风险平价优化算法（简化版）
+
+        NOTE: 这是简化的风险平价实现，使用等权重分配。
+
+        完整的基于波动率的风险平价实现请使用:
+        - zcore.position_sizing.sizer_engines.RiskParityPositionSizer
+        - 该实现基于历史波动率计算权重 (w_i ∝ 1/vol_i)
+
+        简化版适用场景:
+        - 无历史价格数据时的快速估算
+        - 作为基准参考
+        - 测试和调试
+
+        完整版适用场景:
+        - 有充足历史数据时
+        - 需要精确风险平价时
+        - 生产环境
 
         Args:
             symbols: 标的代码列表
@@ -220,7 +236,7 @@ class PositionSizer:
             signs = np.sign(weights)
             risk_parity_weights = equal_weights * signs
 
-            self.logger.info("应用风险平价优化")
+            self.logger.info("应用风险平价优化（简化版-等权重）")
             return risk_parity_weights
 
         except Exception as e:

@@ -7,7 +7,7 @@ from typing import Any
 
 import streamlit as st
 
-from contracts.ui_components import ExtendedPageFactory, RenderContext, SubPageComponent
+from share.contracts.ui_components import ExtendedPageFactory, RenderContext, SubPageComponent
 from zinfra.base.factory_base import SingletonFactory
 from zinfra.utils.error_handler import error_handler
 
@@ -22,7 +22,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
     def __init__(self):
         """Initialize factory"""
-        super().__init__()
+        super().__init__(name="page_factory")
         self._pages: dict[str, Callable[[], Any]] = {}
         self._current_page: str | None = None
         self._sub_components: dict[str, list[SubPageComponent]] = {}
@@ -47,36 +47,82 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         return self._pages[page_key]
 
     def _initialize_pages(self) -> None:
-        """Initialize pages"""
-        # Dynamically import page render functions
-        from zui.pages import (
-            render_alert_center,
-            render_background_service as render_background_service_page,
-            render_backtest_training,
-            render_dashboard,
-            render_data_management,
-            render_evolution_monitoring,
-            render_news_policy_training,
-            render_opponent_analyzer_dashboard,
-            render_stock_pool_stats,
-            render_system_overview,
+        """Initialize pages with lazy loading"""
+        # Use lazy loading to avoid importing all pages at startup
+        # Pages are only imported when actually accessed
+        # All pages now use lightweight render functions from page_renders module
+
+        # 使用简化版dashboard（已验证快速）
+        self._register_lazy_page("dashboard", "zui.pages.dashboard_page_simple", "render_dashboard")
+
+        # 功能页面 - 使用轻量级render函数（延迟实例化+缓存）
+        self._register_lazy_page(
+            "data_management", "zui.pages.page_renders", "render_data_management"
+        )
+        self._register_lazy_page(
+            "stock_pool_stats", "zui.pages.page_renders", "render_stock_pool_stats"
+        )
+        self._register_lazy_page(
+            "news_policy_training", "zui.pages.page_renders", "render_news_policy_training"
+        )
+        self._register_lazy_page(
+            "backtest_training", "zui.pages.page_renders", "render_backtest_training"
+        )
+        self._register_lazy_page(
+            "system_overview", "zui.pages.page_renders", "render_system_overview"
+        )
+        self._register_lazy_page(
+            "background_service", "zui.pages.page_renders", "render_background_service"
+        )
+        self._register_lazy_page("alert_center", "zui.pages.page_renders", "render_alert_center")
+        self._register_lazy_page(
+            "evolution_monitoring", "zui.pages.page_renders", "render_evolution_monitoring"
+        )
+        self._register_lazy_page(
+            "opponent_analyzer", "zui.pages.page_renders", "render_opponent_analyzer_dashboard"
+        )
+        self._register_lazy_page(
+            "system_introspection", "zui.pages.page_renders", "render_system_introspection_page"
+        )
+        # 新增: 交易计划页面
+        self._register_lazy_page(
+            "trading_plan", "zui.pages.page_renders", "render_trading_plan"
         )
 
-        # Register pages
-        self.register_page("dashboard", render_dashboard)
-        self.register_page("data_management", render_data_management)
-        self.register_page("stock_pool_stats", render_stock_pool_stats)
-        self.register_page("news_policy_training", render_news_policy_training)
-        self.register_page("backtest_training", render_backtest_training)
-        self.register_page("system_overview", render_system_overview)
-        self.register_page("background_service", render_background_service_page)
-        self.register_page("alert_center", render_alert_center)
-        self.register_page("evolution_monitoring", render_evolution_monitoring)
-        self.register_page("opponent_analyzer", render_opponent_analyzer_dashboard)
-        # System introspection page
-        from zui.pages.system_introspection_page import render_system_introspection_page
+        logger.info("All pages registered with lazy loading")
 
-        self.register_page("system_introspection", render_system_introspection_page)
+    def _register_lazy_page(self, page_key: str, module_path: str, func_name: str) -> None:
+        """Register a page with lazy loading
+
+        Args:
+            page_key: Page identifier key
+            module_path: Python module path (e.g., 'zui.pages.dashboard_page')
+            func_name: Function name to import (e.g., 'render_dashboard')
+        """
+
+        def lazy_loader():
+            """Lazy loader that imports the module only when called"""
+            try:
+                logger.debug(f"Lazy loading page: {page_key} from {module_path}.{func_name}")
+                mod = importlib.import_module(module_path)
+                func = getattr(mod, func_name)
+                logger.info(f"Successfully loaded page: {page_key}")
+                return func
+            except Exception as e:
+                logger.error(f"Failed to load page {page_key}: {e}")
+
+                # Return error page
+                @error_handler()
+                def error_page():
+                    st.error(f"Failed to load page: {page_key}")
+                    # st.exception(e)  # 注释掉未定义的变量e
+
+                return error_page
+
+        # Store the lazy loader, not the actual function
+        self._pages[page_key] = lazy_loader
+        self._lazy_loaded = self._lazy_loaded if hasattr(self, "_lazy_loaded") else set()
+        logger.debug(f"Registered lazy page: {page_key}")
 
     def _register_optional_page(
         self, key: str, module_path: str, func_name: str, title: str, icon: str
@@ -95,7 +141,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                 f"Page {key} not available ({module_path}.{func_name}): {e}, using placeholder",
             )
 
-            @error_handler
+            @error_handler()
             def _placeholder() -> None:
                 st.title(f"{icon} {title}")
                 st.info("Page under construction, will be online soon!")
@@ -222,6 +268,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "evolution_monitoring": {"title": "Evolution Monitoring Dashboard", "icon": "🧬"},
             "opponent_analyzer": {"title": "Opponent Analyzer", "icon": "🎯"},
             "system_introspection": {"title": "System Introspection", "icon": "🔍"},
+            "trading_plan": {"title": "Trading Plan", "icon": "📋"},
         }
 
     def render_navigation(self) -> None:
@@ -253,29 +300,41 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         """Get current page"""
         return st.session_state.get("current_page", "dashboard")
 
-    @error_handler
     def render_current_page(self) -> None:
-        """Render current page"""
-        current_page = self.get_current_page()
-        if current_page in self._pages:
-            render_func = self._pages[current_page]
-            try:
-                # Ensure page instance uses correct context: clear page instance cache
-                try:
-                    from zui.page_registry import clear_page_instance_cache
+        """Render current page with lazy loading support"""
+        try:
+            current_page = self.get_current_page()
 
-                    clear_page_instance_cache()
-                except Exception:
-                    pass
-                # Render page
-                render_func()
-            except Exception as e:
-                logger.error(f"Error rendering page {current_page}: {e}")
-                st.error(f"Error rendering page: {e}")
-                st.exception(e)
-        else:
-            st.error(f"Unknown page: {current_page}")
-            st.info("Please select a page from the sidebar navigation")
+            if current_page not in self._pages:
+                st.error(f"Page '{current_page}' not found!")
+                logger.error(f"Page '{current_page}' not registered")
+                return
+
+            page_entry = self._pages[current_page]
+
+            # Initialize lazy loaded set
+            if not hasattr(self, "_lazy_loaded"):
+                self._lazy_loaded = set()
+
+            # Lazy load page on first access
+            if current_page not in self._lazy_loaded:
+                logger.debug(f"Lazy loading page: {current_page}")
+                render_func = page_entry()  # Call lazy loader to get actual render function
+                self._pages[current_page] = render_func
+                self._lazy_loaded.add(current_page)
+            else:
+                render_func = self._pages[current_page]
+
+            # Call the render function
+            render_func()
+
+        except Exception as e:
+            logger.error(f"Error rendering page: {e}", exc_info=True)
+            st.error(f"❌ 页面渲染失败: {e}")
+            with st.expander("查看详细错误信息"):
+                import traceback
+
+                st.code(traceback.format_exc())
 
 
 # Global page factory instance - using singleton pattern

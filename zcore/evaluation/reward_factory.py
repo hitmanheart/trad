@@ -6,12 +6,12 @@
 import logging
 from typing import Any
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     IRewardFunction,
     RewardFunctionConfig,
     RewardFunctionType,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zcore.evaluation.reward_functions import (
     MaxDrawdownPenalty,
     ProfitFactorReward,

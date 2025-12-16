@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from contracts.training_contracts import (
+from share.contracts.training_contracts import (
     TrainingAlgorithm,
     TrainingConfig,
     TrainingMode,

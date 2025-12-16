@@ -143,7 +143,7 @@ class ServiceRegistry:
         """验证服务契约"""
         errors = []
 
-        for service_key, contract in self._contracts.items():
+        for service_key, contract in self._share.contracts.items():
             # 验证契约的完整性
             if not contract.name:
                 errors.append(f"服务契约名称缺失: {service_key}")

@@ -8,11 +8,11 @@ import logging
 from collections.abc import Callable as CallableABC
 from typing import Any
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     IRewardFunction,
     RewardCalculationContext,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 
 from .reward_factory import RewardFunctionFactory
 from .reward_registry import RewardFunctionRegistry
@@ -177,7 +177,7 @@ class EnhancedRewardMechanism:
         if not self.registry:
             self.enable_new_system()
 
-        from contracts.reward_function_contracts import RewardFunctionConfig
+        from share.contracts.reward_function_contracts import RewardFunctionConfig
 
         config = RewardFunctionConfig(
             name=function.get_name(),

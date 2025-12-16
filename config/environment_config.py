@@ -12,20 +12,12 @@ import os
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from share.types.config_types import ConfigSource
+
 logger = logging.getLogger(__name__)
-
-
-class ConfigSource(Enum):
-    """配置源类型"""
-
-    ENVIRONMENT = "environment"  # 环境变量
-    FILE = "file"  # 配置文件
-    DEFAULT = "default"  # 默认值
-    OVERRIDE = "override"  # 手动覆盖
 
 
 @dataclass

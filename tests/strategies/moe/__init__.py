@@ -5,8 +5,8 @@ MOE Strategy Tests
 Test module for MOE (Mixture of Experts) strategy implementations.
 """
 
-# Import test modules
-from . import test_moe_expert, test_moe_gating, test_moe_strategy
+# Remove problematic imports to avoid circular import issues
+# Test modules will be discovered automatically by pytest
 
 __all__ = [
     'test_moe_strategy',

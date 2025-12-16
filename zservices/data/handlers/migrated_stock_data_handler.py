@@ -9,7 +9,7 @@ from typing import Any
 
 from share.interfaces.i_validation_framework import ValidationLevel
 from zinfra.interfaces.i_data_integrity_service import IntegrityLevel
-from zservices.data.data_download_adapter import DataDownloadAdapter
+from zservices.data.data_download_service_impl import UnifiedDataDownloadService
 
 
 class MigratedStockDataHandler:
@@ -20,18 +20,23 @@ class MigratedStockDataHandler:
 
     def __init__(
         self,
+        download_service: UnifiedDataDownloadService | None = None,
+        gap_analysis_service: Any | None = None,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         integrity_level: IntegrityLevel = IntegrityLevel.STANDARD,
     ):
         """Initialize migrated stock data handler"""
         """
         Args:
+            download_service: Data download service
+            gap_analysis_service: Gap analysis service
             validation_level: Data validation level
             integrity_level: Data integrity level
         """
         self.logger = logging.getLogger(__name__)
         # Use new adapter to replace original implementation
-        self.adapter = DataDownloadAdapter()
+        self.download_service = download_service or UnifiedDataDownloadService()
+        self.gap_analysis_service = gap_analysis_service
         # Keep same attributes as original version for compatibility
         self.stock_data_dir = "/app/trad_data/unified/raw/stock"
         self.logger.info("Migrated stock data handler initialized")
@@ -53,7 +58,7 @@ class MigratedStockDataHandler:
             self.logger.info(f"Starting stock data download: {len(symbols)} stocks, time range: {start_date} to {end_date}")
             # Use new download method
             # Call method via getattr to avoid type checking errors
-            download_method = self.adapter.download_stock_data
+            download_method = self.download_service.download_stock_data
             result = await download_method(symbols, start_date, end_date, **kwargs)
             self.logger.info(f"Stock data download completed: {result.get('status', 'unknown')}")
             return result
@@ -243,70 +248,3 @@ class MigratedStockDataHandler:
         return self.get_data_summary()
 
     # Convenient methods for accessing underlying data
-    def get_adapter(self) -> DataDownloadAdapter:
-        """Get underlying data service adapter"""
-        """
-        Returns:
-            DataDownloadAdapter: Data service adapter
-        """
-        return self.adapter
-
-    def get_coordinator(self):
-        """Get underlying data service coordinator"""
-        """
-        Returns:
-            DataServiceCoordinator: Data service coordinator
-        """
-        # Return unified service from adapter
-        return getattr(self.adapter, 'unified_service', None)
-
-# Factory function for convenience
-def create_migrated_stock_handler(
-    validation_level: ValidationLevel = ValidationLevel.NORMAL,
-    integrity_level: IntegrityLevel = IntegrityLevel.STANDARD,
-) -> MigratedStockDataHandler:
-    """Create migrated stock data handler"""
-    """
-    Args:
-        validation_level: Data validation level
-        integrity_level: Data integrity level
-    Returns:
-        MigratedStockDataHandler: Migrated stock data handler
-    """
-    return MigratedStockDataHandler(validation_level, integrity_level)
-
-# Migration guide
-"""
-Migration Guide:
-1. Replace old StockDataHandler:
-   # Old version
-   from zservices.data.handlers.stock_data_handler import StockDataHandler
-   handler = StockDataHandler()
-   # Migration replacement
-   from zservices.data.handlers.migrated_stock_data_handler import MigratedStockDataHandler
-   handler = MigratedStockDataHandler()
-   # Or use factory method
-   from zservices.data.handlers.migrated_stock_data_handler import create_migrated_stock_handler
-   handler = create_migrated_stock_handler()
-
-2. Interface compatibility:
-   - Original method names remain unchanged
-   - Data return format is completely consistent
-   - Error handling format remains consistent
-
-3. Feature enhancements:
-   - Unified caching mechanism
-   - Better resource management
-   - Reduced unnecessary component initialization
-
-4. Low-level access:
-   - Access underlying adapter via get_adapter()
-   - Access underlying coordinator via get_coordinator()
-   - More flexible configuration management
-
-5. Gradual migration coverage:
-   - Phase 1: Use MigratedStockDataHandler to replace StockDataHandler
-   - Phase 2: Gradually use new features
-   - Phase 3: Fully use DataServiceCoordinator
-   - Phase 4: Remove old Handler
-"""

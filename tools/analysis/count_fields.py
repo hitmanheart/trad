@@ -3,7 +3,7 @@
 
 import inspect
 
-from contracts.unified_evaluator_schema import PerformanceMetrics
+from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 
 def count_performance_metrics_fields():

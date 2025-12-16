@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from datetime import date
 from typing import Any
 
-from share.types.data_types import DataType
+from share.types import DataType
 from zinfra.interfaces.i_data_download_service import DataTypeEnum, IDataDownloadService
 
 logger = logging.getLogger(__name__)

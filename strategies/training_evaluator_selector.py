@@ -5,11 +5,12 @@ from unittest.mock import MagicMock
 
 import numpy as np
 
+from share.types.business_types import TraderType
+
 # 直接导入UnifiedTrainingEvaluator，替换工厂模式
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from strategies.strategy_evaluator_selector import create_strategy_selector
 from strategies.training_manager import TrainingManager
-from zcore.enums import TraderType
 
 # 导入新的奖励函数抽象层
 from zcore.evaluation import (

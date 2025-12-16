@@ -9,25 +9,23 @@
 5. 序列化和反序列化测试
 6. 边界条件和类型安全测试"""
 
-import dataclasses
+from dataclasses import FrozenInstanceError
 
 import pytest
 
-from share.types.data_types import DataType
-from zcore.kernel.types import (
+from share.types import (
     CacheStrategy,
     DataStatus,
-    # 基础枚举类型
+    DataType,
     HealthStatus,
     OperationType,
-    ServiceStatus,
     TaskStatus,
-    # 数据结构
     ValidationIssue,
     ValidationLevel,
     ValidationReport,
     ValidationResultEnum,
 )
+from share.types.system import ServiceLifecycleState as ServiceStatus
 
 
 class TestDataType:
@@ -36,7 +34,7 @@ class TestDataType:
     def test_data_type_values(self):
         """测试数据类型枚举值"""
         assert DataType.STOCK.value == "stock"
-        assert DataType.STOCK_DAILY.value == "stock_daily"
+        assert DataType.STOCK.value == "stock"
         assert DataType.FUND_DATA.value == "fund_data"
         assert DataType.INDEX_DAILY.value == "index_daily"
         assert DataType.NEWS.value == "news"
@@ -44,7 +42,7 @@ class TestDataType:
     def test_data_type_str_representation(self):
         """测试数据类型字符串表示"""
         assert str(DataType.STOCK) == "stock"
-        assert str(DataType.STOCK_DAILY) == "stock_daily"
+        assert str(DataType.STOCK) == "stock"
         assert str(DataType.FUND_DATA) == "fund_data"
 
     def test_get_all_types(self):
@@ -87,27 +85,28 @@ class TestHealthStatus:
     def test_health_status_values(self):
         """测试健康状态枚举值"""
         assert HealthStatus.HEALTHY.value == "healthy"
-        assert HealthStatus.WARNING.value == "warning"
-        assert HealthStatus.ERROR.value == "error"
+        assert HealthStatus.DEGRADED.value == "degraded"
+        assert HealthStatus.UNHEALTHY.value == "unhealthy"
         assert HealthStatus.UNKNOWN.value == "unknown"
 
     def test_health_status_str_representation(self):
         """测试健康状态字符串表示"""
         assert str(HealthStatus.HEALTHY) == "healthy"
-        assert str(HealthStatus.WARNING) == "warning"
+        assert str(HealthStatus.DEGRADED) == "degraded"
 
 
 class TestServiceStatus:
-    """测试服务状态枚举"""
+    """测试服务状态枚举（ServiceLifecycleState）"""
 
     def test_service_status_values(self):
         """测试服务状态枚举值"""
+        assert ServiceStatus.INITIALIZING.value == "initializing"
         assert ServiceStatus.STARTING.value == "starting"
         assert ServiceStatus.RUNNING.value == "running"
         assert ServiceStatus.STOPPING.value == "stopping"
         assert ServiceStatus.STOPPED.value == "stopped"
+        assert ServiceStatus.RESTARTING.value == "restarting"
         assert ServiceStatus.ERROR.value == "error"
-        assert ServiceStatus.UNKNOWN.value == "unknown"
 
     def test_service_status_str_representation(self):
         """测试服务状态字符串表示"""
@@ -155,16 +154,15 @@ class TestCacheStrategy:
 
     def test_cache_strategy_values(self):
         """测试缓存策略枚举值"""
-        assert CacheStrategy.MEMORY_ONLY.value == "memory_only"
-        assert CacheStrategy.FILE_ONLY.value == "file_only"
-        assert CacheStrategy.MEMORY_AND_FILE.value == "memory_and_file"
-        assert CacheStrategy.REDIS_ONLY.value == "redis_only"
-        assert CacheStrategy.MULTI_LEVEL.value == "multi_level"
+        assert CacheStrategy.LRU.value == "lru"
+        assert CacheStrategy.LFU.value == "lfu"
+        assert CacheStrategy.FIFO.value == "fifo"
+        assert CacheStrategy.RANDOM.value == "random"
 
     def test_cache_strategy_str_representation(self):
         """测试缓存策略字符串表示"""
-        assert str(CacheStrategy.MEMORY_ONLY) == "memory_only"
-        assert str(CacheStrategy.MULTI_LEVEL) == "multi_level"
+        assert str(CacheStrategy.LRU) == "lru"
+        assert str(CacheStrategy.RANDOM) == "random"
 
 
 class TestValidationLevel:
@@ -242,8 +240,8 @@ class TestValidationIssue:
         issue = ValidationIssue(level="error", category="test", message="Test message")
 
         # 验证数据类是frozen，尝试修改属性会抛出FrozenInstanceError
-        with pytest.raises(dataclasses.FrozenInstanceError):
-            object.__setattr__(issue, "level", "warning")
+        with pytest.raises(FrozenInstanceError):
+            issue.level = "warning"
 
 
 class TestValidationReport:

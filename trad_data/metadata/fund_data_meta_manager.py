@@ -54,7 +54,6 @@ class FundDataMetaManager(DataMetaManager):
                 "main_money",
                 "retail_money",
                 "dragon_tiger_list",
-                "enhanced_money_flow",
                 "institutional_flow",
             ],
         )
@@ -483,3 +482,9 @@ class FundDataMetaManager(DataMetaManager):
             issues.append(f"读取文件失败: {e!s}")
 
         return issues
+
+    # ========== UnifiedBaseManager 抽象方法实现 ==========
+
+    def _post_stop(self) -> None:
+        """停止后处理"""
+        pass

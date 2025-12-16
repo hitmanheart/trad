@@ -1,0 +1,111 @@
+#!/bin/bash
+# Docker环境导入修复验证脚本
+# 用法: docker-compose exec app bash verify_imports_in_docker.sh
+
+set -e  # 遇到错误立即退出
+
+echo "=========================================="
+echo "Docker环境导入修复验证"
+echo "=========================================="
+echo ""
+
+# 颜色定义
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+NC='\033[0m' # No Color
+
+# 测试计数器
+PASSED=0
+FAILED=0
+
+# 测试函数
+run_test() {
+    local test_name="$1"
+    local test_command="$2"
+
+    echo "测试: $test_name"
+    if eval "$test_command" > /dev/null 2>&1; then
+        echo -e "${GREEN}✓ 通过${NC}"
+        ((PASSED++))
+    else
+        echo -e "${RED}✗ 失败${NC}"
+        ((FAILED++))
+        # 显示错误详情
+        eval "$test_command" 2>&1 | head -10
+    fi
+    echo ""
+}
+
+# 1. 检查Python环境
+echo "1️⃣ 检查Python环境..."
+python --version
+echo "PYTHONPATH: $PYTHONPATH"
+echo ""
+
+# 2. 运行验证脚本
+echo "2️⃣ 运行导入验证脚本..."
+if [ -f "scripts/verify_import_fixes.py" ]; then
+    python scripts/verify_import_fixes.py
+else
+    echo -e "${YELLOW}⚠ 验证脚本不存在,跳过${NC}"
+fi
+echo ""
+
+# 3. 测试核心模块导入
+echo "3️⃣ 测试核心模块导入..."
+
+run_test "share.types 导入" \
+    "python -c 'from share.types import DataType, OperationType, ValidationSeverity, CacheLevel; print(\"OK\")'"
+
+run_test "ServiceRegistration 泛型支持" \
+    "python -c 'from share.types.service_types import ServiceRegistration; t = ServiceRegistration[str]; print(\"OK\")'"
+
+run_test "LifecycleHooksMixin 导入" \
+    "python -c 'from zinfra.base.lifecycle_hooks_mixin import LifecycleHooksMixin; print(\"OK\")'"
+
+run_test "UnifiedManager 导入" \
+    "python -c 'from zinfra.base.unified_base_manager import BaseManager, UnifiedManager; print(\"OK\")'"
+
+# 4. 测试关键导入链
+echo "4️⃣ 测试关键导入链..."
+
+run_test "share.interfaces 导入" \
+    "python -c 'import sys; sys.path.insert(0, \"/app\"); import importlib.util; spec = importlib.util.spec_from_file_location(\"i_cache\", \"share/interfaces/i_cache_manager.py\"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(\"OK\")'"
+
+run_test "zinfra.base 导入" \
+    "python -c 'from zinfra.base import UnifiedManager; print(\"OK\")'"
+
+# 5. 检查错误导入残留
+echo "5️⃣ 检查错误导入残留..."
+ERROR_IMPORTS=$(grep -rn "from share\.types\.data_types import" --include="*.py" . 2>/dev/null | wc -l || echo "0")
+if [ "$ERROR_IMPORTS" -eq "0" ]; then
+    echo -e "${GREEN}✓ 无错误导入残留${NC}"
+    ((PASSED++))
+else
+    echo -e "${RED}✗ 发现 $ERROR_IMPORTS 个错误导入${NC}"
+    ((FAILED++))
+    grep -rn "from share\.types\.data_types import" --include="*.py" . 2>/dev/null | head -5
+fi
+echo ""
+
+# 6. 尝试导入dashboard (最终测试)
+echo "6️⃣ 测试 dashboard.py 导入..."
+run_test "dashboard.py 导入" \
+    "python -c 'import sys; sys.path.insert(0, \"/app\"); import dashboard; print(\"OK\")'"
+
+# 总结
+echo "=========================================="
+echo "验证结果总结"
+echo "=========================================="
+echo -e "通过: ${GREEN}$PASSED${NC}"
+echo -e "失败: ${RED}$FAILED${NC}"
+echo "=========================================="
+
+if [ $FAILED -eq 0 ]; then
+    echo -e "${GREEN}🎉 所有验证通过!导入修复成功!${NC}"
+    exit 0
+else
+    echo -e "${RED}❌ 部分验证失败,请检查错误详情${NC}"
+    exit 1
+fi

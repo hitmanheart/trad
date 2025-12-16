@@ -146,7 +146,7 @@ class UnifiedDataAccessService:
 
         """
         try:
-            from share.types.data_types import DataType
+            from share.types import DataType
             from zinfra.governance.data_governance_registry import DataGovernanceManager
 
             # 转换数据类型
@@ -309,7 +309,7 @@ class UnifiedDataAccessService:
 
         """
         try:
-            from share.types.data_types import DataType
+            from share.types import DataType
             from zinfra.governance.data_governance_registry import DataGovernanceManager
 
             # 获取数据治理管理器实例

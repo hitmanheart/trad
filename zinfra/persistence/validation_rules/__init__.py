@@ -4,12 +4,10 @@
 
 from .basic_validation_rules import BasicValidationRules
 from .business_validation_rules import BusinessValidationRules
-from .legacy_validation_adapter import LegacyValidationAdapter
 from .quality_validation_rules import QualityValidationRules
 
 __all__ = [
-    'BasicValidationRules',
-    'BusinessValidationRules',
-    'QualityValidationRules',
-    'LegacyValidationAdapter'
+    "BasicValidationRules",
+    "BusinessValidationRules",
+    "QualityValidationRules",
 ]

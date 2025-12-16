@@ -36,11 +36,11 @@ DEFAULT_METADATA_TEMPLATE = {
 
 # 各数据类型的特定配置
 DATA_TYPE_CONFIGS = {
-    "stock_daily": {
+    "stock": {
         "display_name": "股票日线数据",
         "description": "股票日线价格、成交量等OHLC数据",
         "data_directory": "unified/raw/stock/daily",  # 相对路径，由PathManager解析
-        "metadata_storage": "storage/stock_daily",  # 相对metadata根
+        "metadata_storage": "storage/stock",  # 相对metadata根
         "file_patterns": ["*daily*.csv", "*_daily.csv", "*.csv"],
         "date_columns": ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
         "key_columns": ["open", "high", "low", "close", "volume", "amount"],
@@ -58,8 +58,8 @@ DATA_TYPE_CONFIGS = {
     "stock_minute": {
         "display_name": "股票分钟数据",
         "description": "股票分钟级价格、成交量等高频数据",
-        "data_directory": "/app/trad_data/unified/raw/stock/minute",
-        "metadata_storage": "/app/trad_data/metadata/storage/stock_minute",
+        "data_directory": "unified/raw/stock/minute",
+        "metadata_storage": "storage/stock_minute",
         "file_patterns": ["*minute*.csv", "*_minute.csv", "*1min*.csv", "*.csv"],
         "date_columns": ["datetime", "timestamp", "date", "Date", "DATE", "trade_time"],
         "key_columns": ["open", "high", "low", "close", "volume", "amount"],
@@ -77,8 +77,8 @@ DATA_TYPE_CONFIGS = {
     "stock_fundamental": {
         "display_name": "股票基本面数据",
         "description": "股本结构、市值、估值指标等基本面数据",
-        "data_directory": "/app/trad_data/unified/raw/stock/fundamental",
-        "metadata_storage": "/app/trad_data/metadata/storage/stock_fundamental",
+        "data_directory": "unified/raw/stock/fundamental",
+        "metadata_storage": "storage/stock_fundamental",
         "file_patterns": [
             "*share_capital*.csv",
             "*daily_basic*.csv",
@@ -113,8 +113,8 @@ DATA_TYPE_CONFIGS = {
     "stock_technical": {
         "display_name": "股票技术指标数据",
         "description": "技术分析指标、量价关系等衍生数据",
-        "data_directory": "/app/trad_data/unified/raw/stock/technical",
-        "metadata_storage": "/app/trad_data/metadata/storage/stock_technical",
+        "data_directory": "unified/raw/stock/technical",
+        "metadata_storage": "storage/stock_technical",
         "file_patterns": ["*technical*.csv", "*indicator*.csv", "*ta*.csv", "*.csv"],
         "date_columns": ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
         "key_columns": ["ma5", "ma10", "ma20", "rsi", "macd", "kdj", "bollinger"],
@@ -131,8 +131,8 @@ DATA_TYPE_CONFIGS = {
     "news": {
         "display_name": "新闻数据",
         "description": "财经新闻、公告、研报等文本数据",
-        "data_directory": "/app/trad_data/unified/raw/news",
-        "metadata_storage": "/app/trad_data/metadata/storage/news",
+        "data_directory": "unified/raw/news",
+        "metadata_storage": "storage/news",
         "file_patterns": ["*.csv", "*.json", "*news*.csv", "*announcement*.csv"],
         "date_columns": ["date", "Date", "DATE", "publish_date", "created_at", "日期", "发布日期"],
         "quality_checks": [
@@ -149,8 +149,8 @@ DATA_TYPE_CONFIGS = {
     "share_capital": {
         "display_name": "股本数据",
         "description": "股本结构、市值、估值指标等基本面数据",
-        "data_directory": "/app/trad_data/unified/raw/stock/fundamental",
-        "metadata_storage": "/app/trad_data/metadata/storage/share_capital",
+        "data_directory": "unified/raw/stock/share_capital",
+        "metadata_storage": "storage/share_capital",
         "file_patterns": [
             "*share_capital*.csv",
             "*daily_basic*.csv",
@@ -184,8 +184,8 @@ DATA_TYPE_CONFIGS = {
     "policy": {
         "display_name": "政策数据",
         "description": "政策法规、监管公告、行业政策等数据",
-        "data_directory": "/app/trad_data/unified/raw/policy",
-        "metadata_storage": "/app/trad_data/metadata/storage/policy",
+        "data_directory": "unified/raw/policy",
+        "metadata_storage": "storage/policy",
         "file_patterns": ["*.csv", "*.json", "*policy*.csv", "*regulation*.csv"],
         "date_columns": [
             "date",
@@ -210,12 +210,17 @@ DATA_TYPE_CONFIGS = {
     "fund_data": {
         "display_name": "基金数据",
         "description": "基金相关数据（统一类型）",
-        "data_directory": "/app/trad_data/unified/raw/fund",
-        "metadata_storage": "/app/trad_data/metadata/storage/fund_data",
+        "data_directory": "unified/raw/fund/flow",
+        "metadata_storage": "storage/fund_data",
         "file_patterns": [
-            "*.csv", "*fund*.csv", "*基金*.csv",
-            "*dragon_tiger*.csv", "*enhanced_money*.csv", "*institutional*.csv",
-            "*money_flow*.csv", "*capital_flow*.csv",
+            "*.csv",
+            "*fund*.csv",
+            "*基金*.csv",
+            "*dragon_tiger*.csv",
+            "*enhanced_money*.csv",
+            "*institutional*.csv",
+            "*money_flow*.csv",
+            "*capital_flow*.csv",
         ],
         "date_columns": ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
         "quality_checks": [
@@ -231,8 +236,8 @@ DATA_TYPE_CONFIGS = {
     "index_daily": {
         "display_name": "指数日线数据",
         "description": "指数价格和成交量数据",
-        "data_directory": "/app/trad_data/unified/raw/index/daily",
-        "metadata_storage": "/app/trad_data/metadata/storage/index_daily",
+        "data_directory": "unified/raw/index/daily",
+        "metadata_storage": "storage/index_daily",
         "file_patterns": ["*index*.csv", "*指数*.csv", "*.csv"],
         "date_columns": ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
         "key_columns": ["open", "high", "low", "close", "volume", "amount"],
@@ -247,29 +252,11 @@ DATA_TYPE_CONFIGS = {
         "cache_ttl_hours": 12,
         "scan_interval_hours": 3,  # 指数日线数据每3小时扫描一次
     },
-    "stock": {
-        "display_name": "股票数据",
-        "description": "股票相关数据（通用类型）",
-        "data_directory": "/app/trad_data/unified/raw/stock",
-        "metadata_storage": "/app/trad_data/metadata/storage/stock",
-        "file_patterns": ["*.csv", "*stock*.csv", "*.parquet"],
-        "date_columns": ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
-        "key_columns": ["ts_code", "symbol", "code", "股票代码"],
-        "quality_checks": [
-            "file_exists",
-            "file_readable",
-            "date_range_valid",
-            "data_completeness",
-            "duplicate_detection",
-        ],
-        "cache_ttl_hours": 24,
-        "scan_interval_hours": 3,  # 股票数据每3小时扫描一次
-    },
     "stock_basic": {
         "display_name": "股票基本信息",
         "description": "股票基本信息和上市状态",
-        "data_directory": "/app/trad_data/unified/raw/stock/basic",
-        "metadata_storage": "/app/trad_data/metadata/storage/stock_basic",
+        "data_directory": "unified/raw/stock/basic",
+        "metadata_storage": "storage/stock_basic",
         "file_patterns": ["*basic*.csv", "*股票基本*.csv", "*.csv"],
         "date_columns": ["date", "Date", "DATE", "list_date", "delist_date", "日期", "上市日期"],
         "key_columns": ["ts_code", "symbol", "name", "area", "industry", "market"],
@@ -282,6 +269,62 @@ DATA_TYPE_CONFIGS = {
         ],
         "cache_ttl_hours": 48,
         "scan_interval_hours": 6,  # 股票基本信息更新频率较低，6小时扫描一次
+    },
+    "dragon_tiger_list": {
+        "display_name": "龙虎榜数据",
+        "description": "每日龙虎榜数据，包含机构和游资的交易明细",
+        "data_directory": "unified/raw/fund/dragon_tiger",  # 相对路径
+        "metadata_storage": "storage/dragon_tiger_list",
+        "file_patterns": ["*dragon_tiger*.csv", "*龙虎榜*.csv", "*.csv"],
+        "date_columns": ["date", "Date", "DATE", "trade_date", "日期", "交易日期"],
+        "key_columns": [
+            "symbol",
+            "code",
+            "股票代码",
+            "buy_amount",
+            "sell_amount",
+            "买入金额",
+            "卖出金额",
+            "institution_name",
+            "机构名称",
+        ],
+        "quality_checks": [
+            "file_exists",
+            "file_readable",
+            "date_range_valid",
+            "data_completeness",
+            "duplicate_detection",
+        ],
+        "cache_ttl_hours": 24,
+        "scan_interval_hours": 3,
+    },
+    "institutional_flow": {
+        "display_name": "机构资金流数据",
+        "description": "机构资金流向数据，追踪机构投资者的交易行为",
+        "data_directory": "unified/raw/fund/institutional_flow",
+        "metadata_storage": "storage/institutional_flow",
+        "file_patterns": ["*institutional*.csv", "*机构资金*.csv", "*.csv"],
+        "date_columns": ["date", "Date", "DATE", "trade_date", "日期", "交易日期"],
+        "key_columns": [
+            "symbol",
+            "code",
+            "股票代码",
+            "institutional_inflow",
+            "institutional_outflow",
+            "机构流入",
+            "机构流出",
+            "institution_type",
+            "机构类型",
+        ],
+        "quality_checks": [
+            "file_exists",
+            "file_readable",
+            "date_range_valid",
+            "data_completeness",
+            "duplicate_detection",
+        ],
+        "cache_ttl_hours": 24,
+        "scan_interval_hours": 3,
     },
 }
 
@@ -471,7 +514,8 @@ def get_quality_check_config(check_name: str) -> dict[str, Any]:
 
     """
     return QUALITY_CHECK_CONFIGS.get(
-        check_name, {"name": check_name, "description": "未知检查", "severity": "info"},
+        check_name,
+        {"name": check_name, "description": "未知检查", "severity": "info"},
     )
 
 

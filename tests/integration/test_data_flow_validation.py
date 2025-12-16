@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from share.types.data_types import DataType
-from zservices.data.data_download_service_impl import UnifiedDataDownloadService
+from zservices.data.data_download_service_impl import DataType, UnifiedDataDownloadService
 from zservices.data.data_type_registry import get_global_registry
 
 

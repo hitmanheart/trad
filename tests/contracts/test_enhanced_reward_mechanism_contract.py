@@ -6,11 +6,11 @@
 
 import pytest
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     RewardFunctionConfig,
     RewardFunctionType,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zcore.evaluation.enhanced_reward_mechanism import EnhancedRewardMechanism
 from zcore.evaluation.reward_functions import SharpeRatioReward
 

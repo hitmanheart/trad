@@ -16,31 +16,16 @@ import os
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from enum import Enum
 from typing import Any
 
-from zinfra.logging.log_config import get_logger
+from share.types.business_types import StrategyStatus, StrategyType
+from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 
 
-class StrategyStatus(Enum):
-    """策略的状态"""
-
-    PENDING = "pending"  # 待审核
-    ACTIVE = "active"  # 活跃中
-    SUSPENDED = "suspended"  # 暂停使用
-    RETIRED = "retired"  # 已退役
-    FAILED = "failed"  # 错误失败
-
-
-class StrategyType(Enum):
-    """策略类型"""
-
-    MANUAL = "manual"  # 人工策略
-    GENERATED = "generated"  # 自动生成
-    HYBRID = "hybrid"  # 混合策略
-    EXPERIMENTAL = "experimental"  # 实验性策略
+# 注意：StrategyStatus 和 StrategyType 已迁移到 share.types.business_types
+# 此处保留注释以说明迁移情况
 
 
 @dataclass

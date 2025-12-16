@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tests.base.base_test_case import BaseTestCase
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zservices.visualization.visualization_manager import VisualizationManager
 from zservices.visualization.visualization_service import VisualizationService
 

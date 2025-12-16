@@ -21,10 +21,14 @@ Date: 2024-12-19
 import logging
 from typing import Any
 
-from zcore.registry.interfaces import IUnifiedServiceRegistry
-from zcore.registry.models import ServiceLifecycleState, ServiceRegistration, ServiceType
+from share.exceptions import ServiceRegistrationError
+from share.interfaces import IUnifiedServiceRegistry
 
-from zcore.kernel.exceptions import ServiceRegistrationError
+# 导入非泛型枚举
+from share.types import ServiceLifecycleState, ServiceType
+
+# 导入泛型版本的ServiceRegistration
+from share.types.service_types import ServiceRegistration
 
 logger = logging.getLogger(__name__)
 

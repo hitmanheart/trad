@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 
-from zservices.services.gap_analysis_service import GapAnalysisService
-
-from share.types.data_types import DataType as GapDataType
+from share.types import DataType as GapDataType
+from zservices.data.gap_analysis_service import GapAnalysisService
 
 
 def test_metadata_cache_hit_after_refresh():
@@ -12,7 +11,7 @@ def test_metadata_cache_hit_after_refresh():
     # 第一次强制刷新，确保计算并写入缓存
     r1 = service._check_metadata_integrity(
         symbols=symbols,
-        data_type=GapDataType.STOCK_DAILY,
+        data_type=GapDataType.STOCK,
         trace_id="test-cache",
         force_refresh=True,
     )
@@ -23,7 +22,7 @@ def test_metadata_cache_hit_after_refresh():
     # 第二次不强制刷新，应命中缓存
     r2 = service._check_metadata_integrity(
         symbols=symbols,
-        data_type=GapDataType.STOCK_DAILY,
+        data_type=GapDataType.STOCK,
         trace_id="test-cache",
         force_refresh=False,
     )

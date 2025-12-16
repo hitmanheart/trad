@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from contracts.rl_evaluation_contracts import (
+from share.contracts.rl_evaluation_contracts import (
     EnhancedIndividualConfig,
     RLEvaluationConfig,
 )
@@ -95,7 +95,7 @@ class TestRLEvaluationEngineContracts:
 
     def test_evaluation_config_contract(self):
         """Test evaluation config contract"""
-        from contracts.evaluation_contracts import EvaluationMode, EvaluatorType
+        from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
 
         config = RLEvaluationConfig(
             evaluator_type=EvaluatorType.RL_UNIFIED,

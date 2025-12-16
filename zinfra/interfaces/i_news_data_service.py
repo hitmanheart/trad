@@ -23,15 +23,6 @@ class NewsType(Enum):
     COMPANY = "company"  # 公司新闻
     INDUSTRY = "industry"  # 行业新闻
 
-class TaskStatus(Enum):
-    """任务状态枚举"""
-
-    IDLE = "idle"  # 空闲
-    RUNNING = "running"  # 运行中
-    COMPLETED = "completed"  # 已完成
-    FAILED = "failed"  # 失败
-    CANCELLED = "cancelled"  # 已取消
-
 class INewsDataService(ABC):
     """新闻数据服务接口"""
 

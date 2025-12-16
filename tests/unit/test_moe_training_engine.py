@@ -3,7 +3,7 @@
 
 from unittest.mock import Mock, patch
 
-from strategies.ai_traders.role_training_engines import MoETrainingEngine
+from strategies.moe.moe_training_engine import MoETrainingEngine
 
 
 class TestMoETrainingEngine:

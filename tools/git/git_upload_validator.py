@@ -1,50 +1,50 @@
 #!/usr/bin/env python3
-"""Git上传验证脚本 - 基于备份脚本的排除规则
-确保只上传应该上传的文件到Git
+"""Gitä¸ä¼ éªè¯èæ¬ - åºäºå¤ä»½èæ¬çæé¤è§å
+ç¡®ä¿åªä¸ä¼ åºè¯¥ä¸ä¼ çæä»¶å°Git
 """
 
 from pathlib import Path
 
-# 导入备份工具
+# å¯¼å¥å¤ä»½å·¥å·
 from create_backup import ProjectBackup
 
 
 def validate_git_upload():
-    """验证Git上传文件是否符合备份脚本的排除规则"""
-    print("🚀 Git上传文件验证工作")
+    """éªè¯Gitä¸ä¼ æä»¶æ¯å¦ç¬¦åå¤ä»½èæ¬çæé¤è§å"""
+    print("ð Gitä¸ä¼ æä»¶éªè¯å·¥ä½")
     print("=" * 50)
 
-    # 获取应该上传的文件列表，基于备份脚本
+    # è·ååºè¯¥ä¸ä¼ çæä»¶åè¡¨ï¼åºäºå¤ä»½èæ¬
     backup_tool = ProjectBackup(".")
     expected_files = set(backup_tool.get_files_to_backup())
 
-    # 获取Git跟踪的文件
+    # è·åGitè·è¸ªçæä»¶
     git_tracked_files = get_git_tracked_files()
 
-    print(f"✅ 备份脚本包含文件数: {len(expected_files)}")
-    print(f"🔄 Git跟踪文件数: {len(git_tracked_files)}")
+    print(f"â å¤ä»½èæ¬åå«æä»¶æ°: {len(expected_files)}")
+    print(f"ð Gitè·è¸ªæä»¶æ°: {len(git_tracked_files)}")
 
-    # 检查不应该被Git跟踪的文件
+    # æ£æ¥ä¸åºè¯¥è¢«Gitè·è¸ªçæä»¶
     problematic_files = git_tracked_files - expected_files
 
     if problematic_files:
-        print(f"\n❌ 发现 {len(problematic_files)} 个不应该被Git跟踪的文件:")
-        for file in sorted(problematic_files)[:10]:  # 只显示前10个
+        print(f"\nâ åç° {len(problematic_files)} ä¸ªä¸åºè¯¥è¢«Gitè·è¸ªçæä»¶:")
+        for file in sorted(problematic_files)[:10]:  # åªæ¾ç¤ºå10ä¸ª
             print(f"  - {file}")
         if len(problematic_files) > 10:
-            print(f"  - ... 还有 {len(problematic_files) - 10} 个文件")
+            print(f"  - ... è¿æ {len(problematic_files) - 10} ä¸ªæä»¶")
 
         return False
-    print("\n✅ 所有Git跟踪的文件都符合备份脚本的排除规则")
+    print("\nâ ææGitè·è¸ªçæä»¶é½ç¬¦åå¤ä»½èæ¬çæé¤è§å")
     return True
 
 
 def get_git_tracked_files():
-    """获取Git跟踪的所有文件"""
+    """è·åGitè·è¸ªçæææä»¶"""
     import subprocess
 
     try:
-        # 获取Git跟踪的所有文件
+        # è·åGitè·è¸ªçæææä»¶
         result = subprocess.run(
             ["git", "ls-files"], check=False, capture_output=True, text=True, cwd="."
         )
@@ -52,71 +52,71 @@ def get_git_tracked_files():
         if result.returncode == 0:
             files = result.stdout.strip().split("\n")
             return set(Path(file) for file in files if file.strip())
-        print(f"⚠️ 获取Git跟踪文件失败: {result.stderr}")
+        print(f"â ï¸ è·åGitè·è¸ªæä»¶å¤±è´¥: {result.stderr}")
         return set()
 
     except Exception as e:
-        print(f"⚠️ 执行Git命令失败: {e}")
+        print(f"â ï¸ æ§è¡Gitå½ä»¤å¤±è´¥: {e}")
         return set()
 
 
 def create_git_upload_guide():
-    """创建Git上传指南"""
-    print("\n🚀 Git上传作业指南")
+    """åå»ºGitä¸ä¼ æå"""
+    print("\nð Gitä¸ä¼ ä½ä¸æå")
     print("=" * 50)
-    print("1. 首先更新.gitignore文件:")
+    print("1. é¦åæ´æ°.gitignoreæä»¶:")
     print("   echo '/data/' >> .gitignore")
     print("   echo '/backups/' >> .gitignore")
     print("   echo '/docker_data/' >> .gitignore")
-    print("\n2. 从Git中移除不应该跟踪的文件:")
+    print("\n2. ä»Gitä¸­ç§»é¤ä¸åºè¯¥è·è¸ªçæä»¶:")
     print("   git rm -r --cached data/")
     print("   git rm -r --cached backups/")
     print("   git rm -r --cached docker_data/")
-    print("\n3. 提交更改:")
+    print("\n3. æäº¤æ´æ¹:")
     print("   git add .gitignore")
-    print("   git commit -m 'fix: 更新.gitignore排除规则'")
-    print("\n4. 在Trae IDE中使用源代码管理器提交时:")
-    print("   - 只会显示应该上传的文件")
-    print("   - 避免了很多不上传文件的Ruff检查")
+    print("   git commit -m 'fix: æ´æ°.gitignoreæé¤è§å'")
+    print("\n4. å¨Trae IDEä¸­ä½¿ç¨æºä»£ç ç®¡çå¨æäº¤æ¶:")
+    print("   - åªä¼æ¾ç¤ºåºè¯¥ä¸ä¼ çæä»¶")
+    print("   - é¿åäºå¾å¤ä¸ä¸ä¼ æä»¶çRuffæ£æ¥")
 
 
 def validate_git_files():
-    """验证Git文件配置"""
+    """éªè¯Gitæä»¶éç½®"""
     return validate_git_upload()
 
 
 def main():
-    """主函数"""
+    """ä¸»å½æ°"""
     if not validate_git_files():
-        print("\n❌ 发现问题，建议修复.gitignore文件")
-        # 询问是否自动修复
-        response = input("\n❓ 是否自动修复.gitignore文件？(y/N): ").strip().lower()
+        print("\nâ åç°é®é¢ï¼å»ºè®®ä¿®å¤.gitignoreæä»¶")
+        # è¯¢é®æ¯å¦èªå¨ä¿®å¤
+        response = input("\nâ æ¯å¦èªå¨ä¿®å¤.gitignoreæä»¶ï¼(y/N): ").strip().lower()
         if response == "y":
             fix_gitignore()
     else:
-        print("\n✅ Git配置正常，可以直接使用Trae IDE的提交功能")
+        print("\nâ Gitéç½®æ­£å¸¸ï¼å¯ä»¥ç´æ¥ä½¿ç¨Trae IDEçæäº¤åè½")
 
 
 def fix_gitignore():
-    """自动修复.gitignore文件"""
+    """èªå¨ä¿®å¤.gitignoreæä»¶"""
     gitignore_path = Path(".gitignore")
 
-    # 需要排除的目录和文件
+    # éè¦æé¤çç®å½åæä»¶
     excludes = [
-        "# 数据文件",
+        "# æ°æ®æä»¶",
         "/data/",
         "/backups/",
         "/docker_data/",
-        "# 临时文件",
+        "# ä¸´æ¶æä»¶",
         "/tmp/",
         "/temp/",
-        "# 虚拟环境",
+        "# èæç¯å¢",
         "/.venv/",
         "/venv/",
         "/env/",
     ]
 
-    # 检查是否已经存在这些规则
+    # æ£æ¥æ¯å¦å·²ç»å­å¨è¿äºè§å
     existing_content = gitignore_path.read_text(encoding="utf-8")
 
     with open(gitignore_path, "a", encoding="utf-8") as f:
@@ -124,8 +124,8 @@ def fix_gitignore():
             if exclude not in existing_content:
                 f.write(f"\n{exclude}")
 
-    print("✅ .gitignore文件已更新")
-    print("💡 请运行: git rm -r --cached data/ backups/ docker_data/")
+    print("â .gitignoreæä»¶å·²æ´æ°")
+    print("ð¡ è¯·è¿è¡: git rm -r --cached data/ backups/ docker_data/")
 
 
 if __name__ == "__main__":

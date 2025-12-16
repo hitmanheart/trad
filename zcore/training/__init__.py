@@ -7,10 +7,13 @@
 - ModelSelector: 模型选择器
 """
 
+# 向后兼容导入
+from share.types.performance_types import EvaluationMetric
+
 from .model_selector import ModelInfo, ModelSelector, ModelStatus, SelectionCriteria
 from .reward_mechanism import RewardFunction, RewardMechanism, RewardSignal, RewardType
 from .training_coordinator import TrainingCoordinator, TrainingStatus, TrainingTask
-from .training_evaluator import EvaluationMetric, EvaluationResult, ModelProtocol, TrainingEvaluator
+from .training_evaluator import EvaluationResult, ModelProtocol, TrainingEvaluator
 
 __all__ = [
     # 训练协调器

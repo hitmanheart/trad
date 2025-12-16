@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 
-from share.types.data_types import DataType
+from share.types import DataType
 from zinfra.governance.data_governance_registry import (
     DataFrequency,
     DataGovernanceManager,
@@ -37,16 +37,25 @@ class TushareDataInitializer:
         definitions = {}
 
         # 股票日线数据
-        definitions[DataType.STOCK_DAILY] = DataRegistryEntry(
-            data_type=DataType.STOCK_DAILY,
+        definitions[DataType.STOCK] = DataRegistryEntry(
+            data_type=DataType.STOCK,
             api_info=TushareApiInfo(
                 api_name="daily",
                 description="股票日线行情数据",
                 required_params=["ts_code", "trade_date"],
                 optional_params=["start_date", "end_date"],
                 output_fields=[
-                    "ts_code", "trade_date", "open", "high", "low", "close",
-                    "pre_close", "change", "pct_chg", "vol", "amount",
+                    "ts_code",
+                    "trade_date",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "pre_close",
+                    "change",
+                    "pct_chg",
+                    "vol",
+                    "amount",
                 ],
                 field_descriptions={
                     "ts_code": "股票代码",
@@ -64,8 +73,17 @@ class TushareDataInitializer:
                 rate_limit=500,  # 每分钟500次                points_cost=1
             ),
             standard_fields=[
-                "symbol", "date", "open", "high", "low", "close",
-                "pre_close", "change", "pct_chg", "volume", "amount",
+                "symbol",
+                "date",
+                "open",
+                "high",
+                "low",
+                "close",
+                "pre_close",
+                "change",
+                "pct_chg",
+                "volume",
+                "amount",
             ],
             field_mapping={
                 "ts_code": "symbol",
@@ -109,8 +127,14 @@ class TushareDataInitializer:
                 required_params=[],
                 optional_params=["is_hs", "list_status", "exchange"],
                 output_fields=[
-                    "ts_code", "symbol", "name", "area", "industry", "market",
-                    "list_date", "is_hs",
+                    "ts_code",
+                    "symbol",
+                    "name",
+                    "area",
+                    "industry",
+                    "market",
+                    "list_date",
+                    "is_hs",
                 ],
                 field_descriptions={
                     "ts_code": "TS股票代码",
@@ -126,8 +150,14 @@ class TushareDataInitializer:
                 points_cost=1,
             ),
             standard_fields=[
-                "symbol", "ts_code", "name", "area", "industry", "market",
-                "list_date", "is_hs",
+                "symbol",
+                "ts_code",
+                "name",
+                "area",
+                "industry",
+                "market",
+                "list_date",
+                "is_hs",
             ],
             field_mapping={
                 "ts_code": "ts_code",
@@ -162,8 +192,17 @@ class TushareDataInitializer:
                 required_params=["ts_code", "trade_date"],
                 optional_params=["start_date", "end_date"],
                 output_fields=[
-                    "ts_code", "trade_date", "close", "open", "high", "low",
-                    "pre_close", "change", "pct_chg", "vol", "amount",
+                    "ts_code",
+                    "trade_date",
+                    "close",
+                    "open",
+                    "high",
+                    "low",
+                    "pre_close",
+                    "change",
+                    "pct_chg",
+                    "vol",
+                    "amount",
                 ],
                 field_descriptions={
                     "ts_code": "指数代码",
@@ -182,8 +221,17 @@ class TushareDataInitializer:
                 points_cost=1,
             ),
             standard_fields=[
-                "symbol", "date", "open", "high", "low", "close",
-                "pre_close", "change", "pct_chg", "volume", "amount",
+                "symbol",
+                "date",
+                "open",
+                "high",
+                "low",
+                "close",
+                "pre_close",
+                "change",
+                "pct_chg",
+                "volume",
+                "amount",
             ],
             field_mapping={
                 "ts_code": "symbol",
@@ -223,7 +271,11 @@ class TushareDataInitializer:
                 required_params=["ts_code"],
                 optional_params=["nav_date", "start_date", "end_date"],
                 output_fields=[
-                    "ts_code", "ann_date", "nav_date", "unit_nav", "accum_nav",
+                    "ts_code",
+                    "ann_date",
+                    "nav_date",
+                    "unit_nav",
+                    "accum_nav",
                 ],
                 field_descriptions={
                     "ts_code": "基金代码",
@@ -236,7 +288,11 @@ class TushareDataInitializer:
                 points_cost=1,
             ),
             standard_fields=[
-                "symbol", "ann_date", "nav_date", "unit_nav", "accum_nav",
+                "symbol",
+                "ann_date",
+                "nav_date",
+                "unit_nav",
+                "accum_nav",
             ],
             field_mapping={
                 "ts_code": "symbol",
@@ -269,7 +325,10 @@ class TushareDataInitializer:
                 required_params=["src"],
                 optional_params=["start_date", "end_date", "limit"],
                 output_fields=[
-                    "datetime", "content", "title", "channels",
+                    "datetime",
+                    "content",
+                    "title",
+                    "channels",
                 ],
                 field_descriptions={
                     "datetime": "发布时间",
@@ -281,7 +340,10 @@ class TushareDataInitializer:
                 points_cost=2,
             ),
             standard_fields=[
-                "datetime", "title", "content", "channels",
+                "datetime",
+                "title",
+                "content",
+                "channels",
             ],
             field_mapping={
                 "datetime": "datetime",

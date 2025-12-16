@@ -12,10 +12,10 @@ import pandas as pd
 import pytest
 
 from config.unified_config_v2 import UnifiedConfigManagerV2
+from share.types.business_types import TraderType
 from tests.base import BaseTestCase
 from zcore.domain.environment_data_partitioner import EnvironmentDataPartitioner
 from zcore.domain.market_env_judge import MarketEnvironment, MarketEnvJudge
-from zcore.enums import TraderType
 
 
 class TestMarketEnvironmentEnumContract:

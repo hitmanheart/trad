@@ -75,6 +75,13 @@ minversion = "7.0"
 # ⚠️ 已修改：增加覆盖率与分支覆盖参数，保证与 CI 一致
 addopts = "-q -ra --cov=. --cov-branch --no-header --disable-warnings"
 testpaths = ["tests"]
+markers = [
+    "slow: marks tests as slow",
+    "integration: marks tests as integration tests",
+    "unit: marks tests as unit tests",
+    "e2e: marks tests as end-to-end tests",
+    "benchmark: marks tests as benchmark tests"
+]
 
 [tool.mypy]
 python_version = "3.10"

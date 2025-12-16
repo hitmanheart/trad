@@ -101,7 +101,7 @@ def test_business_integration():
     print("\n=== 测试业务集成 ===")
     try:
         # 测试数据类型验证
-        from share.types.data_types import DataType
+        from share.types import DataType
 
         fund_data_type = DataType.FUND_DATA
         print(f"✓ FUND_DATA数据类型: {fund_data_type.value}")

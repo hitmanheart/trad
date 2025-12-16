@@ -171,6 +171,7 @@ hpo_results/
 /docker_data/
 /backups/
 /temp/
+/data/         # ⚠️ 禁止：根目录data目录不允许存在，临时文件应放在temp/目录
 # 开发环境
 /.venv/
 /venv/
@@ -331,8 +332,6 @@ vader_lexicon.zip
 !scripts/**
 !examples/
 !examples/**
-!trad_data/unified/
-!trad_data/unified/**
 !trad_data/metadata/
 !trad_data/metadata/**
 !news/config/
@@ -340,13 +339,14 @@ vader_lexicon.zip
 !templates/
 !templates/**
 
-# 排除特定子目录中的文件 (即使在包含目录中)
-!trad_data/unified/raw/
-!trad_data/unified/raw/**
-!trad_data/unified/processed/
-!trad_data/unified/processed/**
-!trad_data/unified/archive/
-!trad_data/unified/archive/**
+# ---------------------------
+# trad_data/unified：下载/运行期数据不入库（只保留核心代码与配置）
+# ---------------------------
+trad_data/unified/raw/
+trad_data/unified/processed/
+trad_data/unified/archive/
+trad_data/unified/metadata*/
+trad_data/unified/calendar_cache/
 
 # 特别需要包含的JSON配置文件 (白名单机制)
 !*config*.json

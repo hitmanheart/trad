@@ -1,54 +1,54 @@
 #!/usr/bin/env python3
 """
-简单的导入测试脚本
+ç®åçå¯¼å¥æµè¯èæ¬
 """
 
 
 def test_core_imports():
-    """测试核心模块导入"""
+    """æµè¯æ ¸å¿æ¨¡åå¯¼å¥"""
     try:
 
         print("zcore import successful")
     except Exception as e:
-        print(f"❌ zcore 导入失败: {e}")
+        print(f"â zcore å¯¼å¥å¤±è´¥: {e}")
         return False
 
     try:
 
         print("zinfra import successful")
     except Exception as e:
-        print(f"❌ zinfra 导入失败: {e}")
+        print(f"â zinfra å¯¼å¥å¤±è´¥: {e}")
         return False
 
     try:
 
         print("zservices import successful")
     except Exception as e:
-        print(f"❌ zservices 导入失败: {e}")
+        print(f"â zservices å¯¼å¥å¤±è´¥: {e}")
         return False
 
     try:
 
         print("zapi import successful")
     except Exception as e:
-        print(f"❌ zapi 导入失败: {e}")
+        print(f"â zapi å¯¼å¥å¤±è´¥: {e}")
         return False
 
     try:
 
-        print("✅ zui 导入成功")
+        print("â zui å¯¼å¥æå")
     except Exception as e:
-        print(f"❌ zui 导入失败: {e}")
+        print(f"â zui å¯¼å¥å¤±è´¥: {e}")
         return False
 
     return True
 
 
 if __name__ == "__main__":
-    print("=== 核心模块导入测试 ===")
+    print("=== æ ¸å¿æ¨¡åå¯¼å¥æµè¯ ===")
     success = test_core_imports()
     if success:
-        print("\n🎉 所有核心模块导入成功！")
+        print("\nð æææ ¸å¿æ¨¡åå¯¼å¥æåï¼")
     else:
-        print("\n💥 部分模块导入失败")
+        print("\nð¥ é¨åæ¨¡åå¯¼å¥å¤±è´¥")
         exit(1)

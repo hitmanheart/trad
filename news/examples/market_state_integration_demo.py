@@ -10,7 +10,8 @@ from zinfra.persistence.market_data import MarketData
 
 from news.signal_fuser import NewsSignalFuser
 from zcore.adapters.market_env_trader_adapter import MarketEnvTrader
-from zcore.enums import MarketRegime
+
+# from zcore.enums import MarketRegime  # MarketRegime 不存在，此示例需要修复
 from zcore.mapping.unified_mapper import UnifiedMapper
 
 

@@ -12,13 +12,13 @@ from typing import Any
 import pandas as pd
 
 from config.unified_config_v2 import UnifiedConfigManagerV2
+from share.di import get_global_registry
+from share.interfaces import IDataManager
+from share.types.business_types import TraderType
 from share.types.market_environment_types import MarketEnvironment
-from zcore.enums import TraderType
-from zinfra.logging import get_logger
-from zinfra.persistence.unified_data_manager_factory import (
-    get_unified_data_manager_factory,
-)
-from zservices.market_env.market_env_factory import MarketEnvJudge
+
+# 延迟导入避免循环依赖
+# from zservices.market_env.market_env_factory import MarketEnvJudge
 
 
 class EnvironmentDataPartitioner:
@@ -28,22 +28,24 @@ class EnvironmentDataPartitioner:
     集成现有数据管理基础设施，确保数据访问的统一性和可追溯性。
     """
 
-    def __init__(self, market_judge: MarketEnvJudge = None):
+    def __init__(self, market_judge=None):
         """初始化环境数据分区器
 
         Args:
             market_judge: 市场环境识别器实例，如果为None则创建新实例
 
         """
-        self.market_judge = market_judge or MarketEnvJudge()
-        self.logger = get_logger(__name__)
+        self.market_judge = market_judge or self._create_market_judge()
+
+        # 获取服务实例
+        registry = get_global_registry()
 
         # 获取统一数据管理器
         try:
-            self.data_manager = get_unified_data_manager_factory().get_instance()
-            self.logger.info("成功获取统一数据管理器")
-        except Exception as e:
-            self.logger.error(f"获取数据管理器失败: {e}")
+            self.data_manager = registry.get_service(IDataManager)
+            # self.logger.info("成功获取统一数据管理器")
+        except Exception:
+            # self.logger.error(f"获取数据管理器失败: {e}")
             self.data_manager = None
 
         # 获取配置管理器
@@ -65,6 +67,19 @@ class EnvironmentDataPartitioner:
 
         # 合并配置
         self.config = {**self._default_config, **self.partition_config}
+
+    def _create_market_judge(self):
+        """创建市场环境判断器实例，使用服务注册机制避免循环依赖"""
+        try:
+            from share.di import get_global_registry
+            registry = get_global_registry()
+            market_judge_service = registry.get_service("market_env_judge_service")
+            if market_judge_service:
+                return market_judge_service
+        except Exception as e:
+            self.logger.warning(f"无法获取MarketEnvJudge服务: {e}")
+
+        return None
 
         # 初始化分区存储路径
         self.partition_base_path = Path(self.config["partition_base_path"])

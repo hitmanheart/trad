@@ -30,7 +30,8 @@ class BackgroundServicePage(BasePage):
         # 模拟服务管理器
         self.service_manager = self._get_mock_service_manager()
 
-        self.logger.info("后台服务页面初始化完成")
+        if hasattr(self, "logger"):
+            self.logger.info("后台服务页面初始化完成")
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""
@@ -54,6 +55,23 @@ class BackgroundServicePage(BasePage):
     def _perform_health_check(self) -> dict[str, Any]:
         """执行页面特定的健康检查"""
         return {"page_health": "ok", "services_status": "running"}
+
+    # UnifiedBaseManager抽象方法实现
+    def _initialize_impl(self) -> None:
+        """初始化实现"""
+        pass
+
+    def _start_impl(self) -> None:
+        """启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """停止实现"""
+        pass
+
+    def _post_stop(self) -> None:
+        """停止后处理"""
+        pass
 
     def render_content(self) -> None:
         """渲染后台服务管理主界面"""
@@ -89,20 +107,13 @@ class BackgroundServicePage(BasePage):
         try:
             st.subheader("🔍 服务状态监控")
 
-            # 使用缓存加载服务状态数据
-            def load_service_overview():
-                return {
-                    "running": 8,
-                    "stopped": 2,
-                    "error": 1,
-                    "total": 11,
-                }
-
-            service_overview = self.optimizer.cached_data_loader(
-                "service_overview",
-                load_service_overview,
-                cache_type="service_status",
-            )
+            # 直接定义服务状态数据（移除无法哈希的函数参数）
+            service_overview = {
+                "running": 8,
+                "stopped": 2,
+                "error": 1,
+                "total": 11,
+            }
 
             # 服务总览 - 使用数据驱动的指标网格
             service_overview_data = [
@@ -142,56 +153,49 @@ class BackgroundServicePage(BasePage):
             # 服务列表
             st.subheader("📋 服务详情")
 
-            # 使用缓存加载服务详情数据
-            def load_services_data():
-                return [
-                    {
-                        "服务名称": "数据下载服务",
-                        "状态": "运行中",
-                        "CPU使用率": "15%",
-                        "内存使用": "256MB",
-                        "启动时间": "2024-01-15 08:00:00",
-                        "运行时长": "6小时30分钟",
-                    },
-                    {
-                        "服务名称": "策略执行服务",
-                        "状态": "运行中",
-                        "CPU使用率": "25%",
-                        "内存使用": "512MB",
-                        "启动时间": "2024-01-15 08:00:00",
-                        "运行时长": "6小时30分钟",
-                    },
-                    {
-                        "服务名称": "风险监控服务",
-                        "状态": "运行中",
-                        "CPU使用率": "8%",
-                        "内存使用": "128MB",
-                        "启动时间": "2024-01-15 08:00:00",
-                        "运行时长": "6小时30分钟",
-                    },
-                    {
-                        "服务名称": "报告生成服务",
-                        "状态": "停止",
-                        "CPU使用率": "0%",
-                        "内存使用": "0MB",
-                        "启动时间": "-",
-                        "运行时长": "-",
-                    },
-                    {
-                        "服务名称": "邮件通知服务",
-                        "状态": "异常",
-                        "CPU使用率": "2%",
-                        "内存使用": "64MB",
-                        "启动时间": "2024-01-15 08:00:00",
-                        "运行时长": "6小时30分钟",
-                    },
-                ]
-
-            services_data = self.optimizer.cached_data_loader(
-                "services_detail",
-                load_services_data,
-                cache_type="service_status",
-            )
+            # 直接定义服务详情数据（移除无法哈希的函数参数）
+            services_data = [
+                {
+                    "服务名称": "数据下载服务",
+                    "状态": "运行中",
+                    "CPU使用率": "15%",
+                    "内存使用": "256MB",
+                    "启动时间": "2024-01-15 08:00:00",
+                    "运行时长": "6小时30分钟",
+                },
+                {
+                    "服务名称": "策略执行服务",
+                    "状态": "运行中",
+                    "CPU使用率": "25%",
+                    "内存使用": "512MB",
+                    "启动时间": "2024-01-15 08:00:00",
+                    "运行时长": "6小时30分钟",
+                },
+                {
+                    "服务名称": "风险监控服务",
+                    "状态": "运行中",
+                    "CPU使用率": "8%",
+                    "内存使用": "128MB",
+                    "启动时间": "2024-01-15 08:00:00",
+                    "运行时长": "6小时30分钟",
+                },
+                {
+                    "服务名称": "报告生成服务",
+                    "状态": "停止",
+                    "CPU使用率": "0%",
+                    "内存使用": "0MB",
+                    "启动时间": "-",
+                    "运行时长": "-",
+                },
+                {
+                    "服务名称": "邮件通知服务",
+                    "状态": "异常",
+                    "CPU使用率": "2%",
+                    "内存使用": "64MB",
+                    "启动时间": "2024-01-15 08:00:00",
+                    "运行时长": "6小时30分钟",
+                },
+            ]
 
             # 添加状态颜色
             def get_status_color(status):
@@ -276,7 +280,7 @@ class BackgroundServicePage(BasePage):
                     },
                     {
                         "label": "🔄 重启服务",
-                        "type": None,
+                        "type": "secondary",  # 修改为 "secondary"
                         "action": lambda: self._restart_service(selected_service),
                     },
                 ]
@@ -360,20 +364,13 @@ class BackgroundServicePage(BasePage):
         try:
             st.subheader("📊 系统性能监控")
 
-            # 使用缓存加载系统指标数据
-            def load_system_metrics():
-                return {
-                    "cpu_usage": 45,
-                    "memory_usage": 68,
-                    "disk_usage": 32,
-                    "network_traffic": 125,
-                }
-
-            system_metrics = self.optimizer.cached_data_loader(
-                "system_overview",
-                load_system_metrics,
-                cache_type="system_metrics",
-            )
+            # 直接定义系统指标数据（移除无法哈希的函数参数）
+            system_metrics = {
+                "cpu_usage": 45,
+                "memory_usage": 68,
+                "disk_usage": 32,
+                "network_traffic": 125,
+            }
 
             # 系统资源使用情况配置
             system_metrics_config = [

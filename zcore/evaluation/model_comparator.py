@@ -8,8 +8,8 @@ from typing import Any
 
 import pandas as pd
 
-from contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
-from contracts.unified_evaluator_schema import PerformanceMetrics
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
+from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +292,7 @@ class ModelComparator:
         """
         # 这个方法主要用于测试中的mock，实际评估逻辑由外部evaluator_func提供
         self.logger.debug("_evaluate_single_model被调用（通常用于测试mock）")
-        from contracts.evaluation_contracts import EvaluationMode, EvaluatorType
+        from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
 
         return EvaluationResult(
             evaluator_type=EvaluatorType.SSOT,

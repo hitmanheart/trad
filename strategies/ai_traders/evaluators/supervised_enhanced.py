@@ -25,8 +25,8 @@ try:
 except ImportError:
     SKLEARN_AVAILABLE = False
 
-from contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
-from contracts.unified_evaluator_schema import PerformanceMetrics
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
+from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 logger = logging.getLogger(__name__)
 

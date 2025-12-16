@@ -480,3 +480,5 @@ class PolicyDataMetaManager(DataMetaManager):
                 statistics["avg_file_size_mb"] = 0.0
 
         return statistics
+
+    # ========== UnifiedBaseManager 抽象方法实现 ==========

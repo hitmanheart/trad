@@ -6,25 +6,78 @@
 import streamlit as st
 
 from zcore.introspection import SystemIntrospector
+from zui.base import ZBasePage
 
 
-def render_system_introspection_page():
-    """渲染系统内省页面"""
-    st.title("🔍 系统内省 - System Introspection")
-    st.markdown("---")
+class SystemIntrospectionPage(ZBasePage):
+    """系统内省页面类"""
 
-    # 初始化内省服务
-    introspector = SystemIntrospector()
+    def __init__(self) -> None:
+        """初始化系统内省页面"""
+        super().__init__(page_name="system_introspection", title="🔍 系统内省")
+        self.introspector = None
 
-    # 创建标签页
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(
-        ["AI角色清单", "数据消费关系", "进化能力", "数据覆盖", "系统健康"]
-    )
+    # UnifiedBaseManager抽象方法实现
+    def _initialize_impl(self) -> None:
+        """初始化实现"""
+        try:
+            self.introspector = SystemIntrospector()
+        except Exception as e:
+            print(f"Failed to initialize SystemIntrospector: {e}")
 
-    # Tab 1: AI角色清单
-    with tab1:
+    def _start_impl(self) -> None:
+        """启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """停止实现"""
+        pass
+
+    def render_content(self) -> None:
+        """渲染系统内省页面"""
+        st.markdown("---")
+
+        # 确保初始化
+        if not self.introspector:
+            try:
+                self.introspector = SystemIntrospector()
+            except Exception as e:
+                st.error(f"❌ 无法初始化系统内省服务: {e}")
+                return
+
+        # 创建标签页
+        tab1, tab2, tab3, tab4, tab5 = st.tabs(
+            ["AI角色清单", "数据消费关系", "进化能力", "数据覆盖", "系统健康"]
+        )
+
+        # Tab 1: AI角色清单
+        with tab1:
+            self._render_ai_roles_tab()
+
+        # Tab 2: 数据消费关系
+        with tab2:
+            self._render_data_consumption_tab()
+
+        # Tab 3: 进化能力
+        with tab3:
+            self._render_evolution_capabilities_tab()
+
+        # Tab 4: 数据覆盖
+        with tab4:
+            self._render_data_coverage_tab()
+
+        # Tab 5: 系统健康
+        with tab5:
+            self._render_system_health_tab()
+
+        # 页脚
+        st.markdown("---")
+        st.caption("系统内省仪表盘")
+
+    def _render_ai_roles_tab(self) -> None:
+        """渲染AI角色清单标签页"""
         st.header("🤖 AI角色清单")
-        roles_data = introspector.get_registered_ai_roles()
+        roles_data = self.introspector.get_registered_ai_roles()
 
         col1, col2 = st.columns(2)
         with col1:
@@ -43,10 +96,10 @@ def render_system_introspection_page():
         for comp in roles_data["system_components"]:
             st.write(f"- **{comp['name']}**: {comp['description']}")
 
-    # Tab 2: 数据消费关系
-    with tab2:
+    def _render_data_consumption_tab(self) -> None:
+        """渲染数据消费关系标签页"""
         st.header("📊 数据消费关系")
-        consumption_data = introspector.get_data_consumption_map()
+        consumption_data = self.introspector.get_data_consumption_map()
 
         col1, col2, col3 = st.columns(3)
         with col1:
@@ -62,10 +115,10 @@ def render_system_introspection_page():
         else:
             st.info("💡 数据治理系统需要初始化后才能显示详细关系")
 
-    # Tab 3: 进化能力
-    with tab3:
+    def _render_evolution_capabilities_tab(self) -> None:
+        """渲染进化能力标签页"""
         st.header("🧬 进化能力")
-        evolution_data = introspector.get_evolution_capabilities()
+        evolution_data = self.introspector.get_evolution_capabilities()
 
         st.metric("进化状态", evolution_data["evolution_status"])
 
@@ -75,10 +128,10 @@ def render_system_introspection_page():
                 st.write(f"**状态**: {framework['status']}")
                 st.write(f"**能力**: {', '.join(framework['capabilities'])}")
 
-    # Tab 4: 数据覆盖
-    with tab4:
+    def _render_data_coverage_tab(self) -> None:
+        """渲染数据覆盖标签页"""
         st.header("📁 数据覆盖状态")
-        coverage_data = introspector.get_data_coverage_status()
+        coverage_data = self.introspector.get_data_coverage_status()
 
         if coverage_data["status"] == "success":
             st.success("✅ 数据服务运行正常")
@@ -87,10 +140,10 @@ def render_system_introspection_page():
         else:
             st.error(f"❌ 数据服务异常: {coverage_data.get('error', 'Unknown')}")
 
-    # Tab 5: 系统健康
-    with tab5:
+    def _render_system_health_tab(self) -> None:
+        """渲染系统健康标签页"""
         st.header("💚 系统健康报告")
-        health_data = introspector.get_system_health_report()
+        health_data = self.introspector.get_system_health_report()
 
         # 总体状态
         status_color = "green" if health_data["overall_status"] == "healthy" else "orange"
@@ -109,9 +162,15 @@ def render_system_introspection_page():
                 status_text = comp.get("error", comp["status"])
                 st.write(status_text)
 
-    # 页脚
-    st.markdown("---")
-    st.caption(f"最后更新: {roles_data.get('timestamp', 'N/A')}")
+
+def render_system_introspection_page():
+    """渲染系统内省页面（向后兼容）"""
+    page = SystemIntrospectionPage()
+    page.render()
+
+
+# 导出类和函数供其他模块使用
+__all__ = ["SystemIntrospectionPage", "render_system_introspection_page"]
 
 
 if __name__ == "__main__":

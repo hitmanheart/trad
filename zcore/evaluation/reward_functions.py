@@ -7,12 +7,12 @@
 import math
 from abc import ABC
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     IRewardFunction,
     RewardCalculationContext,
     RewardFunctionType,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 
 
 class BaseRewardFunction(IRewardFunction, ABC):

@@ -23,19 +23,25 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 # Import test managers - need to import after path setup
 # ruff: noqa: E402
-from .test_container_manager import ContainerContext, get_test_container_manager
-from .test_state_manager import TestContext, get_test_state_manager
-
 # Import business data generator
 # Use dynamic import to avoid type checking issues
-BusinessDataGenerator = None
-TestDataFactory = None
+from typing import TYPE_CHECKING
+
+from tests.test_container_manager import ContainerContext, get_test_container_manager
+from tests.test_state_manager import TestContext, get_test_state_manager
+
+if TYPE_CHECKING:
+    pass
+
+BusinessDataGenerator: Any | None = None
+TestDataFactory: Any | None = None
 
 try:
     from .test_data_generator import (
         BusinessDataGenerator as _BusinessDataGenerator,
         TestDataFactory as _TestDataFactory,
     )
+
     BusinessDataGenerator = _BusinessDataGenerator
     TestDataFactory = _TestDataFactory
 except ImportError:
@@ -129,7 +135,7 @@ def clean_database(request) -> Iterator[ContainerContext]:
     container_manager = get_test_container_manager()
 
     # Use getattr to avoid type checking issues
-    if hasattr(container_manager, 'create_isolated_container'):
+    if hasattr(container_manager, "create_isolated_container"):
         with container_manager.create_isolated_container(test_name) as context:
             yield context
     else:
@@ -173,7 +179,7 @@ def isolated_app_config(mock_config, reset_singletons):
         # Create independent configuration instance
         app_config = AppConfig()
         # Use getattr to avoid type checking issues
-        if hasattr(app_config, 'initialize'):
+        if hasattr(app_config, "initialize"):
             app_config.initialize(mock_config)
 
         yield app_config
@@ -269,14 +275,18 @@ def test_config():
 @pytest.fixture
 def business_data_generator():
     """Business data generator fixture"""
-    return BusinessDataGenerator(seed=42)
+    if BusinessDataGenerator:
+        return BusinessDataGenerator(seed=42)
+    else:
+        # Fallback for mock implementation
+        return Mock()
 
 
 @pytest.fixture
 def complete_workflow_data():
     """Complete workflow test data"""
     # Use getattr to avoid type checking issues
-    if hasattr(TestDataFactory, 'create_complete_workflow_data'):
+    if TestDataFactory and hasattr(TestDataFactory, "create_complete_workflow_data"):
         return TestDataFactory.create_complete_workflow_data()
     else:
         # Fallback for mock implementation
@@ -293,7 +303,7 @@ def complete_workflow_data():
 def performance_test_data():
     """Performance test data"""
     # Use getattr to avoid type checking issues
-    if hasattr(TestDataFactory, 'create_performance_test_data'):
+    if TestDataFactory and hasattr(TestDataFactory, "create_performance_test_data"):
         return TestDataFactory.create_performance_test_data("medium")
     else:
         # Fallback for mock implementation
@@ -338,7 +348,10 @@ def mock_risk_service():
 
 @pytest.fixture
 def integration_test_environment(
-    mock_database_service, mock_trading_service, mock_risk_service, complete_workflow_data,
+    mock_database_service,
+    mock_trading_service,
+    mock_risk_service,
+    complete_workflow_data,
 ):
     """Integration test environment"""
     return {

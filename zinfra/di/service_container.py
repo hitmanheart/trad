@@ -86,7 +86,7 @@ class ServiceContainer:
         if service_name in self._service_instances:
             # 如果服务有dispose方法，调用它
             instance = self._service_instances[service_name]
-            if hasattr(instance, 'dispose') and callable(instance.dispose):
+            if hasattr(instance, "dispose") and callable(instance.dispose):
                 instance.dispose()
             del self._service_instances[service_name]
 
@@ -188,6 +188,7 @@ def get_service_container() -> ServiceContainer:
     global _global_service_container
     if _global_service_container is None:
         from zinfra.di.container import Container
+
         base_container = Container.get_instance()
         _global_service_container = ServiceContainer(base_container)
     return _global_service_container
@@ -214,18 +215,37 @@ def register_core_services(service_container: ServiceContainer) -> None:
     """Register core services to the service container."""
     # 注册配置管理器
     from config.unified_config_v2 import _unified_config_manager
+
     service_container.register_instance("IConfigManager", _unified_config_manager)
 
     # 注册缓存管理器（如果存在）
     try:
-        from zinfra.cache.cache_manager import CacheManager
-        service_container.register_singleton("ICacheManager", CacheManager)
+        from zinfra.persistence.cache_strategy_manager import (
+            CacheLevel,
+            CachePriority,
+            CacheStrategy,
+            UnifiedCacheManager,
+        )
+
+        # 创建默认缓存策略
+        default_strategy = CacheStrategy(
+            name="default_cache",
+            ttl_seconds=3600,
+            level=CacheLevel.MEMORY_ONLY,
+            priority=CachePriority.MEDIUM,
+            max_size=1000,
+        )
+        # 注册缓存管理器
+        service_container.register_singleton(
+            "ICacheManager", lambda: UnifiedCacheManager(default_strategy)
+        )
     except ImportError:
         pass
 
     # 注册数据管理器（如果存在）
     try:
         from zinfra.persistence.data_manager import DataManager
+
         service_container.register_singleton("IDataManager", DataManager)
     except ImportError:
         pass
@@ -237,6 +257,7 @@ def register_core_services(service_container: ServiceContainer) -> None:
 def bootstrap_service_container() -> ServiceContainer:
     """Bootstrap the service container with all core services."""
     from zinfra.di.container import Container
+
     base_container = Container.get_instance()
     service_container = ServiceContainer(base_container)
 

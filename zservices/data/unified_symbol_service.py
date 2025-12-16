@@ -8,7 +8,7 @@ from typing import Any
 
 from zservices.trading.universe_resolver import UniverseResolver
 
-from contracts.symbol_service_contracts import (
+from share.contracts.symbol_service_contracts import (
     IUnifiedSymbolService,
     SymbolResult,
     SymbolServiceConfig,
@@ -20,6 +20,12 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 from zservices.monitoring.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+
+
+class SymbolServiceError(Exception):
+    """符号服务异常"""
+    pass
+
 
 class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
     """统一符号获取服务实现"""
@@ -51,7 +57,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         try:
             # 使用默认配置
             if config is None:
-                from contracts.symbol_service_contracts import SymbolSource
+                from share.contracts.symbol_service_contracts import SymbolSource
                 config = SymbolServiceConfig(
                     source=SymbolSource.STOCK_POOL_MANAGER,
                     filter_st_stocks=True,
@@ -116,7 +122,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         try:
             # 使用默认配置
             if config is None:
-                from contracts.symbol_service_contracts import SymbolSource
+                from share.contracts.symbol_service_contracts import SymbolSource
                 config = SymbolServiceConfig(
                     source=SymbolSource.UNIVERSE_RESOLVER,
                     filter_st_stocks=False,
@@ -223,3 +229,21 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             return False
         except Exception:
             return False
+
+
+# ===== 全局单例和工厂函数 =====
+
+_unified_symbol_service_instance: UnifiedSymbolService | None = None
+
+
+def get_unified_symbol_service() -> UnifiedSymbolService:
+    """获取UnifiedSymbolService单例实例
+
+    Returns:
+        UnifiedSymbolService实例
+    """
+    global _unified_symbol_service_instance
+    if _unified_symbol_service_instance is None:
+        _unified_symbol_service_instance = UnifiedSymbolService(name="unified_symbol_service")
+        _unified_symbol_service_instance.initialize()
+    return _unified_symbol_service_instance

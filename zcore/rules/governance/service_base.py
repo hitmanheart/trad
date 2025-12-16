@@ -19,16 +19,13 @@ from functools import wraps
 from typing import Any
 
 from config.unified_config_v2 import UnifiedConfigManagerV2, _unified_config_manager
-from zinfra.base.audit import AuditLevel, audit_logger, generate_trace_id
+from share.di import get_global_registry
+from share.interfaces import AuditLevel, IAuditService
 
+# 从统一类型包导入枚举
+from share.types import ServiceHealthStatus
 
-class ServiceHealthStatus:
-    """服务健康状态枚举"""
-
-    HEALTHY = "healthy"
-    DEGRADED = "degraded"
-    UNHEALTHY = "unhealthy"
-    UNKNOWN = "unknown"
+audit_service = get_global_registry().get_service(IAuditService)
 
 
 class ServiceGovernanceBase(ABC):
@@ -52,7 +49,7 @@ class ServiceGovernanceBase(ABC):
         self._last_health_check = None
         self._service_start_time = datetime.now()
         # 初始化审计
-        self._init_trace_id = generate_trace_id()
+        self._init_trace_id = audit_service.generate_trace_id()
         self._initialized = False
         self._audit_service_lifecycle(
             "service_initialized",
@@ -106,7 +103,7 @@ class ServiceGovernanceBase(ABC):
         audit_data = {"service_name": self.service_name, "operation": operation, "result": result}
         if data:
             audit_data.update(data)
-        return audit_logger.log(
+        return audit_service.log(
             stage=f"{self.service_name}_operation",
             event="operation_completed",
             data=audit_data,
@@ -136,7 +133,7 @@ class ServiceGovernanceBase(ABC):
         exception_data = {"service_name": self.service_name, "operation": operation}
         if additional_data:
             exception_data.update(additional_data)
-        return audit_logger.log_exception(
+        return audit_service.log_exception(
             stage=f"{self.service_name}_exception",
             exception=exception,
             operation=operation,
@@ -159,7 +156,7 @@ class ServiceGovernanceBase(ABC):
         lifecycle_data = {"service_name": self.service_name, "event": event}
         if data:
             lifecycle_data.update(data)
-        return audit_logger.log(
+        return audit_service.log(
             stage="service_lifecycle",
             event=event,
             data=lifecycle_data,
@@ -178,7 +175,7 @@ class ServiceGovernanceBase(ABC):
             @wraps(func)
             def wrapper(*args, **kwargs):
                 op_name = operation_name or func.__name__
-                trace_id = generate_trace_id()
+                trace_id = audit_service.generate_trace_id()
                 start_time = time.time()
                 try:
                     # 记录操作开始

@@ -25,10 +25,10 @@ class StockDailyDataMetaManager(DataMetaManager):
 
     def _initialize(self, **kwargs) -> None:
         """初始化股票日线数据元信息管理器"""
-        super()._initialize(data_type="stock_daily", **kwargs)
+        super()._initialize(data_type="stock", **kwargs)
 
         # 获取股票日线数据配置
-        config = DATA_TYPE_CONFIGS.get("stock_daily", {})
+        config = DATA_TYPE_CONFIGS.get("stock", {})
 
         # 股票日线数据特定配置
         self.data_root = Path(
@@ -390,3 +390,5 @@ class StockDailyDataMetaManager(DataMetaManager):
 
         """
         return True
+
+    # ========== UnifiedBaseManager 抽象方法实现 ==========

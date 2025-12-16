@@ -5,13 +5,12 @@
 
 from typing import Any
 
+from share.interfaces.i_unified_data_validation_service import ValidationRule
 from share.types.validation_types import ValidationResult
 from zinfra.persistence.data_validation_framework import (
     ValidationIssue,
     ValidationSeverity,
 )
-
-from .basic_validation_rules import ValidationRule
 
 
 class DuplicateRecordRule(ValidationRule):

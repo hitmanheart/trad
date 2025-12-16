@@ -7,7 +7,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from contracts.fund_behavior_analysis_contract import validate_output
+from share.contracts.fund_behavior_analysis_contract import validate_output
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 
 

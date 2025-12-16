@@ -6,14 +6,14 @@
 import logging
 from pathlib import Path
 
-# ValidationResult应该从zcore.kernel.contracts导入，与data_validation_service_impl.py保持一致
-from zcore.kernel.contracts import ValidationResult
-
 # 修复导入错误，使用正确的模块路径
-from zinfra.interfaces.i_unified_data_validation_service import (
+from share.interfaces import (
     IUnifiedDataValidationService,
     ValidationLevel,
 )
+
+# ValidationResult应该从zcore.kernel.contracts导入，与data_validation_service_impl.py保持一致
+from zcore.kernel.contracts import ValidationResult
 
 
 class ValidationServiceAdapter:

@@ -9,22 +9,18 @@
 
 import logging
 from datetime import datetime
-from enum import Enum
 from typing import Any, Protocol
 
-from zinfra.base.audit import generate_trace_id
+from share.di import get_global_registry
+from share.interfaces import IAuditService
+
+# Migrated to share.types.training_types - 2024-12-19
+from share.types.training_types import TrainingStatus
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
+audit_service = get_global_registry().get_service(IAuditService)
 
-class TrainingStatus(Enum):
-    """训练状态枚举"""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    PAUSED = "paused"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
+# Backward compatibility imports
 
 
 class TrainingTask(Protocol):
@@ -124,7 +120,7 @@ class TrainingCoordinator(UnifiedBaseManager):
 
         """
         if task_id is None:
-            task_id = f"task_{generate_trace_id()}"
+            task_id = f"task_{audit_service.generate_trace_id()}"
 
         # 检查并发限制
         active_count = len([s for s in self._task_status.values()
@@ -140,7 +136,7 @@ class TrainingCoordinator(UnifiedBaseManager):
             "priority": priority,
             "submitted_at": datetime.now().isoformat(),
             "metadata": metadata or {},
-            "trace_id": generate_trace_id(),
+            "trace_id": audit_service.generate_trace_id(),
         }
 
         self._logger.info(f"训练任务已提交: {task_id}, 状态: {self._task_status[task_id]}")

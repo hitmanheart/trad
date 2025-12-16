@@ -2,6 +2,61 @@
 
 > **📖 文档定位**: 本文档(README2.md)专注于技术实现细节、操作指南和开发规范；项目整体架构和规划请参考 [README.md](./README.md)
 
+## 字段和枚举管理规范
+
+### 目录设计
+
+项目采用统一的类型管理架构，所有字段和枚举定义集中在 `share/types/` 目录：
+
+```
+share/types/
+├── core/           # 核心基础类型
+│   ├── base_enums.py      # 基础枚举类型
+│   └── base_fields.py     # 基础字段类型
+├── business/       # 业务相关类型
+│   ├── data_types.py      # 数据类型枚举
+│   ├── strategy_types.py  # 策略相关类型
+│   └── market_types.py    # 市场相关类型
+├── system/         # 系统相关类型
+│   ├── service_types.py   # 服务相关类型
+│   └── monitoring_types.py # 监控相关类型
+└── contracts/      # 契约定义
+    ├── field_contracts.py # 字段契约
+    └── data_contracts.py  # 数据契约
+```
+
+### 文件设计
+
+- **按业务域分层**: 相关的字段和枚举放在同一文件中
+- **就近原则**: 业务相关的类型定义就近管理
+- **单一职责**: 每个文件负责特定业务域的类型定义
+
+### 使用规则
+
+1. **统一导入**: 所有类型必须从 `share.types` 导入
+   ```python
+   from share.types import AuditLevel, TaskStatus, DataType
+   from share.types import BaseEntity, StrategyFields, DataContract
+   ```
+
+2. **禁止重复定义**: 严禁在其他模块中重复定义枚举
+3. **强制约束**: 使用 import-linter 防止违规导入
+4. **向后兼容**: 过渡期保持旧导入路径可用
+
+### 开发规范
+
+- 新增枚举必须在 `share/types/` 中定义
+- 字段定义优先使用基础字段类型
+- 契约定义用于跨模块数据传输
+- 所有类型定义必须有完整的文档注释
+
+### 架构优势
+
+- **统一管理**: 所有类型定义集中管理，避免重复和冲突
+- **分层清晰**: 按业务域和功能分层，便于维护和扩展
+- **依赖合理**: 核心类型零依赖，业务类型依赖核心类型
+- **扩展性强**: 支持新业务域和类型的快速接入
+
 最新设计与实现（统一元数据管理与Dry-run缓存命中）
 - GapAnalysisService._check_metadata_integrity 已完成真实实现：集成 MetaManagerFactory 获取元数据与摘要，返回状态与关键统计；支持 force_refresh 强制重算；诊断字段包括 status、file_count、total_size_mb、date_range、last_updated、quality_issues、cache_used、cache_ttl_hours。
 - 缺口下载后的元数据写回：GapDownloadMixin.execute_gap_download_template 在成功下载任意缺口后，调用 MetaManagerFactory.get_manager(normalized_type).refresh_cache() 与 export_metadata()，确保缓存与文件状态同步。

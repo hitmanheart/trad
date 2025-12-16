@@ -26,7 +26,7 @@ from zservices.trading.calendar_service import CalendarSource, get_calendar_serv
 
 from cache.baseline.baseline_result_cache import BaselineResultCache
 from cache.stock.stock_pool_cache import StockPoolCache
-from share.types.data_types import DataType
+from share.types import DataType
 from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.audit import audit_logger
@@ -483,7 +483,7 @@ class DataBaselineService:
         """计算单只股票的预期记录数"""
         if not active_days:
             return 0
-        if data_type == DataType.STOCK_DAILY:
+        if data_type == DataType.STOCK:
             # 股票日线数据: 每个交易日一条记录
             return len(active_days)
         elif data_type == DataType.FUND_DATA:
@@ -590,6 +590,54 @@ class DataBaselineService:
             清理是否成功
         """
         return self._baseline_cache.clear_all_caches()
+
+    def get_baseline(
+        self,
+        data_type: DataType,
+        years: int = 3,
+        include_delisted: bool = False,
+        include_suspended: bool = True,
+        trace_id: str | None = None,
+    ) -> DataBaseline:
+        """获取数据基线(便捷方法，默认近3年)
+
+        此方法是calculate_baseline()的便捷封装，默认计算从今天往前N年的数据基线。
+        用于缺口分析等场景，避免每次都手动计算日期范围。
+
+        Args:
+            data_type: 数据类型
+            years: 往前计算的年数，默认3年
+            include_delisted: 是否包含退市股票
+            include_suspended: 是否包含停牌股票
+            trace_id: 追踪ID
+
+        Returns:
+            DataBaseline: 数据基线对象
+
+        示例:
+            # 获取近3年的股票数据基线
+            baseline = service.get_baseline(DataType.STOCK)
+
+            # 获取近5年的基金数据基线
+            baseline = service.get_baseline(DataType.FUND_DATA, years=5)
+        """
+        # 计算日期范围：从今天往前N年
+        end_date = datetime.now().strftime("%Y-%m-%d")
+        start_date = (datetime.now() - timedelta(days=years * 365)).strftime("%Y-%m-%d")
+
+        self.logger.info(
+            f"获取数据基线: {data_type.value}, 往前{years}年 ({start_date} ~ {end_date})"
+        )
+
+        # 调用底层计算方法
+        return self.calculate_baseline(
+            data_type=data_type,
+            start_date=start_date,
+            end_date=end_date,
+            include_delisted=include_delisted,
+            include_suspended=include_suspended,
+            trace_id=trace_id,
+        )
 
     def clear_cache(self):
         """清空缓存"""

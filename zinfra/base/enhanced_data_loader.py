@@ -9,8 +9,13 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
-from ..cache.memory_cache_manager import MemoryCacheManager
 from ..exceptions import DataLoaderError
+from ..persistence.cache_strategy_manager import (
+    CacheLevel,
+    CachePriority,
+    CacheStrategy,
+    UnifiedCacheManager,
+)
 
 
 class EnhancedDataLoader(ABC):
@@ -37,10 +42,14 @@ class EnhancedDataLoader(ABC):
         self._source = None
 
         # 缓存管理器
-        self._cache_manager = MemoryCacheManager(
+        cache_strategy = CacheStrategy(
+            name=f"{name}_cache",
+            ttl_seconds=self._config.get("cache_ttl", 3600),
+            level=CacheLevel.MEMORY_ONLY,
+            priority=CachePriority.MEDIUM,
             max_size=self._config.get("cache_max_size", 1000),
-            default_ttl=self._config.get("cache_ttl", 3600),
         )
+        self._cache_manager = UnifiedCacheManager(cache_strategy)
 
         # 重试配置
         self._retry_attempts = self._config.get("retry_attempts", 3)
@@ -236,8 +245,8 @@ class EnhancedDataLoader(ABC):
         if "cache_max_size" in config:
             self._cache_manager.set_max_size(config["cache_max_size"])
         if "cache_ttl" in config:
-            # 注意：MemoryCacheManager没有直接设置ttl的方法，需要在set时指定
-            pass  # 添加pass语句以避免语法错误
+            # 注意：UnifiedCacheManager使用CacheStrategy配置TTL
+            pass  # TTL在创建CacheStrategy时设置
 
         # 更新重试配置
         if "retry_attempts" in config:

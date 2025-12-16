@@ -12,7 +12,7 @@ from optim.evolutionary_optimizer import EvolutionaryOptimizer
 
 from backtest.engine.backtest_engine import BacktestEngine
 from config import get_config
-from strategies.ai_traders.genetic_trader import GeneticTrader
+from strategies.ai_traders.genetic_trader import GeneticOptimizer
 from strategies.ai_traders.trader_stable import TradingEnv
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
 from zcore.evaluation.ssot_evaluator import SSOTEvaluator
@@ -58,7 +58,7 @@ def main():
 
         # 策略构建函数
         def strategy_creator(params):
-            return GeneticTrader(state_size, action_size, params)
+            return GeneticOptimizer(state_size, action_size, params)
 
         # 定义参数空间
         param_space = {

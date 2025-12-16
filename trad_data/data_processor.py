@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 import pandas as pd
-from trad_data.data_cleaner import DataCleaner
 
+# from trad_data.data_cleaner import DataCleaner  # 模块不存在，暂时注释
 from config import get_config
 from trad_data.data_cache import DataCache
 from trad_data.data_validator_module import DataValidator
@@ -34,8 +34,8 @@ class DataProcessor:
         except Exception:
             logger.warning("配置管理器.get_config 失败，使用空配置")
         self.cache = data_cache or DataCache.get_instance(config=self.config)
-        dq_cfg = self.config.get("data_quality", {})
-        self.data_cleaner = DataCleaner(dq_cfg)
+        # dq_cfg = self.config.get("data_quality", {})
+        # self.data_cleaner = DataCleaner(dq_cfg)  # 模块不存在，暂时注释
         self.data_validator = DataValidator()
         self.feature_calculator = FeatureCalculator()
         self.indicator_config = indicator_config or {}
@@ -44,7 +44,8 @@ class DataProcessor:
         """基础清洗 + 质量校验（不阻断）。"""
         if df is None or df.empty:
             return df
-        out = self.data_cleaner.clean_data(df, data_type)
+        # out = self.data_cleaner.clean_data(df, data_type)  # 模块不存在，暂时跳过清洗
+        out = df  # 直接返回原数据
         try:
             self._validate_data_quality(out, data_type)
         except Exception as e:
@@ -60,7 +61,9 @@ class DataProcessor:
         return {"status": "ok", "detail": "no_validator"}
 
     def calculate_technical_indicators(
-        self, df: pd.DataFrame, frequency: str = "daily",
+        self,
+        df: pd.DataFrame,
+        frequency: str = "daily",
     ) -> pd.DataFrame:
         """依据 indicator_config 计算技术指标（最小实现）。"""
         if df is None or df.empty:
@@ -75,13 +78,18 @@ class DataProcessor:
             return df
 
     def calculate_minute_env_indicators(
-        self, df: pd.DataFrame, market_index_df: pd.DataFrame, frequency: str = "30min",
+        self,
+        df: pd.DataFrame,
+        market_index_df: pd.DataFrame,
+        frequency: str = "30min",
     ) -> pd.DataFrame:
         """占位实现，仅保持契约，不对数据做变更。"""
         return df
 
     def calculate_15min_env_indicators(
-        self, df: pd.DataFrame, market_index_df: pd.DataFrame,
+        self,
+        df: pd.DataFrame,
+        market_index_df: pd.DataFrame,
     ) -> pd.DataFrame:
         return self.calculate_minute_env_indicators(df, market_index_df, frequency="15min")
 

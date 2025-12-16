@@ -17,13 +17,9 @@ from trad_data.metadata.manager_factory import MetaManagerFactory
 from zinfra.base.audit import generate_trace_id
 from zservices.data.gap_analysis_service import get_gap_analysis_service
 
+# 向后兼容导入
+from share.types import DataStatusLevel
 
-class DataStatusLevel(Enum):
-    """数据状态级别"""
-    GOOD = "good"  # 数据完整且最新
-    WARNING = "warning"  # 数据有部分外部依赖的缺失
-    ERROR = "error"  # 数据严重缺失或过期
-    UNKNOWN = "unknown"  # 无法确定状态
 
 @dataclass
 class DataGapInfo:
@@ -249,7 +245,7 @@ class UnifiedDataStatusService:
     def analyze_data_status_and_gaps(
         self,
         symbols: list[str],
-        data_type: str = "stock_daily",
+        data_type: str = "stock",
         window_start: str | None = None,
         window_end: str | None = None,
         enable_integrity_check: bool = True,
@@ -387,7 +383,7 @@ class UnifiedDataStatusService:
         analysis_time = datetime.now()
         try:
             # 1. 缺口分析 - 使用现有的GapAnalysisService
-            from share.types.data_types import DataType as GapDataType
+            from share.types import DataType as GapDataType
 
             # 转换数据类型
             gap_data_type = GapDataType.FUND_DATA if data_type == "fund_data" else GapDataType.STOCK
@@ -502,7 +498,7 @@ class UnifiedDataStatusService:
             )
 
     def get_quick_status(
-        self, symbols: list[str], data_type: str = "stock_daily", use_cache: bool = True
+        self, symbols: list[str], data_type: str = "stock", use_cache: bool = True
     ) -> DataStatusInfo:
         """快速获取数据状态(仅状态信息，不进行缺口详细分析)"""
         """
@@ -528,7 +524,7 @@ class UnifiedDataStatusService:
             # end_date = datetime.now()
             # start_date = end_date - timedelta(days=365 * 3)  # 3年窗口
             # 使用现有的GapAnalysisService执行快速缺口分析
-            from share.types.data_types import DataType as GapDataType
+            from share.types import DataType as GapDataType
 
             # 转换数据类型
             gap_data_type = GapDataType.FUND_DATA if data_type == "fund_data" else GapDataType.STOCK

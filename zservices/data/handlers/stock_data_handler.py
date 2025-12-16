@@ -7,9 +7,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from share.types.data_types import DataType as GapDataType
+from share.types import DataType as GapDataType
 from zinfra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
-from zservices.data.data_download_adapter import DataDownloadAdapter
+from zservices.data.data_download_service_impl import UnifiedDataDownloadService
 from zservices.data.gap_analysis_service import GapAnalysisService, GateDecision
 
 
@@ -17,13 +17,17 @@ class StockDataHandler:
     """Stock data handler
     Provides core functionality for stock data download, validation, and gap analysis
     """
-    def __init__(self):
+    def __init__(
+        self,
+        download_service: UnifiedDataDownloadService | None = None,
+        gap_analysis_service: GapAnalysisService | None = None,
+        validation_framework: DataValidationFramework | None = None,
+    ):
         self.logger = logging.getLogger(__name__)
-        # Core component initialization
-        # Use async adapter to avoid direct await method errors
-        self.adapter = DataDownloadAdapter()
-        self.gap_analysis_service = GapAnalysisService()
-        self.validation_framework = DataValidationFramework(ValidationLevel.NORMAL)
+        # Core component initialization - use dependency injection with fallback
+        self.download_service = download_service or UnifiedDataDownloadService()
+        self.gap_analysis_service = gap_analysis_service or GapAnalysisService()
+        self.validation_framework = validation_framework or DataValidationFramework(ValidationLevel.NORMAL)
         # Data directory location
         self.stock_data_dir = Path("/app/trad_data/unified/raw/stock")
         # Supported stock data types
@@ -51,11 +55,18 @@ class StockDataHandler:
         """
         try:
             self.logger.info(f"Starting stock data download: {len(symbols)} stocks, {start_date} to {end_date}")
-            # Use async adapter's stock download interface to return awaitable and avoid TypeError
-            result = await self.adapter.download_stock_data(
-                symbols=symbols, start_date=start_date, end_date=end_date, **kwargs
+            # Use download service directly instead of adapter
+            from zinfra.config.unified_data_type_manager import unified_data_type_manager
+            stock_type = unified_data_type_manager.get_storage_key(GapDataType.STOCK)
+
+            result = await self.download_service.download_data(
+                data_types=[stock_type],
+                symbols=symbols,
+                start_date=start_date,
+                end_date=end_date,
+                **kwargs,
             )
-            # Compatibility with old format: adapter returns success/message, unified as status field here
+            # Compatibility with old format
             if "status" not in result:
                 result["status"] = "completed" if result.get("success") else "failed"
             self.logger.info(f"Stock data download completed: {result.get('status', 'unknown')}")

@@ -15,18 +15,18 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from contracts.evolution_monitoring_contracts import (
+from share.contracts.evolution_monitoring_contracts import (
     EvolutionTimeRange,
     EvolutionVisualizationRequest,
     EvolutionVisualizationType,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
 
 # 延迟导入避免循环依赖
 try:
-    from zinfra.di.service_locator import ServiceLocator
+    from zinfra.di.service_locator import get_service_locator
     from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
     ENHANCED_FEATURES_AVAILABLE = True
 except ImportError:
@@ -40,9 +40,7 @@ class EvolutionMonitoringPage(ZBasePage):
 
     def __init__(self) -> None:
         """初始化进化监控页面"""
-        super().__init__()
-        self.title = "🧬 进化监控"
-        self.page_name = "evolution_monitoring"
+        super().__init__(page_name="evolution_monitoring", title="🧬 进化监控")
 
         # 集成现有服务（如果可用）
         self.evolution_monitor = None
@@ -50,7 +48,7 @@ class EvolutionMonitoringPage(ZBasePage):
         self.enhanced_features_available = False
 
         try:
-            service_locator = ServiceLocator.get_instance()
+            service_locator = get_service_locator()
             self.evolution_monitor = service_locator.try_get("evolution_monitor")
             if self.evolution_monitor:
                 self.visualization_enhanced = EvolutionVisualizationEnhanced(self.evolution_monitor)
@@ -58,12 +56,22 @@ class EvolutionMonitoringPage(ZBasePage):
                 logger.info("进化监控增强功能已启用")
         except Exception as e:
             logger.warning(f"进化监控增强功能初始化失败: {e}")
-            self.enhanced_features_available = False
 
-    def render(self) -> None:
+    # UnifiedBaseManager抽象方法实现
+    def _initialize_impl(self) -> None:
+        """初始化实现"""
+        pass
+
+    def _start_impl(self) -> None:
+        """启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """停止实现"""
+        pass
+
+    def render_content(self) -> None:
         """渲染进化监控页面"""
-        self.ensure_initialized()
-        st.title(self.title)
         st.markdown("---")
 
         # 根据增强功能可用性选择渲染模式
@@ -802,6 +810,28 @@ class EvolutionMonitoringPage(ZBasePage):
         except Exception as e:
             st.error(f"重置种群失败: {e!s}")
             self.logger.error(f"重置种群失败: {e}")
+
+    def _render_metrics_grid(self, title: str | None, metrics_data: list[dict], num_columns: int) -> None:
+        """渲染指标网格
+
+        Args:
+            title: 网格标题（可选）
+            metrics_data: 指标数据列表，每个元素包含 label, value, delta, help
+            num_columns: 列数
+        """
+        if title:
+            st.subheader(title)
+
+        cols = st.columns(num_columns)
+        for i, metric in enumerate(metrics_data):
+            with cols[i % num_columns]:
+                delta = metric.get("delta", "")
+                st.metric(
+                    label=metric["label"],
+                    value=metric["value"],
+                    delta=delta if delta else None,
+                    help=metric.get("help", "")
+                )
 
 
 # 导出类供其他模块使用

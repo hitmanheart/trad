@@ -14,8 +14,9 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from zinfra.exceptions import ServiceRegistrationError
+from share.exceptions import BusinessLogicError
 from zservices.interfaces.i_unified_service_registry import ServiceType
+from zservices.services.service_registry_adapters import ServiceRegistrationError
 from zservices.services.service_registry_manager import ServiceRegistryManager
 
 
@@ -166,7 +167,9 @@ class TestServiceRegistryManager:
 
         # Verify result
         assert result is mock_service
-        mock_facade.get_service_by_type.assert_called_once_with(ServiceType.DATA_SERVICE, "test_service")
+        mock_facade.get_service_by_type.assert_called_once_with(
+            ServiceType.DATA_SERVICE, "test_service"
+        )
 
     @patch("zservices.services.service_registry_manager.ServiceRegistryFacade")
     def test_list_services(self, mock_facade_class):
@@ -200,7 +203,9 @@ class TestServiceRegistryManager:
         manager.unregister_service(ServiceType.DATA_SERVICE, "test_service")
 
         # Verify facade unregister method called
-        mock_facade.unregister_service.assert_called_once_with(ServiceType.DATA_SERVICE, "test_service")
+        mock_facade.unregister_service.assert_called_once_with(
+            ServiceType.DATA_SERVICE, "test_service"
+        )
 
     @patch("zservices.services.service_registry_manager.ServiceRegistryFacade")
     def test_health_check(self, mock_facade_class):
@@ -224,7 +229,7 @@ class TestServiceRegistryManager:
         manager = ServiceRegistryManager()
 
         # Try to register service should raise exception
-        with pytest.raises(ServiceRegistrationError) as exc_info:
+        with pytest.raises(BusinessLogicError) as exc_info:
             manager.register_service(ServiceType.DATA_SERVICE, "test_service", Mock())
 
         assert "Service registry manager is not initialized" in str(exc_info.value)
@@ -310,7 +315,10 @@ class TestServiceRegistryManager:
 
         # Since update_service_status method doesn't exist, test other functionality
         # Test getting service statistics
-        mock_facade.get_service_statistics.return_value = {"total_services": 10, "active_services": 8}
+        mock_facade.get_service_statistics.return_value = {
+            "total_services": 10,
+            "active_services": 8,
+        }
 
         # Verify statistics returned
         # Note: This method may not exist, but we're testing the pattern
@@ -327,7 +335,9 @@ class TestServiceRegistryManager:
 
         # Since batch_register_services method doesn't exist, test single registration
         service_instance = Mock()
-        result = manager.register_service(ServiceType.DATA_SERVICE, "test_service", service_instance)
+        result = manager.register_service(
+            ServiceType.DATA_SERVICE, "test_service", service_instance
+        )
 
         # Verify registration success
         assert result is True
@@ -352,7 +362,9 @@ class TestServiceRegistryManager:
         manager.initialize()
 
         service_instance = Mock()
-        result = manager.register_service(ServiceType.DATA_SERVICE, "test_service", service_instance)
+        result = manager.register_service(
+            ServiceType.DATA_SERVICE, "test_service", service_instance
+        )
 
         # Verify registration success
         assert result is True
@@ -389,7 +401,9 @@ class TestServiceRegistryManager:
 
         # Verify retrieval success
         assert result is mock_service
-        mock_facade.get_service_by_type.assert_called_once_with(ServiceType.DATA_SERVICE, "test_service")
+        mock_facade.get_service_by_type.assert_called_once_with(
+            ServiceType.DATA_SERVICE, "test_service"
+        )
 
     def test_service_retrieval_when_not_initialized(self):
         """Test service retrieval when not initialized"""
@@ -407,7 +421,7 @@ class TestServiceRegistryManager:
         mock_services = [Mock(), Mock(), Mock()]
         mock_facade.list_all_services.return_value = {
             ServiceType.DATA_SERVICE: mock_services,
-            ServiceType.API_SERVICE: [Mock()]
+            ServiceType.API_SERVICE: [Mock()],
         }
         mock_facade_class.return_value = mock_facade
 
@@ -427,7 +441,7 @@ class TestServiceRegistryManager:
         mock_api_services = [Mock()]
         mock_facade.list_all_services.return_value = {
             ServiceType.DATA_SERVICE: mock_data_services,
-            ServiceType.API_SERVICE: mock_api_services
+            ServiceType.API_SERVICE: mock_api_services,
         }
         mock_facade_class.return_value = mock_facade
 

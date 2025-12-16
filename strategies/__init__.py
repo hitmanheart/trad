@@ -14,7 +14,7 @@ __all__ = [
     "BaseTrader",
     "EvolutionManager",
     "ExplorerTrader",
-    "GeneticTrader",
+    "GeneticOptimizer",
     "MarketEnvJudge",
     "ParameterOptimizer",
     "RLAgent",
@@ -25,7 +25,7 @@ __all__ = [
 _module_mapping = {
     "AIEvolutionaryFramework": "ai_traders.ai_evolutionary_framework",
     "BaseEnvTrader": "ai_traders.ai_base_trader",
-    "GeneticTrader": "ai_traders.genetic_trader",
+    "GeneticOptimizer": "ai_traders.genetic_trader",
     "EvolutionManager": "ai_traders.reinforcement_learning",
     "RLAgent": "ai_traders.base_agent",
     "UnifiedTrainingEvaluator": "ai_traders.unified_training_evaluator",

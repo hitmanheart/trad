@@ -19,16 +19,15 @@ class GateDecision(Enum):
 
 
 class GapDataType(Enum):
-    """缺口分析数据类型枚举"""
+    """缺口分析数据类型枚举（9种）"""
 
-    STOCK_DAILY = "stock_daily"  # 股票日线数据
-    STOCK_MINUTE = "stock_minute"  # 股票分钟数据
+    STOCK = "stock"  # 股票数据
+    # STOCK_MINUTE = "stock_minute"  # 股票分钟数据 【已删除 - 无消费者】
     FUND_DATA = "fund_data"  # 资金数据
     INDEX_DAILY = "index_daily"  # 指数日线数据
     NEWS_DATA = "news_data"  # 新闻数据（预留）
     FINANCIAL_DATA = "financial_data"  # 财报数据（预留）
     DRAGON_TIGER_LIST = "dragon_tiger_list"  # 龙虎榜数据
-    ENHANCED_MONEY_FLOW = "enhanced_money_flow"  # 增强资金流数据
     INSTITUTIONAL_FLOW = "institutional_flow"  # 机构资金流数据
 
 
@@ -78,7 +77,7 @@ class IGapAnalysisService(ABC):
     def analyze_gaps(
         self,
         symbols: list[str] | None = None,
-        data_type: GapDataType = GapDataType.STOCK_DAILY,
+        data_type: GapDataType = GapDataType.STOCK,
         use_full_market: bool = True,
         force_refresh: bool = False,
         trace_id: str | None = None,
@@ -105,7 +104,7 @@ class IGapAnalysisService(ABC):
     def get_symbol_gaps(
         self,
         symbol: str,
-        data_type: GapDataType = GapDataType.STOCK_DAILY,
+        data_type: GapDataType = GapDataType.STOCK,
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> list[GapInfo]:
@@ -124,7 +123,7 @@ class IGapAnalysisService(ABC):
 
     @abstractmethod
     def estimate_download_resources(
-        self, gaps: list[GapInfo], data_type: GapDataType = GapDataType.STOCK_DAILY,
+        self, gaps: list[GapInfo], data_type: GapDataType = GapDataType.STOCK,
     ) -> dict[str, int | float]:
         """估算下载资需求
 
@@ -151,7 +150,7 @@ class IGapAnalysisService(ABC):
 
     @abstractmethod
     def get_gap_statistics(
-        self, data_type: GapDataType = GapDataType.STOCK_DAILY, time_range_days: int = 30,
+        self, data_type: GapDataType = GapDataType.STOCK, time_range_days: int = 30,
     ) -> dict[str, Any]:
         """获取缺口统计信息
 

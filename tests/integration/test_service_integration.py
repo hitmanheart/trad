@@ -35,8 +35,7 @@ def test_service_integration():
     """Test service integration"""
     try:
         # Test basic imports - avoid circular import issues
-        from zservices.services.gap_analysis_service import GapAnalysisService
-
+        from zservices.data.gap_analysis_service import GapAnalysisService
         from zservices.services.stock_basic_info_service import StockBasicInfoService
 
         print("Core service classes imported correctly")

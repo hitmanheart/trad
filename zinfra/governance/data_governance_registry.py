@@ -16,7 +16,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from share.types.data_types import DataType
+from share.types import DataType
 
 logger = logging.getLogger(__name__)
 
@@ -357,11 +357,6 @@ class DataGovernanceManager:
             DataType.DRAGON_TIGER_LIST, {"read", "analyze"},
         )
 
-        # Enhanced money flow data access permission configuration
-        self._access_permissions.setdefault("money_flow_analyst", {}).setdefault(
-            DataType.ENHANCED_MONEY_FLOW, {"read", "analyze", "aggregate"},
-        )
-
         # Institutional money flow data access permission configuration
         self._access_permissions.setdefault("institutional_analyst", {}).setdefault(
             DataType.INSTITUTIONAL_FLOW, {"read", "analyze"},
@@ -370,7 +365,6 @@ class DataGovernanceManager:
         # Audit rule configuration
         for data_type in [
             DataType.DRAGON_TIGER_LIST,
-            DataType.ENHANCED_MONEY_FLOW,
             DataType.INSTITUTIONAL_FLOW,
         ]:
             self._audit_rules[data_type] = {

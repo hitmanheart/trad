@@ -15,7 +15,7 @@ from typing import Any
 from zinfra.persistence.data_orchestrator import DataOrchestrator
 from zinfra.persistence.data_service_registry import data_service_registry
 
-from share.types.data_types import DataType
+from share.types import DataType
 from zcore.rules.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 from zinfra.base.audit import audit_logger, generate_trace_id
 

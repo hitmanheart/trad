@@ -6,10 +6,11 @@ Test cache compatibility adapter
 Test cache compatibility adapter functionality for backward compatibility
 """
 
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
-from zinfra.cache.compatibility_adapter import CacheCompatibilityAdapter
+
+from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
 
 
 class TestCacheCompatibilityAdapter:
@@ -231,12 +232,14 @@ class TestCacheCompatibilityAdapter:
 class TestCacheCompatibilityAdapterIntegration:
     """Integration tests for CacheCompatibilityAdapter"""
 
-    def test_with_memory_cache_manager(self):
-        """Test integration with memory cache manager"""
+    def test_with_unified_cache_manager(self):
+        """Test integration with unified cache manager"""
         try:
-            from zinfra.cache.memory_cache_manager import MemoryCacheManager
+            from zinfra.interfaces.i_cache_manager import CacheStrategy
+            from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
-            cache_manager = MemoryCacheManager()
+            strategy_manager = CacheStrategyManager()
+            cache_manager = strategy_manager.get_cache_manager(CacheStrategy.MEMORY)
             adapter = CacheCompatibilityAdapter(cache_manager)
 
             # Test basic operations
@@ -248,26 +251,23 @@ class TestCacheCompatibilityAdapterIntegration:
             assert "test_key" not in adapter
 
         except ImportError:
-            pytest.skip("MemoryCacheManager not available")
+            pytest.skip("Unified cache system not available")
 
-    def test_with_redis_cache_manager(self):
-        """Test integration with Redis cache manager"""
+    def test_with_redis_unified_cache(self):
+        """Test integration with Redis unified cache"""
         try:
-            from zinfra.cache.redis_cache_manager import RedisCacheManager
+            from zinfra.interfaces.i_cache_manager import CacheStrategy
+            from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
-            # Mock Redis connection for testing
-            with patch('redis.Redis') as mock_redis:
-                mock_redis_instance = Mock()
-                mock_redis.return_value = mock_redis_instance
+            strategy_manager = CacheStrategyManager()
+            cache_manager = strategy_manager.get_cache_manager(CacheStrategy.REDIS)
+            adapter = CacheCompatibilityAdapter(cache_manager)
 
-                cache_manager = RedisCacheManager(host="localhost", port=6379)
-                adapter = CacheCompatibilityAdapter(cache_manager)
-
-                # Test that adapter can be created
-                assert adapter._cache_manager is cache_manager
+            # Test that adapter can be created
+            assert adapter._cache_manager is cache_manager
 
         except ImportError:
-            pytest.skip("RedisCacheManager not available")
+            pytest.skip("Unified cache system not available")
 
 
 if __name__ == "__main__":

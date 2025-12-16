@@ -8,7 +8,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from ..exceptions import RetryError
+from ..exceptions import TimeoutError as RetryError
 
 
 class DecoratorUtils:

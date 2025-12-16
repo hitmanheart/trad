@@ -10,7 +10,9 @@ from typing import Any
 import pandas as pd
 
 from zcore.mapping.unified_mapper import UnifiedMapper
-from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
+
+# 延迟导入避免循环依赖
+# from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 
 class MarketEnvConfig:
@@ -73,8 +75,8 @@ class UnifiedMarketEnvInterface:
         self.async_enabled = self.config.get("async_enabled", False)
         self.default_index_symbol = self.config.get("default_index_symbol", "000001.SH")
 
-        # 初始化市场环境官 - 使用新版服务
-        self.market_env_judge = MarketEnvJudgeService()
+        # 初始化市场环境官 - 使用延迟导入
+        self.market_env_judge = self._create_market_env_judge()
 
         # 初始化状态映射器
         self.market_state_mapper = UnifiedMapper()
@@ -83,6 +85,19 @@ class UnifiedMarketEnvInterface:
         self._cache: dict[str, dict[str, Any]] = {}
         self._cache_stats = {"hits": 0, "misses": 0, "size": 0}
         print("UnifiedMarketEnvInterface initialized")
+
+    def _create_market_env_judge(self):
+        """创建市场环境判断服务实例，使用服务注册机制避免循环依赖"""
+        try:
+            from share.di import get_global_registry
+            registry = get_global_registry()
+            market_judge_service = registry.get_service("market_env_judge_service")
+            if market_judge_service:
+                return market_judge_service
+        except Exception as e:
+            print(f"无法获取MarketEnvJudgeService: {e}")
+
+        return None
 
     def get_market_state(
         self,
@@ -172,6 +187,9 @@ class UnifiedMarketEnvInterface:
         """
         try:
             # 调用市场环境官的judge_market_state方法
+            if self.market_env_judge is None:
+                raise RuntimeError("MarketEnvJudgeService not available")
+
             result = self.market_env_judge.judge_market_state(
                 index_data=index_data,
                 concept_data=concept_data,

@@ -1,35 +1,18 @@
 #!/usr/bin/env python3
-"""服务容器抽象接口
+"""Service Container Interface
 
-定义依赖注入容器的标准契约，解决DI相关的循环依赖问题。
-提供服务注册、解析、生命周期管理的抽象接口。
-
-设计原则：
-1. 零依赖 - 不依赖任何具体实现
-2. 抽象优先 - 面向接口编程
-3. 类型安全 - 完整的类型注解
-4. 生命周期管理 - 支持单例、瞬态等模式
-
-Author: AI Assistant
-Date: 2024-12-19
+服务容器接口，提供依赖注入和服务管理功能。
 """
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from enum import Enum
 from typing import Any, Protocol, TypeVar
+
+# 从统一类型包导入枚举
+from share.types import ServiceScope
 
 # 类型变量
 T = TypeVar("T")
-
-
-class ServiceScope(Enum):
-    """服务生命周期范围"""
-
-    SINGLETON = "singleton"  # 单例
-    TRANSIENT = "transient"  # 瞬态
-    SCOPED = "scoped"        # 作用域
-    FACTORY = "factory"      # 工厂
 
 
 class IServiceContainer(Protocol[T]):

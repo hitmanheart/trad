@@ -3,7 +3,7 @@
 提供统一的配置管理功能，包括应用配置、数据类型配置、市场环境配置等。
 """
 
-from .app_config_manager import AppConfigManager
+from .app_config_manager import AppConfigManager, get_config
 from .application_config import ApplicationConfig
 from .config_manager import ConfigManager
 from .config_validator import ConfigValidator
@@ -22,5 +22,6 @@ __all__ = [
     'DataTypeCompatibility',
     'DataTypeConfigManager',
     'MarketEnvConfig',
-    'UnifiedDataTypeManager'
+    'UnifiedDataTypeManager',
+    'get_config'
 ]

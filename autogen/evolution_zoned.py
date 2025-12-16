@@ -59,13 +59,13 @@ class ZonedEvolutionRunner:
 
         def strategy_creator(params):
             """策略创建函数"""
-            from strategies.genetic_trader import GeneticTrader
+            from strategies.genetic_trader import GeneticOptimizer
 
             # 创建临时环境获取维度信息
             temp_env = env_creator()
             state_size = temp_env.observation_space.shape[0] * temp_env.observation_space.shape[1]
             action_size = temp_env.action_space.n
-            return GeneticTrader(state_size=state_size, action_size=action_size, config=params)
+            return GeneticOptimizer(state_size=state_size, action_size=action_size, config=params)
 
         # 定义参数空间
         param_space = {

@@ -13,7 +13,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 import pandas as pd
-from zservices.services.asset_universe_service import (
+
+from zservices.trading.universe_resolver import (
     AssetInfo,
     AssetType,
     UniverseResolver,

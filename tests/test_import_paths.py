@@ -21,8 +21,8 @@ class TestImportPaths(unittest.TestCase):
         try:
             # Test zinfra module
             # Test zcore module
-            from zcore.enums import HealthStatus
-            from zcore.kernel.exceptions import BaseError
+            from share.exceptions import BaseError
+            from share.types import HealthStatus
             from zinfra.base.audit import audit_logger
 
             self.assertIsNotNone(audit_logger)
@@ -109,7 +109,7 @@ class TestImportPaths(unittest.TestCase):
     def test_module_availability(self):
         """Test module availability"""
         # List of modules that should be available
-        expected_modules = ["zcore.enums", "zcore.kernel.exceptions", "zinfra.base.audit"]
+        expected_modules = ["zcore.enums", "share.exceptions", "zinfra.base.audit"]
 
         available_modules = []
         unavailable_modules = []

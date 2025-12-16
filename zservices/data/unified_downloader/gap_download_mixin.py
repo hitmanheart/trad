@@ -166,8 +166,8 @@ class GapDownloadMixin:
         """
         # 归一化到工厂类型
         type_mapping = {
-            "stock": "stock_daily",
-            "stock_daily": "stock_daily",
+            "stock": "stock",
+            "stock": "stock",
             "index": "index_daily",
             "index_daily": "index_daily",
             "fund": "fund_data",

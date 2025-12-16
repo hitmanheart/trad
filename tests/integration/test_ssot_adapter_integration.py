@@ -81,7 +81,7 @@ class TestSSOTAdapterIntegration:
         mock_ssot_evaluator.return_value = mock_evaluator_instance
 
         # Mock standardized evaluation request
-        from contracts.evaluation_contracts import (
+        from share.contracts.evaluation_contracts import (
             EvaluationConfig,
             EvaluationMode,
             EvaluationRequest,
@@ -134,7 +134,11 @@ class TestSSOTAdapterIntegration:
         adapter2._initialize_evaluators()
 
         # Calculate reward using same data (adapting to new interface)
-        from contracts.evaluation_contracts import EvaluationConfig, EvaluationMode, EvaluatorType
+        from share.contracts.evaluation_contracts import (
+            EvaluationConfig,
+            EvaluationMode,
+            EvaluatorType,
+        )
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SSOT,
             evaluation_mode=EvaluationMode.TRAINING
@@ -153,7 +157,11 @@ class TestSSOTAdapterIntegration:
         self.adapter._initialize_evaluators()
 
         # Test empty data
-        from contracts.evaluation_contracts import EvaluationConfig, EvaluationMode, EvaluatorType
+        from share.contracts.evaluation_contracts import (
+            EvaluationConfig,
+            EvaluationMode,
+            EvaluatorType,
+        )
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SSOT,
             evaluation_mode=EvaluationMode.TRAINING

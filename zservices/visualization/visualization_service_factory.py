@@ -4,9 +4,9 @@
 提供可视化服务的单例工厂实现，遵循项目统一架构设计，支持配置驱动的服务创建和依赖注入。
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Optional
 
-from zinfra.base.singleton_factory import SingletonFactory
+from zinfra.base.factory_base import SingletonFactory
 
 if TYPE_CHECKING:
     from zinfra.base.service_governance_base import ServiceConfigProtocol
@@ -64,7 +64,7 @@ class VisualizationServiceFactory(SingletonFactory):
     def _create_instance(
         self,
         config: dict[str, Any] | None = None,
-        config_manager: "ServiceConfigProtocol" | None = None,
+        config_manager: Optional["ServiceConfigProtocol"] = None,
         **kwargs: Any,
     ) -> Any:
         """创建可视化服务实例

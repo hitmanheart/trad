@@ -2,16 +2,19 @@
 
 本模块提供统一的数据管理器创建和管理功能，遵循项目标准工厂模式。
 继承SingletonFactory基类，确保架构一致性和线程安全。
+实现Share层IDataManagerFactory接口，解决循环依赖问题。
 """
 
 import logging
 from threading import RLock
+from typing import Any
 
+from share.interfaces.i_data_manager_factory import IDataManagerFactory
+from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from zinfra.base.factory_base import SingletonFactory
-from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
 
-class UnifiedDataManagerFactory(SingletonFactory[UnifiedDataManager]):
+class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataManagerFactory):
     """UnifiedDataManager工厂类
 
     基于SingletonFactory实现，支持：
@@ -19,10 +22,11 @@ class UnifiedDataManagerFactory(SingletonFactory[UnifiedDataManager]):
     - 多实例管理：通过instance_key参数管理命名实例
     - 强制新建：通过force_new参数强制创建新实例
     - 递归防护：防止循环创建导致的无限递归
+    - Share层接口：实现IDataManagerFactory接口
     """
 
     # 类级别的多实例管理
-    _managers: dict[str, UnifiedDataManager] = {}
+    _managers: dict[str, IUnifiedDataManager] = {}
     _managers_lock = RLock()
 
     # 递归防护机制
@@ -40,7 +44,7 @@ class UnifiedDataManagerFactory(SingletonFactory[UnifiedDataManager]):
         self.logger = logging.getLogger(self.__class__.__name__)
         self.logger.info(f"初始化{self.__class__.__name__}")
 
-    def _create_instance(self, **kwargs) -> UnifiedDataManager:
+    def _create_instance(self, **kwargs) -> IUnifiedDataManager:
         """创建UnifiedDataManager实例
 
         Args:
@@ -63,6 +67,9 @@ class UnifiedDataManagerFactory(SingletonFactory[UnifiedDataManager]):
             self._creating = True
 
         try:
+            # 延迟导入避免循环依赖
+            from zinfra.persistence.unified_data_manager import UnifiedDataManager
+
             # 获取配置 - 如果是类方法调用，使用默认配置
             base_config = getattr(self, "config", {})
             merged_config = {**base_config, **kwargs.get("config", {})}
@@ -78,47 +85,115 @@ class UnifiedDataManagerFactory(SingletonFactory[UnifiedDataManager]):
             with self._creation_lock:
                 self._creating = False
 
-    @classmethod
     def get_instance(
-        cls,
-        instance_key: str = None,
-        force_new: bool = False,
-        **kwargs,
-    ) -> UnifiedDataManager:
-        """获取UnifiedDataManager实例
-
-        支持单例模式和多实例模式:
-        - 默认返回单例实例
-        - 传入instance_key可获取命名实例
-        - 传入force_new=True强制创建新实例
+        self, instance_key: str = "default", create_if_not_exists: bool = True, **kwargs
+    ) -> IUnifiedDataManager:
+        """获取UnifiedDataManager实例（实例方法）
 
         Args:
             instance_key: 实例键名，用于多实例管理
-            force_new: 是否强制创建新实例
+            create_if_not_exists: 如果不存在是否创建，默认为True
             **kwargs: 传递给UnifiedDataManager的参数
 
         Returns:
-            UnifiedDataManager实例
-
+            IUnifiedDataManager: 数据管理器实例
         """
-        # 如果指定了实例键，使用多实例管理
-        if instance_key:
-            with cls._managers_lock:
-                if not force_new and instance_key in cls._managers:
-                    return cls._managers[instance_key]
+        with self._managers_lock:
+            if instance_key in self._managers:
+                return self._managers[instance_key]
 
-                # 创建新的命名实例
-                factory = cls()
-                manager = factory._create_instance(**kwargs)
-                cls._managers[instance_key] = manager
+            if create_if_not_exists:
+                manager = self._create_instance(**kwargs)
+                self._managers[instance_key] = manager
                 return manager
 
-        # 使用基类的单例机制
-        if force_new:
-            # 强制创建新实例时，先清除现有实例
-            cls._instance = None
+            return None
 
-        return super().get_instance(**kwargs)
+    @classmethod
+    def get_instance_static(
+        cls,
+        instance_key: str = "default",
+        force_new: bool = False,
+        **kwargs,
+    ) -> IUnifiedDataManager:
+        """静态方法获取实例
+
+        Args:
+            instance_key: 实例键，默认为"default"
+            force_new: 是否强制创建新实例，默认为False
+            **kwargs: 额外参数
+
+        Returns:
+            IUnifiedDataManager: 数据管理器实例
+        """
+        factory = cls._get_singleton()
+        return factory.get_instance(instance_key, True, **kwargs)
+
+    def create_instance(
+        self,
+        base_path: str | None = None,
+        cache_dir: str | None = None,
+        data_loader: Any = None,
+        config: dict[str, Any] | None = None,
+        **kwargs
+    ) -> IUnifiedDataManager:
+        """创建数据管理器实例（Share层接口实现）
+
+        Args:
+            base_path: 数据存储基础路径
+            cache_dir: 缓存目录路径
+            data_loader: 数据加载器实例
+            config: 配置字典
+            **kwargs: 其他参数
+
+        Returns:
+            新的数据管理器实例
+        """
+        create_kwargs = {
+            "base_path": base_path,
+            "cache_dir": cache_dir,
+            "data_loader": data_loader,
+            "config": config or {},
+            **kwargs
+        }
+        return self._create_instance(**create_kwargs)
+
+    def reset_factory(self) -> None:
+        """重置工厂状态（Share层接口实现）"""
+        self.clear_instances()
+
+    def get_all_instances(self) -> dict[str, IUnifiedDataManager]:
+        """获取所有管理的实例（Share层接口实现）
+
+        Returns:
+            实例字典，键为instance_key，值为实例
+        """
+        with self._managers_lock:
+            result = dict(self._managers)
+            if self._instance is not None:
+                result["default"] = self._instance
+            return result
+
+    def remove_instance(self, instance_key: str = "default") -> bool:
+        """移除指定实例（Share层接口实现）
+
+        Args:
+            instance_key: 实例标识键
+
+        Returns:
+            是否成功移除
+        """
+        if instance_key == "default":
+            if self._instance is not None:
+                self._instance = None
+                return True
+            return False
+
+        with self._managers_lock:
+            if instance_key in self._managers:
+                del self._managers[instance_key]
+                return True
+            return False
 
     @classmethod
     def clear_instances(cls) -> None:
@@ -150,10 +225,10 @@ _factory_instance = None
 _factory_lock = RLock()
 
 
-def get_unified_data_manager_factory() -> UnifiedDataManagerFactory:
+def get_unified_data_manager_factory() -> IDataManagerFactory:
     """获取全局统一数据管理器工厂实例
     Returns:
-        UnifiedDataManagerFactory实例
+        IDataManagerFactory实例
     """
     global _factory_instance
     if _factory_instance is None:

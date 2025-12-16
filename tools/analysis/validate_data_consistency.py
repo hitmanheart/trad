@@ -16,7 +16,7 @@ from zservices.services.gap_analysis_service import get_gap_analysis_service
 from zservices.unified_data_status_service import unified_data_status_service
 
 from config.path_manager import get_path_manager
-from share.types.data_types import DataType
+from share.types import DataType
 
 
 def get_sample_symbols():
@@ -89,7 +89,7 @@ def validate_stock_data_consistency():
         # 使用UnifiedDataStatusService分析
         print("\n系统口径分析 (UnifiedDataStatusService):")
         analysis_result = status_service.analyze_data_status_and_gaps(
-            symbols=sample_symbols, data_type="stock_daily", use_cache=False,
+            symbols=sample_symbols, data_type="stock", use_cache=False,
         )
 
         print(f"  - 状态级别: {analysis_result.status_info.status_level.name}")

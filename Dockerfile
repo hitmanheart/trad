@@ -56,7 +56,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     git \
     unzip \
+    locales \
     && rm -rf /var/lib/apt/lists/*
+
+# Set up UTF-8 locale
+RUN sed -i '/zh_CN.UTF-8/s/^# //g' /etc/locale.gen && \
+    sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen && \
+    locale-gen zh_CN.UTF-8 en_US.UTF-8 && \
+    update-locale LANG=zh_CN.UTF-8 LC_ALL=zh_CN.UTF-8
 
 # Copy installed python packages from builder stage
 COPY --from=builder /usr/local /usr/local
@@ -76,6 +83,9 @@ COPY . .
 ENV PATH=/usr/local/bin:/usr/local/sbin:$PATH \
     PYTHONPATH=/app:$PYTHONPATH \
     PYTHONUNBUFFERED=1 \
+    PYTHONIOENCODING=utf-8 \
+    LANG=zh_CN.UTF-8 \
+    LC_ALL=zh_CN.UTF-8 \
     TZ=Asia/Shanghai \
     LOG_LEVEL=INFO \
     LD_LIBRARY_PATH=/usr/lib:$LD_LIBRARY_PATH

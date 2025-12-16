@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""统一数据元数据管理器
+"""
+统一数据元数据管理器
 
 设计目标：
-1. 为股票、资金、指数数据创建统一的元数据管理器架构
+1. 为股票、资产、指数数据创建统一的元数据管理架构
 2. 支持不同数据类型的特殊处理逻辑
-3. 基于现有DataMetaManager基类，提供标准化接口
-4. 集成数据状态管理和缺口分析能力
+3. 基于DataMetaManager父类提供标准化接口
+4. 完成数据状态评估和缺口分析能力
 5. 支持ERROR状态数据的统一处理机制
 
 核心功能：
-- 统一的元数据管理接口
+- 统一元数据管理接口
 - 数据类型特定的处理逻辑
-- 标准化的数据状态枚举
-- 完整的缺口分析集成
+- 准确的数据状态跟踪
+- 完整的缺口分析集合
 - ERROR状态数据的统一处理
 """
 
@@ -22,18 +23,17 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
-# 确保项目根目录在 sys.path 中
+# 确保项目目录在sys.path中
 sys.path.insert(0, "/app")
 
-from share.types.data_types import DataType
+from share.types.business.data_types import DataType
 from trad_data.metadata.data_meta_manager import DataMetaManager
 from zinfra.base.audit import audit_logger, generate_trace_id
 
 
 class DataStatus(Enum):
     """数据状态枚举
-
-    定义数据的基本状态：
+    定义数据的基本状态，包括：
     - COMPLETE: 数据完整
     - PARTIAL: 数据部分缺失
     - NO_DATA: 无数据
@@ -52,11 +52,10 @@ class DataStatus(Enum):
 
 
 class DataStatusLevel(Enum):
-    """数据状态级别枚举
-
-    统一定义数据状态，支持不同数据类型的状态管理：
-    - COMPLETE: 数据完整，无缺口
-    - PARTIAL: 数据部分缺失，有缺口但可用
+    """数据状态等级枚举
+    统一定义数据状态，支持不同数据类型的状态评估：
+    - COMPLETE: 数据完整且无缺口
+    - PARTIAL: 数据部分缺失但有缺口
     - MISSING: 数据大量缺失或完全缺失
     - ERROR: 数据存在错误或损坏
     - UNKNOWN: 状态未知或无法确定
@@ -73,30 +72,28 @@ class DataStatusLevel(Enum):
 
     @classmethod
     def from_coverage_ratio(cls, coverage_ratio: float) -> "DataStatusLevel":
-        """根据覆盖率确定数据状态级别
-
+        """根据覆盖率确定数据状态等级
         Args:
-            coverage_ratio: 数据覆盖率 (0.0-1.0)
+            coverage_ratio: 数据覆盖率(0.0-1.0)
 
         Returns:
-            DataStatusLevel: 对应的状态级别
-
+            DataStatusLevel: 对应的状态等级
         """
         if coverage_ratio >= 0.95:
             return cls.COMPLETE
-        if coverage_ratio >= 0.7:
+        elif coverage_ratio >= 0.7:
             return cls.PARTIAL
-        if coverage_ratio > 0.0:
+        elif coverage_ratio > 0.0:
             return cls.MISSING
-        return cls.UNKNOWN
+        else:
+            return cls.UNKNOWN
 
 
 class CoverageMetrics(Enum):
-    """覆盖率指标枚举
-
+    """覆盖指标枚举
     定义不同维度的覆盖率计算方式：
-    - SYMBOL_COVERAGE: 标的覆盖率（有数据的标的数/总标的数）
-    - DATE_COVERAGE: 日期覆盖率（有数据的日期数/预期日期数）
+    - SYMBOL_COVERAGE: 标的覆盖率（实际标的数/总标的数）
+    - DATE_COVERAGE: 日期覆盖率（实际日期数/预期日期数）
     - RECORD_COVERAGE: 记录覆盖率（实际记录数/预期记录数）
     - FILE_COVERAGE: 文件覆盖率（实际文件数/预期文件数）
     """
@@ -116,11 +113,11 @@ class DataQualityMetrics:
 
     统一定义数据质量评估指标：
     - coverage_metrics: 各维度覆盖率指标
-    - status_level: 整体数据状态级别
+    - status_level: 总体数据状态等级
     - error_count: 错误数据数量
     - warning_count: 警告数据数量
     - last_update: 最后更新时间
-    - quality_score: 综合质量评分 (0.0-1.0)
+    - quality_score: 综合质量评分(0.0-1.0)
     """
 
     coverage_metrics: dict[CoverageMetrics, float]
@@ -136,7 +133,7 @@ class DataQualityMetrics:
             self.quality_score = 0.0
             return
 
-        # 基础覆盖率权重
+        # 基础覆盖权重
         weights = {
             CoverageMetrics.SYMBOL_COVERAGE: 0.3,
             CoverageMetrics.DATE_COVERAGE: 0.3,
@@ -144,7 +141,7 @@ class DataQualityMetrics:
             CoverageMetrics.FILE_COVERAGE: 0.15,
         }
 
-        # 计算加权平均覆盖率
+        # 计算加权平均覆盖
         weighted_coverage = sum(
             self.coverage_metrics.get(metric, 0.0) * weight for metric, weight in weights.items()
         )
@@ -161,13 +158,13 @@ class DataQualityMetrics:
 class UnifiedDataGap:
     """统一数据缺口定义
 
-    标准化的数据缺口表示，支持不同数据类型：
+    统一的数据缺口表示，支持不同数据类：
     - data_type: 数据类型
-    - symbol: 标的代码（可选，对于指数等全局数据可为空）
+    - symbol: 标的代码（可为空，对于指数等全量数据为空）
     - missing_dates: 缺失的日期列表
-    - gap_type: 缺口类型（连续缺口、零散缺口等）
+    - gap_type: 缺口类型（连续缺失、零值缺失等）
     - severity: 缺口严重程度
-    - estimated_records: 预估缺失记录数
+    - estimated_records: 预计缺失记录数
     """
 
     data_type: DataType
@@ -193,10 +190,10 @@ class UnifiedDataGap:
         else:
             self.severity = "low"
 
-        # 估算缺失记录数（基于数据类型的平均记录数）
+        # 估算缺失记录数（基于数据类型的日记录数）
         records_per_date = {
             DataType.STOCK_DAILY: 1,
-            DataType.STOCK_MINUTE: 240,  # 4小时交易时间
+            # DataType.STOCK_MINUTE: 240,  # 4小时交易时间 【已删除】
             DataType.FUND_DATA: 1,
             DataType.INDEX_DAILY: 1,
         }
@@ -207,10 +204,10 @@ class UnifiedDataGap:
 class UnifiedDataMetaManager(DataMetaManager):
     """统一数据元数据管理器
 
-    基于DataMetaManager基类，提供统一的元数据管理能力：
+    基于DataMetaManager父类，提供统一的元数据管理能力：
     1. 支持多种数据类型的统一管理
-    2. 提供标准化的数据状态和质量评估
-    3. 集成缺口分析和ERROR状态处理
+    2. 提供统一的数据状态和质量评估
+    3. 生成缺口分析和ERROR状态处理
     4. 支持数据类型特定的处理逻辑
     """
 
@@ -221,7 +218,6 @@ class UnifiedDataMetaManager(DataMetaManager):
             data_type: 数据类型
             data_dir: 数据目录路径
             **kwargs: 其他配置参数
-
         """
         self.data_type = data_type
         self._quality_metrics: DataQualityMetrics | None = None
@@ -237,7 +233,7 @@ class UnifiedDataMetaManager(DataMetaManager):
         self._setup_type_specific_config()
 
     def _setup_type_specific_config(self):
-        """设置数据类型特定的配置"""
+        """设置数据类型特定配置"""
         # 股票数据特定配置
         if DataType.is_stock_related(self.data_type):
             self.config.update(
@@ -246,7 +242,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                     "min_symbols_threshold": 3000,
                     "quality_check_enabled": True,
                     "supports_realtime_update": True,
-                },
+                }
             )
 
         # 基金数据特定配置
@@ -257,7 +253,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                     "min_symbols_threshold": 1000,
                     "quality_check_enabled": True,
                     "supports_realtime_update": False,
-                },
+                }
             )
 
         # 指数数据特定配置
@@ -268,7 +264,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                     "min_symbols_threshold": 10,
                     "quality_check_enabled": True,
                     "supports_realtime_update": True,
-                },
+                }
             )
 
     def get_data_quality_metrics(self, force_refresh: bool = False) -> DataQualityMetrics:
@@ -279,7 +275,6 @@ class UnifiedDataMetaManager(DataMetaManager):
 
         Returns:
             DataQualityMetrics: 数据质量指标
-
         """
         if self._quality_metrics is None or force_refresh:
             self._quality_metrics = self._calculate_quality_metrics()
@@ -292,29 +287,29 @@ class UnifiedDataMetaManager(DataMetaManager):
             # 获取基础元数据
             metadata = self.get_metadata()
 
-            # 计算各维度覆盖率
+            # 计算覆盖指标率
             coverage_metrics = self._calculate_coverage_metrics(metadata)
 
-            # 确定整体状态级别
+            # 确定总体状态等级
             overall_coverage = (
                 sum(coverage_metrics.values()) / len(coverage_metrics) if coverage_metrics else 0.0
             )
             status_level = DataStatusLevel.from_coverage_ratio(overall_coverage)
 
-            # 统计错误和警告
+            # 统计错误警告数
             error_count = len(
                 [
                     issue
                     for issue in metadata.get("quality_issues", [])
                     if issue.get("level") == "error"
-                ],
+                ]
             )
             warning_count = len(
                 [
                     issue
                     for issue in metadata.get("quality_issues", [])
                     if issue.get("level") == "warning"
-                ],
+                ]
             )
 
             return DataQualityMetrics(
@@ -335,25 +330,22 @@ class UnifiedDataMetaManager(DataMetaManager):
             )
 
     def _calculate_coverage_metrics(self, metadata: dict[str, Any]) -> dict[CoverageMetrics, float]:
-        """计算覆盖率指标
-
+        """计算覆盖指标
         Args:
-            metadata: 元数据字典
-
+            metadata: 元数字典
         Returns:
-            Dict[CoverageMetrics, float]: 各维度覆盖率
-
+            Dict[CoverageMetrics, float]: 覆盖指标率
         """
         coverage_metrics = {}
 
         try:
-            # 标的覆盖率
+            # 标的覆盖
             total_symbols = metadata.get("total_symbols", 0)
             covered_symbols = metadata.get("covered_symbols", 0)
             if total_symbols > 0:
                 coverage_metrics[CoverageMetrics.SYMBOL_COVERAGE] = covered_symbols / total_symbols
 
-            # 日期覆盖率
+            # 日期覆盖
             expected_dates = metadata.get("expected_trading_days", 0)
             actual_dates = metadata.get("actual_trading_days", 0)
             if expected_dates > 0:
@@ -374,22 +366,20 @@ class UnifiedDataMetaManager(DataMetaManager):
                 coverage_metrics[CoverageMetrics.FILE_COVERAGE] = actual_files / expected_files
 
         except Exception as e:
-            self.logger.error(f"计算覆盖率指标失败: {e}")
+            self.logger.error(f"计算覆盖指标失败: {e}")
 
         return coverage_metrics
 
     def analyze_data_gaps(
-        self, symbols: list[str] | None = None, date_range: tuple[date, date] | None = None,
+        self, symbols: list[str] | None = None, date_range: tuple[date, date] | None = None
     ) -> list[UnifiedDataGap]:
         """分析数据缺口
 
         Args:
-            symbols: 要分析的标的列表，None时分析所有标的
-            date_range: 日期范围，None时使用默认范围
-
+            symbols: 要分析的标的列表（None则分析所有标的）
+            date_range: 日期范围（None则使用默认范围）
         Returns:
-            List[UnifiedDataGap]: 统一格式的数据缺口列表
-
+            List[UnifiedDataGap]: 统一格式的数据缺口分析
         """
         try:
             gaps = []
@@ -397,7 +387,7 @@ class UnifiedDataMetaManager(DataMetaManager):
             # 获取元数据
             metadata = self.get_metadata()
 
-            # 基于数据类型的特定缺口分析逻辑
+            # 对于数据类型的特定缺口分析逻辑
             if DataType.is_stock_related(self.data_type):
                 gaps.extend(self._analyze_stock_gaps(metadata, symbols, date_range))
             elif DataType.is_fund_related(self.data_type):
@@ -418,11 +408,20 @@ class UnifiedDataMetaManager(DataMetaManager):
         symbols: list[str] | None,
         date_range: tuple[date, date] | None,
     ) -> list[UnifiedDataGap]:
-        """分析股票数据缺口"""
+        """分析股票数据缺口
+
+        Args:
+            metadata: 元数据字典
+            symbols: 要分析的标的列表
+            date_range: 日期范围
+
+        Returns:
+            List[UnifiedDataGap]: 股票数据缺口列表
+        """
         gaps = []
 
         # 股票数据特定的缺口分析逻辑
-        # 这里可以实现基于交易日历的缺口检测
+        # 这里可以实现基于交易日历的缺口检查
         # 考虑停牌、退市等特殊情况
 
         return gaps
@@ -433,11 +432,20 @@ class UnifiedDataMetaManager(DataMetaManager):
         symbols: list[str] | None,
         date_range: tuple[date, date] | None,
     ) -> list[UnifiedDataGap]:
-        """分析基金数据缺口"""
+        """分析基金数据缺口
+
+        Args:
+            metadata: 元数据字典
+            symbols: 要分析的标的列表
+            date_range: 日期范围
+
+        Returns:
+            List[UnifiedDataGap]: 基金数据缺口列表
+        """
         gaps = []
 
         # 基金数据特定的缺口分析逻辑
-        # 考虑基金的净值更新频率等特点
+        # 考虑基金净值更新频率等特点
 
         return gaps
 
@@ -447,29 +455,33 @@ class UnifiedDataMetaManager(DataMetaManager):
         symbols: list[str] | None,
         date_range: tuple[date, date] | None,
     ) -> list[UnifiedDataGap]:
-        """分析指数数据缺口"""
+        """分析指数数据缺口
+
+        Args:
+            metadata: 元数据字典
+            symbols: 要分析的标的列表
+            date_range: 日期范围
+
+        Returns:
+            List[UnifiedDataGap]: 指数数据缺口列表
+        """
         gaps = []
 
         # 指数数据特定的缺口分析逻辑
-        # 指数数据通常更稳定，重点检查连续性
-
+        # 指数数据通常比较稳定，重点检查连续性
         return gaps
 
     def handle_error_status_data(self, trace_id: str | None = None) -> dict[str, Any]:
         """处理ERROR状态数据
-
-        统一处理ERROR状态数据的识别、统计和修复建议：
-        1. 识别ERROR状态的数据文件和记录
-        2. 分析ERROR的原因和影响范围
+        统一处理ERROR状态数据的识别、统计和修复建议
+        1. 识别ERROR状态的数据文件并记录
+        2. 分析ERROR原因和影响范围
         3. 提供修复建议和自动修复选项
         4. 记录ERROR处理的审计日志
-
         Args:
-            trace_id: 追踪ID，用于审计日志串联
-
+            trace_id: 跟踪ID用于审计日志串联
         Returns:
             Dict[str, Any]: ERROR状态处理结果
-
         """
         if trace_id is None:
             trace_id = generate_trace_id()
@@ -481,7 +493,7 @@ class UnifiedDataMetaManager(DataMetaManager):
             # 筛选ERROR级别的问题
             error_issues = [issue for issue in quality_issues if issue.get("level") == "error"]
 
-            # 分析ERROR类型和分布
+            # 分析ERROR类型分布
             error_analysis = self._analyze_error_patterns(error_issues)
 
             # 生成修复建议
@@ -525,7 +537,22 @@ class UnifiedDataMetaManager(DataMetaManager):
             }
 
     def _analyze_error_patterns(self, error_issues: list[dict[str, Any]]) -> dict[str, Any]:
-        """分析ERROR模式"""
+        """分析ERROR模式
+
+        分析ERROR问题的模式分布，识别主要错误类型：
+        - 文件损坏
+        - 文件缺失
+        - 数据格式错误
+        - 编码错误
+        - 权限错误
+        - 其他错误
+
+        Args:
+            error_issues: ERROR问题列表
+
+        Returns:
+            Dict[str, Any]: ERROR模式分析结果
+        """
         patterns = {
             "file_corruption": 0,
             "missing_files": 0,
@@ -553,7 +580,19 @@ class UnifiedDataMetaManager(DataMetaManager):
         return patterns
 
     def _generate_repair_suggestions(self, error_analysis: dict[str, Any]) -> list[dict[str, Any]]:
-        """生成修复建议"""
+        """生成修复建议
+
+        根据ERROR分析结果生成具体的修复建议：
+        - 文件损坏：重新下载
+        - 文件缺失：下载缺失文件
+        - 数据格式错误：检查格式并更新解析逻辑
+
+        Args:
+            error_analysis: ERROR分析结果
+
+        Returns:
+            List[Dict[str, Any]]: 修复建议列表
+        """
         suggestions = []
 
         for error_type, count in error_analysis.items():
@@ -566,7 +605,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                             "action": "重新下载损坏的数据文件",
                             "priority": "high",
                             "auto_fixable": True,
-                        },
+                        }
                     )
                 elif error_type == "missing_files":
                     suggestions.append(
@@ -576,17 +615,17 @@ class UnifiedDataMetaManager(DataMetaManager):
                             "action": "下载缺失的数据文件",
                             "priority": "high",
                             "auto_fixable": True,
-                        },
+                        }
                     )
                 elif error_type == "data_format_errors":
                     suggestions.append(
                         {
                             "type": "data_format_errors",
                             "description": f"发现{count}个数据格式错误",
-                            "action": "检查数据源格式变更，更新解析逻辑",
+                            "action": "检查数据源格式并更新解析逻辑",
                             "priority": "medium",
                             "auto_fixable": False,
-                        },
+                        }
                     )
 
         return suggestions
@@ -622,7 +661,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                 "gap_analysis": {
                     "total_gaps": len(self._unified_gaps),
                     "critical_gaps": len(
-                        [g for g in self._unified_gaps if g.severity == "critical"],
+                        [g for g in self._unified_gaps if g.severity == "critical"]
                     ),
                     "high_gaps": len([g for g in self._unified_gaps if g.severity == "high"]),
                     "estimated_missing_records": sum(

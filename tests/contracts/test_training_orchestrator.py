@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from contracts.training_orchestrator_schema import (
+from share.contracts.training_orchestrator_schema import (
     IOAlignment,
     TrainingOrchestratorInterface,
     TrainingTaskConfig,

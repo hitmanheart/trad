@@ -12,7 +12,7 @@ from typing import Any
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zinfra.base.audit import generate_trace_id
 from zinfra.config.config_manager import ConfigManager
 from zinfra.di.service_locator import get_service_locator

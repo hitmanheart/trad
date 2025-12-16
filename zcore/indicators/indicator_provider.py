@@ -10,8 +10,7 @@ from typing import Any
 
 import pandas as pd
 
-from share.interfaces import IIndicatorCalculator
-from zinfra.interfaces.i_data_manager import IDataManager
+from share.interfaces import IDataManager, IIndicatorCalculator
 
 from .technical_indicator_calculator import TechnicalIndicatorCalculator
 

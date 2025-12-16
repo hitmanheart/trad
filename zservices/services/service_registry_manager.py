@@ -138,9 +138,13 @@ class ServiceRegistryManager:
     def _initialize_ui_service_adapter(self) -> None:
         """初始化UI服务适配器"""
         try:
+            # 延迟导入避免循环依赖
+            import importlib
+
             # 尝试导入现有的UI服务注册表
             # 获取全局UI服务注册表实例
-            from zui.base.ui_base import service_registry
+            ui_base_module = importlib.import_module("zui.base.ui_base")
+            service_registry = ui_base_module.service_registry
 
             # 创建适配器
             adapter = UIServiceRegistryAdapter(service_registry)

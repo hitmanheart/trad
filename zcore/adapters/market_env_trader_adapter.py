@@ -9,7 +9,7 @@ import pandas as pd
 from zcore.market_state.provider import MarketStateProvider
 
 from zcore.mapping.unified_mapper import UnifiedMapper
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 class MarketEnvTrader(UnifiedBaseManager):

@@ -14,10 +14,14 @@ Date: 2024-12-19
 import logging
 from typing import Any
 
-from zcore.interfaces.i_unified_data_validation_service import IUnifiedDataValidationService
-from zinfra.persistence.memory_cache_manager import MemoryCacheManager
-
+from share.interfaces import IUnifiedDataValidationService
 from zinfra.base.factory_base import ThreadSafeFactory
+from zinfra.persistence.cache_strategy_manager import (
+    CacheLevel,
+    CachePriority,
+    CacheStrategy,
+    UnifiedCacheManager,
+)
 from zinfra.persistence.unified_data_validation_service_impl import (
     UnifiedDataValidationServiceImpl,
 )
@@ -75,11 +79,15 @@ class ValidationServiceFactory(ThreadSafeFactory[IUnifiedDataValidationService])
             # 创建性能监控器
             performance_monitor = self._get_performance_monitor()
 
-            # 创建内存缓存管理器
-            memory_cache = MemoryCacheManager(
-                default_ttl=3600,  # 1小时
+            # 创建统一缓存管理器
+            cache_strategy = CacheStrategy(
+                name="validation_cache",
+                ttl_seconds=3600,  # 1小时
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.MEDIUM,
                 max_size=10000,
             )
+            memory_cache = UnifiedCacheManager(cache_strategy)
             self._cache_manager = ValidationCacheManager(
                 cache_manager=memory_cache,
                 performance_monitor=performance_monitor,

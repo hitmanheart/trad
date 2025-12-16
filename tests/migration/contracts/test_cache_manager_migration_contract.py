@@ -372,12 +372,12 @@ class TestCacheManagerMigrationIntegration:
             'UnifiedCacheManager': {
                 'methods': ['get', 'set', 'delete', 'exists', 'clear'],
                 'backward_compatible': True,
-                'migration_required': True
+                'migration_required': False
             },
-            'RedisCacheManager': {
-                'methods': ['get', 'set', 'delete', 'exists', 'clear'],
+            'CacheStrategyManager': {
+                'methods': ['get_cache_manager', 'register_strategy'],
                 'backward_compatible': True,
-                'migration_required': True
+                'migration_required': False
             }
         }
 

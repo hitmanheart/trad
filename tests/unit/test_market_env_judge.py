@@ -20,13 +20,13 @@ from share.contracts.market_env_contracts import (
     MarketEnvJudgeOutputContract,
     TraderAdaptationContract,
 )
+from share.types.business_types import TraderType
 from share.types.market_environment_types import (
     MarketEnvironment,
     TrendDirection,
     VolatilityState,
 )
 from tests.base import BaseTestCase
-from zcore.enums import TraderType
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 

@@ -1,12 +1,11 @@
 import logging
 from typing import Any
 
-from zservices.autogen.persistence.mongo_adapter import MongoPersistenceAdapter as MongoAdapter
-
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zservices.autogen.evaluator import StrategyEvaluator as Evaluator
 from zservices.autogen.generator import StrategyGenerator
 from zservices.autogen.monitor import StrategyEvolutionMonitor
+from zservices.autogen.persistence.mongo_adapter import MongoPersistenceAdapter as MongoAdapter
 
 logger = logging.getLogger(__name__)
 

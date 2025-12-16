@@ -1,23 +1,14 @@
 #!/usr/bin/env python3
-"""
-服务编排器接口定义
-定义服务编排器的标准接口, 用于服务生命周期管理、依赖关系处理和编排逻辑.
+"""服务编排接口定义
+
+注意：ServiceState 已迁移到 share.types.performance_types
 """
 
 from abc import ABC, abstractmethod
-from enum import Enum
 from typing import Any
 
-
-class ServiceState(Enum):
-    """服务状态"""
-
-    STOPPED = "stopped"  # 已停止
-    STARTING = "starting"  # 启动中
-    RUNNING = "running"  # 运行中
-    STOPPING = "stopping"  # 停止中
-    FAILED = "failed"  # 失败
-    UNKNOWN = "unknown"  # 未知状态
+# 向后兼容导入
+from share.types.performance_types import ServiceState
 
 
 class IServiceOrchestrator(ABC):

@@ -9,7 +9,7 @@ from dataclasses import fields
 import numpy as np
 import pytest
 
-from contracts.unified_evaluator_schema import PerformanceMetrics
+from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 
 class TestPerformanceMetricsContract:

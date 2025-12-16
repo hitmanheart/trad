@@ -184,10 +184,10 @@ if "torch" not in sys.modules:
 
 
 import pytest
-import zservices.services.gap_analysis_service as gap_module
-from zservices.services.gap_analysis_service import GapAnalysisService, GapDataType
 
-from zinfra.exceptions import GapAnalysisException
+import zservices.data.gap_analysis_service as gap_module
+from zinfra.exceptions import BusinessLogicError
+from zservices.data.gap_analysis_service import GapAnalysisService, GapDataType
 
 
 def _make_service_for_tests() -> GapAnalysisService:
@@ -281,7 +281,7 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
     gap_module.unified_data_type_manager = mock_unified_data_type_manager
 
     # Test that exception is raised instead of using fallback
-    with pytest.raises(GapAnalysisException, match="Baseline data calculation failed"):
+    with pytest.raises(BusinessLogicError, match="Baseline data calculation failed"):
         service._analyze_gaps_for_symbols(
             symbols=["000001.SZ", "000002.SZ"],
             data_type=GapDataType.STOCK,
@@ -299,7 +299,7 @@ def test_target_symbols_resolution_failure_raises_exception(monkeypatch) -> None
     )
 
     # Test that exception is raised instead of using fallback
-    with pytest.raises(GapAnalysisException, match="Target symbol resolution error"):
+    with pytest.raises(BusinessLogicError, match="Target symbol resolution error"):
         service._resolve_target_symbols(
             symbols=None,
             data_type=GapDataType.STOCK,
@@ -315,7 +315,7 @@ def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
     service._ensure_dependency_health = Mock()
 
     # Mock _convert_to_baseline_data_type to return a valid type
-    service._convert_to_baseline_data_type = Mock(return_value="stock_daily")
+    service._convert_to_baseline_data_type = Mock(return_value="stock")
 
     # Mock _validate_input_parameters to avoid validation issues
     service._validate_input_parameters = Mock()

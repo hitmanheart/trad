@@ -10,7 +10,15 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
-from zservices.data.types import DownloadTask, TaskStatus, TaskType
+from zservices.data.data_download_service_impl import DownloadTask
+from zservices.data.news_data_downloader import TaskStatus
+from enum import Enum
+
+class TaskType(Enum):
+    """任务类型枚举"""
+    DOWNLOAD = "download"
+    PROCESS = "process"
+    VALIDATE = "validate"
 
 
 class BreakpointResumeManager:

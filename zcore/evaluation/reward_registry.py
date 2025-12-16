@@ -7,14 +7,14 @@
 import logging
 from collections import defaultdict
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     IRewardFunction,
     IRewardFunctionRegistry,
     RewardCalculationContext,
     RewardFunctionConfig,
     RewardResult,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 
 logger = logging.getLogger(__name__)
 

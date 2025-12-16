@@ -17,7 +17,7 @@ import pandas as pd
 from config.unified_config_v2 import get_moe_detailed_config
 
 # 导入现有交易员 - 延迟导入避免循环依赖
-# from strategies.ai_traders.trader_stable import StableTrader
+# from strategies.moe.trader_stable import StableTrader
 from strategies.moe.interfaces import ActionType, ExpertPrediction, ExpertType, IExpertModel
 from zinfra.logging.log_config import get_logger
 
@@ -1271,29 +1271,6 @@ class ExpertModelFactory:
             return StableTrader(config)
         raise ValueError(f"不支持的专家类型: {expert_type.value}")
 
-    @staticmethod
-    def create_expert_legacy(expert_type: str, config: dict[str, Any]) -> BaseExpert:
-        """创建专家模型（兼容旧版本）
-
-        Args:
-            expert_type: 专家类型 ("stable", "trend", "opportunistic")
-            config: 专家配置
-
-        Returns:
-            专家模型实例
-
-        """
-        expert_classes = {
-            "stable": StableExpert,
-            "trend": TrendExpert,
-            "opportunistic": OpportunisticExpert,
-        }
-
-        expert_class = expert_classes.get(expert_type.lower())
-        if expert_class is None:
-            raise ValueError(f"未知的专家类型: {expert_type}")
-
-        return expert_class(config)
 
     @staticmethod
     def create_all_experts(config: dict[str, Any] | None = None) -> dict[str, IExpertModel]:
@@ -1346,52 +1323,6 @@ class ExpertModelFactory:
 
         return experts
 
-    @staticmethod
-    def create_all_experts_legacy(config: dict[str, Any] | None = None) -> dict[str, BaseExpert]:
-        """创建所有专家模型（兼容旧版本）
-
-        Args:
-            config: 可选的配置字典
-
-        Returns:
-            专家模型字典
-
-        """
-        if config is None:
-            config = {}
-
-        # 从MoE配置中获取专家配置
-        try:
-            detailed_config = get_moe_detailed_config()
-            if detailed_config and "expert_models" in detailed_config:
-                expert_configs = detailed_config["expert_models"]
-            else:
-                expert_configs = {}
-        except Exception as e:
-            logger.warning(f"加载专家配置失败，使用默认配置: {e}")
-            expert_configs = {}
-
-        experts = {}
-        expert_types = ["stable", "trend", "opportunistic"]
-
-        for expert_type in expert_types:
-            try:
-                # 合并配置
-                expert_config = {
-                    **expert_configs.get(f"{expert_type}_expert", {}),
-                    **config.get(expert_type, {}),
-                }
-
-                expert = ExpertModelFactory.create_expert_legacy(expert_type, expert_config)
-                experts[expert_type] = expert
-
-                logger.info(f"成功创建{expert_type}专家模型")
-
-            except Exception as e:
-                logger.error(f"创建{expert_type}专家模型失败: {e}")
-
-        return experts
-
 
 # 便捷函数
 def create_expert_ensemble(config: dict[str, Any] | None = None) -> dict[str, IExpertModel]:
@@ -1405,19 +1336,6 @@ def create_expert_ensemble(config: dict[str, Any] | None = None) -> dict[str, IE
 
     """
     return ExpertModelFactory.create_all_experts(config)
-
-
-def create_expert_ensemble_legacy(config: dict[str, Any] | None = None) -> dict[str, BaseExpert]:
-    """创建专家集合的便捷函数（兼容旧版本）
-
-    Args:
-        config: 可选的配置字典
-
-    Returns:
-        专家模型字典
-
-    """
-    return ExpertModelFactory.create_all_experts_legacy(config)
 
 
 def get_expert_predictions(

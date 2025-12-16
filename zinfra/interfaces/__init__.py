@@ -4,7 +4,9 @@
 """
 
 from .data_catalog_service import IDataCatalogService
+from .i_cache_manager import ICacheManager
 
 __all__ = [
     "IDataCatalogService",
+    "ICacheManager",
 ]

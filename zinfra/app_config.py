@@ -9,9 +9,6 @@ from config.config_manager import ConfigManager
 
 # 接口类型定义 - 通过字符串引用避免直接导入
 # 这些接口将通过DI容器动态解析，避免分层架构违规
-# 缓存层实现
-from zinfra.cache import MemoryCacheManager, MultiLevelCacheManager, RedisCacheManager
-
 # 业务服务实现
 from zinfra.di import Container
 
@@ -105,45 +102,22 @@ class AppConfig:
 
     def _register_cache_managers(self, config: dict) -> None:
         """注册缓存管理器"""
-        cache_type = config.get("type", "multi_level")
+        from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
-        if cache_type == "memory":
-            # 纯内存缓存
-            self._container.register_factory(
-                "ICacheManager",
-                lambda container: MemoryCacheManager(
-                    max_size=config.get("max_size", 1000),
-                    default_ttl=config.get("default_ttl", 3600),
-                ),
-                allow_override=True,
-            )
-        elif cache_type == "redis":
-            # Redis缓存
-            self._container.register_factory(
-                "ICacheManager",
-                lambda container: RedisCacheManager(
-                    host=config.get("redis_host", "redis"),
-                    port=config.get("redis_port", 6379),
-                    db=config.get("redis_db", 0),
-                ),
-                allow_override=True,
-            )
-        else:
-            # 多级缓存（默认）
-            self._container.register_factory(
-                "ICacheManager",
-                lambda container: MultiLevelCacheManager(
-                    l1_cache=MemoryCacheManager(),
-                    l2_cache=RedisCacheManager(
-                        redis_url=f"redis://{config.get('redis', {}).get('host', 'redis')}:"
-                        f"{config.get('redis', {}).get('port', 6379)}/"
-                        f"{config.get('redis', {}).get('db', 0)}"
-                    ),
-                ),
-                allow_override=True,
-            )
+        cache_type = config.get("type", "default")
 
-        logger.debug(f"已注册缓存管理器: {cache_type}")
+        # 创建缓存策略管理器
+        cache_strategy_manager = CacheStrategyManager()
+
+        # 注册缓存策略管理器工厂
+        self._container.register_factory(
+            "ICacheManager",
+            lambda container: cache_strategy_manager.get_cache_manager(cache_type) or
+                            cache_strategy_manager.get_cache_manager("default"),
+            allow_override=True,
+        )
+
+        logger.debug(f"已注册统一缓存管理器: {cache_type}")
 
     def _register_data_managers(self, config: dict) -> None:
         """注册数据管理器"""

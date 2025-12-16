@@ -26,5 +26,15 @@ def read_root():
     return {"message": "Welcome to the Trading System API"}
 
 
+@app.get("/health")
+def health_check():
+    """简单健康检查端点，用于容器健康检测。
+
+    返回HTTP 200以及基本信息，避免因后端依赖不可用导致容器标记为不健康。
+    后续可扩展为检查数据库、缓存、外部服务等。
+    """
+    return {"status": "ok", "version": "1.0.0"}
+
+
 # 注册路由，避免重复添加前缀，因为evolution.router已经定义了prefix="/api/v1"
 app.include_router(evolution.router)

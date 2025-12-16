@@ -14,9 +14,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
     def __init__(self) -> None:
         """初始化新闻政策训练页面"""
-        super().__init__()
-        self.title = "📰 新闻政策训练"
-        _ = "news_policy_training"
+        super().__init__(page_name="news_policy_training", title="🗞 新闻政策训练")
         self.current_training_task: dict[str, Any] | None = None
         self.training_models = {
             "sentiment_model": {
@@ -36,13 +34,29 @@ class NewsPolicyTrainingPage(ZBasePage):
             },
         }
 
-    def render(self) -> None:
+    # UnifiedBaseManager抽象方法实现
+    def _initialize_impl(self) -> None:
+        """初始化实现"""
+        pass
+
+    def _start_impl(self) -> None:
+        """启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """停止实现"""
+        pass
+
+    def _post_stop(self) -> None:
+        """停止后处理"""
+        pass
+
+    def render_content(self) -> None:
         """渲染新闻政策训练主界面"""
-        st.title(self.title)
         st.markdown("---")
 
         # 创建标签页
-        tab1, tab2, tab3 = st.tabs(["🏋️ 训练管理", "📈 训练历史", "⚙️ 配置管理"])
+        tab1, tab2, tab3 = st.tabs(["🏋️ 训练管理", "📚 训练历史", "⚙️ 配置管理"])
 
         with tab1:
             self._render_training_management()
@@ -136,11 +150,11 @@ class NewsPolicyTrainingPage(ZBasePage):
             },
             {
                 "type": "number_input",
-                "label": "早停耐心值",
+                "label": "早停容忍值",
                 "min_value": 3,
                 "max_value": 20,
                 "value": 5,
-                "help": "连续多少轮无改善后停止训练",
+                "help": "连续多少轮无改善即停止训练",
                 "key": "early_stopping_patience",
             },
         ]
@@ -248,7 +262,7 @@ class NewsPolicyTrainingPage(ZBasePage):
                     st.progress(progress)
 
         # 训练日志
-        st.subheader("📝 训练日志")
+        st.subheader("📋 训练日志")
         logs = self.current_training_task.get("logs", [])
         if logs:
             for log in logs[-5:]:  # 只显示最近5条日志
@@ -258,7 +272,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
     def _render_training_history(self) -> None:
         """渲染训练历史标签页"""
-        st.subheader("📈 训练历史")
+        st.subheader("📚 训练历史")
 
         # 模拟训练历史数据
         history_data = [
@@ -295,8 +309,8 @@ class NewsPolicyTrainingPage(ZBasePage):
         def format_status(status):
             if status == "完成":
                 return "✅ 完成"
-            if status == "进行中":
-                return "🟡 进行中"
+            if status == "运行中":
+                return "🟡 运行中"
             if status == "失败":
                 return "❌ 失败"
             return status
@@ -314,14 +328,14 @@ class NewsPolicyTrainingPage(ZBasePage):
         successful_trainings = len(df[df["状态"] == "✅ 完成"])
         success_rate = successful_trainings / total_trainings if total_trainings > 0 else 0
 
-        # 计算平均准确率（仅针对成功的训练）
+        # 计算平均准确率（仅针对成功训练）
         successful_data = df[df["状态"] == "✅ 完成"]
         avg_accuracy = successful_data["准确率"].mean() if len(successful_data) > 0 else 0
 
         # 训练统计指标配置
         training_stats_data = [
             {"label": "总训练次数", "value": total_trainings, "help": "历史总训练任务数量"},
-            {"label": "成功率", "value": f"{success_rate:.1%}", "help": "训练成功的比例"},
+            {"label": "成功率", "value": f"{success_rate:.1%}", "help": "训练成功率比例"},
             {"label": "平均准确率", "value": f"{avg_accuracy:.2%}", "help": "成功训练的平均准确率"},
         ]
 
@@ -362,7 +376,7 @@ class NewsPolicyTrainingPage(ZBasePage):
                 "label": "内存限制",
                 "options": ["4GB", "8GB", "16GB", "32GB"],
                 "index": 1,
-                "help": "设置训练过程的内存使用限制",
+                "help": "设置训练进程的内存使用限制",
                 "key": "memory_limit",
             },
             {
@@ -401,7 +415,7 @@ class NewsPolicyTrainingPage(ZBasePage):
                     )
 
         # 数据预处理配置
-        st.subheader("🔧 数据预处理")
+        st.subheader("🧪 数据预处理")
 
         # 数据预处理配置数据
         preprocessing_config = [
@@ -615,7 +629,7 @@ class NewsPolicyTrainingPage(ZBasePage):
         self.current_training_task = {
             "model_id": model_id,
             "params": params,
-            "status": "进行中",
+            "status": "运行中",
             "current_epoch": 0,
             "total_epochs": params["epochs"],
             "loss": 0.0,
@@ -627,6 +641,6 @@ class NewsPolicyTrainingPage(ZBasePage):
 
 
 def render_news_policy_training() -> None:
-    """兼容旧入口的新闻政策训练渲染函数"""
+    """兼容性入口的新闻政策训练渲染函数"""
     page = NewsPolicyTrainingPage()
     page.render()

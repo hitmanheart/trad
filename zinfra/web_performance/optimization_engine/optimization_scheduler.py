@@ -11,21 +11,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from share.types import TaskStatus
 from zinfra.logging import get_logger
 
 from .optimization_strategy_manager import OptimizationLevel, OptimizationResult, OptimizationType
 from .performance_analyzer import IssueSeverity, PerformanceAnalyzer, PerformanceIssue
-
-
-class TaskStatus(Enum):
-    """任务状态"""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    SKIPPED = "skipped"
 
 
 class TaskPriority(Enum):

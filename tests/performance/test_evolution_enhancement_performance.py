@@ -12,10 +12,10 @@ import pandas as pd
 import pytest
 
 from config.unified_config_v2 import get_evolution_enhancement_config
-from contracts.evolution_monitoring_contracts import EvolutionTimeRange
+from share.contracts.evolution_monitoring_contracts import EvolutionTimeRange
+from share.types.business_types import TraderType
 from tests.base.base_test_case import BaseTestCase
 from zcore.domain.market_env_judge import MarketEnvJudge
-from zcore.enums import TraderType
 from zinfra.logging import get_logger
 from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
 

@@ -17,14 +17,14 @@ import pandas as pd
 import pytest
 
 from config.unified_config_v2 import get_evolution_enhancement_config
-from contracts.evolution_monitoring_contracts import (
+from share.contracts.evolution_monitoring_contracts import (
     EvolutionSummaryStats,
     EvolutionTimeRange,
     EvolutionVisualizationType,
 )
+from share.types.business_types import TraderType
 from tests.base.base_test_case import BaseTestCase
 from zcore.domain.market_env_judge import MarketEnvironment, MarketEnvJudge
-from zcore.enums import TraderType
 from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
 
 

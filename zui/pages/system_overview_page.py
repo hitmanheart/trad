@@ -10,10 +10,11 @@ from zui.base import ZBasePage
 # 尝试导入真实服务，如果失败则使用模拟实现
 try:
     from zservices.system.background_service_manager import BackgroundServiceManager
-    from zservices.system.system_status import SystemStatus
+
+    from zservices.governance.service_orchestrator import ServiceOrchestrator
 except ImportError:
     # 如果无法导入真实服务，使用模拟实现
-    class SystemStatus:
+    class ServiceOrchestrator:
         def __init__(self):
             pass
 
@@ -47,22 +48,32 @@ class SystemOverviewPage(ZBasePage):
 
     def __init__(self) -> None:
         """初始化系统概览页面"""
-        super().__init__()
-        self.title = "🖥️ 系统概览"
-        self.page_name = "system_overview"
+        super().__init__(page_name="system_overview", title="🖥️ 系统概览")
 
         # 初始化系统状态服务
         try:
-            self.system_status = SystemStatus()
+            self.service_orchestrator = ServiceOrchestrator()
             self.service_manager = BackgroundServiceManager()
         except Exception as e:
             self.logger.error(f"初始化系统状态服务失败: {e}")
-            self.system_status = None
+            self.service_orchestrator = None
             self.service_manager = None
 
-    def render(self) -> None:
+    # UnifiedBaseManager抽象方法实现
+    def _initialize_impl(self) -> None:
+        """初始化实现"""
+        pass
+
+    def _start_impl(self) -> None:
+        """启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """停止实现"""
+        pass
+
+    def render_content(self) -> None:
         """渲染系统概览主界面"""
-        st.title(self.title)
         st.markdown("---")
 
         # 创建标签页，使用较短的标签名称
@@ -102,7 +113,13 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("📊 系统状态")
 
         # 获取系统状态
-        all_status = self.system_status.get_all_status()
+        all_status = None
+        if self.service_orchestrator:
+            try:
+                all_status = self.service_orchestrator.get_all_status()
+            except Exception as e:
+                self.logger.error(f"获取系统状态失败: {e}")
+                all_status = None
 
         # 系统运行状态 - 使用数据驱动的指标网格
         is_running = True  # 模拟系统运行状态
@@ -481,6 +498,28 @@ class SystemOverviewPage(ZBasePage):
         """重启核心服务"""
         # 这里应该调用真实的核心服务重启逻辑
         st.success("🔄 核心服务重启命令已发送")
+
+    def _render_metrics_grid(self, title: str | None, metrics_data: list[dict], num_columns: int) -> None:
+        """渲染指标网格
+
+        Args:
+            title: 网格标题（可选）
+            metrics_data: 指标数据列表，每个元素包含 label, value, delta, help
+            num_columns: 列数
+        """
+        if title:
+            st.subheader(title)
+
+        cols = st.columns(num_columns)
+        for i, metric in enumerate(metrics_data):
+            with cols[i % num_columns]:
+                delta = metric.get("delta", "")
+                st.metric(
+                    label=metric["label"],
+                    value=metric["value"],
+                    delta=delta if delta else None,
+                    help=metric.get("help", "")
+                )
 
 
 def render_system_overview() -> None:

@@ -16,13 +16,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
-
-class TaskStatus(Enum):
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
+from share.types import TaskStatus
 
 
 class TaskType(Enum):

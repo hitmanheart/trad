@@ -13,15 +13,17 @@
 import logging
 from typing import Any
 
-from contracts.training_contracts import (
+from share.contracts.training_contracts import (
     ParameterMigrationInfo,
     TrainingAlgorithm,
     TrainingConfig,
     TrainingMode,
 )
-from zinfra.base.audit import generate_trace_id
+from share.di import get_global_registry
+from share.interfaces import IAuditService
 
 logger = logging.getLogger(__name__)
+audit_service = get_global_registry().get_service(IAuditService)
 
 
 class ParameterConverter:
@@ -86,7 +88,7 @@ class ParameterConverter:
             转换后的TrainingConfig和迁移信息
 
         """
-        trace_id = generate_trace_id()
+        trace_id = audit_service.generate_trace_id()
         logger.info(f"开始参数转换: {trace_id}", extra={"trace_id": trace_id})
 
         # 初始化迁移信息

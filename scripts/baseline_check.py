@@ -10,7 +10,7 @@ import sys
 
 def run_command(cmd: str, description: str) -> tuple[bool, str]:
     """Execute command and return result"""
-    print(f"🔍 {description}...")
+    print(f"ð {description}...")
     try:
         result = subprocess.run(
             cmd,
@@ -35,7 +35,7 @@ def check_ruff() -> tuple[bool, int, str]:
     )
 
     if success:
-        return True, 0, "✅ Ruff check passed"
+        return True, 0, "â Ruff check passed"
 
     # Count errors
     error_count = len([line for line in output.split("\n") if line.strip()])
@@ -61,7 +61,7 @@ def check_pytest() -> tuple[bool, str]:
 
 def main():
     """Main function"""
-    print("🎯 Baseline validation started")
+    print("ð¯ Baseline validation started")
     print("=" * 50)
 
     all_passed = True
@@ -69,9 +69,9 @@ def main():
     # 1. Ruff check
     ruff_passed, error_count, ruff_output = check_ruff()
     if ruff_passed:
-        print("✅ Ruff check: Passed")
+        print("â Ruff check: Passed")
     else:
-        print(f"❌ Ruff check: Found {error_count} issues")
+        print(f"â Ruff check: Found {error_count} issues")
         if error_count <= 20:  # Show details for few errors
             print("Details:")
             print(ruff_output[:1000])  # Limit output length
@@ -82,9 +82,9 @@ def main():
     # 2. Pytest check
     pytest_passed, pytest_output = check_pytest()
     if pytest_passed:
-        print("✅ Pytest check: Passed")
+        print("â Pytest check: Passed")
     else:
-        print("❌ Pytest check: Failed")
+        print("â Pytest check: Failed")
         print("Details:")
         print(pytest_output[:1500])  # Limit output length
         all_passed = False
@@ -93,10 +93,10 @@ def main():
     print("=" * 50)
 
     if all_passed:
-        print("🎉 Baseline validation passed, ready to refactor")
+        print("ð Baseline validation passed, ready to refactor")
         return 0
-    print("⚠️  Baseline validation failed, fix issues before refactoring")
-    print("\n💡 Fix suggestions:")
+    print("â ï¸  Baseline validation failed, fix issues before refactoring")
+    print("\nð¡ Fix suggestions:")
     if not ruff_passed:
         print("  - Run 'ruff check --fix' to auto-fix some issues")
         print("  - Manually fix remaining code quality issues")
@@ -104,7 +104,7 @@ def main():
         print("  - Check test environment and dependencies")
         print("  - Fix failed test cases")
 
-    print("\n🔄 Re-run after fix: python scripts/baseline_check.py")
+    print("\nð Re-run after fix: python scripts/baseline_check.py")
     return 1
 
 

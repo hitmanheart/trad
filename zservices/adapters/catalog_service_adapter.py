@@ -13,7 +13,7 @@ import logging
 from datetime import date, datetime
 from typing import Any
 
-from share.types.data_types import DataType
+from share.types import DataType
 from zcore.interfaces import IDataCatalogService
 from zinfra.persistence.unified_data_access_service import UnifiedDataAccessService
 

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""第一阶段：环境稳定化
+"""ç¬¬ä¸é¶æ®µï¼ç¯å¢ç¨³å®å
 ==================
 
-解决torch/scipy与覆盖率工具的冲突问题，建立稳定的开发环境基线。
+è§£å³torch/scipyä¸è¦ççå·¥å·çå²çªé®é¢ï¼å»ºç«ç¨³å®çå¼åç¯å¢åºçº¿ã
 
-主要任务：
-1. 修复覆盖率报告生成问题
-2. 建立兼容的测试配置
-3. 验证核心功能正常运行
-4. 创建环境快照和回滚机制
+ä¸»è¦ä»»å¡ï¼
+1. ä¿®å¤è¦ççæ¥åçæé®é¢
+2. å»ºç«å¼å®¹çæµè¯éç½®
+3. éªè¯æ ¸å¿åè½æ­£å¸¸è¿è¡
+4. åå»ºç¯å¢å¿«ç§ååæ»æºå¶
 
-作者: AI Assistant
-创建时间: 2024-01-20
+ä½è: AI Assistant
+åå»ºæ¶é´: 2024-01-20
 """
 
 import logging
@@ -19,32 +19,32 @@ import subprocess
 import sys
 from pathlib import Path
 
-# 配置日志
+# éç½®æ¥å¿
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 
 class EnvironmentStabilizer:
-    """环境稳定化执行器"""
+    """ç¯å¢ç¨³å®åæ§è¡å¨"""
 
     def __init__(self, project_root: Path):
         self.project_root = project_root
         self.backup_files = []
 
     def create_compatible_coverage_config(self) -> bool:
-        """创建兼容的覆盖率配置"""
-        logger.info("🔧 创建兼容的覆盖率配置...")
+        """åå»ºå¼å®¹çè¦ççéç½®"""
+        logger.info("ð§ åå»ºå¼å®¹çè¦ççéç½®...")
 
-        # 备份原配置
+        # å¤ä»½åéç½®
         original_config = self.project_root / ".coveragerc"
         if original_config.exists():
             backup_config = self.project_root / ".coveragerc.backup"
             original_config.rename(backup_config)
             self.backup_files.append(("coveragerc", backup_config, original_config))
-            logger.info(f"✅ 原配置已备份至: {backup_config}")
+            logger.info(f"â åéç½®å·²å¤ä»½è³: {backup_config}")
 
-        # 创建新的兼容配置
-        compatible_config = """# 兼容配置 - 解决torch/scipy冲突
+        # åå»ºæ°çå¼å®¹éç½®
+        compatible_config = """# å¼å®¹éç½® - è§£å³torch/scipyå²çª
 [run]
 source = .
 omit =
@@ -57,14 +57,14 @@ omit =
     scripts/phase1_environment_stabilization.py
 
 [report]
-# 排除已知问题行
+# æé¤å·²ç¥é®é¢è¡
 exclude_lines =
     pragma: no cover
     def __repr__
     raise AssertionError
     raise NotImplementedError
     if __name__ == .__main__.:
-    # 排除torch内部调用
+    # æé¤torchåé¨è°ç¨
     torch.*
     scipy.*
 
@@ -79,14 +79,14 @@ output = coverage.xml
         with open(original_config, "w", encoding="utf-8") as f:
             f.write(compatible_config)
 
-        logger.info("✅ 兼容覆盖率配置已创建")
+        logger.info("â å¼å®¹è¦ççéç½®å·²åå»º")
         return True
 
     def create_pytest_config(self) -> bool:
-        """创建pytest兼容配置"""
-        logger.info("🔧 创建pytest兼容配置...")
+        """åå»ºpytestå¼å®¹éç½®"""
+        logger.info("ð§ åå»ºpytestå¼å®¹éç½®...")
 
-        pytest_config = """# pytest兼容配置
+        pytest_config = """# pytestå¼å®¹éç½®
 [tool:pytest]
 testpaths = tests
 python_files = test_*.py
@@ -119,15 +119,15 @@ filterwarnings =
         with open(config_file, "w", encoding="utf-8") as f:
             f.write(pytest_config)
 
-        logger.info("✅ pytest兼容配置已创建")
+        logger.info("â pytestå¼å®¹éç½®å·²åå»º")
         return True
 
     def test_coverage_generation(self) -> tuple[bool, str]:
-        """测试覆盖率报告生成"""
-        logger.info("🧪 测试覆盖率报告生成...")
+        """æµè¯è¦ççæ¥åçæ"""
+        logger.info("ð§ª æµè¯è¦ççæ¥åçæ...")
 
         try:
-            # 运行简单的覆盖率测试
+            # è¿è¡ç®åçè¦ççæµè¯
             cmd = [
                 "python",
                 "-m",
@@ -144,23 +144,23 @@ filterwarnings =
             )
 
             if result.returncode == 0:
-                logger.info("✅ 覆盖率报告生成成功")
+                logger.info("â è¦ççæ¥åçææå")
                 return True, result.stdout
-            logger.warning(f"⚠️ 覆盖率测试有警告: {result.stderr}")
-            return True, result.stderr  # 即使有警告也认为成功
+            logger.warning(f"â ï¸ è¦ççæµè¯æè­¦å: {result.stderr}")
+            return True, result.stderr  # å³ä½¿æè­¦åä¹è®¤ä¸ºæå
 
         except subprocess.TimeoutExpired:
-            logger.error("❌ 覆盖率测试超时")
-            return False, "测试超时"
+            logger.error("â è¦ççæµè¯è¶æ¶")
+            return False, "æµè¯è¶æ¶"
         except Exception as e:
-            logger.error(f"❌ 覆盖率测试失败: {e}")
+            logger.error(f"â è¦ççæµè¯å¤±è´¥: {e}")
             return False, str(e)
 
     def verify_core_functionality(self) -> bool:
-        """验证核心功能正常运行"""
-        logger.info("🔍 验证核心功能...")
+        """éªè¯æ ¸å¿åè½æ­£å¸¸è¿è¡"""
+        logger.info("ð éªè¯æ ¸å¿åè½...")
 
-        # 测试关键模块导入
+        # æµè¯å³é®æ¨¡åå¯¼å¥
         test_imports = [
             "import torch; print(f'torch: {torch.__version__}')",
             "import scipy; print(f'scipy: {scipy.__version__}')",
@@ -179,24 +179,24 @@ filterwarnings =
                 )
 
                 if result.returncode == 0:
-                    logger.info(f"✅ {result.stdout.strip()}")
+                    logger.info(f"â {result.stdout.strip()}")
                 else:
-                    logger.error(f"❌ 导入失败: {result.stderr}")
+                    logger.error(f"â å¯¼å¥å¤±è´¥: {result.stderr}")
                     return False
 
             except Exception as e:
-                logger.error(f"❌ 测试导入失败: {e}")
+                logger.error(f"â æµè¯å¯¼å¥å¤±è´¥: {e}")
                 return False
 
-        logger.info("✅ 核心功能验证通过")
+        logger.info("â æ ¸å¿åè½éªè¯éè¿")
         return True
 
     def create_environment_snapshot(self) -> bool:
-        """创建环境快照"""
-        logger.info("📸 创建环境快照...")
+        """åå»ºç¯å¢å¿«ç§"""
+        logger.info("ð¸ åå»ºç¯å¢å¿«ç§...")
 
         try:
-            # 生成依赖快照
+            # çæä¾èµå¿«ç§
             result = subprocess.run(
             ["pip", "freeze"], check=False, cwd=self.project_root,
             capture_output=True, text=True,
@@ -207,25 +207,25 @@ filterwarnings =
                 snapshot_file.parent.mkdir(exist_ok=True)
 
                 with open(snapshot_file, "w", encoding="utf-8") as f:
-                    f.write(f"# 环境快照 - {sys.version}\n")
+                    f.write(f"# ç¯å¢å¿«ç§ - {sys.version}\n")
                     date_out = subprocess.run(
                         ['date'], check=False, capture_output=True, text=True,
                     ).stdout
-                    f.write(f"# 创建时间: {date_out}\n")
+                    f.write(f"# åå»ºæ¶é´: {date_out}\n")
                     f.write(result.stdout)
 
-                logger.info(f"✅ 环境快照已保存: {snapshot_file}")
+                logger.info(f"â ç¯å¢å¿«ç§å·²ä¿å­: {snapshot_file}")
                 return True
-            logger.error("❌ 无法生成环境快照")
+            logger.error("â æ æ³çæç¯å¢å¿«ç§")
             return False
 
         except Exception as e:
-            logger.error(f"❌ 创建环境快照失败: {e}")
+            logger.error(f"â åå»ºç¯å¢å¿«ç§å¤±è´¥: {e}")
             return False
 
     def rollback_changes(self) -> bool:
-        """回滚所有更改"""
-        logger.info("🔄 回滚环境更改...")
+        """åæ»æææ´æ¹"""
+        logger.info("ð åæ»ç¯å¢æ´æ¹...")
 
         success = True
         for name, backup_path, original_path in self.backup_files:
@@ -234,60 +234,60 @@ filterwarnings =
                     if original_path.exists():
                         original_path.unlink()
                     backup_path.rename(original_path)
-                    logger.info(f"✅ 已回滚: {name}")
+                    logger.info(f"â å·²åæ»: {name}")
                 else:
-                    logger.warning(f"⚠️ 备份文件不存在: {backup_path}")
+                    logger.warning(f"â ï¸ å¤ä»½æä»¶ä¸å­å¨: {backup_path}")
                     success = False
             except Exception as e:
-                logger.error(f"❌ 回滚失败 {name}: {e}")
+                logger.error(f"â åæ»å¤±è´¥ {name}: {e}")
                 success = False
 
         return success
 
     def execute_phase1(self) -> dict:
-        """执行第一阶段完整流程"""
-        logger.info("🚀 开始执行第一阶段：环境稳定化")
+        """æ§è¡ç¬¬ä¸é¶æ®µå®æ´æµç¨"""
+        logger.info("ð å¼å§æ§è¡ç¬¬ä¸é¶æ®µï¼ç¯å¢ç¨³å®å")
 
-        results = {"phase": "环境稳定化", "status": "进行中", "tasks": {}, "overall_success": False}
+        results = {"phase": "ç¯å¢ç¨³å®å", "status": "è¿è¡ä¸­", "tasks": {}, "overall_success": False}
 
         try:
-            # 任务1：创建兼容配置
+            # ä»»å¡1ï¼åå»ºå¼å®¹éç½®
             results["tasks"]["coverage_config"] = self.create_compatible_coverage_config()
             results["tasks"]["pytest_config"] = self.create_pytest_config()
 
-            # 任务2：验证核心功能
+            # ä»»å¡2ï¼éªè¯æ ¸å¿åè½
             results["tasks"]["core_functionality"] = self.verify_core_functionality()
 
-            # 任务3：测试覆盖率生成
+            # ä»»å¡3ï¼æµè¯è¦çççæ
             coverage_success, coverage_output = self.test_coverage_generation()
             results["tasks"]["coverage_test"] = coverage_success
             results["coverage_output"] = coverage_output
 
-            # 任务4：创建环境快照
+            # ä»»å¡4ï¼åå»ºç¯å¢å¿«ç§
             results["tasks"]["environment_snapshot"] = self.create_environment_snapshot()
 
-            # 评估整体成功
+            # è¯ä¼°æ´ä½æå
             task_results = list(results["tasks"].values())
             results["overall_success"] = all(task_results)
             results["success_rate"] = sum(task_results) / len(task_results)
 
             if results["overall_success"]:
-                results["status"] = "成功完成"
-                logger.info("🎉 第一阶段执行成功！")
+                results["status"] = "æåå®æ"
+                logger.info("ð ç¬¬ä¸é¶æ®µæ§è¡æåï¼")
             else:
-                results["status"] = "部分成功"
-                logger.warning("⚠️ 第一阶段部分任务失败")
+                results["status"] = "é¨åæå"
+                logger.warning("â ï¸ ç¬¬ä¸é¶æ®µé¨åä»»å¡å¤±è´¥")
 
         except Exception as e:
-            results["status"] = "执行失败"
+            results["status"] = "æ§è¡å¤±è´¥"
             results["error"] = str(e)
-            logger.error(f"❌ 第一阶段执行失败: {e}")
+            logger.error(f"â ç¬¬ä¸é¶æ®µæ§è¡å¤±è´¥: {e}")
 
         return results
 
 
 def main():
-    """主函数"""
+    """ä¸»å½æ°"""
     project_root = Path(__file__).parent.parent
     stabilizer = EnvironmentStabilizer(project_root)
 
@@ -295,26 +295,26 @@ def main():
         results = stabilizer.execute_phase1()
 
         print("\n" + "=" * 60)
-        print("🎯 第一阶段执行结果")
+        print("ð¯ ç¬¬ä¸é¶æ®µæ§è¡ç»æ")
         print("=" * 60)
-        print(f"📊 阶段状态: {results['status']}")
-        print(f"📈 成功率: {results.get('success_rate', 0):.1%}")
-        print("\n📋 任务详情:")
+        print(f"ð é¶æ®µç¶æ: {results['status']}")
+        print(f"ð æåç: {results.get('success_rate', 0):.1%}")
+        print("\nð ä»»å¡è¯¦æ:")
 
         for task, success in results["tasks"].items():
-            status = "✅ 成功" if success else "❌ 失败"
+            status = "â æå" if success else "â å¤±è´¥"
             print(f"  {task}: {status}")
 
         print("=" * 60)
 
         if results["overall_success"]:
-            print("🎉 环境稳定化完成，可以进入下一阶段！")
+            print("ð ç¯å¢ç¨³å®åå®æï¼å¯ä»¥è¿å¥ä¸ä¸é¶æ®µï¼")
             return 0
-        print("⚠️ 部分任务需要关注，但核心功能正常")
+        print("â ï¸ é¨åä»»å¡éè¦å³æ³¨ï¼ä½æ ¸å¿åè½æ­£å¸¸")
         return 0
 
     except Exception as e:
-        logger.error(f"❌ 主程序执行失败: {e}")
+        logger.error(f"â ä¸»ç¨åºæ§è¡å¤±è´¥: {e}")
         return 1
 
 

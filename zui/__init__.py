@@ -9,7 +9,7 @@
 
 from .base import BasePage, BaseUIComponent, get_page_manager, get_ui_utils
 from .components import DataOperationsComponent, DataOverviewComponent, DataStatisticsComponent
-from .services import get_dashboard_data_adapter, get_status_query_service
+from .services import get_status_query_service
 from .utils import get_refresh_manager, get_router
 
 __version__ = "1.0.0"
@@ -27,7 +27,6 @@ __all__ = [
     "DataOperationsComponent",
 
     # 服务
-    "get_dashboard_data_adapter",
     "get_status_query_service",
 
     # 工具

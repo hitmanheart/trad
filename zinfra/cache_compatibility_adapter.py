@@ -6,9 +6,14 @@
 import threading
 from typing import Any
 
-from .cache.memory_cache_manager import MemoryCacheManager
-from .cache.redis_cache_manager import RedisCacheManager
 from .exceptions import CacheError
+from .persistence.cache_strategy_manager import (
+    CacheLevel,
+    CachePriority,
+    CacheStrategy,
+    UnifiedCacheManager,
+)
+from .web_performance.unified_cache_engine import UnifiedCacheEngine
 
 
 class CacheCompatibilityAdapter:
@@ -17,58 +22,73 @@ class CacheCompatibilityAdapter:
     提供缓存兼容性适配功能，支持不同缓存实现的兼容性转换。
     """
 
-    def __init__(self,
-                 cache_type: str = 'memory',
-                 cache_config: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        cache_type_or_manager: str | Any = "memory",
+        cache_config: dict[str, Any] | None = None,
+    ):
         """初始化缓存兼容性适配器
 
         Args:
-            cache_type: 缓存类型，支持'memory'或'redis'
+            cache_type_or_manager: 缓存类型字符串或缓存管理器实例
             cache_config: 缓存配置，默认为None
         """
-        self._cache_type = cache_type
         self._cache_config = cache_config or {}
 
-        # 初始化缓存管理器
-        self._cache_manager = self._create_cache_manager()
+        # 如果传入的是字符串，创建缓存管理器；否则直接使用传入的管理器
+        if isinstance(cache_type_or_manager, str):
+            self._cache_type = cache_type_or_manager
+            self._cache_manager = self._create_cache_manager()
+        else:
+            # 直接使用传入的缓存管理器实例
+            self._cache_manager = cache_type_or_manager
+            self._cache_type = "unified"
 
         # 兼容性映射
         self._compatibility_map = {
-            'get': 'get',
-            'set': 'set',
-            'delete': 'delete',
-            'exists': 'exists',
-            'clear': 'clear',
-            'size': 'get_size',
-            'keys': 'get_keys',
-            'ttl': 'get_ttl',
-            'expire': 'set_ttl'
+            "get": "get",
+            "set": "set",
+            "delete": "delete",
+            "exists": "exists",
+            "clear": "clear",
+            "size": "get_size",
+            "keys": "get_keys",
+            "ttl": "get_ttl",
+            "expire": "set_ttl",
         }
 
         # 线程安全
         self._lock = threading.RLock()
 
-    def _create_cache_manager(self) -> MemoryCacheManager | RedisCacheManager:
+    def _create_cache_manager(self) -> UnifiedCacheManager | UnifiedCacheEngine:
         """创建缓存管理器
 
         Returns:
-            Union[MemoryCacheManager, RedisCacheManager]: 缓存管理器实例
+            Union[UnifiedCacheManager, UnifiedCacheEngine]: 缓存管理器实例
         """
-        if self._cache_type == 'memory':
-            return MemoryCacheManager(
-                max_size=self._cache_config.get('max_size', 1000),
-                default_ttl=self._cache_config.get('default_ttl', 300),
-                enable_stats=self._cache_config.get('enable_stats', True)
+        if self._cache_type == "memory":
+            # 使用统一缓存管理器的内存策略
+            strategy = CacheStrategy(
+                name="memory_cache",
+                ttl_seconds=self._cache_config.get("default_ttl", 300),
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.HIGH,
+                max_size=self._cache_config.get("max_size", 1000),
             )
-        elif self._cache_type == 'redis':
-            return RedisCacheManager(
-                host=self._cache_config.get('host', 'localhost'),
-                port=self._cache_config.get('port', 6379),
-                db=self._cache_config.get('db', 0),
-                password=self._cache_config.get('password'),
-                max_connections=self._cache_config.get('max_connections', 10),
-                default_ttl=self._cache_config.get('default_ttl', 300)
+            return UnifiedCacheManager(strategy)
+        elif self._cache_type == "redis":
+            # 使用统一缓存管理器的分布式策略
+            strategy = CacheStrategy(
+                name="redis_cache",
+                ttl_seconds=self._cache_config.get("default_ttl", 300),
+                level=CacheLevel.DISTRIBUTED,
+                priority=CachePriority.HIGH,
+                max_size=self._cache_config.get("max_size", 10000),
             )
+            return UnifiedCacheManager(strategy)
+        elif self._cache_type == "unified":
+            # 使用统一缓存引擎
+            return UnifiedCacheEngine()
         else:
             raise ValueError(f"不支持的缓存类型: {self._cache_type}")
 
@@ -90,10 +110,7 @@ class CacheCompatibilityAdapter:
         except Exception as e:
             raise CacheError(f"获取缓存失败: {e}") from e
 
-    def set(self,
-            key: str,
-            value: Any,
-            ttl: int | None = None) -> bool:
+    def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
         """设置缓存值
 
         Args:
@@ -177,7 +194,7 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                if hasattr(self._cache_manager, 'get_keys'):
+                if hasattr(self._cache_manager, "get_keys"):
                     return self._cache_manager.get_keys()
                 else:
                     # 对于不支持获取所有键的缓存，返回空列表
@@ -197,7 +214,7 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                if hasattr(self._cache_manager, 'get_ttl'):
+                if hasattr(self._cache_manager, "get_ttl"):
                     return self._cache_manager.get_ttl(key)
                 else:
                     # 对于不支持TTL查询的缓存，返回None
@@ -218,7 +235,7 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                if hasattr(self._cache_manager, 'set_ttl'):
+                if hasattr(self._cache_manager, "set_ttl"):
                     return self._cache_manager.set_ttl(key, ttl)
                 else:
                     # 对于不支持设置TTL的缓存，尝试重新设置值
@@ -238,7 +255,7 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                if hasattr(self._cache_manager, 'get_stats'):
+                if hasattr(self._cache_manager, "get_stats"):
                     return self._cache_manager.get_stats()
                 else:
                     return {}
@@ -247,11 +264,10 @@ class CacheCompatibilityAdapter:
             raise CacheError(f"获取缓存统计失败: {e}") from e
 
     def reset_stats(self) -> None:
-        """重置统计信息
-        """
+        """重置统计信息"""
         try:
             with self._lock:
-                if hasattr(self._cache_manager, 'reset_stats'):
+                if hasattr(self._cache_manager, "reset_stats"):
                     self._cache_manager.reset_stats()
 
         except Exception as e:
@@ -265,7 +281,7 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                if hasattr(self._cache_manager, 'ping'):
+                if hasattr(self._cache_manager, "ping"):
                     return self._cache_manager.ping()
                 else:
                     # 对于不支持ping的缓存，尝试简单的get操作
@@ -287,35 +303,39 @@ class CacheCompatibilityAdapter:
         try:
             with self._lock:
                 info = {
-                    'cache_type': self._cache_type,
-                    'cache_config': self._cache_config.copy(),
-                    'size': self.size(),
-                    'stats': self.get_stats()
+                    "cache_type": self._cache_type,
+                    "cache_config": self._cache_config.copy(),
+                    "size": self.size(),
+                    "stats": self.get_stats(),
                 }
 
                 # 添加特定缓存类型的信息
-                if self._cache_type == 'memory':
-                    info.update({
-                        'max_size': getattr(self._cache_manager, '_max_size', 0),
-                        'hit_rate': getattr(self._cache_manager, 'get_hit_rate', lambda: 0)()
-                    })
-                elif self._cache_type == 'redis':
-                    if hasattr(self._cache_manager, 'get_info'):
+                if self._cache_type == "memory":
+                    info.update(
+                        {
+                            "max_size": getattr(self._cache_manager, "_max_size", 0),
+                            "hit_rate": getattr(self._cache_manager, "get_hit_rate", lambda: 0)(),
+                        }
+                    )
+                elif self._cache_type == "redis":
+                    if hasattr(self._cache_manager, "get_info"):
                         redis_info = self._cache_manager.get_info()
-                        info.update({
-                            'redis_version': redis_info.get('version', 'unknown'),
-                            'used_memory': redis_info.get('used_memory', 0),
-                            'connected_clients': redis_info.get('connected_clients', 0)
-                        })
+                        info.update(
+                            {
+                                "redis_version": redis_info.get("version", "unknown"),
+                                "used_memory": redis_info.get("used_memory", 0),
+                                "connected_clients": redis_info.get("connected_clients", 0),
+                            }
+                        )
 
                 return info
 
         except Exception as e:
             raise CacheError(f"获取缓存信息失败: {e}") from e
 
-    def reconfigure(self,
-                   cache_type: str | None = None,
-                   cache_config: dict[str, Any] | None = None) -> None:
+    def reconfigure(
+        self, cache_type: str | None = None, cache_config: dict[str, Any] | None = None
+    ) -> None:
         """重新配置缓存适配器
 
         Args:
@@ -336,9 +356,7 @@ class CacheCompatibilityAdapter:
         except Exception as e:
             raise CacheError(f"重新配置缓存失败: {e}") from e
 
-    def add_compatibility_mapping(self,
-                                legacy_method: str,
-                                new_method: str) -> None:
+    def add_compatibility_mapping(self, legacy_method: str, new_method: str) -> None:
         """添加兼容性映射
 
         Args:
@@ -387,15 +405,106 @@ class CacheCompatibilityAdapter:
         Returns:
             str: 适配器的表示形式
         """
-        return f"<CacheCompatibilityAdapter type={self._cache_type} config={self._cache_config}>"
+        try:
+            # 获取缓存数据用于显示
+            cache_data = dict(self.items())
+            return f"CacheCompatibilityAdapter({cache_data})"
+        except Exception:
+            # 如果获取数据失败，返回基本信息
+            return (
+                f"<CacheCompatibilityAdapter type={self._cache_type} config={self._cache_config}>"
+            )
+
+    # Dict接口支持
+    def __getitem__(self, key: str) -> Any:
+        """支持dict风格的获取操作"""
+        value = self.get(key)
+        if value is None:
+            raise KeyError(key)
+        return value
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        """支持dict风格的设置操作"""
+        self.set(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        """支持dict风格的删除操作"""
+        if not self.exists(key):
+            raise KeyError(key)
+        self.delete(key)
+
+    def __contains__(self, key: str) -> bool:
+        """支持in操作符"""
+        return self.exists(key)
+
+    def __len__(self) -> int:
+        """支持len()函数"""
+        return self.size()
+
+    def __iter__(self):
+        """支持迭代"""
+        return iter(self.keys())
+
+    def items(self):
+        """返回键值对"""
+        for key in self.keys():
+            yield key, self.get(key)
+
+    def values(self):
+        """返回所有值"""
+        for key in self.keys():
+            yield self.get(key)
+
+    def setdefault(self, key: str, default: Any = None) -> Any:
+        """如果键不存在则设置默认值并返回"""
+        if self.exists(key):
+            return self.get(key)
+        else:
+            self.set(key, default)
+            return default
+
+    def pop(self, key: str, default: Any = None) -> Any:
+        """删除并返回键对应的值"""
+        if self.exists(key):
+            value = self.get(key)
+            self.delete(key)
+            return value
+        else:
+            if default is None:
+                raise KeyError(key)
+            return default
+
+    def popitem(self) -> tuple[str, Any]:
+        """删除并返回任意一个键值对"""
+        keys_list = list(self.keys())
+        if not keys_list:
+            raise KeyError("popitem(): dictionary is empty")
+        key = keys_list[0]
+        value = self.get(key)
+        self.delete(key)
+        return key, value
+
+    def copy(self) -> dict[str, Any]:
+        """返回缓存的浅拷贝"""
+        return dict(self.items())
+
+    def update(self, other: dict[str, Any] | Any) -> None:
+        """更新缓存内容"""
+        if hasattr(other, "items"):
+            for key, value in other.items():
+                self.set(key, value)
+        else:
+            for key, value in other:
+                self.set(key, value)
 
 
 # 全局缓存适配器实例
 _cache_adapter_instance: CacheCompatibilityAdapter | None = None
 
 
-def get_cache_adapter(cache_type: str = 'memory',
-                     cache_config: dict[str, Any] | None = None) -> CacheCompatibilityAdapter:
+def get_cache_adapter(
+    cache_type: str = "memory", cache_config: dict[str, Any] | None = None
+) -> CacheCompatibilityAdapter:
     """获取全局缓存适配器实例
 
     Args:
@@ -423,8 +532,9 @@ def set_cache_adapter(adapter: CacheCompatibilityAdapter) -> None:
     _cache_adapter_instance = adapter
 
 
-def reconfigure_cache_adapter(cache_type: str | None = None,
-                            cache_config: dict[str, Any] | None = None) -> None:
+def reconfigure_cache_adapter(
+    cache_type: str | None = None, cache_config: dict[str, Any] | None = None
+) -> None:
     """重新配置全局缓存适配器
 
     Args:

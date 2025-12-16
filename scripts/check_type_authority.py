@@ -15,7 +15,7 @@ from typing import Any
 # 定义需要保护的核心类型及其唯一权威位置
 PROTECTED_TYPES = {
     "ValidationResult": "share/types/validation_types.py",
-    "DataContract": "zcore/kernel/contracts.py",
+    "DataContract": "zcore/kernel/share.contracts.py",
     # 未来可以继续添加其他需要保护的类型
     # "SignalResult": "zcore/domain/signals.py",
 }

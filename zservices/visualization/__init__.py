@@ -9,10 +9,9 @@ from .visualization_manager_factory import (
     get_visualization_manager,
     get_visualization_manager_factory,
 )
-from .visualization_service import VisualizationService
+from .visualization_service import VisualizationService, get_visualization_service
 from .visualization_service_factory import (
     VisualizationServiceFactory,
-    get_visualization_service,
     get_visualization_service_factory,
 )
 

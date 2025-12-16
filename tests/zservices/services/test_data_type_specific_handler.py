@@ -6,9 +6,8 @@ import unittest
 from datetime import date, datetime
 from unittest.mock import patch
 
-from zservices.services.gap_analysis_service import GateDecision
-
-from share.types.data_types import DataType
+from share.types import DataType
+from zservices.data.gap_analysis_service import GateDecision
 from zservices.services.data_type_specific_handler import (
     DataTypeCategory,
     DataTypeConfig,
@@ -53,7 +52,9 @@ class TestLifecycleInfo(unittest.TestCase):
 
     def test_lifecycle_creation(self):
         """Test lifecycle creation"""
-        lifecycle = LifecycleInfo(symbol="000001.SZ", list_date=date(2020, 1, 1), delist_date=None, status="active")
+        lifecycle = LifecycleInfo(
+            symbol="000001.SZ", list_date=date(2020, 1, 1), delist_date=None, status="active"
+        )
 
         self.assertEqual(lifecycle.symbol, "000001.SZ")
         self.assertEqual(lifecycle.list_date, date(2020, 1, 1))
@@ -110,6 +111,7 @@ class TestEnhancedGapInfo(unittest.TestCase):
         self.assertEqual(gap.symbol, "000001.SZ")
         self.assertEqual(gap.data_status, EnhancedDataStatus.NO_DATA)
         self.assertEqual(gap.gap_days, 10)  # Jan 1 to Jan 10 is 10 days (inclusive)
+
     def test_gap_info_creation(self):
         """Test gap information creation"""
         start_time = datetime(2024, 1, 1, 9, 30)
@@ -127,6 +129,7 @@ class TestEnhancedGapInfo(unittest.TestCase):
         self.assertEqual(gap.end_time, end_time)
         self.assertEqual(gap.data_status, EnhancedDataStatus.PARTIAL_DATA)
         self.assertEqual(gap.gap_days, 5)  # Jan 1 to Jan 5 is 5 days (inclusive)
+
     def test_processing_complexity(self):
         """Test processing complexity calculation"""
         gap = EnhancedGapInfo(
@@ -271,7 +274,9 @@ class TestStockDataTypeHandler(unittest.TestCase):
             data_status=EnhancedDataStatus.NO_DATA,
         )
 
-        lifecycle_info = LifecycleInfo(symbol="000001.SZ", list_date=date(2019, 1, 1), status="active")
+        lifecycle_info = LifecycleInfo(
+            symbol="000001.SZ", list_date=date(2019, 1, 1), status="active"
+        )
 
         # Adjusted should return original gap
         adjusted_gap = self.handler.adjust_gap_for_lifecycle(gap, lifecycle_info)
@@ -602,7 +607,7 @@ class TestDataTypeSpecificHandler(unittest.TestCase):
 
     def test_get_handler(self):
         """Test get handler"""
-        stock_handler = self.handler.get_handler(DataType.STOCK_DAILY)
+        stock_handler = self.handler.get_handler(DataType.STOCK)
         self.assertIsInstance(stock_handler, StockDataTypeHandler)
 
         fund_handler = self.handler.get_handler(DataType.FUND_DATA)
@@ -614,7 +619,7 @@ class TestDataTypeSpecificHandler(unittest.TestCase):
     def test_validate_data_with_specific_rules(self):
         """Test validate data with specific rules"""
         data = {"price": 100, "volume": 1000}
-        errors = self.handler.validate_data_with_specific_rules(DataType.STOCK_DAILY, data, "000001.SZ")
+        errors = self.handler.validate_data_with_specific_rules(DataType.STOCK, data, "000001.SZ")
 
         self.assertIsInstance(errors, list)
 
@@ -623,7 +628,7 @@ class TestDataTypeSpecificHandler(unittest.TestCase):
         supported_types = self.handler.get_supported_data_types()
 
         self.assertIsInstance(supported_types, list)
-        self.assertIn(DataType.STOCK_DAILY, supported_types)
+        self.assertIn(DataType.STOCK, supported_types)
         self.assertIn(DataType.FUND_DATA, supported_types)
         self.assertIn(DataType.INDEX_DAILY, supported_types)
 

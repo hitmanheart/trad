@@ -16,14 +16,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from contracts.evaluation_contracts import (
+from share.contracts.evaluation_contracts import (
     EvaluationConfig,
     EvaluationMode,
     EvaluationRequest,
     EvaluationResponse,
     EvaluatorType,
 )
-from contracts.unified_evaluator_schema import (
+from share.contracts.unified_evaluator_schema import (
     PerformanceMetrics,
 )
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator

@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from share.types.data_types import DataType
+from share.types import DataType
 from zinfra.config.unified_data_type_manager import unified_data_type_manager
 
 

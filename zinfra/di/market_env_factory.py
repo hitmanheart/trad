@@ -27,7 +27,9 @@ from share.types.market_environment_types import (
     TrendDirection,
     VolatilityState,
 )
-from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
+
+# 延迟导入避免循环依赖
+# from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 
 class MarketEnvJudgeAdapter(IMarketEnvJudge):
@@ -36,8 +38,21 @@ class MarketEnvJudgeAdapter(IMarketEnvJudge):
     适配 MarketEnvJudgeService 以实现 IMarketEnvJudge 接口
     """
 
-    def __init__(self, service: MarketEnvJudgeService):
-        self._service = service
+    def __init__(self, service=None):
+        self._service = service or self._create_service()
+
+    def _create_service(self):
+        """创建MarketEnvJudgeService实例，使用服务注册机制避免循环依赖"""
+        try:
+            from share.di import get_global_registry
+            registry = get_global_registry()
+            service = registry.get_service("market_env_judge_service")
+            if service:
+                return service
+        except Exception as e:
+            self.logger.warning(f"无法获取MarketEnvJudgeService: {e}")
+
+        return None
 
     def judge_market_state(
         self,
@@ -235,8 +250,11 @@ class MarketEnvJudgeFactory(IMarketEnvJudgeFactory):
     def create_judge(self) -> IMarketEnvJudge:
         """创建市场环境判断器实例"""
         try:
-            # 从容器获取 MarketEnvJudgeService
-            service = self.container.get("MarketEnvJudgeService")
+            # 尝试从容器获取 MarketEnvJudgeService，如果失败则使用延迟导入
+            try:
+                service = self.container.get("MarketEnvJudgeService")
+            except Exception:
+                service = None
 
             # 创建适配器实例
             adapter = MarketEnvJudgeAdapter(service)
@@ -251,11 +269,14 @@ class MarketEnvJudgeFactory(IMarketEnvJudgeFactory):
     def create_judge_with_config(self, config: dict) -> IMarketEnvJudge:
         """根据配置创建市场环境判断器实例"""
         try:
-            # 从容器获取 MarketEnvJudgeService
-            service = self.container.get("MarketEnvJudgeService")
+            # 尝试从容器获取 MarketEnvJudgeService，如果失败则使用延迟导入
+            try:
+                service = self.container.get("MarketEnvJudgeService")
+            except Exception:
+                service = None
 
             # 应用配置（如果有配置相关的方法）
-            if hasattr(service, "configure"):
+            if service and hasattr(service, "configure"):
                 service.configure(config)
 
             # 创建适配器实例

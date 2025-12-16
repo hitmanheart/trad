@@ -1,5 +1,4 @@
-"""数据更新调度器，负责定时执行各种数据更新任务
-"""
+"""数据更新调度器，负责定时执行各种数据更新任务"""
 
 import datetime
 import json
@@ -16,42 +15,30 @@ from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from zservices.system.system_status import SystemStatus
 
+# 向后兼容导入
+from share.types import TaskStatus
+from share.types.business.data_types import DataUpdateTaskType
 from zinfra.base.audit import generate_trace_id
 from zinfra.config.config_manager import ConfigManager
+from zservices.governance.service_orchestrator import ServiceOrchestrator
 
 logger = logging.getLogger(__name__)
 
-class DataUpdateTaskType(Enum):
-    """数据更新任务类型"""
-    SHARE_CAPITAL = "share_capital_update"
-    DAILY_BASIC = "daily_basic_update"
-    STOCK_PRICE = "stock_price_update"
-    NEWS_DATA = "news_data_update"
-    POLICY_DATA = "policy_data_update"
-    FUNDAMENTAL_DATA = "fundamental_data_update"
-    INDEX_DATA = "index_data_update"
-    FINANCIAL_DATA = "financial_data_update"
 
 class TaskPriority(Enum):
-    """任务优先级"""
+    """任务优先级枚举"""
+
     EMERGENCY = "emergency"
     HIGH = "high"
     NORMAL = "normal"
     LOW = "low"
 
-class TaskStatus(Enum):
-    """任务状态"""
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
 
 @dataclass
 class DataUpdateTask:
     """数据更新任务"""
+
     task_id: str
     task_type: DataUpdateTaskType
     priority: TaskPriority = TaskPriority.NORMAL
@@ -63,18 +50,24 @@ class DataUpdateTask:
     metadata: dict[str, Any] = field(default_factory=dict)
     error_message: str | None = None
     retry_count: int = 0
-    max_retries: int = 3
+    max_retries: int = 5  # ✅ 修改：最多重试5次
+
+    # ✅ DAG任务流支持（2025-10-20新增）
+    depends_on: list[str] = field(default_factory=list)  # 依赖的任务ID列表
+    dependent_tasks: list[str] = field(default_factory=list)  # 依赖于此任务的下游任务ID列表
+
 
 @dataclass
 class DataUpdateSchedulerConfig:
     """数据更新调度器配置"""
+
     max_concurrent_tasks: int = 3
     history_dir: str = "data_cache/data_update_history"
     schedule_config: dict[str, str] = field(default_factory=dict)
     queue_check_interval: int = 10
     task_timeout: int = 1800  # 30分钟超时
     enable_retry: bool = True
-    retry_delay: int = 300  # 重试延时5分钟
+    retry_delay: int = 1800  # ✅ 修改：重试延时30分钟（1800秒）
     history_retention_days: int = 90  # 历史记录保留天数, 默认3个月
 
     def __post_init__(self):
@@ -84,10 +77,14 @@ class DataUpdateSchedulerConfig:
                 "daily_basic_update": "0 18 * * 1-5",  # 工作日18点更新基本面数据
                 "stock_price_update": "0 16 * * 1-5",  # 工作日16点更新股价数据
                 "news_data_update": "0 */6 * * *",  # 每6小时更新新闻数据
+                "daily_workflow": "30 17 * * 1-5",  # ✅ 修改：每日17:30启动完整工作流
+                "weekly_redownload": "0 3 * * 6",  # ✅ 新增：每周六凌晨3点重下载当周数据
             }
+
 
 class DataUpdateScheduler:
     """数据更新调度器"""
+
     """专门负责各类数据更新任务的调度和管理, 支持:
     - 定时任务调度
     - 优先级队列管理
@@ -119,6 +116,8 @@ class DataUpdateScheduler:
         self.retry_delay = 60  # 默认重试延时
         self.running_tasks: dict[str, DataUpdateTask] = {}
         self.completed_tasks: dict[str, DataUpdateTask] = {}
+        # ✅ DAG工作流支持：待触发任务队列（等待前序任务完成）
+        self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
         # 线程池和调度器
         self.executor = ThreadPoolExecutor(max_workers=self.config.max_concurrent_tasks)
         self.scheduler = BackgroundScheduler()
@@ -136,9 +135,9 @@ class DataUpdateScheduler:
         }
         logger.info(f"数据更新调度器初始化完成, 最大并发任务数: {self.config.max_concurrent_tasks}")
 
-    def set_system_status(self, system_status: SystemStatus):
-        """设置系统状态监控器"""
-        self.system_status = system_status
+    def set_service_orchestrator(self, service_orchestrator: ServiceOrchestrator):
+        """设置服务编排器"""
+        self.service_orchestrator = service_orchestrator
 
     def register_callback(self, event: str, callback: Callable):
         """注册事件回调函数"""
@@ -188,27 +187,67 @@ class DataUpdateScheduler:
             raise
 
     def _process_queues(self):
-        """处理任务队列"""
+        """处理任务队列（优先检查MongoDB手动任务）"""
         try:
             with self.lock:
                 if len(self.running_tasks) >= self.config.max_concurrent_tasks:
                     return  # 所有工作线程都在运行
-                # 按优先级处理任务
+
+                # ===== 优先检查MongoDB中的手动任务 =====
                 task = None
-                for priority in [
-                    TaskPriority.EMERGENCY,
-                    TaskPriority.HIGH,
-                    TaskPriority.NORMAL,
-                    TaskPriority.LOW,
-                ]:
-                    if self.task_queues[priority]:
-                        task = self.task_queues[priority].popleft()
-                        break
+                mongodb_task = None
+
+                try:
+                    from zservices.jobs.task_queue_manager import get_task_queue_manager
+
+                    task_manager = get_task_queue_manager()
+                    mongodb_task = task_manager.get_pending_task()
+
+                    if mongodb_task:
+                        # 发现手动任务，创建内部任务对象并执行
+                        logger.info(f"发现MongoDB手动任务: {mongodb_task['_id']}")
+
+                        task = DataUpdateTask(
+                            task_id=mongodb_task["_id"],
+                            task_type=DataUpdateTaskType.STOCK_PRICE,  # 手动任务默认为统一数据更新
+                            priority=TaskPriority.HIGH,  # 手动任务高优先级
+                            metadata=mongodb_task.get("metadata", {}),
+                        )
+
+                        # 标记MongoDB任务为running
+                        task_manager.update_task_status(
+                            task_id=mongodb_task["_id"],
+                            status="running",
+                            progress=0,
+                            current_step="开始执行数据下载"
+                        )
+                except Exception as e:
+                    logger.warning(f"检查MongoDB任务失败: {e}")
+                    mongodb_task = None
+
+                # 如果没有手动任务，按优先级处理定时任务
+                if not task:
+                    for priority in [
+                        TaskPriority.EMERGENCY,
+                        TaskPriority.HIGH,
+                        TaskPriority.NORMAL,
+                        TaskPriority.LOW,
+                    ]:
+                        if self.task_queues[priority]:
+                            task = self.task_queues[priority].popleft()
+                            break
+
                 if task:
                     # 提交任务到线程池
                     task.status = TaskStatus.RUNNING
                     task.started_at = datetime.datetime.now()
                     self.running_tasks[task.task_id] = task
+
+                    # 如果是MongoDB任务，传递mongodb_task信息
+                    if mongodb_task:
+                        task.metadata["is_manual_task"] = True
+                        task.metadata["mongodb_task_id"] = mongodb_task["_id"]
+
                     # 提交到线程池
                     future = self.executor.submit(self._execute_data_update_task, task)
                     future.add_done_callback(lambda f: self._task_completed(task, f))
@@ -225,9 +264,7 @@ class DataUpdateScheduler:
             if not task.started_at:
                 task.started_at = datetime.datetime.now()
             # 审计 - 任务开始
-            logger.info(
-                f"数据更新任务 {task.task_id} ({task.task_type.value}) 开始执行"
-            )
+            logger.info(f"数据更新任务 {task.task_id} ({task.task_type.value}) 开始执行")
             # 更新系统状态
             if self.system_status:
                 self.system_status.set_data_loading_status(
@@ -246,6 +283,17 @@ class DataUpdateScheduler:
                 success = self._update_stock_price_data(task, trace_id)
             elif task.task_type == DataUpdateTaskType.NEWS_DATA:
                 success = self._update_news_data(task, trace_id)
+            # ✅ DAG工作流业务任务分发
+            elif task.task_type == DataUpdateTaskType.STOCK_POOL_UPDATE:
+                success = self._execute_stock_pool_update(task, trace_id)
+            elif task.task_type == DataUpdateTaskType.FUNDAMENTAL_ANALYSIS:
+                success = self._execute_fundamental_analysis(task, trace_id)
+            elif task.task_type == DataUpdateTaskType.OPPONENT_ANALYSIS:
+                success = self._execute_opponent_analysis(task, trace_id)
+            elif task.task_type == DataUpdateTaskType.STOCK_SELECTION:
+                success = self._execute_stock_selection(task, trace_id)
+            elif task.task_type == DataUpdateTaskType.SIGNAL_GENERATION:
+                success = self._execute_signal_generation(task, trace_id)
             else:
                 logger.warning(f"未知的数据更新任务类? {task.task_type.value}")
                 success = False
@@ -260,9 +308,7 @@ class DataUpdateScheduler:
                 if not task.error_message:
                     task.error_message = f"{task.task_type.value}数据更新失败"
             # 审计 - 任务完成
-            logger.info(
-                f"数据更新任务 {task.task_id} ({task.task_type.value}) 完成"
-            )
+            logger.info(f"数据更新任务 {task.task_id} ({task.task_type.value}) 完成")
             return success
         except Exception as e:
             logger.error(f"数据更新任务 {task.task_id} 出错: {e}")
@@ -270,9 +316,7 @@ class DataUpdateScheduler:
             task.status = TaskStatus.FAILED
             task.completed_at = datetime.datetime.now()
             # 审计 - 任务错误
-            logger.error(
-                f"数据更新任务 {task.task_id} ({task.task_type.value}) 出错: {str(e)}"
-            )
+            logger.error(f"数据更新任务 {task.task_id} ({task.task_type.value}) 出错: {str(e)}")
             return False
 
     def _map_task_type_to_unified_params(self, task_type: DataUpdateTaskType) -> dict[str, Any]:
@@ -337,6 +381,7 @@ class DataUpdateScheduler:
         try:
             # 导入统一编排器
             from zservices.data.data_operation_service import DataOperationService
+
             # 获取任务类型映射的参数
             unified_params = self._map_task_type_to_unified_params(task.task_type)
             logger.info(f"通过统一编排器执行{task.task_id}: {unified_params['description']}")
@@ -374,8 +419,50 @@ class DataUpdateScheduler:
         return self._execute_via_unified_orchestrator(task, trace_id)
 
     def _update_stock_price_data(self, task: DataUpdateTask, trace_id: str) -> bool:
-        """更新股价数据(底层实现 - 通过统一编排器"""
-        return self._execute_via_unified_orchestrator(task, trace_id)
+        """更新股价数据 - 调用统一的10种数据类型更新"""
+        return self._update_unified_data(task, trace_id)
+
+    def _update_unified_data(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """统一的多数据类型更新（10种数据类型）- 直接下载当日数据，不进行缺口分析
+
+        这是对已有功能的简单引用，供每日工作流程调用。
+        ✅ 修改：使用DataDownloadWebService直接下载，不再计算缺口
+        """
+        try:
+            from zservices.data.data_download_web_service import get_web_service
+            from datetime import datetime
+
+            logger.info(f"[{trace_id}] 开始当日数据更新（10种数据类型，不计算缺口）...")
+
+            # 使用WEB服务的当日更新方法（不计算缺口，直接下载）
+            web_service = get_web_service()
+            result = web_service.trigger_daily_update()
+
+            if result.get("status") == "success":
+                logger.info(
+                    f"[{trace_id}] 当日数据更新完成 - "
+                    f"成功:{result.get('success', 0)}种, 失败:{result.get('failed', 0)}种"
+                )
+
+                # 更新系统状态
+                if self.system_status:
+                    self.system_status.update_data_status(
+                        {
+                            "last_unified_update": datetime.now().isoformat(),
+                            "data_types_updated": result.get('total', 10),
+                        }
+                    )
+
+                return True
+            else:
+                logger.error(f"[{trace_id}] 当日数据更新失败: {result.get('error', '未知错误')}")
+                task.error_message = result.get("error", "当日数据更新失败")
+                return False
+
+        except Exception as e:
+            logger.error(f"[{trace_id}] 当日数据更新异常: {e}", exc_info=True)
+            task.error_message = str(e)
+            return False
 
     def _update_news_data(self, task: DataUpdateTask, trace_id: str) -> bool:
         """更新新闻数据(底层实现 - 通过统一编排器"""
@@ -390,13 +477,51 @@ class DataUpdateScheduler:
             task.completed_at = datetime.datetime.now()
             try:
                 success = future.result()
+
+                # ===== 如果是MongoDB手动任务，更新MongoDB状态 =====
+                is_manual_task = task.metadata.get("is_manual_task", False)
+                mongodb_task_id = task.metadata.get("mongodb_task_id")
+
                 if success:
                     task.status = TaskStatus.COMPLETED
                     logger.info(f"数据更新任务 {task.task_id} ({task.task_type.value}) 成功")
                     self._trigger_callbacks("on_task_complete", task)
+
+                    # ✅ DAG工作流：触发下游依赖任务
+                    self._trigger_dependent_tasks(task)
+
+                    # 更新MongoDB任务状态为完成
+                    if is_manual_task and mongodb_task_id:
+                        try:
+                            from zservices.jobs.task_queue_manager import get_task_queue_manager
+                            task_manager = get_task_queue_manager()
+                            task_manager.update_task_status(
+                                task_id=mongodb_task_id,
+                                status="completed",
+                                progress=100,
+                                current_step="下载完成"
+                            )
+                            logger.info(f"MongoDB任务 {mongodb_task_id} 已标记为completed")
+                        except Exception as e:
+                            logger.error(f"更新MongoDB任务状态失败: {e}")
                 else:
                     task.status = TaskStatus.FAILED
                     logger.error(f"数据更新任务 {task.task_id} ({task.task_type.value}) 失败")
+
+                    # 更新MongoDB任务状态为失败
+                    if is_manual_task and mongodb_task_id:
+                        try:
+                            from zservices.jobs.task_queue_manager import get_task_queue_manager
+                            task_manager = get_task_queue_manager()
+                            task_manager.update_task_status(
+                                task_id=mongodb_task_id,
+                                status="failed",
+                                error=task.error_message or "任务执行失败"
+                            )
+                            logger.info(f"MongoDB任务 {mongodb_task_id} 已标记为failed")
+                        except Exception as e:
+                            logger.error(f"更新MongoDB任务状态失败: {e}")
+
                     # 重试机制 - 如果配置允许且重试次数未达到上限
                     if self.config.enable_retry and task.retry_count < task.max_retries:
                         task.retry_count += 1
@@ -414,6 +539,20 @@ class DataUpdateScheduler:
                 task.error_message = str(e)
                 logger.error(f"数据更新任务 {task.task_id} 出错: {e}")
                 self._trigger_callbacks("on_task_fail", task)
+
+                # 更新MongoDB任务状态为失败
+                if task.metadata.get("is_manual_task") and task.metadata.get("mongodb_task_id"):
+                    try:
+                        from zservices.jobs.task_queue_manager import get_task_queue_manager
+                        task_manager = get_task_queue_manager()
+                        task_manager.update_task_status(
+                            task_id=task.metadata["mongodb_task_id"],
+                            status="failed",
+                            error=str(e)
+                        )
+                    except Exception as update_error:
+                        logger.error(f"更新MongoDB任务状态失败: {update_error}")
+
             # 存储任务
             self.completed_tasks[task.task_id] = task
             # 存储任务历史
@@ -459,10 +598,12 @@ class DataUpdateScheduler:
                     history = json.load(f)
             # 添加当前任务
             task_dict = asdict(task)
-            # 将datetime对象转换
+            # 将datetime对象和枚举转换为JSON可序列化的格式
             for key, value in task_dict.items():
                 if isinstance(value, datetime.datetime):
                     task_dict[key] = value.isoformat()
+                elif hasattr(value, 'value'):  # 枚举类型（有.value属性）
+                    task_dict[key] = value.value
             history.append(task_dict)
             # 存储历史
             with open(history_file, "w", encoding="utf-8") as f:
@@ -526,6 +667,42 @@ class DataUpdateScheduler:
                 priority=TaskPriority.LOW,
                 metadata={"update_type": "scheduled"},
             )
+        elif job_name == "daily_auto_download":
+            # ✅ 新增：每日17:30自动下载（调用当日数据更新）
+            self.add_data_update_task(
+                task_type=DataUpdateTaskType.STOCK_PRICE,  # 使用STOCK_PRICE类型（会调用统一更新）
+                priority=TaskPriority.HIGH,
+                metadata={
+                    "update_type": "daily_auto",
+                    "trigger": "17:30_scheduled",
+                },
+            )
+            logger.info("每日17:30自动下载任务已创建")
+        elif job_name == "weekly_redownload":
+            # ✅ 新增：每周六凌晨3点重下载当周数据
+            from datetime import datetime, timedelta
+
+            # 计算本周一到今天的日期范围
+            today = datetime.now()
+            days_since_monday = today.weekday()  # 0=Monday, 6=Sunday
+            monday = today - timedelta(days=days_since_monday)
+
+            self.add_data_update_task(
+                task_type=DataUpdateTaskType.STOCK_PRICE,
+                priority=TaskPriority.NORMAL,
+                metadata={
+                    "update_type": "weekly_redownload",
+                    "trigger": "saturday_3am",
+                    "start_date": monday.strftime("%Y-%m-%d"),
+                    "end_date": today.strftime("%Y-%m-%d"),
+                    "force_redownload": True,  # 强制重新下载
+                },
+            )
+            logger.info(f"每周六重下载任务已创建（{monday.strftime('%Y-%m-%d')} 至 {today.strftime('%Y-%m-%d')}）")
+        elif job_name == "daily_workflow":
+            # ✅ 新增：每日17:30启动完整工作流（数据采集→分析→选股→信号生成）
+            self._create_daily_workflow()
+            logger.info("每日工作流任务链已创建")
         else:
             logger.warning(f"未知的任务名? {job_name}")
 
@@ -741,3 +918,323 @@ class DataUpdateScheduler:
             replace_existing=True,
         )
         logger.info(f"历史清理任务已调度, 保留天数 {self.config.history_retention_days}")
+
+    # ===== DAG工作流方法（2025-10-20新增）=====
+
+    def _create_daily_workflow(self):
+        """创建每日工作流DAG任务链
+
+        工作流：
+        17:30 数据采集 → 股票池更新 → 基本面分析 → 对手盘分析 → 智能选股 → 信号生成
+
+        特点：
+        - DAG依赖链：前序任务成功后自动触发后续任务
+        - 差异化重试：数据采集30分钟×5次，业务任务2分钟起步×3次
+        - 失败隔离：某个任务失败不影响其他独立任务
+        """
+        logger.info("=" * 60)
+        logger.info("创建每日工作流DAG任务链")
+        logger.info("=" * 60)
+
+        # 生成工作流ID（用于关联所有任务）
+        workflow_id = f"daily_workflow_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+
+        # 任务1: 数据采集（17:30）- 工作流起点
+        task_data_collection = DataUpdateTask(
+            task_id=f"{workflow_id}_data_collection",
+            task_type=DataUpdateTaskType.STOCK_PRICE,  # 复用现有类型（调用统一更新）
+            priority=TaskPriority.HIGH,
+            max_retries=5,  # 数据采集任务：5次重试
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 1,
+                "step_name": "数据采集",
+                "estimated_duration_minutes": 10,
+            },
+            depends_on=[],  # 无依赖，作为起点
+            dependent_tasks=[],  # 将在下面设置
+        )
+
+        # 任务2: 股票池更新（17:40）
+        task_stock_pool = DataUpdateTask(
+            task_id=f"{workflow_id}_stock_pool",
+            task_type=DataUpdateTaskType.STOCK_POOL_UPDATE,
+            priority=TaskPriority.HIGH,
+            max_retries=3,  # 业务任务：3次重试
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 2,
+                "step_name": "股票池更新",
+                "estimated_duration_minutes": 5,
+                "min_stock_count": 2000,
+            },
+            depends_on=[task_data_collection.task_id],
+            dependent_tasks=[],
+        )
+
+        # 任务3: 基本面分析（17:45）
+        task_fundamental = DataUpdateTask(
+            task_id=f"{workflow_id}_fundamental",
+            task_type=DataUpdateTaskType.FUNDAMENTAL_ANALYSIS,
+            priority=TaskPriority.HIGH,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 3,
+                "step_name": "基本面分析",
+                "estimated_duration_minutes": 10,
+                "trader_types": ["stable", "trend", "opportunistic"],
+            },
+            depends_on=[task_stock_pool.task_id],
+            dependent_tasks=[],
+        )
+
+        # 任务4: 对手盘分析（17:55）⭐ 核心
+        task_opponent = DataUpdateTask(
+            task_id=f"{workflow_id}_opponent",
+            task_type=DataUpdateTaskType.OPPONENT_ANALYSIS,
+            priority=TaskPriority.HIGH,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 4,
+                "step_name": "对手盘分析",
+                "estimated_duration_minutes": 15,
+                "min_confidence": 0.6,
+            },
+            depends_on=[task_fundamental.task_id],
+            dependent_tasks=[],
+        )
+
+        # 任务5: 智能选股（18:10）
+        task_selection = DataUpdateTask(
+            task_id=f"{workflow_id}_selection",
+            task_type=DataUpdateTaskType.STOCK_SELECTION,
+            priority=TaskPriority.NORMAL,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 5,
+                "step_name": "智能选股",
+                "estimated_duration_minutes": 5,
+                "max_selections": 20,
+            },
+            depends_on=[task_opponent.task_id],
+            dependent_tasks=[],
+        )
+
+        # 任务6: 信号生成（18:15）
+        task_signal = DataUpdateTask(
+            task_id=f"{workflow_id}_signal",
+            task_type=DataUpdateTaskType.SIGNAL_GENERATION,
+            priority=TaskPriority.NORMAL,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 6,
+                "step_name": "交易信号生成",
+                "estimated_duration_minutes": 5,
+                "output_path": "runtime_data/daily_signals",
+            },
+            depends_on=[task_selection.task_id],
+            dependent_tasks=[],
+        )
+
+        # 设置下游任务依赖（反向链接）
+        task_data_collection.dependent_tasks = [task_stock_pool.task_id]
+        task_stock_pool.dependent_tasks = [task_fundamental.task_id]
+        task_fundamental.dependent_tasks = [task_opponent.task_id]
+        task_opponent.dependent_tasks = [task_selection.task_id]
+        task_selection.dependent_tasks = [task_signal.task_id]
+
+        # 将所有任务添加到队列（只添加起点任务，其他任务由DAG自动触发）
+        self._queue_task(task_data_collection)
+
+        # 将其他任务存储到待触发队列（等待前序任务完成）
+        with self.lock:
+            self.pending_workflow_tasks[task_stock_pool.task_id] = task_stock_pool
+            self.pending_workflow_tasks[task_fundamental.task_id] = task_fundamental
+            self.pending_workflow_tasks[task_opponent.task_id] = task_opponent
+            self.pending_workflow_tasks[task_selection.task_id] = task_selection
+            self.pending_workflow_tasks[task_signal.task_id] = task_signal
+
+        logger.info(f"每日工作流已创建: {workflow_id}")
+        logger.info("  - 任务1: 数据采集（起点）")
+        logger.info("  - 任务2: 股票池更新 [依赖: 数据采集]")
+        logger.info("  - 任务3: 基本面分析 [依赖: 股票池更新]")
+        logger.info("  - 任务4: 对手盘分析 [依赖: 基本面分析]")
+        logger.info("  - 任务5: 智能选股 [依赖: 对手盘分析]")
+        logger.info("  - 任务6: 信号生成 [依赖: 智能选股]")
+        logger.info("=" * 60)
+
+    def _trigger_dependent_tasks(self, completed_task: DataUpdateTask):
+        """触发已完成任务的下游依赖任务
+
+        Args:
+            completed_task: 已完成的任务
+        """
+        if not completed_task.dependent_tasks:
+            logger.debug(f"任务 {completed_task.task_id} 无下游依赖任务")
+            return
+
+        if completed_task.status != TaskStatus.COMPLETED:
+            logger.warning(
+                f"任务 {completed_task.task_id} 未成功完成（状态: {completed_task.status}），"
+                "下游任务将不会触发"
+            )
+            return
+
+        with self.lock:
+            for dependent_task_id in completed_task.dependent_tasks:
+                if dependent_task_id in self.pending_workflow_tasks:
+                    dependent_task = self.pending_workflow_tasks[dependent_task_id]
+
+                    # 检查所有依赖是否都已完成
+                    all_deps_completed = all(
+                        self._is_task_completed(dep_id)
+                        for dep_id in dependent_task.depends_on
+                    )
+
+                    if all_deps_completed:
+                        logger.info(
+                            f"✅ 触发下游任务: {dependent_task.metadata.get('step_name', dependent_task.task_type.value)} "
+                            "(所有依赖已完成)"
+                        )
+                        # 移除并加入执行队列
+                        del self.pending_workflow_tasks[dependent_task_id]
+                        self._queue_task(dependent_task)
+                    else:
+                        logger.debug(
+                            f"下游任务 {dependent_task_id} 仍有未完成的依赖，暂不触发"
+                        )
+                else:
+                    logger.warning(f"下游任务 {dependent_task_id} 未在待触发队列中")
+
+    def _is_task_completed(self, task_id: str) -> bool:
+        """检查任务是否已成功完成
+
+        Args:
+            task_id: 任务ID
+
+        Returns:
+            bool: 是否已完成
+        """
+        # 检查已完成任务列表
+        if task_id in self.completed_tasks:
+            return self.completed_tasks[task_id].status == TaskStatus.COMPLETED
+
+        # 检查运行中任务（不应该在这里）
+        if task_id in self.running_tasks:
+            return False
+
+        # 检查队列中的任务（不应该在这里）
+        for queue in self.task_queues.values():
+            for task in queue:
+                if task.task_id == task_id:
+                    return False
+
+        return False
+
+    # ===== 业务任务执行方法 =====
+
+    def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行股票池更新任务
+
+        Args:
+            task: 任务对象
+            trace_id: 追踪ID
+
+        Returns:
+            bool: 是否成功
+        """
+        try:
+            from trad_data.stock_pool_factory import StockPoolManagerFactory
+
+            logger.info(f"[{trace_id}] 开始股票池更新...")
+
+            factory = StockPoolManagerFactory.get_instance()
+            spm = factory.get_stock_pool_manager(config_manager=None)
+
+            # 确保初始化
+            if not spm.is_initialized:
+                spm.initialize()
+
+            # 获取股票池（非轻量级模式）
+            use_lightweight = task.metadata.get("use_lightweight_mode", False)
+            stock_pool = spm.get_stock_pool(lightweight=use_lightweight)
+
+            if stock_pool is None or stock_pool.empty:
+                task.error_message = "股票池为空"
+                logger.error(f"[{trace_id}] 股票池更新失败: 股票池为空")
+                return False
+
+            # 检查最小股票数
+            min_count = task.metadata.get("min_stock_count", 2000)
+            if len(stock_pool) < min_count:
+                logger.warning(
+                    f"[{trace_id}] 股票池数量({len(stock_pool)})低于预期({min_count})"
+                )
+
+            logger.info(f"[{trace_id}] 股票池更新成功: {len(stock_pool)}只股票")
+            return True
+
+        except Exception as e:
+            logger.error(f"[{trace_id}] 股票池更新失败: {e}", exc_info=True)
+            task.error_message = str(e)
+            return False
+
+    def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行基本面分析任务（暂时返回成功，后续实现）
+
+        Args:
+            task: 任务对象
+            trace_id: 追踪ID
+
+        Returns:
+            bool: 是否成功
+        """
+        logger.info(f"[{trace_id}] 基本面分析任务执行（占位实现）")
+        logger.warning(f"[{trace_id}] 基本面分析功能待实现")
+        return True
+
+    def _execute_opponent_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行对手盘分析任务（暂时返回成功，后续实现）
+
+        Args:
+            task: 任务对象
+            trace_id: 追踪ID
+
+        Returns:
+            bool: 是否成功
+        """
+        logger.info(f"[{trace_id}] 对手盘分析任务执行（占位实现）")
+        logger.warning(f"[{trace_id}] 对手盘分析功能待实现")
+        return True
+
+    def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行智能选股任务（暂时返回成功，后续实现）
+
+        Args:
+            task: 任务对象
+            trace_id: 追踪ID
+
+        Returns:
+            bool: 是否成功
+        """
+        logger.info(f"[{trace_id}] 智能选股任务执行（占位实现）")
+        logger.warning(f"[{trace_id}] 智能选股功能待实现")
+        return True
+
+    def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行交易信号生成任务（暂时返回成功，后续实现）
+
+        Args:
+            task: 任务对象
+            trace_id: 追踪ID
+
+        Returns:
+            bool: 是否成功
+        """
+        logger.info(f"[{trace_id}] 交易信号生成任务执行（占位实现）")
+        logger.warning(f"[{trace_id}] 交易信号生成功能待实现")
+        return True

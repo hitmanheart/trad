@@ -4,15 +4,17 @@
 
 import pytest
 
-from contracts.evaluation_contracts import (
+from share.contracts.evaluation_contracts import (
+    EvaluationMode,
+)
+from share.contracts.evaluation_mode_interface_contract import (
     EVALUATION_MODE_CONTRACTS,
     EVALUATOR_MODE_COMPATIBILITY,
     STRING_TO_ENUM_MAPPING,
-    EvaluationMode,
     convert_string_to_enum,
     get_mode_contract,
 )
-from contracts.unified_evaluator_schema import UnifiedTrainingEvaluator
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
 
 class TestEvaluationModeEnumConsistency:
@@ -281,7 +283,7 @@ class TestIntegrationWithExistingCode:
         """测试配置中的模式验证"""
         import datetime
 
-        from contracts.unified_evaluator_schema import EvaluationConfig
+        from share.contracts.unified_evaluator_schema import EvaluationConfig
 
         # 测试有效模式
         config = EvaluationConfig(
@@ -298,7 +300,7 @@ class TestIntegrationWithExistingCode:
         """测试与字符串的向后兼容性"""
         import datetime
 
-        from contracts.unified_evaluator_schema import EvaluationConfig
+        from share.contracts.unified_evaluator_schema import EvaluationConfig
 
         # 测试字符串模式（向后兼容性）
         config = EvaluationConfig(

@@ -216,7 +216,7 @@ class ErrorResponseBuilder:
         additional_details: dict[str, Any] | None = None,
     ) -> ErrorResponse:
         """从异常对象构建错误响应"""
-        from zcore.kernel.exceptions import TradingSystemError
+        from share.exceptions import TradingSystemError
 
         details = additional_details or {}
 

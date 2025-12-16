@@ -29,7 +29,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test manager initialization"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass for testing
             class TestManager(UnifiedBaseManager):
@@ -59,7 +59,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test service registration"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass for testing
             class TestManager(UnifiedBaseManager):
@@ -106,7 +106,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test configuration management"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass to avoid abstract class instantiation
             class TestManager(UnifiedBaseManager):
@@ -152,7 +152,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test lifecycle management"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass for testing
             class TestManager(UnifiedBaseManager):
@@ -220,7 +220,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test dependency injection"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass for testing
             class TestManager(UnifiedBaseManager):
@@ -304,7 +304,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test event system"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass to avoid abstract class instantiation
             class TestManager(UnifiedBaseManager):
@@ -372,7 +372,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test health monitoring"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass to avoid abstract class instantiation
             class TestManager(UnifiedBaseManager):
@@ -453,7 +453,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test resource management"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass to avoid abstract class instantiation
             class TestManager(UnifiedBaseManager):
@@ -528,7 +528,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test concurrent access"""
         try:
             # Fix import path
-            from zinfra.base.unified_base_manager import UnifiedBaseManager
+            from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
             # Create concrete subclass for testing
             class TestManager(UnifiedBaseManager):

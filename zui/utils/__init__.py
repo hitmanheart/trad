@@ -2,7 +2,6 @@
 
 提供UI相关的工具函数和管理器：
 - 路由管理器
-- Dashboard数据适配器
 - 统一刷新管理器（带容错处理）
 """
 
@@ -38,13 +37,10 @@ except ImportError:
         """获取Mock刷新管理器实例"""
         return MockUnifiedRefreshManager()
 
-from .dashboard_data_adapter import get_dashboard_data_adapter
-
 # 路由管理器
 from .router import get_router
 
 __all__ = [
-    "get_dashboard_data_adapter",
     "get_refresh_manager",
     "get_router",
 ]

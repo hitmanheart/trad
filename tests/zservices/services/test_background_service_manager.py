@@ -16,7 +16,7 @@ from zservices.services.background_service_manager import (
     RestartPolicy,
     ServiceConfig,
     ServiceInfo,
-    ServiceStatus,
+    ServiceLifecycleState,
     ServiceType,
 )
 
@@ -113,7 +113,7 @@ class TestBackgroundServiceManager:
         service_info = ServiceInfo(config)
 
         assert service_info.config == config
-        assert service_info.status == ServiceStatus.STOPPED
+        assert service_info.status == ServiceLifecycleState.STOPPED
         assert service_info.pid is None
         assert service_info.restart_count == 0
 
@@ -159,7 +159,7 @@ class TestBackgroundServiceManager:
                 with patch.object(manager, "_run_service"):
                     # Mock service status change to RUNNING
                     def mock_status_change(*args):
-                        manager._services["test_service"].status = ServiceStatus.RUNNING
+                        manager._services["test_service"].status = ServiceLifecycleState.RUNNING
 
                     with patch("time.sleep", side_effect=mock_status_change):
                         result = manager.start_service("test_service")
@@ -197,7 +197,7 @@ class TestBackgroundServiceManager:
                 display_name="Test Service",
             )
             manager.register_service(config)
-            manager._services["test_service"].status = ServiceStatus.RUNNING
+            manager._services["test_service"].status = ServiceLifecycleState.RUNNING
 
             result = manager.start_service("test_service")
 
@@ -220,7 +220,7 @@ class TestBackgroundServiceManager:
             )
             manager.register_service(config)
             service_info = manager._services["test_service"]
-            service_info.status = ServiceStatus.RUNNING
+            service_info.status = ServiceLifecycleState.RUNNING
             service_info._service_instance = Mock()
             service_info._thread = Mock()
 
@@ -228,7 +228,7 @@ class TestBackgroundServiceManager:
 
             # Verify stop success
             assert result is True
-            assert service_info.status == ServiceStatus.STOPPED
+            assert service_info.status == ServiceLifecycleState.STOPPED
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_get_service_status(self, mock_get_config):
@@ -403,11 +403,11 @@ class TestBackgroundServiceManager:
 
     def test_service_status_enum(self):
         """Test service status enum"""
-        assert ServiceStatus.STOPPED.value == "stopped"
-        assert ServiceStatus.STARTING.value == "starting"
-        assert ServiceStatus.RUNNING.value == "running"
-        assert ServiceStatus.STOPPING.value == "stopping"
-        assert ServiceStatus.ERROR.value == "error"
+        assert ServiceLifecycleState.STOPPED.value == "stopped"
+        assert ServiceLifecycleState.STARTING.value == "starting"
+        assert ServiceLifecycleState.RUNNING.value == "running"
+        assert ServiceLifecycleState.STOPPING.value == "stopping"
+        assert ServiceLifecycleState.ERROR.value == "error"
 
     def test_service_type_enum(self):
         """Test service type enum"""

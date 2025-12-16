@@ -39,7 +39,7 @@ class TestUnifiedDataDownloaderContract(unittest.TestCase):
     #     from zservices.unified_downloader.gap_download_mixin import GapDownloadMixin
 
     #     from zcore.interfaces import IDataDownloadService
-    #     from zinfra.base.unified_base_manager import UnifiedBaseManager
+    #     from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
     #     # 验证继承关系
     #     self.assertIsInstance(self.downloader, UnifiedBaseManager)

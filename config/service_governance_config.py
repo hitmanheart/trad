@@ -15,16 +15,10 @@ from enum import Enum
 from typing import Any
 
 from config.unified_config import UnifiedConfigManager
-from zservices.governance.health_monitor import HealthCheckStrategy
+from share.types.config_types import ServiceGovernanceEnvironment
 
-
-class ServiceGovernanceEnvironment(Enum):
-    """服务治理环境类型"""
-
-    DEVELOPMENT = "development"
-    TESTING = "testing"
-    STAGING = "staging"
-    PRODUCTION = "production"
+# 向后兼容导入
+from share.types.performance_types import HealthCheckStrategy
 
 
 @dataclass

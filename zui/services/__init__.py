@@ -15,9 +15,6 @@
 # from .cache_service import CacheService
 # from .api_service import ApiService
 
-# Dashboard服务
-from .dashboard_data_adapter import get_dashboard_data_adapter
-
 # 状态查询服务
 from .unified_status_query_service import get_status_query_service
 
@@ -29,9 +26,6 @@ __all__ = [
     # "DataService",
     # "CacheService",
     # "ApiService",
-
-    # Dashboard服务
-    "get_dashboard_data_adapter",
 
     # 状态查询服务
     "get_status_query_service",

@@ -9,25 +9,20 @@
 
 import logging
 from datetime import datetime
-from enum import Enum
 from typing import Any, Protocol
 
 import numpy as np
 
-from zinfra.base.audit import generate_trace_id
+from share.di import get_global_registry
+from share.interfaces import IAuditService
+
+# Migrated to share.types.training_types - 2024-12-19
+from share.types.training_types import RewardType
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
+audit_service = get_global_registry().get_service(IAuditService)
 
-class RewardType(Enum):
-    """奖励类型枚举"""
-
-    PROFIT_BASED = "profit_based"           # 基于利润的奖励
-    RISK_ADJUSTED = "risk_adjusted"         # 风险调整奖励
-    SHARPE_BASED = "sharpe_based"          # 基于夏普比率的奖励
-    DRAWDOWN_PENALTY = "drawdown_penalty"   # 回撤惩罚
-    CONSISTENCY = "consistency"             # 一致性奖励
-    DIVERSIFICATION = "diversification"     # 多样化奖励
-    CUSTOM = "custom"                       # 自定义奖励
+# Backward compatibility imports
 
 
 class RewardSignal:
@@ -46,7 +41,7 @@ class RewardSignal:
         self.timestamp = timestamp or datetime.now()
         self.metadata = metadata or {}
         self.context = context or {}
-        self.trace_id = generate_trace_id()
+        self.trace_id = audit_service.generate_trace_id()
 
     def to_dict(self) -> dict[str, Any]:
         """转换为字典格式"""
@@ -205,11 +200,9 @@ class RewardMechanism(UnifiedBaseManager):
 
         """
         super().__init__(
-            manager_name="reward_mechanism",
+            name="reward_mechanism",
             config=config,
-            config_manager=config_manager,
             logger=logger,
-            **kwargs,
         )
 
         # 奖励配置
@@ -233,6 +226,11 @@ class RewardMechanism(UnifiedBaseManager):
 
     def _initialize(self, **kwargs) -> None:
         """初始化奖励机制"""
+        # 处理配置中的权重设置
+        reward_weights = self._config.get("reward_weights", {})
+        if reward_weights:
+            self._reward_weights.update(reward_weights)
+
         # 注册默认奖励函数
         self._register_default_reward_functions()
         self._logger.info("奖励机制初始化完成")
@@ -240,40 +238,63 @@ class RewardMechanism(UnifiedBaseManager):
     def _register_default_reward_functions(self) -> None:
         """注册默认奖励函数"""
         # 利润奖励
+        profit_weight = self._reward_weights.get("profit", self._config.get("profit_weight", 1.0))
         profit_reward = ProfitRewardFunction(
-            weight=self._config.get("profit_weight", 1.0),
+            weight=profit_weight,
             scale_factor=self._config.get("profit_scale", 1.0),
         )
-        self.register_reward_function("profit", profit_reward)
+        self.register_reward_function("profit", profit_reward, profit_weight)
 
         # 风险调整奖励
+        risk_adjusted_weight = self._reward_weights.get(
+            "risk_adjusted", self._config.get("risk_adjusted_weight", 0.5)
+        )
         risk_adjusted_reward = RiskAdjustedRewardFunction(
-            weight=self._config.get("risk_adjusted_weight", 0.5),
+            weight=risk_adjusted_weight,
             risk_free_rate=self._config.get("risk_free_rate", 0.02),
         )
-        self.register_reward_function("risk_adjusted", risk_adjusted_reward)
+        self.register_reward_function("risk_adjusted", risk_adjusted_reward, risk_adjusted_weight)
 
         # 回撤惩罚
+        drawdown_weight = self._reward_weights.get(
+            "drawdown_penalty", self._config.get("drawdown_penalty_weight", -2.0)
+        )
         drawdown_penalty = DrawdownPenaltyFunction(
-            weight=self._config.get("drawdown_penalty_weight", -2.0),
+            weight=drawdown_weight,
             penalty_threshold=self._config.get("drawdown_threshold", 0.05),
         )
-        self.register_reward_function("drawdown_penalty", drawdown_penalty)
+        self.register_reward_function("drawdown_penalty", drawdown_penalty, drawdown_weight)
 
     def register_reward_function(
         self,
         name: str,
-        reward_function: RewardFunction,
+        reward_function,
         weight: float | None = None,
     ) -> None:
         """注册奖励函数
 
         Args:
             name: 函数名称
-            reward_function: 奖励函数实例
+            reward_function: 奖励函数实例或可调用对象
             weight: 权重（如果不提供，使用函数自身的权重）
 
         """
+        # 如果是可调用对象但不是 RewardFunction 实例，包装成 RewardFunction
+        if callable(reward_function) and not hasattr(reward_function, 'calculate'):
+            # 创建一个简单的包装器
+            class CallableRewardFunction(BaseRewardFunction):
+                def __init__(self, func, name, weight=1.0):
+                    super().__init__(name, weight)
+                    self.func = func
+
+                def calculate(self, state, action, next_state, context=None):
+                    # 对于简单的可调用对象，只传递 returns 参数
+                    if context and 'returns' in context:
+                        return self.func(context['returns'])
+                    return 0.0
+
+            reward_function = CallableRewardFunction(reward_function, name, weight or 1.0)
+
         self._reward_functions[name] = reward_function
 
         if weight is not None:
@@ -284,6 +305,15 @@ class RewardMechanism(UnifiedBaseManager):
             self._reward_weights[name] = 1.0
 
         self._logger.info(f"注册奖励函数: {name}, 权重: {self._reward_weights[name]}")
+
+    def list_registered_functions(self) -> list[str]:
+        """获取已注册的奖励函数名称列表
+
+        Returns:
+            已注册的奖励函数名称列表
+
+        """
+        return list(self._reward_functions.keys())
 
     def calculate_reward(
         self,
@@ -574,3 +604,21 @@ class RewardMechanism(UnifiedBaseManager):
         cleared_count = original_count - len(self._reward_history)
         self._logger.info(f"清理奖励历史: {cleared_count} 条记录")
         return cleared_count
+
+    # ========== UnifiedBaseManager 抽象方法实现 ==========
+
+    def _initialize_impl(self) -> None:
+        """具体初始化实现"""
+        self._initialize()
+
+    def _start_impl(self) -> None:
+        """具体启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """具体停止实现"""
+        pass
+
+    def _post_stop(self) -> None:
+        """停止后处理"""
+        pass

@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+# 向后兼容导入
+from share.types import DataSource
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -25,16 +27,6 @@ class QueryType(Enum):
     SERVICE_STATUS = "service_status"
     SYSTEM_STATUS = "system_status"
     CUSTOM = "custom"
-
-
-class DataSource(Enum):
-    """数据源枚举"""
-
-    SESSION_STATE = "session_state"
-    CACHE_MANAGER = "cache_manager"
-    DATA_ADAPTER = "data_adapter"
-    SERVICE_REGISTRY = "service_registry"
-    EXTERNAL_API = "external_api"
 
 
 @dataclass

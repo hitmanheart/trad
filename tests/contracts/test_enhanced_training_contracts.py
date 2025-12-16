@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from contracts.training_contracts import (
+from share.contracts.training_contracts import (
     EvaluationMetrics,
     ParameterMigrationInfo,
     TrainingAlgorithm,
@@ -21,7 +21,9 @@ from contracts.training_contracts import (
     TrainingResult,
 )
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
-from strategies.ai_traders.unified_training_engine import UnifiedTrainingEngine
+from strategies.ai_traders.unified_training_engine import (
+    UnifiedTrainingEngine,
+)
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from tests.base.base_test_case import BaseTestCase
 

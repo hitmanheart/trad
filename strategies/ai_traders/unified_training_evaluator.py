@@ -7,14 +7,14 @@ import warnings
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from contracts.evaluation_contracts import (
+from share.contracts.evaluation_contracts import (
     EvaluationConfig,
     EvaluationMode,
     EvaluationRequest,
     EvaluationResult,
     EvaluatorType,
 )
-from contracts.unified_evaluator_schema import (
+from share.contracts.unified_evaluator_schema import (
     PerformanceMetrics,
 )
 from zcore.evaluation.model_comparator import ModelComparator
@@ -26,7 +26,7 @@ from .evaluators import evaluate_rl_enhanced, evaluate_supervised_enhanced
 
 # 类型检查时导入
 if TYPE_CHECKING:
-    from contracts.training_contracts import EvaluationMetrics, TrainingConfig
+    from share.contracts.training_contracts import EvaluationMetrics, TrainingConfig
 
 logger = logging.getLogger(__name__)
 
@@ -436,7 +436,7 @@ class UnifiedTrainingEvaluator:
             EvaluationMetrics: 标准化评估指标
 
         """
-        from contracts.training_contracts import EvaluationMetrics, TrainingMode
+        from share.contracts.training_contracts import EvaluationMetrics, TrainingMode
 
         self.logger.info(f"开始多维度评估，训练模式: {config.training_mode.value}")
 
@@ -712,7 +712,7 @@ class UnifiedTrainingEvaluator:
         evaluator_type: EvaluatorType,
     ) -> EvaluationConfig:
         """将TrainingConfig转换为EvaluationConfig"""
-        from contracts.training_contracts import TrainingMode
+        from share.contracts.training_contracts import TrainingMode
 
         # 确定评估模式
         if training_config.training_mode == TrainingMode.REINFORCEMENT_LEARNING:
@@ -808,7 +808,7 @@ class UnifiedTrainingEvaluator:
             list: 支持的评估模式列表
 
         """
-        from contracts.evaluation_contracts import EvaluationMode
+        from share.contracts.evaluation_contracts import EvaluationMode
         return [
             EvaluationMode.TRAINING,
             EvaluationMode.VALIDATION,
@@ -839,7 +839,9 @@ class UnifiedTrainingEvaluator:
         if hasattr(config, "mode"):
             # 如果模式是字符串，尝试转换为枚举
             if isinstance(config.mode, str):
-                from contracts.evaluation_mode_interface_contract import convert_string_to_enum
+                from share.contracts.evaluation_mode_interface_contract import (
+                    convert_string_to_enum,
+                )
                 try:
                     config.mode = convert_string_to_enum(config.mode)
                 except ValueError as e:

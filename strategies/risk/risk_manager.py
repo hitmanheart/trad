@@ -6,8 +6,8 @@ from datetime import datetime
 from typing import Any
 
 from config import get_risk_config
+from share.exceptions import StrategyError as RiskException
 from strategies.risk.optimizer import RiskParameterOptimizer
-from zcore.kernel.exceptions import StrategyError as RiskException
 from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
 
 

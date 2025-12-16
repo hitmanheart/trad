@@ -15,9 +15,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from strategies.ai_traders.unified_training_engine import (
-    UnifiedTrainingEngine,
-)
+from strategies.ai_traders.unified_training_engine import UnifiedTrainingEngine
 from strategies.moe.moe_training_engine import (
     MoETrainingConfig,
     MoETrainingData,
@@ -90,7 +88,7 @@ class TestMoETrainingEngineContracts:
     def test_config_contract(self):
         """Test config contract"""
         # Verify MoETrainingConfig inherits or is compatible with TrainingConfig
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
 
         # Verify base config attributes exist
@@ -188,7 +186,7 @@ class TestMoETrainingEngineContracts:
 
     def test_model_persistence_contract(self):
         """Test model persistence contract"""
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
@@ -218,7 +216,7 @@ class TestMoETrainingEngineContracts:
 
     def test_moe_specific_methods_contract(self):
         """Test MoE specific methods contract"""
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
@@ -241,7 +239,7 @@ class TestMoETrainingEngineContracts:
 
     def test_initialization_contract(self):
         """Test initialization contract"""
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test_trader")
 
@@ -260,7 +258,7 @@ class TestMoETrainingEngineContracts:
 
     def test_error_handling_contract(self):
         """Test error handling contract"""
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
 
         # Test invalid config error handling
         with pytest.raises((ValueError, TypeError)):
@@ -275,7 +273,7 @@ class TestMoETrainingEngineContracts:
 
     def test_interface_compatibility(self):
         """Test interface compatibility"""
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
@@ -296,7 +294,7 @@ class TestMoETrainingEngineContracts:
 
     def test_configuration_validation_contract(self):
         """Test config validation contract"""
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
 
         # Test various valid config combinations
         valid_configs = [
@@ -344,7 +342,7 @@ class TestMoETrainingEngineIntegrationContracts:
 
     def test_persistence_integration_contract(self):
         """Test persistence integration contract"""
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
@@ -366,7 +364,7 @@ class TestMoETrainingEngineIntegrationContracts:
 
     def test_training_orchestrator_integration_contract(self):
         """Test training orchestrator integration contract"""
-        from contracts.training_contracts import TrainingAlgorithm
+        from share.contracts.training_contracts import TrainingAlgorithm
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 

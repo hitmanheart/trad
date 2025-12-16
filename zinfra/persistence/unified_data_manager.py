@@ -15,13 +15,14 @@ import pandas as pd
 # 移除对zcore的直接导入，改为延迟加载
 # from zcore.indicators.technical_indicators import get_technical_indicators
 # 移除对旧数据管理器的依赖
+from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 # 全局实例变量（单例模式）
 _unified_data_manager_instance = None
 
 
-class UnifiedDataManager(UnifiedBaseManager):
+class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
     """统一数据管理器
     整合所有数据类型的统一管理, 包括:
     - 股票数据（日线、分钟线、基础信息）
@@ -57,12 +58,13 @@ class UnifiedDataManager(UnifiedBaseManager):
         """
         # 调用父类构造函数
         super().__init__(
-            manager_name="unified_data_manager",
+            name="unified_data_manager",
             config=config,
-            config_manager=config_manager,
             logger=logger,
-            **kwargs,
         )
+
+        # 存储config_manager引用以满足契约要求
+        self.config_manager = config_manager
 
         # 执行子类特定的初始化
         self._initialize(
@@ -71,6 +73,27 @@ class UnifiedDataManager(UnifiedBaseManager):
             data_loader=data_loader,
             **kwargs,
         )
+
+    def get_config_value(self, key: str, default: Any = None) -> Any:
+        """获取配置值
+
+        Args:
+            key: 配置键
+            default: 默认值
+
+        Returns:
+            配置值或默认值
+        """
+        return self._config.get(key, default)
+
+    @property
+    def config(self) -> dict[str, Any]:
+        """获取配置（重写父类方法以确保线程安全契约）
+
+        Returns:
+            配置字典（同一个对象引用）
+        """
+        return self._config
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""
@@ -100,6 +123,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         """
         try:
             from config.unified_config_v2 import get_data_source_config
+
             data_source_config = get_data_source_config()
             return {
                 "source_priority": data_source_config.source_priority,
@@ -145,8 +169,8 @@ class UnifiedDataManager(UnifiedBaseManager):
             **kwargs: 其他初始化参数
 
         """
-        self.base_path = base_path or self.get_config_value("base_path")
-        self.cache_dir = cache_dir or self.get_config_value("cache_dir")
+        self.base_path = base_path or self.get_config_value("base_path", "data")
+        self.cache_dir = cache_dir or self.get_config_value("cache_dir", "cache/data")
 
         # 初始化数据加载器（回测功能）
         if data_loader is None:
@@ -208,7 +232,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         cache_strategy_manager = get_cache_strategy_manager()
 
         # 为缓存统一契约测试提供兼容性适配器
-        cache_manager = cache_strategy_manager.get_cache_manager("unified_data")
+        cache_manager = cache_strategy_manager.get_cache_manager("data")
         metadata_cache_manager = cache_strategy_manager.get_cache_manager("metadata")
 
         self.cache = CacheCompatibilityAdapter(cache_manager)
@@ -227,11 +251,11 @@ class UnifiedDataManager(UnifiedBaseManager):
     def _validate_config_impl(self) -> None:
         """配置验证的具体实现"""
         # 验证基础路径
-        if not self.get_config_value("base_path"):
+        if not self.get_config_value("base_path", "data"):
             raise ValueError("base_path 配置不能为空")
 
         # 验证缓存目录
-        if not self.get_config_value("cache_dir"):
+        if not self.get_config_value("cache_dir", "cache/data"):
             raise ValueError("cache_dir 配置不能为空")
 
         # 验证缓存大小限制
@@ -304,6 +328,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         try:
             # 使用字符串导入避免架构违规
             import importlib
+
             indicators_module = importlib.import_module("zcore.indicators.technical_indicators")
             get_technical_indicators = indicators_module.get_technical_indicators
             # 修复：get_technical_indicators不需要参数
@@ -312,14 +337,18 @@ class UnifiedDataManager(UnifiedBaseManager):
             self._indicators = self._technical_indicators
         except (ImportError, AttributeError) as e:
             self.logger.warning(f"技术指标模块不可用: {e}")
+
             # 创建一个简单的占位符对象
             class DummyIndicators:
                 def calculate_indicators(self, data, configs, symbol, use_cache=True):
                     return data
+
                 def add_basic_indicators(self, data):
                     return data
+
                 def calculate_batch_indicators(self, **kwargs):
                     return {}
+
             self._technical_indicators = DummyIndicators()
             self._indicators = self._technical_indicators
 
@@ -377,7 +406,9 @@ class UnifiedDataManager(UnifiedBaseManager):
         try:
             # 直接使用数据加载器加载数据
             data = self.data_loader.load_stock_data(
-                symbol=symbol, start_date=start_date, end_date=end_date,
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
             )
 
             if data is None or data.empty:
@@ -392,7 +423,10 @@ class UnifiedDataManager(UnifiedBaseManager):
                 if indicator_configs:
                     # 使用指定的指标配置
                     data = self.technical_indicators.calculate_indicators(
-                        data, indicator_configs, symbol, use_cache and not force_refresh,
+                        data,
+                        indicator_configs,
+                        symbol,
+                        use_cache and not force_refresh,
                     )
                 else:
                     # 添加基础指标
@@ -830,7 +864,9 @@ class UnifiedDataManager(UnifiedBaseManager):
         try:
             # 直接使用数据加载器加载数据
             data = self.data_loader.load_index_data(
-                symbol=symbol, start_date=start_date, end_date=end_date,
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
             )
 
             if data is None or data.empty:
@@ -845,7 +881,10 @@ class UnifiedDataManager(UnifiedBaseManager):
                 if indicator_configs:
                     # 使用指定的指标配置
                     data = self.technical_indicators.calculate_indicators(
-                        data, indicator_configs, symbol, use_cache and not force_refresh,
+                        data,
+                        indicator_configs,
+                        symbol,
+                        use_cache and not force_refresh,
                     )
                 else:
                     # 添加基础指标
@@ -1006,15 +1045,17 @@ class UnifiedDataManager(UnifiedBaseManager):
             可用技术指标名称列表
         """
         try:
-            # 延迟导入技术指标模块
-            from zcore.indicators.technical_indicators import get_available_indicators
-            return get_available_indicators()
-        except ImportError:
-            # 如果技术指标模块不可用，返回默认指标列表
-            return ["sma", "ema", "rsi", "macd", "bollinger_bands"]
+            # 使用服务注册机制获取技术指标服务
+            from share.di import get_global_registry
+            registry = get_global_registry()
+            indicators_service = registry.get_service("technical_indicators_service")
+            if indicators_service and hasattr(indicators_service, 'get_available_indicators'):
+                return indicators_service.get_available_indicators()
         except Exception as e:
             self.logger.warning(f"获取技术指标列表失败 {e}")
-            return ["sma", "ema", "rsi", "macd", "bollinger_bands"]
+
+        # 如果技术指标服务不可用，返回默认指标列表
+        return ["sma", "ema", "rsi", "macd", "bollinger_bands"]
 
     def _preprocess_data(self, data: pd.DataFrame) -> pd.DataFrame:
         """数据预处理
@@ -1048,7 +1089,7 @@ class UnifiedDataManager(UnifiedBaseManager):
 
     def _get_cache(self, key: str) -> Any:
         """获取缓存数据"""
-        if not self.get_config_value("enable_cache"):
+        if not self.get_config_value("enable_cache", True):
             return None
 
         if key in self.cache:
@@ -1065,7 +1106,7 @@ class UnifiedDataManager(UnifiedBaseManager):
 
     def _set_cache(self, key: str, data: Any) -> None:
         """设置缓存数据"""
-        if not self.get_config_value("enable_cache"):
+        if not self.get_config_value("enable_cache", True):
             return
 
         # 检查缓存大小限制
@@ -1085,7 +1126,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         if not metadata:
             return False
 
-        expiry_days = self.get_config_value("cache_expiry_days")
+        expiry_days = self.get_config_value("cache_expiry_days", 7)
         cache_time = metadata.get("timestamp", 0)
         current_time = datetime.now().timestamp()
 
@@ -1093,10 +1134,10 @@ class UnifiedDataManager(UnifiedBaseManager):
 
     def _check_cache_size(self) -> None:
         """检查并清理缓存大小"""
-        max_size_mb = self.get_config_value("max_cache_size_mb")
-        current_size_mb = sum(
-            meta.get("size", 0) for meta in self.cache_metadata.values()
-        ) / (1024 * 1024)
+        max_size_mb = self.get_config_value("max_cache_size_mb", 1000)
+        current_size_mb = sum(meta.get("size", 0) for meta in self.cache_metadata.values()) / (
+            1024 * 1024
+        )
 
         if current_size_mb > max_size_mb:
             # 按时间戳排序，删除最旧的缓存
@@ -1132,6 +1173,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         try:
             if os.path.exists(metadata_file):
                 import json
+
                 with open(metadata_file, encoding="utf-8") as f:
                     self.cache_metadata = json.load(f)
         except Exception as e:
@@ -1143,6 +1185,7 @@ class UnifiedDataManager(UnifiedBaseManager):
         metadata_file = os.path.join(self.cache_dir, "cache_metadata.json")
         try:
             import json
+
             with open(metadata_file, "w", encoding="utf-8") as f:
                 json.dump(self.cache_metadata, f, ensure_ascii=False, indent=2)
         except Exception as e:
@@ -1157,17 +1200,376 @@ class UnifiedDataManager(UnifiedBaseManager):
 
     def get_cache_info(self) -> dict:
         """获取缓存信息"""
-        total_size_mb = sum(
-            meta.get("size", 0) for meta in self.cache_metadata.values()
-        ) / (1024 * 1024)
+        total_size_mb = sum(meta.get("size", 0) for meta in self.cache_metadata.values()) / (
+            1024 * 1024
+        )
 
         return {
             "cache_count": len(self.cache),
             "total_size_mb": round(total_size_mb, 2),
-            "max_size_mb": self.get_config_value("max_cache_size_mb"),
-            "expiry_days": self.get_config_value("cache_expiry_days"),
-            "enabled": self.get_config_value("enable_cache"),
+            "max_size_mb": self.get_config_value("max_cache_size_mb", 1000),
+            "expiry_days": self.get_config_value("cache_expiry_days", 7),
+            "enabled": self.get_config_value("enable_cache", True),
         }
+
+    # ========== IUnifiedDataManager 抽象方法实现 ==========
+
+    def get_stock_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        source: str | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        with_indicators: bool = False,
+        indicator_configs: dict[str, Any] | None = None,
+        **kwargs,
+    ) -> pd.DataFrame | None:
+        """获取股票数据
+
+        Args:
+            symbol: 股票代码
+            start_date: 开始日期
+            end_date: 结束日期
+            source: 数据源
+            use_cache: 是否使用缓存
+            force_refresh: 是否强制刷新
+            with_indicators: 是否包含技术指标
+            indicator_configs: 技术指标配置
+            **kwargs: 其他参数
+
+        Returns:
+            股票数据DataFrame，失败时返回None
+        """
+        try:
+            if not self.data_loader:
+                self.logger.error("数据加载器未初始化")
+                return None
+
+            # 使用数据加载器获取股票数据
+            data = self.data_loader.get_stock_data(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                **kwargs
+            )
+
+            # 添加技术指标
+            if with_indicators and data is not None and not data.empty:
+                data = self.add_technical_indicators(data, indicator_configs)
+
+            return data
+
+        except Exception as e:
+            self.logger.error(f"获取股票数据失败 {symbol}: {e}")
+            return None
+
+    def get_index_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        source: str | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        **kwargs,
+    ) -> pd.DataFrame | None:
+        """获取指数数据
+
+        Args:
+            symbol: 指数代码
+            start_date: 开始日期
+            end_date: 结束日期
+            source: 数据源
+            use_cache: 是否使用缓存
+            force_refresh: 是否强制刷新
+            **kwargs: 其他参数
+
+        Returns:
+            指数数据DataFrame，失败时返回None
+        """
+        try:
+            if not self.data_loader:
+                self.logger.error("数据加载器未初始化")
+                return None
+
+            # 使用数据加载器获取指数数据
+            return self.data_loader.get_index_data(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                **kwargs
+            )
+
+        except Exception as e:
+            self.logger.error(f"获取指数数据失败 {symbol}: {e}")
+            return None
+
+    def get_data_path(self, symbol: str, data_type: str = "stock") -> str:
+        """获取数据文件路径
+
+        Args:
+            symbol: 股票/指数代码
+            data_type: 数据类型
+
+        Returns:
+            数据文件路径
+        """
+        return os.path.join(self.base_path, data_type, f"{symbol}.csv")
+
+    def get_available_symbols(self, data_type: str = "stock") -> list[str]:
+        """获取可用的股票/指数代码列表
+
+        Args:
+            data_type: 数据类型
+
+        Returns:
+            可用代码列表
+        """
+        try:
+            data_dir = os.path.join(self.base_path, data_type)
+            if not os.path.exists(data_dir):
+                return []
+
+            symbols = []
+            for file in os.listdir(data_dir):
+                if file.endswith('.csv'):
+                    symbols.append(file[:-4])  # 移除.csv后缀
+
+            return sorted(symbols)
+
+        except Exception as e:
+            self.logger.error(f"获取可用代码列表失败: {e}")
+            return []
+
+    def get_data_info(self, symbol: str, data_type: str = "stock") -> dict[str, Any]:
+        """获取数据信息
+
+        Args:
+            symbol: 股票/指数代码
+            data_type: 数据类型
+
+        Returns:
+            数据信息字典
+        """
+        try:
+            data_path = self.get_data_path(symbol, data_type)
+            if not os.path.exists(data_path):
+                return {}
+
+            # 获取文件基本信息
+            stat = os.stat(data_path)
+            info = {
+                "symbol": symbol,
+                "data_type": data_type,
+                "file_path": data_path,
+                "file_size": stat.st_size,
+                "last_modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            }
+
+            # 尝试获取数据行数和列数
+            try:
+                df = pd.read_csv(data_path, nrows=1)
+                info["columns"] = list(df.columns)
+
+                # 获取总行数（不加载全部数据）
+                with open(data_path) as f:
+                    info["row_count"] = sum(1 for _ in f) - 1  # 减去标题行
+
+            except Exception as e:
+                self.logger.warning(f"获取数据详细信息失败 {symbol}: {e}")
+
+            return info
+
+        except Exception as e:
+            self.logger.error(f"获取数据信息失败 {symbol}: {e}")
+            return {}
+
+    def add_technical_indicators(
+        self,
+        data: pd.DataFrame,
+        indicator_configs: dict[str, Any] | None = None,
+    ) -> pd.DataFrame:
+        """添加技术指标
+
+        Args:
+            data: 原始数据
+            indicator_configs: 技术指标配置
+
+        Returns:
+            包含技术指标的数据
+        """
+        try:
+            if data is None or data.empty:
+                return data
+
+            # 使用服务注册机制获取技术指标服务
+            try:
+                from share.di import get_global_registry
+                registry = get_global_registry()
+                indicators_service = registry.get_service("technical_indicators_service")
+
+                if indicators_service and hasattr(indicators_service, 'get_technical_indicators'):
+                    # 使用默认配置或提供的配置
+                    configs = indicator_configs or {
+                        "ma": {"periods": [5, 10, 20, 60]},
+                        "rsi": {"period": 14},
+                        "macd": {"fast": 12, "slow": 26, "signal": 9},
+                    }
+
+                    return indicators_service.get_technical_indicators(data, configs)
+            except Exception:
+                pass
+
+                return get_technical_indicators(data, configs)
+
+            except ImportError:
+                self.logger.warning("技术指标模块未找到，返回原始数据")
+                return data
+
+        except Exception as e:
+            self.logger.error(f"添加技术指标失败: {e}")
+            return data
+
+    def validate_data(self, data: pd.DataFrame, data_type: str = "stock") -> bool:
+        """验证数据质量
+
+        Args:
+            data: 待验证数据
+            data_type: 数据类型
+
+        Returns:
+            验证是否通过
+        """
+        try:
+            if data is None or data.empty:
+                return False
+
+            # 基本验证
+            required_columns = {
+                "stock": ["open", "high", "low", "close", "volume"],
+                "index": ["open", "high", "low", "close"],
+            }
+
+            if data_type in required_columns:
+                missing_cols = set(required_columns[data_type]) - set(data.columns)
+                if missing_cols:
+                    self.logger.warning(f"缺少必需列: {missing_cols}")
+                    return False
+
+            # 数据完整性检查
+            if data.isnull().all().any():
+                self.logger.warning("存在全空列")
+                return False
+
+            return True
+
+        except Exception as e:
+            self.logger.error(f"数据验证失败: {e}")
+            return False
+
+    def get_config(self, key: str, default: Any = None) -> Any:
+        """获取配置值
+
+        Args:
+            key: 配置键
+            default: 默认值
+
+        Returns:
+            配置值
+        """
+        return self.get_config_value(key, default)
+
+    def get_backtest_data(
+        self,
+        symbols: list[str] | str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs
+    ) -> pd.DataFrame | dict[str, pd.DataFrame]:
+        """获取回测数据
+
+        Args:
+            symbols: 股票代码或代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            **kwargs: 其他参数
+
+        Returns:
+            回测数据DataFrame或字典
+        """
+        try:
+            if isinstance(symbols, str):
+                # 单个股票
+                return self.load_stock_data(
+                    symbol=symbols,
+                    start_date=start_date,
+                    end_date=end_date,
+                    **kwargs
+                )
+            else:
+                # 多个股票
+                result = {}
+                for symbol in symbols:
+                    try:
+                        data = self.load_stock_data(
+                            symbol=symbol,
+                            start_date=start_date,
+                            end_date=end_date,
+                            **kwargs
+                        )
+                        if data is not None and not data.empty:
+                            result[symbol] = data
+                    except Exception as e:
+                        self.logger.warning(f"加载回测数据失败 {symbol}: {e}")
+                        continue
+
+                return result
+
+        except Exception as e:
+            self.logger.error(f"获取回测数据失败: {e}")
+            if isinstance(symbols, str):
+                return pd.DataFrame()
+            else:
+                return {}
+
+    def set_config(self, key: str, value: Any) -> None:
+        """设置配置值
+
+        Args:
+            key: 配置键
+            value: 配置值
+        """
+        try:
+            # 更新内存中的配置
+            if hasattr(self, 'config') and self.config:
+                self.config[key] = value
+            else:
+                self.config = {key: value}
+
+            self.logger.debug(f"设置配置 {key} = {value}")
+
+        except Exception as e:
+            self.logger.error(f"设置配置失败 {key}: {e}")
+
+    # ========== UnifiedBaseManager 抽象方法实现 ==========
+
+    def _initialize_impl(self) -> None:
+        """具体初始化实现"""
+        pass
+
+    def _start_impl(self) -> None:
+        """具体启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """具体停止实现"""
+        pass
+
+    def _post_stop(self) -> None:
+        """停止后处理"""
+        pass
 
 
 # 向后兼容的别名
@@ -1179,7 +1581,7 @@ def get_unified_data_manager(
     cache_dir: str | None = None,
     data_loader=None,
     **kwargs,
-) -> UnifiedDataManager:
+) -> IUnifiedDataManager:
     """获取统一数据管理器实例（单例模式）
     使用标准化工厂模式创建和管理实例，确保架构一致性
     Args:
@@ -1188,11 +1590,12 @@ def get_unified_data_manager(
         data_loader: 数据加载器实例
         **kwargs: 其他初始化参数
     Returns:
-        UnifiedDataManager实例
+        IUnifiedDataManager实例
     """
+    from share.interfaces.i_data_manager_factory import IDataManagerFactory
     from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 
-    factory = get_unified_data_manager_factory()
+    factory: IDataManagerFactory = get_unified_data_manager_factory()
     return factory.get_instance(
         base_path=base_path,
         cache_dir=cache_dir,
@@ -1203,35 +1606,45 @@ def get_unified_data_manager(
 
 def reset_unified_data_manager():
     """重置全局实例（测试用）"""
-    from zinfra.persistence.unified_data_manager_factory import reset_unified_data_manager_factory
-    reset_unified_data_manager_factory()
+    from share.interfaces.i_data_manager_factory import IDataManagerFactory
+    from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+
+    factory: IDataManagerFactory = get_unified_data_manager_factory()
+    factory.reset_factory()
 
 
-# 废弃的函数，保持向后兼容
 def get_enhanced_data_manager(
-    instance_key: str = "default",
+    base_path: str | None = None,
+    cache_dir: str | None = None,
+    data_loader=None,
+    config: dict[str, Any] | None = None,
+    config_manager=None,
+    logger=None,
     **kwargs,
 ) -> UnifiedDataManager:
-    """获取增强数据管理器已废弃
+    """获取增强数据管理器实例（工厂方法）
 
     Args:
-        instance_key: 实例键名(用于命名实例)
+        base_path: 数据存储基础路径
+        cache_dir: 缓存目录路径
+        data_loader: 数据加载器实例
+        config: 直接提供的配置字典
+        config_manager: 配置管理器实例
+        logger: 自定义日志记录器
         **kwargs: 其他初始化参数
+
     Returns:
-        UnifiedDataManager实例
-
-    Deprecated:
-        此函数已废弃, 请使用get_unified_data_manager()
-
+        UnifiedDataManager: 统一数据管理器实例
     """
-    import warnings
-
-    warnings.warn(
-        "get_enhanced_data_manager() 已废弃 请使用get_unified_data_manager()",
-        DeprecationWarning,
-        stacklevel=2,
+    return UnifiedDataManager(
+        base_path=base_path,
+        cache_dir=cache_dir,
+        data_loader=data_loader,
+        config=config,
+        config_manager=config_manager,
+        logger=logger,
+        **kwargs,
     )
-    return get_unified_data_manager(instance_name=instance_key, **kwargs)
 
 
 # 模块级别的get_technical_indicators函数，用于测试和向后兼容
@@ -1239,13 +1652,18 @@ def get_technical_indicators(*args, **kwargs):
     """这是一个模块级别的函数, 主要用于测试中的patch操作和向后兼容
     在实际使用中, 应该通过UnifiedDataManager实例的技术指标功能来计算指标
     """
-    # 延迟导入以避免循环依赖
+    # 使用服务注册机制获取技术指标服务
     try:
-        from zcore.indicators.technical_indicators import (
-            get_technical_indicators as _get_technical_indicators,
-        )
-        return _get_technical_indicators(*args, **kwargs)
-    except ImportError:
-        # 如果技术指标模块不可用, 返回空DataFrame
+        from share.di import get_global_registry
+        registry = get_global_registry()
+        indicators_service = registry.get_service("technical_indicators_service")
+
+        if indicators_service and hasattr(indicators_service, 'get_technical_indicators'):
+            return indicators_service.get_technical_indicators(*args, **kwargs)
+    except Exception:
+        pass
+
+    # 如果技术指标服务不可用, 返回空DataFrame
         import pandas as pd
+
         return pd.DataFrame()

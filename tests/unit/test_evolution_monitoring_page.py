@@ -10,13 +10,13 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from contracts.evolution_monitoring_contracts import (
+from share.contracts.evolution_monitoring_contracts import (
     EvolutionSummaryStats,
     EvolutionTimeRange,
     EvolutionVisualizationRequest,
     EvolutionVisualizationType,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zui.pages.evolution_monitoring_page import EvolutionMonitoringPage
 
 

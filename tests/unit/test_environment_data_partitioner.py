@@ -16,10 +16,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from share.types.business_types import TraderType
 from share.types.market_environment_types import MarketEnvironment
 from tests.base import BaseTestCase
 from zcore.domain.environment_data_partitioner import EnvironmentDataPartitioner
-from zcore.enums import TraderType
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 

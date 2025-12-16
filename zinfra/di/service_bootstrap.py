@@ -41,16 +41,20 @@ class ServiceBootstrap:
         """Register configuration related services."""
         # 配置管理器
         from config.unified_config_v2 import _unified_config_manager
+
         self.container.register(
-            "IConfigManager", lambda: _unified_config_manager,
+            "IConfigManager",
+            lambda: _unified_config_manager,
             scope=LifecycleScope.SINGLETON,
         )
 
         # 数据类型配置管理器（如果存在）
         try:
             from zinfra.config.data_type_config_manager import DataTypeConfigManager
+
             self.container.register(
-                "IDataTypeConfigManager", DataTypeConfigManager,
+                "IDataTypeConfigManager",
+                DataTypeConfigManager,
                 scope=LifecycleScope.SINGLETON,
             )
         except ImportError:
@@ -59,8 +63,27 @@ class ServiceBootstrap:
     def _register_cache_services(self) -> None:
         """Register cache related services."""
         try:
-            from zinfra.cache.cache_manager import CacheManager
-            self.container.register("ICacheManager", CacheManager, scope=LifecycleScope.SINGLETON)
+            from zinfra.persistence.cache_strategy_manager import (
+                CacheLevel,
+                CachePriority,
+                CacheStrategy,
+                UnifiedCacheManager,
+            )
+
+            # 创建默认缓存策略
+            default_strategy = CacheStrategy(
+                name="default_cache",
+                ttl_seconds=3600,
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.MEDIUM,
+                max_size=1000,
+            )
+            # 注册缓存管理器
+            self.container.register(
+                "ICacheManager",
+                lambda: UnifiedCacheManager(default_strategy),
+                scope=LifecycleScope.SINGLETON,
+            )
         except ImportError:
             pass
 
@@ -69,39 +92,50 @@ class ServiceBootstrap:
         # 数据管理器（如果存在）
         try:
             from zinfra.persistence.data_manager import DataManager
+
             self.container.register("IDataManager", DataManager, scope=LifecycleScope.SINGLETON)
         except ImportError:
             pass
 
         # 目录服务 - 占位符实现，实际注册由zservices层负责
         self.container.register(
-            "ICatalogService", lambda: None,
-            scope=LifecycleScope.SINGLETON, allow_override=True,
+            "ICatalogService",
+            lambda: None,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 数据完整性服务 - 占位符实现，实际注册由zservices层负责
         self.container.register(
-            "IDataIntegrityService", lambda: None,
-            scope=LifecycleScope.SINGLETON, allow_override=True,
+            "IDataIntegrityService",
+            lambda: None,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 市场数据提供器 - 占位符实现，实际注册由zservices层负责
         self.container.register(
-            "IMarketDataProvider", lambda: None,
-            scope=LifecycleScope.SINGLETON, allow_override=True,
+            "IMarketDataProvider",
+            lambda: None,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 验证缓存管理器 - 占位符实现，实际注册由zservices层负责
         self.container.register(
-            "IValidationCacheManager", lambda: None,
-            scope=LifecycleScope.SINGLETON, allow_override=True,
+            "IValidationCacheManager",
+            lambda: None,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 指标计算器（如果存在）
         try:
             from zinfra.indicators.indicator_calculator import IndicatorCalculator
+
             self.container.register(
-                "IIndicatorCalculator", IndicatorCalculator,
+                "IIndicatorCalculator",
+                IndicatorCalculator,
                 scope=LifecycleScope.SINGLETON,
             )
         except ImportError:
@@ -113,8 +147,10 @@ class ServiceBootstrap:
             return None
 
         self.container.register(
-            "IDataDownloadAdapter", create_data_download_adapter,
-            scope=LifecycleScope.SINGLETON, allow_override=True,
+            "IDataDownloadAdapter",
+            create_data_download_adapter,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 数据状态检查器（延迟导入，但不直接依赖zservices）
@@ -123,7 +159,8 @@ class ServiceBootstrap:
             return None
 
         self.container.register(
-            "IDataStatusChecker", create_data_status_checker,
+            "IDataStatusChecker",
+            create_data_status_checker,
             scope=LifecycleScope.SINGLETON,
         )
 
@@ -133,12 +170,14 @@ class ServiceBootstrap:
             return None
 
         self.container.register(
-            "IBacktestService", create_backtest_service,
+            "IBacktestService",
+            create_backtest_service,
             scope=LifecycleScope.SINGLETON,
         )
 
     def _register_business_services(self) -> None:
         """Register business logic services."""
+
         # 业务服务通过延迟加载和字符串注册避免直接导入zservices
         # 这些服务将在实际需要时通过工厂函数动态加载
         # 数据下载适配器（占位符注册，由zservices层提供实现）
@@ -147,8 +186,10 @@ class ServiceBootstrap:
             return None
 
         self.container.register(
-            "IDataDownloadAdapter", create_data_download_adapter,
-            scope=LifecycleScope.SINGLETON, allow_override=True,
+            "IDataDownloadAdapter",
+            create_data_download_adapter,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 数据状态检查器（占位符注册，由zservices层提供实现）
@@ -157,8 +198,10 @@ class ServiceBootstrap:
             return None
 
         self.container.register(
-            "IDataStatusChecker", create_data_status_checker,
-            scope=LifecycleScope.SINGLETON, allow_override=True,
+            "IDataStatusChecker",
+            create_data_status_checker,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 回测服务（占位符注册，由zservices层提供实现）
@@ -167,8 +210,10 @@ class ServiceBootstrap:
             return None
 
         self.container.register(
-            "IBacktestService", create_backtest_service,
-            scope=LifecycleScope.SINGLETON, allow_override=True,
+            "IBacktestService",
+            create_backtest_service,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
     def _register_migrated_services(self) -> None:
@@ -216,6 +261,7 @@ class ServiceBootstrap:
         except ImportError as e:
             # 如果Share层接口不可用，记录警告但不中断启动
             import logging
+
             logger = logging.getLogger(__name__)
             logger.warning(f"Share层接口导入失败，跳过迁移服务注册: {e}")
 
@@ -316,6 +362,7 @@ class ServiceBootstrap:
 
         # 记录启动日志
         import logging
+
         logger = logging.getLogger(__name__)
         logger.info("ServiceBootstrap启动完成，所有服务已注册")
 
@@ -335,6 +382,7 @@ class ServiceBootstrap:
 
         if missing_services:
             import logging
+
             logger = logging.getLogger(__name__)
             logger.warning(f"以下关键服务未注册: {missing_services}")
 
@@ -343,7 +391,7 @@ class ServiceBootstrap:
         # 返回容器中已注册的服务信息
         registry_info = {
             "total_registered": len(self.container._registrations),
-            "services": list(self.container._registrations.keys())
+            "services": list(self.container._registrations.keys()),
         }
         return registry_info
 
@@ -357,5 +405,6 @@ def bootstrap_services(container: Container) -> None:
 def get_bootstrap_instance() -> ServiceBootstrap:
     """Get a bootstrap instance with default container."""
     from zinfra.di.container import Container
+
     container = Container.get_instance()
     return ServiceBootstrap(container)

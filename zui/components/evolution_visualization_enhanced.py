@@ -19,10 +19,10 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from config.unified_config_v2 import get_unified_config
-from contracts.evolution_monitoring_contracts import (
+from share.contracts.evolution_monitoring_contracts import (
     EvolutionTimeRange,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zinfra.logging import get_logger
 
 

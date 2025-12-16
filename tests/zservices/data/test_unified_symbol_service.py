@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from contracts.symbol_service_contracts import (
+from share.contracts.symbol_service_contracts import (
     SymbolResult,
     SymbolServiceConfig,
     SymbolSource,

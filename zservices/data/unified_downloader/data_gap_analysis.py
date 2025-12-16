@@ -12,10 +12,7 @@ from typing import Any
 from .symbol_resolver import SymbolResolver
 
 
-class SystemStatus:
-    """系统状态类"""
-    def __init__(self):
-        self.status = "active"
+# Removed temporary SystemStatus class - using ServiceOrchestrator from governance module
 
 class DataGapAnalyzer:
     """数据缺口分析器"""
@@ -27,8 +24,8 @@ class DataGapAnalyzer:
             config_manager: 配置管理器
         """
         self.config_manager = config_manager
-        # 系统状态
-        self.system_status = SystemStatus()
+        # 系统状态 - 使用ServiceOrchestrator替代SystemStatus
+        # self.service_orchestrator = ServiceOrchestrator()
         # 注意：以下代码需要实际的模块导入
         # self.data_status_checker = DataStatusChecker(config_manager)
         # self.gap_analysis_service = GapAnalysisService(config_manager)

@@ -14,13 +14,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from share.types.data_types import DataType
+from share.types import DataType
 from trad_data.metadata.manager_factory import MetaManagerFactory
 
 # 导入统一的错误枚举定义
 from zcore.error_response import ErrorCategory, ErrorSeverity
 from zinfra.base.audit import audit_logger, generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 @dataclass

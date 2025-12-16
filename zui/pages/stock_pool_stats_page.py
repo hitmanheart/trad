@@ -25,7 +25,8 @@ class StockPoolStatsPage(BasePage):
         self.metadata = metadata or {}
         self.optimizer = get_unified_optimization_engine()
 
-        self.logger.info("股票池统计页面初始化完成")
+        if hasattr(self, "logger"):
+            self.logger.info("股票池统计页面初始化完成")
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""
@@ -49,6 +50,23 @@ class StockPoolStatsPage(BasePage):
     def _perform_health_check(self) -> dict[str, Any]:
         """执行页面特定的健康检查"""
         return {"page_health": "ok", "stock_pool": "active"}
+
+    # UnifiedBaseManager抽象方法实现
+    def _initialize_impl(self) -> None:
+        """初始化实现"""
+        pass
+
+    def _start_impl(self) -> None:
+        """启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """停止实现"""
+        pass
+
+    def _post_stop(self) -> None:
+        """停止后处理"""
+        pass
 
         # 模拟数据管理器
         _ = self._get_mock_data_manager()
@@ -380,7 +398,7 @@ class StockPoolStatsPage(BasePage):
                 industry_ranking_config = {
                     "columns": 2,
                     "left_content": "market_cap_ranking",
-                    "right_content": "gain_ranking"
+                    "right_content": "gain_ranking",
                 }
 
                 industry_cols = st.columns(industry_ranking_config["columns"])

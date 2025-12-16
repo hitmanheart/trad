@@ -6,7 +6,8 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
-from zcore.training.training_utils import (
+
+from indicators.training_utils_adapter import (
     DataPreprocessing,
     FeatureEngineering,
     ModelUtils,

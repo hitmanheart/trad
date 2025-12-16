@@ -10,13 +10,14 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
-from zinfra.config.unified_config_v2 import UnifiedConfigManagerV2
 
-from core.evolution.optimization_config import OptimizationConfig
-from core.evolution.parameter_optimizer import ParameterOptimizer
-from core.evolution.reward_mechanism import RewardMechanism
-from core.kernel.framework import AIEvolutionaryFramework
-from core.kernel.rl_evaluation import RLEvaluationConfig
+from zinfra.config.unified_config_manager_v2 import UnifiedConfigManagerV2
+from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework, RLEvaluationConfig
+from zservices.autogen.parameter_optimizer import (
+    OptimizationConfig,
+    ParameterOptimizer,
+    RewardMechanism,
+)
 
 
 class TestOptimizationConfigContract:

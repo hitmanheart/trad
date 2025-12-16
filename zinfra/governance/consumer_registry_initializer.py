@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 
-from share.types.data_types import DataType
+from share.types import DataType
 
 from .data_governance_registry import (
     ConsumerType,
@@ -39,7 +39,7 @@ class ConsumerRegistryInitializer:
 
         # AI Role: Stock Analyst
         definitions["stock_analyst_ai"] = DataConsumerMapping(
-            data_type=DataType.STOCK_DAILY,
+            data_type=DataType.STOCK,
             consumer=DataConsumerInfo(
                 consumer_id="stock_analyst_ai",
                 consumer_name="Stock Analyst AI",
@@ -51,13 +51,12 @@ class ConsumerRegistryInitializer:
                 required_fields=["ts_code", "trade_date", "close"],
                 optional_fields=["open", "high", "low", "volume", "amount", "pct_chg"],
                 data_requirements={
-                    DataType.STOCK_DAILY: DataPriority.HIGH,
+                    DataType.STOCK: DataPriority.HIGH,
                     DataType.STOCK_BASIC: DataPriority.HIGH,
                     DataType.INDEX_DAILY: DataPriority.MEDIUM,
                     DataType.FUND_DATA: DataPriority.LOW,
                     DataType.NEWS: DataPriority.MEDIUM,
                     DataType.DRAGON_TIGER_LIST: DataPriority.HIGH,
-                    DataType.ENHANCED_MONEY_FLOW: DataPriority.MEDIUM,
                 },
             ),
             usage_pattern="Real-time analysis and daily report generation",
@@ -66,35 +65,6 @@ class ConsumerRegistryInitializer:
             performance_requirements={
                 "response_time": "< 2s",
                 "availability": "99.9%",
-            },
-        )
-
-        # AI Role: Fund Analyst
-        definitions["fund_analyst_ai"] = DataConsumerMapping(
-            data_type=DataType.FUND_DATA,
-            consumer=DataConsumerInfo(
-                consumer_id="fund_analyst_ai",
-                consumer_name="Fund Analyst AI",
-                consumer_type=ConsumerType.AI_ROLE,
-                description=(
-                    "Professional fund analysis AI providing fund "
-                    "evaluation, portfolio optimization and risk analysis"
-                ),
-                required_fields=["ts_code", "nav_date", "unit_nav"],
-                optional_fields=["accum_nav", "ann_date"],
-                data_requirements={
-                    DataType.FUND_DATA: DataPriority.HIGH,
-                    DataType.STOCK_DAILY: DataPriority.MEDIUM,
-                    DataType.INDEX_DAILY: DataPriority.MEDIUM,
-                    DataType.NEWS: DataPriority.LOW,
-                },
-            ),
-            usage_pattern="Fund performance analysis and portfolio optimization",
-            access_frequency=DataFrequency.DAILY,
-            data_volume_estimate="5K-20K records per day",
-            performance_requirements={
-                "response_time": "< 3s",
-                "availability": "99.5%",
             },
         )
 
@@ -113,9 +83,8 @@ class ConsumerRegistryInitializer:
                 optional_fields=["channels"],
                 data_requirements={
                     DataType.NEWS: DataPriority.HIGH,
-                    DataType.STOCK_DAILY: DataPriority.MEDIUM,
+                    DataType.STOCK: DataPriority.MEDIUM,
                     DataType.INDEX_DAILY: DataPriority.MEDIUM,
-                    DataType.ENHANCED_MONEY_FLOW: DataPriority.HIGH,
                 },
             ),
             usage_pattern="Real-time news analysis and sentiment scoring",
@@ -129,7 +98,7 @@ class ConsumerRegistryInitializer:
 
         # AI Role: Risk Manager
         definitions["risk_manager_ai"] = DataConsumerMapping(
-            data_type=DataType.STOCK_DAILY,
+            data_type=DataType.STOCK,
             consumer=DataConsumerInfo(
                 consumer_id="risk_manager_ai",
                 consumer_name="Risk Manager AI",
@@ -141,7 +110,7 @@ class ConsumerRegistryInitializer:
                 required_fields=["ts_code", "trade_date", "close", "pct_chg"],
                 optional_fields=["volume", "amount"],
                 data_requirements={
-                    DataType.STOCK_DAILY: DataPriority.HIGH,
+                    DataType.STOCK: DataPriority.HIGH,
                     DataType.STOCK_BASIC: DataPriority.MEDIUM,
                     DataType.INDEX_DAILY: DataPriority.HIGH,
                     DataType.FUND_DATA: DataPriority.MEDIUM,
@@ -159,19 +128,18 @@ class ConsumerRegistryInitializer:
 
         # System Component: Data Dashboard
         definitions["data_dashboard"] = DataConsumerMapping(
-            data_type=DataType.STOCK_DAILY,
+            data_type=DataType.STOCK,
             consumer=DataConsumerInfo(
                 consumer_id="data_dashboard",
                 consumer_name="Data Dashboard",
                 consumer_type=ConsumerType.SYSTEM_COMPONENT,
                 description=(
-                    "Main system data display interface providing "
-                    "real-time data viewing for users"
+                    "Main system data display interface providing real-time data viewing for users"
                 ),
                 required_fields=["ts_code", "trade_date", "close"],
                 optional_fields=["open", "high", "low", "volume", "amount"],
                 data_requirements={
-                    DataType.STOCK_DAILY: DataPriority.HIGH,
+                    DataType.STOCK: DataPriority.HIGH,
                     DataType.INDEX_DAILY: DataPriority.HIGH,
                     DataType.FUND_DATA: DataPriority.MEDIUM,
                     DataType.NEWS: DataPriority.LOW,
@@ -188,7 +156,7 @@ class ConsumerRegistryInitializer:
 
         # System Component: Data API Service
         definitions["data_api_service"] = DataConsumerMapping(
-            data_type=DataType.STOCK_DAILY,
+            data_type=DataType.STOCK,
             consumer=DataConsumerInfo(
                 consumer_id="data_api_service",
                 consumer_name="Data API Service",
@@ -197,7 +165,7 @@ class ConsumerRegistryInitializer:
                 required_fields=["ts_code", "trade_date", "close"],
                 optional_fields=["open", "high", "low", "volume", "amount", "pct_chg"],
                 data_requirements={
-                    DataType.STOCK_DAILY: DataPriority.HIGH,
+                    DataType.STOCK: DataPriority.HIGH,
                     DataType.STOCK_BASIC: DataPriority.HIGH,
                     DataType.INDEX_DAILY: DataPriority.HIGH,
                     DataType.FUND_DATA: DataPriority.MEDIUM,
@@ -215,7 +183,7 @@ class ConsumerRegistryInitializer:
 
         # System Component: Data Backup Service
         definitions["data_backup_service"] = DataConsumerMapping(
-            data_type=DataType.STOCK_DAILY,
+            data_type=DataType.STOCK,
             consumer=DataConsumerInfo(
                 consumer_id="data_backup_service",
                 consumer_name="Data Backup Service",
@@ -224,7 +192,7 @@ class ConsumerRegistryInitializer:
                 required_fields=["ts_code", "trade_date"],
                 optional_fields=["close", "volume", "amount"],
                 data_requirements={
-                    DataType.STOCK_DAILY: DataPriority.MEDIUM,
+                    DataType.STOCK: DataPriority.MEDIUM,
                     DataType.STOCK_BASIC: DataPriority.MEDIUM,
                     DataType.INDEX_DAILY: DataPriority.MEDIUM,
                     DataType.FUND_DATA: DataPriority.MEDIUM,
@@ -237,41 +205,6 @@ class ConsumerRegistryInitializer:
             performance_requirements={
                 "response_time": "< 30s",
                 "availability": "99%",
-            },
-        )
-
-        # AI Role: Quantitative Strategist
-        definitions["quant_strategist_ai"] = DataConsumerMapping(
-            data_type=DataType.STOCK_DAILY,
-            consumer=DataConsumerInfo(
-                consumer_id="quant_strategist_ai",
-                consumer_name="Quantitative Strategist AI",
-                consumer_type=ConsumerType.AI_ROLE,
-                description=(
-                    "Professional quantitative strategy AI developing and "
-                    "optimizing quantitative trading strategies"
-                ),
-                required_fields=[
-                    "ts_code", "trade_date", "close", "volume",
-                ],
-                optional_fields=[
-                    "open", "high", "low", "amount", "pct_chg",
-                ],
-                data_requirements={
-                    DataType.STOCK_DAILY: DataPriority.HIGH,
-                    DataType.STOCK_BASIC: DataPriority.MEDIUM,
-                    DataType.INDEX_DAILY: DataPriority.HIGH,
-                    DataType.DRAGON_TIGER_LIST: DataPriority.MEDIUM,
-                    DataType.ENHANCED_MONEY_FLOW: DataPriority.MEDIUM,
-                    DataType.INSTITUTIONAL_FLOW: DataPriority.MEDIUM,
-                },
-            ),
-            usage_pattern="Strategy backtesting and optimization",
-            access_frequency=DataFrequency.DAILY,
-            data_volume_estimate="100K+ records per strategy",
-            performance_requirements={
-                "response_time": "< 10s",
-                "availability": "99.5%",
             },
         )
 
@@ -326,14 +259,16 @@ class ConsumerRegistryInitializer:
     def get_ai_role_consumer_ids(self) -> list[str]:
         """Get list of AI role type consumer IDs"""
         return [
-            consumer_id for consumer_id, mapping in self._consumer_definitions.items()
+            consumer_id
+            for consumer_id, mapping in self._consumer_definitions.items()
             if mapping.consumer.consumer_type == ConsumerType.AI_ROLE
         ]
 
     def get_system_component_consumer_ids(self) -> list[str]:
         """Get list of system component type consumer IDs"""
         return [
-            consumer_id for consumer_id, mapping in self._consumer_definitions.items()
+            consumer_id
+            for consumer_id, mapping in self._consumer_definitions.items()
             if mapping.consumer.consumer_type == ConsumerType.SYSTEM_COMPONENT
         ]
 

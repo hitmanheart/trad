@@ -9,7 +9,7 @@ import pandas as pd
 from strategies.planner import Planner
 from strategies.rebalance_policy import RebalancePolicy
 from zinfra.base.audit import audit_logger
-from zinfra.logging.log_config import get_decision_logger
+from zservices.monitoring.logging.log_config import get_decision_logger
 
 # 假设 project_root 是在更高层级定义的
 # from zcore.utils import get_project_root
@@ -85,10 +85,11 @@ class DoubleLayerArbitrator:
             return default_rules
 
     def select_and_validate_strategy(
-        self, market_data: pd.DataFrame, portfolio: dict[str, Any],
+        self,
+        market_data: pd.DataFrame,
+        portfolio: dict[str, Any],
     ) -> tuple[str | None, dict[str, Any], dict[str, Any]]:
-        """选择策略并进行风险验证
-        """
+        """选择策略并进行风险验证"""
         logger.info("开始双层仲裁流程")
 
         # 第一层：策略选择
@@ -122,10 +123,12 @@ class DoubleLayerArbitrator:
         return best_strategy, strategy_params, risk_validation
 
     def _validate_strategy_risk(
-        self, strategy_name: str, strategy_params: dict[str, Any], portfolio: dict[str, float],
+        self,
+        strategy_name: str,
+        strategy_params: dict[str, Any],
+        portfolio: dict[str, float],
     ) -> dict[str, Any]:
-        """验证策略的风险
-        """
+        """验证策略的风险"""
         logger.info(f"第二层仲裁：验证策略 {strategy_name} 的风险")
 
         # 假设 risk_manager.check_portfolio_risk_limits 需要资产部分的字典
@@ -141,7 +144,9 @@ class DoubleLayerArbitrator:
             )
             logger.info(f"尝试调整策略 {strategy_name} 的参数")
             adjusted_params = self._adjust_strategy_params(
-                strategy_name, strategy_params, portfolio_risk_check,
+                strategy_name,
+                strategy_params,
+                portfolio_risk_check,
             )
 
             if adjusted_params:
@@ -166,8 +171,7 @@ class DoubleLayerArbitrator:
         strategy_params: dict[str, Any],
         risk_check_details: dict[str, Any],
     ) -> dict[str, Any] | None:
-        """根据详细的风控检查结果，智能调整策略参数。
-        """
+        """根据详细的风控检查结果，智能调整策略参数。"""
         adjusted_params = strategy_params.copy()
         breaches = risk_check_details.get("breaches", [])
 
@@ -210,8 +214,7 @@ class DoubleLayerArbitrator:
         return adjusted_params
 
     def _cap_target_positions(self, signals: dict, max_cap: float, tol: float = 1e-6) -> dict:
-        """将信号的目标仓位限制在 max_cap 以内。
-        """
+        """将信号的目标仓位限制在 max_cap 以内。"""
         changed = False
         count = 0
 
@@ -236,16 +239,19 @@ class DoubleLayerArbitrator:
         return {"changed": changed, "count": count}
 
     def generate_trading_signals(
-        self, market_data: pd.DataFrame, portfolio: dict[str, Any], trace_id: str,
+        self,
+        market_data: pd.DataFrame,
+        portfolio: dict[str, Any],
+        trace_id: str,
     ) -> dict[str, dict[str, Any]]:
-        """生成交易信号，考虑当前持股和现金数。
-        """
+        """生成交易信号，考虑当前持股和现金数。"""
         logger.info("开始生成交易信号")
 
         try:
             # 策略选择与风险验证
             best_strategy, strategy_params, risk_validation = self.select_and_validate_strategy(
-                market_data, portfolio,
+                market_data,
+                portfolio,
             )
 
             audit_logger.log(
@@ -278,7 +284,8 @@ class DoubleLayerArbitrator:
             # 模拟策略生成信号
             # 在真实场景中，应该调用选定策略的 generate_signals 方法
             signals = self.strategy_selector.get_strategy_by_name(best_strategy).generate_signals(
-                market_data, portfolio,
+                market_data,
+                portfolio,
             )
 
             audit_logger.log(stage="raw_signals", trace_id=trace_id, data={"signals": signals})
@@ -308,7 +315,9 @@ class DoubleLayerArbitrator:
                         signal["target_position"] *= adjustment
 
                 audit_logger.log(
-                    stage="risk_adjusted_signals", trace_id=trace_id, data={"signals": signals},
+                    stage="risk_adjusted_signals",
+                    trace_id=trace_id,
+                    data={"signals": signals},
                 )
 
             # 再平衡
@@ -332,7 +341,10 @@ class DoubleLayerArbitrator:
             return {}
 
     def _apply_gating_and_governance(
-        self, signals: dict, trace_id: str, entry_guard_invalid: bool,
+        self,
+        signals: dict,
+        trace_id: str,
+        entry_guard_invalid: bool,
     ) -> dict:
         """应用门控和治理规则"""
         try:
@@ -354,7 +366,9 @@ class DoubleLayerArbitrator:
             }
 
             audit_logger.log(
-                stage="gate_before", trace_id=trace_id, data={"summary": summary_before},
+                stage="gate_before",
+                trace_id=trace_id,
+                data={"summary": summary_before},
             )
 
             # Gate 决策
@@ -387,7 +401,9 @@ class DoubleLayerArbitrator:
                     sig["target_position"] *= scale_factor
 
                 audit_logger.log(
-                    stage="gate_warn_degradation", trace_id=trace_id, data={"signals": signals},
+                    stage="gate_warn_degradation",
+                    trace_id=trace_id,
+                    data={"signals": signals},
                 )
 
             # 记录决策
@@ -430,7 +446,9 @@ class DoubleLayerArbitrator:
                     ),
                 }
                 audit_logger.log(
-                    stage="gate_after", trace_id=trace_id, data={"summary": summary_after},
+                    stage="gate_after",
+                    trace_id=trace_id,
+                    data={"summary": summary_after},
                 )
 
             return signals
@@ -440,10 +458,12 @@ class DoubleLayerArbitrator:
             return signals  # 异常时返回原始信号
 
     def generate_trading_plan(
-        self, signals: dict[str, Any], portfolio: dict[str, Any], trace_id: str,
+        self,
+        signals: dict[str, Any],
+        portfolio: dict[str, Any],
+        trace_id: str,
     ) -> dict:
-        """基于最终信号生成交易计划
-        """
+        """基于最终信号生成交易计划"""
         if not signals:
             logger.info("无有效交易信号，不生成交易计划。")
             return {}

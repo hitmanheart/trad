@@ -11,7 +11,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
-from zservices.data.types import DataHandler, DataType, DataTypeConfig
+from zservices.data.data_download_service_impl import DataHandler, DataType
+from zservices.data.data_type_specific_handler import DataTypeConfig
 
 
 class DataTypeRegistry:

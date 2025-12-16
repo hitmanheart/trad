@@ -12,7 +12,10 @@ import torch
 from torch import distributed as dist
 
 from config import get_config
-from contracts.training_orchestrator_schema import (
+from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.entity_relation_extractor import EntityRelationExtractor
+from news.loaders.akshare_news_loader import AkShareNewsLoader
+from share.contracts.training_orchestrator_schema import (
     TrainingOrchestratorConfig,
     TrainingOrchestratorInterface,
     TrainingTaskConfig,
@@ -21,9 +24,6 @@ from contracts.training_orchestrator_schema import (
     TrainingTaskStatus,
     TrainingTaskType,
 )
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
-from news.entity_relation_extractor import EntityRelationExtractor
-from news.loaders.akshare_news_loader import AkShareNewsLoader
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
@@ -72,7 +72,7 @@ class TrainingResult(TypedDict):
 class TrainingManager(TrainingOrchestratorInterface):
     """训练管理器 - 重构为编排器模式"""
 
-    def __init__(self, legacy_mode: bool = True) -> None:
+    def __init__(self, legacy_mode: bool = False) -> None:
         # 保留原有属性以支持向后兼容
         self.data_loader: DataLoader | None = None
         self.stock_pool_manager: StockPoolManager | None = None
@@ -527,10 +527,7 @@ class TrainingManager(TrainingOrchestratorInterface):
                 }
 
     def stage_one_training(self, start_date: str, end_date: str) -> dict[str, Any]:
-        """向后兼容的第一阶段训练接口"""
-        if self.legacy_mode:
-            logger.info("使用向后兼容模式执行第一阶段训练")
-            return self._legacy_stage_one_training(start_date, end_date)
+        """第一阶段训练接口"""
         # 使用新的编排器模式
         task_config = TrainingTaskConfig(
             task_id=f"stage_one_{uuid.uuid4().hex[:8]}",
@@ -540,13 +537,11 @@ class TrainingManager(TrainingOrchestratorInterface):
             dependencies=[],
         )
         task_id = self.submit_task(task_config)
+        logger.info(f"第一阶段训练任务已提交: {task_id}")
         return {"task_id": task_id, "status": "submitted"}
 
     def stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> dict[str, Any]:
-        """向后兼容的第二阶段训练接口"""
-        if self.legacy_mode:
-            logger.info("使用向后兼容模式执行第二阶段训练")
-            return self._legacy_stage_two_training(recent_days, training_rounds)
+        """第二阶段训练接口"""
         # 使用新的编排器模式
         task_config = TrainingTaskConfig(
             task_id=f"stage_two_{uuid.uuid4().hex[:8]}",
@@ -556,209 +551,8 @@ class TrainingManager(TrainingOrchestratorInterface):
             dependencies=[],
         )
         task_id = self.submit_task(task_config)
+        logger.info(f"第二阶段训练任务已提交: {task_id}")
         return {"task_id": task_id, "status": "submitted"}
-
-    def _legacy_stage_one_training(self, start_date: str, end_date: str) -> dict[str, Any]:
-        """原有的第一阶段训练实现（向后兼容）"""
-        if not self.data_loader or not self.stock_pool_manager:
-            logger.error("Training manager not initialized. Please call setup method first.")
-            return {"status": "error", "message": "Training manager not initialized"}
-
-        if self.rank == 0:
-            logger.info(f"Starting stage one training with data from {start_date} to {end_date}.")
-            with self.status_lock:
-                if self.training_status["stage_one"]["completed"]:
-                    logger.info("Stage one training already completed. Skipping.")
-                    return {
-                        "status": "completed",
-                        "message": "Stage one training already completed",
-                    }
-
-            # 这里应该是实际的训练逻辑，暂时返回成功状态
-            return {"status": "completed", "message": "Stage one training completed"}
-
-        return {"status": "skipped", "message": "Not rank 0, skipping training"}
-
-        logger.info("Loading data for stage one training.")
-        try:
-            stock_pool = self.stock_pool_manager.get_stock_pool()
-            if not stock_pool:
-                logger.error("Stock pool is empty. Cannot proceed with stage one training.")
-                return None
-
-            stock_data = self.data_loader.load_stock_data(stock_pool, start_date, end_date)
-            index_data = self.data_loader.load_index_data(start_date, end_date)
-            concept_data = self.data_loader.load_concept_data(start_date, end_date)
-
-            if (
-                stock_data is None
-                or stock_data is False
-                or (hasattr(stock_data, "empty") and stock_data.empty)
-                or (isinstance(stock_data, list | tuple | set | dict) and len(stock_data) == 0)
-            ):
-                logger.error("Failed to load stock data or data is empty. Cannot proceed.")
-                return None
-
-            market_data = {"index_data": index_data, "concept_data": concept_data}
-
-        except Exception as e:
-            logger.error(f"Failed to load training data: {e}")
-            return None
-
-        trader_names = list(self.traders.keys())
-        for i, name in enumerate(trader_names):
-            if i % self.world_size == self.rank:
-                trader = self.traders[name]
-                if self.rank == 0:
-                    with self.status_lock:
-                        self.training_status["stage_one"]["current_trader"] = name
-                        self.training_status["stage_one"]["progress"] = int(
-                            (i / len(trader_names)) * 100,
-                        )
-                        self.save_training_status()
-
-                logger.info(f"Rank {self.rank} starting to train base model for {name} trader.")
-                try:
-                    trader.train_models(stock_data, is_improvement=False)
-                    if self.rank == 0:
-                        base_model_path = os.path.join(self.models_path, f"{name}_base_model.pth")
-                        logger.info(
-                            f"Base model for {name} trader trained and saved to: {base_model_path}",
-                        )
-                except Exception as e:
-                    logger.error(f"Failed to train model for {name} trader: {e}")
-                    if self.use_distributed:
-                        dist.barrier()
-                    return None
-
-        if self.use_distributed:
-            dist.barrier()
-
-        if self.rank == 0 and self.market_judge:
-            try:
-                logger.info("Training market environment judge model.")
-                if (
-                    market_data.get("index_data") is not None
-                    and market_data.get("concept_data") is not None
-                ):
-                    self.market_judge.train(
-                        index_data=market_data["index_data"],
-                        concept_data=market_data["concept_data"],
-                    )
-                    market_model_path = os.path.join(self.models_path, "market_judge_model.pth")
-                    logger.info(
-                        f"Market environment judge model trained and saved to: {market_model_path}",
-                    )
-                else:
-                    logger.warning(
-                        "Index or concept data is incomplete. Skipping market judge training.",
-                    )
-            except Exception as e:
-                logger.error(f"Failed to train market environment judge model: {e}")
-                return None
-
-        if self.rank == 0:
-            with self.status_lock:
-                self.training_status["stage_one"]["completed"] = True
-                self.training_status["stage_one"]["progress"] = 100
-                self.training_status["stage_one"]["current_trader"] = None
-                self.save_training_status()
-            logger.info("Stage one training completed.")
-
-    def _legacy_stage_two_training(
-        self, recent_days: int = 5, training_rounds: int = 3,
-    ) -> dict[str, Any]:
-        """原有的第二阶段训练实现（向后兼容）"""
-        if not self.data_loader or not self.stock_pool_manager:
-            logger.error("Training manager not initialized. Please call setup method first.")
-            return {"status": "error", "message": "Training manager not initialized"}
-
-        if self.rank == 0:
-            logger.info(
-                f"Starting stage two training with recent {recent_days} days "
-                f"data for {training_rounds} rounds.",
-            )
-            with self.status_lock:
-                if self.training_status["stage_two"]["completed"]:
-                    logger.info("Stage two training already completed. Skipping.")
-                    return {
-                        "status": "completed",
-                        "message": "Stage two training already completed",
-                    }
-
-            # 这里应该是实际的训练逻辑，暂时返回成功状态
-            return {"status": "completed", "rounds_completed": training_rounds}
-
-        return {"status": "skipped", "message": "Not rank 0, skipping training"}
-
-        end_date = datetime.now().strftime("%Y%m%d")
-        start_date = (datetime.now() - timedelta(days=recent_days)).strftime("%Y%m%d")
-
-        for round_num in range(1, training_rounds + 1):
-            if self.rank == 0:
-                with self.status_lock:
-                    self.training_status["stage_two"]["round"] = round_num
-                    self.save_training_status()
-
-            logger.info(f"Starting training round {round_num}/{training_rounds}")
-
-            try:
-                stock_pool = self.stock_pool_manager.get_stock_pool()
-                if not stock_pool:
-                    logger.error("Stock pool is empty. Cannot proceed with stage two training.")
-                    return None
-
-                stock_data = self.data_loader.load_stock_data(stock_pool, start_date, end_date)
-                if stock_data is None or (hasattr(stock_data, "empty") and stock_data.empty):
-                    logger.error("Failed to load stock data or data is empty. Cannot proceed.")
-                    return None
-
-            except Exception as e:
-                logger.error(f"Failed to load training data for round {round_num}: {e}")
-                continue
-
-            trader_names = list(self.traders.keys())
-            for i, name in enumerate(trader_names):
-                if i % self.world_size == self.rank:
-                    trader = self.traders[name]
-                    if self.rank == 0:
-                        with self.status_lock:
-                            self.training_status["stage_two"]["current_trader"] = name
-                            progress = int(
-                                ((round_num - 1) * len(trader_names) + i)
-                                / (training_rounds * len(trader_names))
-                                * 100,
-                            )
-                            self.training_status["stage_two"]["progress"] = progress
-                            self.save_training_status()
-
-                    logger.info(
-                        f"Rank {self.rank} improving model for {name} trader in round {round_num}.",
-                    )
-                    try:
-                        trader.train_models(stock_data, is_improvement=True)
-                        if self.rank == 0:
-                            improved_model_path = os.path.join(
-                                self.models_path, f"{name}_improved_model_round_{round_num}.pth",
-                            )
-                            logger.info(
-                                f"Improved model for {name} trader saved to: {improved_model_path}",
-                            )
-                    except Exception as e:
-                        logger.error(
-                            f"Failed to improve model for {name} trader in round {round_num}: {e}",
-                        )
-
-            if self.use_distributed:
-                dist.barrier()
-
-        if self.rank == 0:
-            with self.status_lock:
-                self.training_status["stage_two"]["completed"] = True
-                self.training_status["stage_two"]["progress"] = 100
-                self.training_status["stage_two"]["current_trader"] = None
-                self.save_training_status()
-            logger.info("Stage two training completed.")
 
     def load_training_status(self) -> None:
         if self.rank == 0:

@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, Protocol
 
-from share.types.data_types import DataType
+from share.types import DataType
 
 from .i_data_operation_service import OperationType
 

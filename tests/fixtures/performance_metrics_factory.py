@@ -12,7 +12,7 @@ Provide unified 40-field PerformanceMetrics test data creation and validation fu
 from collections.abc import Mapping
 from typing import Any
 
-from contracts.unified_evaluator_schema import PerformanceMetrics
+from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 
 class PerformanceMetricsFactory:

@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from contracts.ui_components import RenderContext
+from share.contracts.ui_components import RenderContext
 from zui.components.data_management.data_operations import DataOperationsComponent
 from zui.components.data_management.data_overview import DataOverviewComponent
 from zui.components.data_management.data_statistics import DataStatisticsComponent
@@ -199,7 +199,7 @@ class TestDataManagementComponentsE2E:
                 assert render_success is True
 
         # Verify component state consistency
-        from contracts.ui_components import ComponentStatus
+        from share.contracts.ui_components import ComponentStatus
         for component in components:
             assert component.status == ComponentStatus.ACTIVE
 

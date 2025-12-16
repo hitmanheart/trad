@@ -1,36 +1,30 @@
-"""训练评估器 - 模型性能评估
+#!/usr/bin/env python3
+"""训练评估器
 
-负责评估训练模型的性能，包括：
-- 模型性能指标计算
-- 评估结果分析和比较
-- 评估报告生成
-- 模型质量评分
+提供模型训练结果的评估功能
+
+注意：EvaluationMetric 已迁移到 share.types.performance_types
 """
 
 import logging
 from datetime import datetime
-from enum import Enum
 from typing import Any, Protocol
 
 import numpy as np
 
-from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from share.di import get_global_registry
+from share.interfaces import IAuditService, ILogger
+
+# 向后兼容导入
+from share.types.performance_types import EvaluationMetric
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+
+logger = get_global_registry().get_service(ILogger)
+audit_service = get_global_registry().get_service(IAuditService)
 
 
-class EvaluationMetric(Enum):
-    """评估指标枚举"""
-
-    ACCURACY = "accuracy"
-    PRECISION = "precision"
-    RECALL = "recall"
-    F1_SCORE = "f1_score"
-    ROC_AUC = "roc_auc"
-    SHARPE_RATIO = "sharpe_ratio"
-    MAX_DRAWDOWN = "max_drawdown"
-    TOTAL_RETURN = "total_return"
-    WIN_RATE = "win_rate"
-    PROFIT_FACTOR = "profit_factor"
+# 注意：EvaluationMetric 已迁移到 share.types.performance_types
+# 此处保留注释以说明迁移情况
 
 
 class ModelProtocol(Protocol):
@@ -59,7 +53,7 @@ class EvaluationResult:
         self.metrics = metrics
         self.metadata = metadata or {}
         self.timestamp = timestamp or datetime.now()
-        self.trace_id = generate_trace_id()
+        self.trace_id = audit_service.generate_trace_id()
 
     def get_score(self, metric: str | EvaluationMetric) -> float | None:
         """获取指定指标的分数"""
@@ -153,7 +147,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
         """
         if model_id is None:
-            model_id = f"model_{generate_trace_id()}"
+            model_id = f"model_{audit_service.generate_trace_id()}"
 
         if metrics is None:
             metrics = self._default_metrics

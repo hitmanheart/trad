@@ -23,7 +23,7 @@ from typing import Any
 from zcore.registry.interfaces import IUnifiedServiceRegistry
 from zcore.registry.models import ServiceLifecycleState, ServiceRegistration, ServiceType
 
-from zcore.kernel.exceptions import ServiceRegistrationError
+from share.exceptions import ServiceRegistrationError
 
 logger = logging.getLogger(__name__)
 

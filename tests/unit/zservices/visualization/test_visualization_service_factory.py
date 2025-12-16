@@ -8,10 +8,12 @@ from unittest.mock import Mock, patch
 
 from tests.base.base_test_case import BaseTestCase
 from zinfra.base.factory_base import SingletonFactory
-from zservices.visualization.visualization_service import VisualizationService
+from zservices.visualization.visualization_service import (
+    VisualizationService,
+    get_visualization_service,
+)
 from zservices.visualization.visualization_service_factory import (
     VisualizationServiceFactory,
-    get_visualization_service,
     get_visualization_service_factory,
 )
 

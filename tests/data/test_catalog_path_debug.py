@@ -19,7 +19,7 @@ def test_path_configuration():
     # 1. 检查DATA_TYPE_CONFIGS中stock_daily的配置
     print("\n1. 检查DATA_TYPE_CONFIGS配置:")
     try:
-        stock_daily_config = get_data_type_config("stock_daily")
+        stock_daily_config = get_data_type_config("stock")
         configured_path = stock_daily_config["data_directory"]
         print(f"  配置的数据目录: {configured_path}")
         print(f"  配置路径存在: {Path(configured_path).exists()}")
@@ -57,7 +57,7 @@ def test_path_configuration():
 
         container = get_initialized_container()
         catalog_service = container.get(IDataCatalogService)
-        entries = catalog_service.scan_data_directory("stock_daily")
+        entries = catalog_service.scan_data_directory("stock")
         print(f"  CatalogService扫描结果数: {len(entries)}")
 
         if entries:

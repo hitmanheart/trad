@@ -21,7 +21,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from contracts.opponent_analyzer_contract import (
+from share.contracts.opponent_analyzer_contract import (
     MONGODB_COLLECTION_NAME,
     PATTERN_TYPES,
     POSITION_RULES,
@@ -34,6 +34,18 @@ from contracts.opponent_analyzer_contract import (
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 
 logger = logging.getLogger(__name__)
+
+# 置信度阈值配置
+CONFIDENCE_THRESHOLD = 0.6  # 全局置信度阈值
+
+# 分模式置信度阈值
+CONFIDENCE_THRESHOLDS_BY_PATTERN = {
+    "accumulation": 0.5,  # 吸筹相对容易识别
+    "washout": 0.6,  # 洗盘需要中等置信度
+    "markup": 0.7,  # 拉升需要较高置信度
+    "distribution": 0.7,  # 出货需要较高置信度（风险大）
+    "false_breakout": 0.8,  # 诱多需要很高置信度（风险最大）
+}
 
 
 class OpponentAnalyzer:
@@ -87,7 +99,11 @@ class OpponentAnalyzer:
                 )
 
             # 2. 检查数据充分性
-            if fund_result["data_status"] != "success":
+            if fund_result is None:
+                logger.error(f"[{symbol}] 无法获取资金流分析结果")
+                return self._create_insufficient_data_output(symbol, analysis_date)
+
+            if fund_result.get("data_status") != "success":
                 return self._create_insufficient_data_output(symbol, analysis_date)
 
             # 3. 获取价格数据（如果没有提供）
@@ -515,21 +531,26 @@ class OpponentAnalyzer:
         }
 
     def _generate_position_management(self, pattern: str, stage: str, confidence: float) -> dict:
-        """生成仓位管理建议"""
+        """生成仓位管理建议
+
+        使用统一的TradingActionType枚举值,确保与系统其他部分一致。
+        """
+        from share.types import TradingActionType
+
         position_range, timing = POSITION_RULES.get((pattern, stage), ("0%-20%", "观望"))
 
-        # 确定动作
+        # 确定动作 - 使用TradingActionType枚举值
         if "建仓" in timing or "介入" in timing:
-            action = "gradual_build"
+            action = TradingActionType.NEW.value  # 统一使用"new"
             urgency = "low"
         elif "减仓" in timing or "离场" in timing:
-            action = "reduce_gradually"
+            action = TradingActionType.REDUCE.value  # 统一使用"reduce"
             urgency = "medium"
         elif "清仓" in timing:
-            action = "clear"
+            action = TradingActionType.CLEAR.value  # 统一使用"clear"
             urgency = "critical"
         else:
-            action = "hold"
+            action = TradingActionType.HOLD.value  # 统一使用"hold"
             urgency = "low"
 
         return {
@@ -559,7 +580,6 @@ class OpponentAnalyzer:
                 "has_position": True,
                 "current_position": current_position,
                 "recommended_action": "分2-3批清仓，尽快离场",
-                "stop_loss_price": None,  # TODO: 计算止损价
             }
         elif pattern == "false_breakout" and confidence > 0.8:
             # 诱多，高风险
@@ -569,7 +589,6 @@ class OpponentAnalyzer:
                 "has_position": True,
                 "current_position": current_position,
                 "recommended_action": "快速减仓至30%或清仓",
-                "stop_loss_price": None,
             }
         elif pattern == "markup" and stage == "late":
             # 拉升后期，中等风险
@@ -579,7 +598,6 @@ class OpponentAnalyzer:
                 "has_position": True,
                 "current_position": current_position,
                 "recommended_action": "逐步减仓，锁定利润",
-                "stop_loss_price": None,
             }
 
         return None  # 其他情况无风险
@@ -638,22 +656,190 @@ class OpponentAnalyzer:
         }
 
     def _get_price_data(self, symbol: str, days: int = 20) -> pd.DataFrame | None:
-        """获取价格数据（TODO: 实现）"""
-        # TODO: 从数据管理器获取价格数据
-        return None
+        """获取价格数据
+
+        Args:
+            symbol: 股票代码
+            days: 获取天数（默认20天）
+
+        Returns:
+            价格数据DataFrame，包含open, high, low, close, volume等字段
+            失败时返回None
+        """
+        try:
+            from datetime import datetime, timedelta
+            from zinfra.persistence.unified_data_manager import get_unified_data_manager
+
+            # 计算日期范围
+            end_date = datetime.now().strftime("%Y-%m-%d")
+            start_date = (datetime.now() - timedelta(days=days + 10)).strftime("%Y-%m-%d")  # 多获取10天以应对非交易日
+
+            # 获取数据管理器
+            data_manager = get_unified_data_manager()
+
+            # 获取股票数据
+            price_data = data_manager.load_stock_data(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                with_indicators=False  # 不需要技术指标，只要价格数据
+            )
+
+            if price_data is None or price_data.empty:
+                logger.warning(f"[{symbol}] 未能获取到价格数据")
+                return None
+
+            # 取最近N天的数据
+            if len(price_data) > days:
+                price_data = price_data.tail(days)
+
+            logger.debug(f"[{symbol}] 成功获取{len(price_data)}天的价格数据")
+            return price_data
+
+        except Exception as e:
+            logger.error(f"[{symbol}] 获取价格数据失败: {e}")
+            return None
 
     def _analyze_technical_pattern(self, price_data: pd.DataFrame) -> dict:
-        """分析技术形态（TODO: 增强）"""
-        # TODO: 实现技术形态分析
-        return {
-            "breakout_signal": False,
-            "next_day_retreat": False,
-        }
+        """分析技术形态
+
+        基于价格和成交量数据，识别常见的技术形态
+
+        Args:
+            price_data: 价格数据DataFrame
+
+        Returns:
+            技术形态分析结果字典，包含:
+            - breakout_signal: 是否突破信号（布林带、均线等）
+            - next_day_retreat: 是否次日回撤（诱多信号）
+            - volume_spike: 是否成交量异常放大
+            - price_trend: 价格趋势（up/down/sideways）
+        """
+        try:
+            if price_data is None or price_data.empty or len(price_data) < 5:
+                return {
+                    "breakout_signal": False,
+                    "next_day_retreat": False,
+                    "volume_spike": False,
+                    "price_trend": "unknown"
+                }
+
+            # 确保数据有必要的列
+            required_cols = ['close', 'volume']
+            if not all(col in price_data.columns for col in required_cols):
+                logger.warning("价格数据缺少必要的列（close, volume）")
+                return {
+                    "breakout_signal": False,
+                    "next_day_retreat": False,
+                    "volume_spike": False,
+                    "price_trend": "unknown"
+                }
+
+            # 1. 检测突破信号（最新收盘价突破5日均线）
+            if len(price_data) >= 5:
+                ma5 = price_data['close'].tail(5).mean()
+                latest_close = price_data['close'].iloc[-1]
+                prev_close = price_data['close'].iloc[-2] if len(price_data) >= 2 else latest_close
+
+                # 从下往上突破
+                breakout_signal = latest_close > ma5 and prev_close <= ma5
+            else:
+                breakout_signal = False
+
+            # 2. 检测次日回撤（诱多信号）
+            # 如果昨天大涨，今天回撤，可能是诱多
+            if len(price_data) >= 2:
+                latest_change = (price_data['close'].iloc[-1] - price_data['close'].iloc[-2]) / price_data['close'].iloc[-2]
+                prev_change = (price_data['close'].iloc[-2] - price_data['close'].iloc[-3]) / price_data['close'].iloc[-3] if len(price_data) >= 3 else 0
+
+                # 前一天涨超过3%，今天跌超过1%，可能是诱多
+                next_day_retreat = prev_change > 0.03 and latest_change < -0.01
+            else:
+                next_day_retreat = False
+
+            # 3. 检测成交量异常放大
+            if len(price_data) >= 5:
+                avg_volume = price_data['volume'].tail(5).mean()
+                latest_volume = price_data['volume'].iloc[-1]
+
+                # 成交量超过5日均量的2倍
+                volume_spike = latest_volume > avg_volume * 2
+            else:
+                volume_spike = False
+
+            # 4. 判断价格趋势（基于5日涨跌幅）
+            if len(price_data) >= 5:
+                price_change_5d = (price_data['close'].iloc[-1] - price_data['close'].iloc[-5]) / price_data['close'].iloc[-5]
+
+                if price_change_5d > 0.05:
+                    price_trend = "up"
+                elif price_change_5d < -0.05:
+                    price_trend = "down"
+                else:
+                    price_trend = "sideways"
+            else:
+                price_trend = "unknown"
+
+            result = {
+                "breakout_signal": breakout_signal,
+                "next_day_retreat": next_day_retreat,
+                "volume_spike": volume_spike,
+                "price_trend": price_trend
+            }
+
+            logger.debug(f"技术形态分析结果: {result}")
+            return result
+
+        except Exception as e:
+            logger.error(f"技术形态分析失败: {e}")
+            return {
+                "breakout_signal": False,
+                "next_day_retreat": False,
+                "volume_spike": False,
+                "price_trend": "unknown"
+            }
 
     def _calculate_price_change(self, price_data: pd.DataFrame | None, days: int) -> float:
-        """计算价格变化（TODO: 实现）"""
-        # TODO: 计算指定天数的涨跌幅
-        return 0.0
+        """计算价格变化（涨跌幅）
+
+        Args:
+            price_data: 价格数据DataFrame
+            days: 计算天数
+
+        Returns:
+            指定天数的涨跌幅（百分比），失败时返回0.0
+        """
+        try:
+            if price_data is None or price_data.empty:
+                return 0.0
+
+            if 'close' not in price_data.columns:
+                logger.warning("价格数据缺少close列")
+                return 0.0
+
+            # 确保有足够的数据
+            if len(price_data) < days:
+                # 如果数据不足，使用所有可用数据
+                days = len(price_data)
+
+            if days < 2:
+                return 0.0
+
+            # 计算涨跌幅：(最新价 - N天前价格) / N天前价格
+            latest_price = price_data['close'].iloc[-1]
+            start_price = price_data['close'].iloc[-days]
+
+            if start_price == 0:
+                return 0.0
+
+            price_change = (latest_price - start_price) / start_price * 100  # 转换为百分比
+
+            logger.debug(f"计算{days}天涨跌幅: {price_change:.2f}%")
+            return price_change
+
+        except Exception as e:
+            logger.error(f"计算价格变化失败: {e}")
+            return 0.0
 
     def _format_fund_evidence(self, fund_pattern: dict) -> str:
         """格式化资金流证据"""
@@ -661,8 +847,10 @@ class OpponentAnalyzer:
         confidence = fund_pattern.get("confidence", 0.0)
         evidence_raw = fund_pattern.get("evidence", {})
 
-        return (f"{PATTERN_TYPES.get(pattern, '未知')}（置信度{confidence:.1%}）："
-                f"{str(evidence_raw)[:100]}")
+        return (
+            f"{PATTERN_TYPES.get(pattern, '未知')}（置信度{confidence:.1%}）："
+            f"{str(evidence_raw)[:100]}"
+        )
 
     def _format_technical_evidence(self, tech_pattern: dict) -> str:
         """格式化技术证据"""

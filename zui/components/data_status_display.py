@@ -206,7 +206,7 @@ class DataStatusDisplay:
             st.info("✅ 未发现数据缺口，数据完整良好")
 
     def render_quick_status_check(
-        self, symbols: list[str], data_type: str = "stock_daily", container_key: str | None = None,
+        self, symbols: list[str], data_type: str = "stock", container_key: str | None = None,
     ) -> DataStatusInfo | None:
         """渲染快速状态检查
 

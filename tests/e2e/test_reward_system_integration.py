@@ -9,12 +9,12 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     RewardCalculationContext,
 )
+from share.types.business_types import TraderType
 from strategies.training_evaluator_selector import TrainingEvaluatorSelector
 from strategies.training_manager import TrainingManager
-from zcore.enums import TraderType
 from zcore.evaluation import (
     EnhancedRewardMechanism,
     RewardFunctionFactory,

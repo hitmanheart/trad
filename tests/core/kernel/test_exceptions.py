@@ -12,7 +12,7 @@ from datetime import datetime
 
 import pytest
 
-from zcore.kernel.exceptions import (
+from share.exceptions import (
     AuthenticationError,
     BaseError,
     CacheError,

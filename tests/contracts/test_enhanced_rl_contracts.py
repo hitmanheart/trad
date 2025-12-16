@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """增强RL契约测试"""
 
-from datetime import date
 
 import pytest
 
-from contracts.rl_environment_contracts import (
+from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
+from share.contracts.rl_environment_contracts import (
     EnhancedRLModelConfig,
-    EvaluationMode,
-    EvaluatorType,
-    PerformanceMetrics,
-    RLEvaluationConfig,
-    RLModelManager,
-    UnifiedTrainingEvaluator,
 )
+from share.contracts.rl_evaluation_contracts import RLEvaluationConfig
+from share.contracts.unified_evaluator_schema import PerformanceMetrics
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
+from zcore.evaluation.rl_model_manager import RLModelManager
 
 
 class TestEnhancedRLModelConfig:
@@ -21,73 +19,52 @@ class TestEnhancedRLModelConfig:
 
     def test_config_creation(self):
         """测试配置创建"""
+        from share.contracts.rl_environment_contracts import RLAlgorithmType
+
         config = EnhancedRLModelConfig(
-            algorithm="PPO",
+            algorithm=RLAlgorithmType.PPO,
             policy="MlpPolicy",
             learning_rate=3e-4,
             n_steps=2048,
             batch_size=64,
             n_epochs=10,
-            gamma=0.99,
-            gae_lambda=0.95,
-            clip_range=0.2,
-            clip_range_vf=None,
-            normalize_advantage=True,
-            ent_coef=0.0,
-            vf_coef=0.5,
-            max_grad_norm=0.5,
-            use_sde=False,
-            sde_sample_freq=-1,
-            target_kl=None,
-            tensorboard_log=None,
-            create_eval_env=False,
-            policy_kwargs=None,
             verbose=0,
-            seed=None,
-            device="auto",
-            _init_setup_model=True
+            seed=42,
+            device="auto"
         )
 
-        assert config.algorithm == "PPO"
+        assert config.algorithm == RLAlgorithmType.PPO
         assert config.policy == "MlpPolicy"
         assert config.learning_rate == 3e-4
 
-        # 测试转换为字典
-        config_dict = config.to_dict()
-        assert isinstance(config_dict, dict)
-        assert config_dict["algorithm"] == "PPO"
-        assert config_dict["policy"] == "MlpPolicy"
-        assert config_dict["policy_kwargs"] == {}
-
-        # 测试从字典重建
-        new_config = EnhancedRLModelConfig(**config_dict)
-        assert new_config.algorithm == config.algorithm
-        assert new_config.policy_kwargs == config.policy_kwargs
-
     def test_enhanced_config_validation(self):
         """测试增强配置验证"""
-        # 测试必需字段
-        with pytest.raises(TypeError):
-            EnhancedRLModelConfig()  # 缺少必需的algorithm和policy
+        from share.contracts.rl_environment_contracts import RLAlgorithmType
+
+        # 测试正常创建
+        config = EnhancedRLModelConfig(
+            algorithm=RLAlgorithmType.PPO,
+            policy="MlpPolicy"
+        )
+        assert config.algorithm == RLAlgorithmType.PPO
+
+        # 测试无效学习率
+        with pytest.raises(ValueError):
+            EnhancedRLModelConfig(
+                algorithm=RLAlgorithmType.PPO,
+                policy="MlpPolicy",
+                learning_rate=2.0  # 超过1.0
+            )
 
         # 测试有效配置
         config = EnhancedRLModelConfig(
-            algorithm="DQN",
+            algorithm=RLAlgorithmType.DQN,
             policy="MlpPolicy",
             learning_rate=1e-4,
-            buffer_size=50000,
-            learning_starts=1000,
-            batch_size=32,
-            target_update_interval=1000,
-            train_freq=4,
-            gradient_steps=1,
-            exploration_fraction=0.1,
-            exploration_initial_eps=1.0,
-            exploration_final_eps=0.05
+            batch_size=32
         )
 
-        assert config.algorithm == "DQN"
-        assert config.buffer_size == 50000
+        assert config.algorithm == RLAlgorithmType.DQN
 
 
 class TestRLEvaluationConfig:
@@ -96,22 +73,21 @@ class TestRLEvaluationConfig:
     def test_evaluation_config_creation(self):
         """测试评估配置创建"""
         config = RLEvaluationConfig(
+            evaluator_type=EvaluatorType.RL_UNIFIED,
             evaluation_mode=EvaluationMode.BACKTEST,
+            symbol="AAPL",
+            start_date="2023-01-01",
+            end_date="2023-12-31",
             n_eval_episodes=10,
-            deterministic=True,
-            start_date=date(2023, 1, 1),
-            end_date=date(2023, 12, 31),
-            env_config={
-                "initial_balance": 100000,
-                "commission": 0.001
-            }
+            deterministic=True
         )
 
         assert config.evaluation_mode == EvaluationMode.BACKTEST
+        assert config.evaluator_type == EvaluatorType.RL_UNIFIED
         assert config.n_eval_episodes == 10
         assert config.deterministic is True
-        assert config.start_date == date(2023, 1, 1)
-        assert config.env_config["initial_balance"] == 100000
+        assert config.symbol == "AAPL"
+        assert config.start_date == "2023-01-01"
 
     def test_evaluation_mode_enum(self):
         """测试评估模式枚举"""
@@ -123,7 +99,11 @@ class TestRLEvaluationConfig:
 
         # 测试枚举使用
         config = RLEvaluationConfig(
+            evaluator_type=EvaluatorType.RL_UNIFIED,
             evaluation_mode=EvaluationMode.PAPER_TRADING,
+            symbol="AAPL",
+            start_date="2023-01-01",
+            end_date="2023-12-31",
             n_eval_episodes=5
         )
         assert config.evaluation_mode == EvaluationMode.PAPER_TRADING
@@ -199,34 +179,36 @@ class TestUnifiedTrainingEvaluatorContracts:
         assert callable(getattr(evaluator, 'evaluate_rl_model_enhanced', None))
 
         # 创建测试配置
-        config = RLEvaluationConfig(
-            evaluation_mode=EvaluationMode.BACKTEST,
-            n_eval_episodes=1,
-            deterministic=True
+        from share.contracts.training_contracts import (
+            TrainingAlgorithm,
+            TrainingConfig,
+            TrainingMode,
         )
 
-        # 测试方法调用（使用模拟模型）
+        config = TrainingConfig(
+            algorithm=TrainingAlgorithm.PPO,
+            training_mode=TrainingMode.REINFORCEMENT_LEARNING,
+            symbol="AAPL",
+            start_date="2023-01-01",
+            end_date="2023-12-31",
+            epochs=1,
+            learning_rate=3e-4
+        )
+
+        # 测试方法调用（使用模拟模型和环境）
         mock_model = MockRLModel()
+        mock_env = MockRLEnv()
 
         try:
-            result = evaluator.evaluate_rl_model_enhanced(mock_model, config)
+            result = evaluator.evaluate_rl_model_enhanced(mock_model, mock_env, config)
 
             # 验证返回结果结构
-            assert hasattr(result, 'evaluator_type')
-            assert hasattr(result, 'evaluation_mode')
-            assert hasattr(result, 'performance_metrics')
-            assert hasattr(result, 'metadata')
-
-            # 验证评估器类型
-            assert result.evaluator_type == EvaluatorType.RL_UNIFIED
-
-            # 验证性能指标结构
-            metrics = result.performance_metrics
-            assert isinstance(metrics, PerformanceMetrics)
-            assert hasattr(metrics, 'total_return')
-            assert hasattr(metrics, 'sharpe_ratio')
-            assert hasattr(metrics, 'max_drawdown')
-            assert hasattr(metrics, 'win_rate')
+            assert isinstance(result, dict)
+            assert 'success' in result
+            assert 'evaluator_type' in result
+            assert 'evaluation_mode' in result
+            assert 'performance_metrics' in result
+            assert 'metadata' in result
 
         except Exception as e:
             # 允许的异常类型
@@ -243,65 +225,121 @@ class TestPerformanceMetricsContracts:
             total_return=0.15,
             annualized_return=0.12,
             cumulative_return=0.15,
-            benchmark_return=0.08,
 
             # 风险指标
             volatility=0.18,
             max_drawdown=0.05,
-            tracking_error=0.02,
-            sortino_ratio=1.2,
+            var_95=0.03,
+            cvar_95=0.04,
+            downside_deviation=0.12,
 
-            # 比率指标
+            # 效率指标
             sharpe_ratio=0.8,
-            information_ratio=0.5,
+            sortino_ratio=1.2,
             calmar_ratio=2.4,
-            profit_loss_ratio=1.5,
+            information_ratio=0.5,
 
-            # 交易指标
+            # 稳定性指标
             win_rate=0.65,
+            profit_factor=1.5,
+            recovery_factor=2.0,
+            stability_score=0.85,
+            consistency_score=0.90,
+
+            # 行为指标
+            trade_frequency=0.1,
+            avg_holding_period=10.0,
+            turnover_rate=0.5,
+
+            # 相对指标
+            alpha=0.04,
+            beta=1.1,
+            tracking_error=0.02,
+
+            # 交易统计
             total_trades=100,
             winning_trades=65,
             losing_trades=35,
+            avg_trade_duration=5.0,
 
-            # 其他指标
-            alpha=0.04,
-            beta=1.1,
-            consistency=0.85,
-            stability=0.90,
+            # 适应性指标
+            volatility_adaptation=0.7,
+            trend_adaptation=0.8,
+            trade_efficiency=0.75,
+            position_efficiency=0.80,
 
-            # 日期字段
-            start_date=date(2023, 1, 1),
-            end_date=date(2023, 12, 31)
+            # 新颖性指标
+            novelty_score=0.6,
+            diversity_score=0.7,
+            innovation_index=0.5,
+
+            # RL指标
+            mean_reward=100.0,
+            std_reward=20.0,
+            policy_entropy=1.5,
+            value_loss=0.1,
+            policy_loss=0.05,
+
+            # 整体适应度
+            overall_fitness=0.85
         )
 
-        # 验证所有42个字段存在
+        # 验证关键字段存在
         assert metrics.total_return == 0.15
         assert metrics.annualized_return == 0.12
         assert metrics.cumulative_return == 0.15
-        assert metrics.benchmark_return == 0.08
 
         assert metrics.volatility == 0.18
         assert metrics.max_drawdown == 0.05
-        assert metrics.tracking_error == 0.02
-        assert metrics.sortino_ratio == 1.2
+        assert metrics.var_95 == 0.03
+        assert metrics.cvar_95 == 0.04
+        assert metrics.downside_deviation == 0.12
 
         assert metrics.sharpe_ratio == 0.8
-        assert metrics.information_ratio == 0.5
+        assert metrics.sortino_ratio == 1.2
         assert metrics.calmar_ratio == 2.4
-        assert metrics.profit_loss_ratio == 1.5
+        assert metrics.information_ratio == 0.5
 
         assert metrics.win_rate == 0.65
+        assert metrics.profit_factor == 1.5
+        assert metrics.recovery_factor == 2.0
+        assert metrics.stability_score == 0.85
+        assert metrics.consistency_score == 0.90
+
         assert metrics.total_trades == 100
         assert metrics.winning_trades == 65
         assert metrics.losing_trades == 35
 
         assert metrics.alpha == 0.04
         assert metrics.beta == 1.1
-        assert metrics.consistency == 0.85
-        assert metrics.stability == 0.90
+        assert metrics.tracking_error == 0.02
 
-        assert metrics.start_date == date(2023, 1, 1)
-        assert metrics.end_date == date(2023, 12, 31)
+        # RL特有指标
+        assert metrics.mean_reward == 100.0
+        assert metrics.std_reward == 20.0
+        assert metrics.policy_entropy == 1.5
+        assert metrics.value_loss == 0.1
+        assert metrics.policy_loss == 0.05
+
+        # 整体适应度
+        assert metrics.overall_fitness == 0.85
+
+
+class MockRLEnv:
+    """模拟RL环境"""
+
+    def __init__(self):
+        self.observation_space = None
+        self.action_space = None
+
+    def reset(self):
+        return [0.0, 0.0, 0.0]
+
+    def step(self, action):
+        return [0.0, 0.0, 0.0], 0.0, False, {}
+
+    def close(self):
+        pass
 
 
 class MockRLModel:

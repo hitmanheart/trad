@@ -22,7 +22,7 @@ def check_actual_data():
 
     # 股票数据
     try:
-        stock_manager = MetaManagerFactory.get_manager("stock_daily")
+        stock_manager = MetaManagerFactory.get_manager("stock")
         if stock_manager:
             stock_meta = stock_manager.get_metadata()
             print(f"股票文件数量: {stock_meta.get('file_count', 0)}")

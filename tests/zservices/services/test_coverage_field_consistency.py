@@ -8,7 +8,8 @@ from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
-from zservices.services.gap_analysis_service import GapAnalysisService
+
+from zservices.data.gap_analysis_service import GapAnalysisService
 
 
 class TestCoverageFieldConsistency:

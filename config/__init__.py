@@ -21,8 +21,6 @@ from .unified_config_v2 import (
     BacktestConfig,
     DatabaseConfig,
     DataSourceConfig,
-    # 适配器
-    LegacyConfigAdapter,
     RedisConfig,
     RiskManagementConfig,
     StrategyConfig,
@@ -49,15 +47,14 @@ from .unified_config_v2 import (
     get_tushare_config,
     # 主要访问函数
     get_unified_config,
-    legacy_adapter,
 )
 
 # 保持向后兼容的导入
 try:
     from .config_manager import ConfigManager
 except ImportError:
-    # 如果旧的ConfigManager不存在，创建一个兼容的替代
-    ConfigManager = LegacyConfigAdapter
+    # 如果旧的ConfigManager不存在，使用UnifiedConfigManagerV2作为替代
+    ConfigManager = UnifiedConfigManagerV2
 
 
 # 向后兼容函数
@@ -99,7 +96,4 @@ __all__ = [
     "get_cache_config",
     "get_mongodb_config",
     "get_risk_config",
-    # 适配器
-    "LegacyConfigAdapter",
-    "legacy_adapter",
 ]

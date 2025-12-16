@@ -68,7 +68,7 @@ class TestDataBaselineService(unittest.TestCase):
         # service._get_trading_days = Mock(return_value=mock_trading_days)
 
         # baseline = service.calculate_baseline(
-        #     data_type=DataType.STOCK_DAILY,
+        #     data_type=DataType.STOCK,
         #     start_date="2023-01-01",
         #     end_date="2023-01-10",
         #     trace_id="test_trace_id",

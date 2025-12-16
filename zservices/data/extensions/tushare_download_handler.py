@@ -1,0 +1,205 @@
+"""Tushare下载处理器
+
+复用现有TushareLoader的下载逻辑，支持10种数据类型。
+
+设计文档: docs/IMPLEMENTATION_ROADMAP.md
+"""
+
+import logging
+from datetime import datetime
+from typing import Optional
+
+import pandas as pd
+
+from config.unified_config_v2 import get_data_source_config
+from share.types.business.data_types import DataType
+from trad_data.sources.tushare.tushare_config import TushareConfig
+from trad_data.sources.tushare.tushare_loader import TushareLoader
+
+logger = logging.getLogger(__name__)
+
+
+class TushareDownloadHandler:
+    """Tushare下载处理器
+
+    功能:
+    - 支持10种数据类型的下载
+    - 复用TushareLoader的频率控制（480次/分钟）
+    - 复用TushareLoader的重试机制
+    """
+
+    def __init__(self):
+        """初始化Tushare下载处理器"""
+        self.tushare_loader: Optional[TushareLoader] = None
+        self._init_tushare_loader()
+
+    def _init_tushare_loader(self):
+        """初始化TushareLoader"""
+        try:
+            config = get_data_source_config()
+            token = config.tushare.get("token", "")
+
+            if not token:
+                raise ValueError("Tushare token未配置")
+
+            tushare_config = TushareConfig(token=token)
+            self.tushare_loader = TushareLoader(tushare_config)
+
+            logger.info("✅ TushareDownloadHandler initialized (480次/分钟频率控制)")
+
+        except Exception as e:
+            logger.error(f"❌ TushareDownloadHandler初始化失败: {e}")
+            raise
+
+    def download(
+        self,
+        data_type: DataType,
+        symbol: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        trade_date: Optional[str] = None,
+    ) -> Optional[pd.DataFrame]:
+        """统一下载接口
+
+        Args:
+            data_type: 数据类型
+            symbol: 标的代码（可选，用于symbol-based数据）
+            start_date: 开始日期（可选，格式YYYYMMDD）
+            end_date: 结束日期（可选，格式YYYYMMDD）
+            trade_date: 交易日期（可选，用于date-based数据）
+
+        Returns:
+            DataFrame 或 None
+        """
+        # ===== 临时调试日志 START =====
+        logger.debug(
+            f"📥 [DOWNLOAD] 请求下载: {data_type.value}/{symbol or trade_date or 'global'}, "
+            f"date_range={start_date}~{end_date if start_date else ''}"
+        )
+        # ===== 临时调试日志 END =====
+
+        try:
+            if data_type == DataType.STOCK:
+                return self._download_stock_daily(symbol, start_date, end_date)
+            elif data_type == DataType.INDEX_DAILY:
+                return self._download_index_daily(symbol, start_date, end_date)
+            elif data_type == DataType.FUND_DATA:
+                return self._download_fund_flow(trade_date)
+            elif data_type == DataType.STOCK_TECHNICAL:
+                return self._download_stock_technical(symbol, start_date, end_date)
+            elif data_type == DataType.DRAGON_TIGER_LIST:
+                return self._download_dragon_tiger(trade_date)
+            elif data_type == DataType.INSTITUTIONAL_FLOW:
+                return self._download_institutional_flow(symbol, start_date, end_date)
+            elif data_type == DataType.STOCK_FUNDAMENTAL:
+                return self._download_stock_fundamental(symbol, start_date, end_date)
+            elif data_type == DataType.STOCK_BASIC:
+                return self._download_stock_basic()
+            elif data_type == DataType.SHARE_CAPITAL:
+                return self._download_share_capital(symbol)
+            else:
+                logger.warning(f"Unknown data type: {data_type}")
+                return None
+
+        except Exception as e:
+            # ===== 临时调试日志 START =====
+            logger.error(
+                f"❌ [DOWNLOAD] 下载失败: {data_type.value}/{symbol or trade_date}: {e}"
+            )
+            # ===== 临时调试日志 END =====
+            return None
+
+        finally:
+            # ===== 临时调试日志 START =====
+            # 注意：这里无法判断df是否为None，因为在except中已经return
+            # 实际的成功/失败日志在 unified_download_core.py 的 _download_single_symbol 中
+            # ===== 临时调试日志 END =====
+            pass
+
+    # ========== 具体下载方法 ==========
+
+    def _download_stock_daily(
+        self, symbol: str, start_date: str, end_date: str
+    ) -> Optional[pd.DataFrame]:
+        """下载股票日线数据"""
+        return self.tushare_loader.load_stock_daily(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
+
+    def _download_index_daily(
+        self, symbol: str, start_date: str, end_date: str
+    ) -> Optional[pd.DataFrame]:
+        """下载指数日线数据"""
+        return self.tushare_loader.load_index_daily(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
+
+    def _download_fund_flow(self, trade_date: str) -> Optional[pd.DataFrame]:
+        """下载资金流数据"""
+        try:
+            df = self.tushare_loader.pro.moneyflow(trade_date=trade_date)
+            return df if df is not None and not df.empty else None
+        except Exception as e:
+            logger.warning(f"Download fund flow failed for {trade_date}: {e}")
+            return None
+
+    def _download_stock_technical(
+        self, symbol: str, start_date: str, end_date: str
+    ) -> Optional[pd.DataFrame]:
+        """下载技术指标数据"""
+        try:
+            df = self.tushare_loader.pro.stk_factor(
+                ts_code=symbol, start_date=start_date, end_date=end_date
+            )
+            return df if df is not None and not df.empty else None
+        except Exception as e:
+            logger.warning(f"Download stock technical failed for {symbol}: {e}")
+            return None
+
+    def _download_dragon_tiger(self, trade_date: str) -> Optional[pd.DataFrame]:
+        """下载龙虎榜数据"""
+        try:
+            df = self.tushare_loader.pro.top_list(trade_date=trade_date)
+            return df if df is not None and not df.empty else None
+        except Exception as e:
+            logger.warning(f"Download dragon tiger failed for {trade_date}: {e}")
+            return None
+
+    def _download_institutional_flow(
+        self, symbol: str, start_date: str, end_date: str
+    ) -> Optional[pd.DataFrame]:
+        """下载机构资金流数据（大股东增减持）"""
+        try:
+            df = self.tushare_loader.pro.stk_holdertrade(
+                ts_code=symbol, start_date=start_date, end_date=end_date
+            )
+            return df if df is not None and not df.empty else None
+        except Exception as e:
+            logger.warning(f"Download institutional flow failed for {symbol}: {e}")
+            return None
+
+    def _download_stock_fundamental(
+        self, symbol: str, start_date: str, end_date: str
+    ) -> Optional[pd.DataFrame]:
+        """下载基本面指标数据"""
+        try:
+            df = self.tushare_loader.pro.daily_basic(
+                ts_code=symbol, start_date=start_date, end_date=end_date
+            )
+            return df if df is not None and not df.empty else None
+        except Exception as e:
+            logger.warning(f"Download stock fundamental failed for {symbol}: {e}")
+            return None
+
+    def _download_stock_basic(self) -> Optional[pd.DataFrame]:
+        """下载股票基本信息"""
+        return self.tushare_loader.load_stock_basic()
+
+    def _download_share_capital(self, symbol: str) -> Optional[pd.DataFrame]:
+        """下载股本结构数据"""
+        try:
+            df = self.tushare_loader.pro.share_float(ts_code=symbol)
+            return df if df is not None and not df.empty else None
+        except Exception as e:
+            logger.warning(f"Download share capital failed for {symbol}: {e}")
+            return None

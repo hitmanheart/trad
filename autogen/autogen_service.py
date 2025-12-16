@@ -4,7 +4,7 @@ from typing import Any
 from autogen.evaluator import StrategyEvaluator as Evaluator
 from autogen.generator import StrategyGenerator
 from autogen.persistence.mongo_adapter import MongoPersistenceAdapter as MongoAdapter
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zservices.governance.evolution_monitor import EvolutionMonitor
 
 logger = logging.getLogger(__name__)

@@ -1,0 +1,236 @@
+"""基于MongoDB的任务队列管理器
+
+提供简单的任务持久化和查询功能，供Web界面和定时任务使用。
+"""
+
+import logging
+from datetime import datetime
+from typing import Any
+
+from pymongo import MongoClient
+
+logger = logging.getLogger(__name__)
+
+
+class TaskQueueManager:
+    """MongoDB任务队列管理器"""
+
+    def __init__(self, mongo_uri: str = "mongodb://mongo:27017", db_name: str = "trad_test"):
+        """初始化任务队列管理器
+
+        Args:
+            mongo_uri: MongoDB连接URI
+            db_name: 数据库名称
+        """
+        self.client = MongoClient(mongo_uri)
+        self.db = self.client[db_name]
+        self.tasks = self.db["download_tasks"]
+
+        # 创建索引
+        self.tasks.create_index("status")
+        self.tasks.create_index("created_at")
+        self.tasks.create_index([("status", 1), ("created_at", 1)])
+
+    def create_task(self, task_type: str = "data_download", metadata: dict[str, Any] | None = None) -> str:
+        """创建新任务
+
+        Args:
+            task_type: 任务类型
+            metadata: 任务元数据
+
+        Returns:
+            任务ID
+        """
+        task = {
+            "task_type": task_type,
+            "status": "pending",
+            "progress": 0,
+            "current_step": "等待执行",
+            "created_at": datetime.now(),
+            "started_at": None,
+            "completed_at": None,
+            "metadata": metadata or {},
+            "result": None,
+            "error": None,
+        }
+
+        result = self.tasks.insert_one(task)
+        task_id = str(result.inserted_id)
+
+        logger.info(f"创建任务: {task_id}, 类型: {task_type}")
+        return task_id
+
+    def get_pending_task(self) -> dict[str, Any] | None:
+        """获取一个待处理的任务
+
+        Returns:
+            任务字典，如果没有则返回None
+        """
+        task = self.tasks.find_one({"status": "pending"}, sort=[("created_at", 1)])
+
+        if task:
+            task["_id"] = str(task["_id"])
+
+        return task
+
+    def update_task_status(
+        self,
+        task_id: str,
+        status: str,
+        progress: int | None = None,
+        current_step: str | None = None,
+        error: str | None = None,
+    ) -> bool:
+        """更新任务状态
+
+        Args:
+            task_id: 任务ID
+            status: 新状态 (pending, running, completed, failed)
+            progress: 进度 (0-100)
+            current_step: 当前步骤描述
+            error: 错误信息
+
+        Returns:
+            是否更新成功
+        """
+        from bson import ObjectId
+
+        update_data = {"status": status}
+
+        if status == "running" and progress is not None:
+            update_data["progress"] = progress
+            if current_step:
+                update_data["current_step"] = current_step
+            if not self.tasks.find_one({"_id": ObjectId(task_id), "started_at": {"$exists": True}}):
+                update_data["started_at"] = datetime.now()
+
+        elif status == "completed":
+            update_data["progress"] = 100
+            update_data["current_step"] = "已完成"
+            update_data["completed_at"] = datetime.now()
+
+        elif status == "failed":
+            update_data["current_step"] = "失败"
+            update_data["completed_at"] = datetime.now()
+            if error:
+                update_data["error"] = error
+
+        result = self.tasks.update_one(
+            {"_id": ObjectId(task_id)},
+            {"$set": update_data}
+        )
+
+        return result.modified_count > 0
+
+    def update_task_result(self, task_id: str, result: dict[str, Any]) -> bool:
+        """更新任务结果
+
+        Args:
+            task_id: 任务ID
+            result: 结果数据
+
+        Returns:
+            是否更新成功
+        """
+        from bson import ObjectId
+
+        update_result = self.tasks.update_one(
+            {"_id": ObjectId(task_id)},
+            {"$set": {"result": result}}
+        )
+
+        return update_result.modified_count > 0
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        """获取任务详情
+
+        Args:
+            task_id: 任务ID
+
+        Returns:
+            任务字典，如果不存在则返回None
+        """
+        from bson import ObjectId
+
+        task = self.tasks.find_one({"_id": ObjectId(task_id)})
+
+        if task:
+            task["_id"] = str(task["_id"])
+
+        return task
+
+    def get_recent_tasks(self, limit: int = 10) -> list[dict[str, Any]]:
+        """获取最近的任务列表
+
+        Args:
+            limit: 返回数量限制
+
+        Returns:
+            任务列表
+        """
+        tasks = self.tasks.find().sort("created_at", -1).limit(limit)
+
+        result = []
+        for task in tasks:
+            task["_id"] = str(task["_id"])
+            result.append(task)
+
+        return result
+
+    def get_running_tasks(self) -> list[dict[str, Any]]:
+        """获取运行中的任务列表
+
+        Returns:
+            任务列表
+        """
+        tasks = self.tasks.find({"status": "running"}).sort("started_at", 1)
+
+        result = []
+        for task in tasks:
+            task["_id"] = str(task["_id"])
+            result.append(task)
+
+        return result
+
+    def cleanup_old_tasks(self, days: int = 30) -> int:
+        """清理旧任务
+
+        Args:
+            days: 保留天数
+
+        Returns:
+            删除的任务数量
+        """
+        from datetime import timedelta
+
+        cutoff_date = datetime.now() - timedelta(days=days)
+
+        result = self.tasks.delete_many({
+            "created_at": {"$lt": cutoff_date},
+            "status": {"$in": ["completed", "failed"]}
+        })
+
+        logger.info(f"清理了 {result.deleted_count} 个旧任务（{days}天前）")
+        return result.deleted_count
+
+    def close(self):
+        """关闭数据库连接"""
+        self.client.close()
+
+
+# 单例模式
+_task_queue_manager = None
+
+
+def get_task_queue_manager() -> TaskQueueManager:
+    """获取任务队列管理器单例
+
+    Returns:
+        TaskQueueManager实例
+    """
+    global _task_queue_manager
+
+    if _task_queue_manager is None:
+        _task_queue_manager = TaskQueueManager()
+
+    return _task_queue_manager

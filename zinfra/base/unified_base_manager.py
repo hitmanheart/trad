@@ -8,11 +8,12 @@ from abc import ABC, abstractmethod
 from typing import Any, TypeVar
 
 from ..exceptions import ManagerError
+from .lifecycle_hooks_mixin import LifecycleHooksMixin
 
 T = TypeVar("T")
 
 
-class BaseManager(ABC):
+class BaseManager(LifecycleHooksMixin, ABC):
     """基础管理器类
 
     提供统一的管理器基类，支持配置管理、插件管理和生命周期管理。
@@ -53,6 +54,15 @@ class BaseManager(ABC):
             Dict[str, Any]: 配置字典
         """
         return self._config.copy()
+
+    @property
+    def logger(self) -> logging.Logger:
+        """获取日志记录器
+
+        Returns:
+            logging.Logger: 日志记录器实例
+        """
+        return self._logger
 
     @property
     def is_initialized(self) -> bool:
@@ -304,54 +314,6 @@ class BaseManager(ABC):
 
         Raises:
             ManagerError: 如果停止失败
-        """
-        pass
-
-    @abstractmethod
-    def _pre_initialize(self) -> None:
-        """初始化前检查
-
-        子类可以重写此方法来实现初始化前的检查逻辑。
-        """
-        pass
-
-    @abstractmethod
-    def _post_initialize(self) -> None:
-        """初始化后处理
-
-        子类可以重写此方法来实现初始化后的处理逻辑。
-        """
-        pass
-
-    @abstractmethod
-    def _pre_start(self) -> None:
-        """启动前检查
-
-        子类可以重写此方法来实现启动前的检查逻辑。
-        """
-        pass
-
-    @abstractmethod
-    def _post_start(self) -> None:
-        """启动后处理
-
-        子类可以重写此方法来实现启动后的处理逻辑。
-        """
-        pass
-
-    @abstractmethod
-    def _pre_stop(self) -> None:
-        """停止前检查
-
-        子类可以重写此方法来实现停止前的检查逻辑。
-        """
-        pass
-
-    @abstractmethod
-    def _post_stop(self) -> None:
-        """停止后处理
-
-        子类可以重写此方法来实现停止后的处理逻辑。
         """
         pass
 

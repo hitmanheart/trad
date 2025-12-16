@@ -502,7 +502,7 @@ class UnifiedConfigManagerV2:
             "data_sources": {
                 "source_priority": {
                     "stock_basic": ["tushare", "akshare", "baostock"],
-                    "stock_daily": ["tushare", "akshare", "baostock"],
+                    "stock": ["tushare", "akshare", "baostock"],
                     "index_daily": ["tushare", "akshare", "baostock"],
                     "stock_minute": ["tushare", "akshare"],
                     "index_minute": ["tushare", "akshare"],
@@ -858,112 +858,50 @@ def get_config_value(key_path: str, default: Any = None) -> Any:
     return _unified_config_manager.get_value(key_path, default)
 
 
-# 向后兼容性支持
-class LegacyConfigAdapter:
-    """遗留配置适配器，提供向后兼容性"""
-
-    def __init__(self):
-        self.unified_manager = _unified_config_manager
-
-    def get_data_source_priority(self) -> dict[str, list[str]]:
-        """获取数据源优先级配置"""
-        return self.unified_manager.get_data_source_config().source_priority
-
-    def get_tushare_config(self) -> dict[str, Any]:
-        """获取Tushare配置"""
-        return self.unified_manager.get_data_source_config().tushare
-
-    def get_cache_config(self) -> dict[str, Any]:
-        """获取缓存配置"""
-        config = self.unified_manager.get_config()
-        return {
-            "redis": {
-                "host": config.redis.host,
-                "port": config.redis.port,
-                "db": config.redis.db,
-                "enabled": config.redis.enabled,
-                "password": config.redis.password,
-            },
-            "data_cache_path": config.data_cache_path,
-        }
-
-    def get_mongodb_config(self) -> dict[str, Any]:
-        """获取MongoDB配置"""
-        db_config = self.unified_manager.get_database_config()
-        return {
-            "host": db_config.host,
-            "port": db_config.port,
-            "database": db_config.database,
-            "enabled": db_config.enabled,
-            "username": db_config.username,
-            "password": db_config.password,
-        }
-
-    def get_strategy_list(self) -> list[str]:
-        """获取可用策略列表"""
-        return self.unified_manager.get_strategy_config().available
-
-    def get_default_strategy(self) -> str:
-        """获取默认策略"""
-        return self.unified_manager.get_strategy_config().default
-
-    def get_log_level(self) -> str:
-        """获取日志级别"""
-        return self.unified_manager.get_system_config().log_level
-
-    def get_training_params(self) -> dict[str, Any]:
-        """获取训练参数"""
-        training_config = self.unified_manager.get_training_config()
-        return {
-            "epochs": training_config.epochs,
-            "batch_size": training_config.batch_size,
-            "learning_rate": training_config.learning_rate,
-        }
-
-    def get_backtest_params(self) -> dict[str, Any]:
-        """获取回测参数"""
-        backtest_config = self.unified_manager.get_backtest_config()
-        return {
-            "default_duration": backtest_config.default_duration,
-            "max_workers": backtest_config.max_workers,
-            "initial_capital": backtest_config.initial_capital,
-        }
-
-    def get_config(self, key_path: str, default: Any = None) -> Any:
-        """通用配置获取方法"""
-        return self.unified_manager.get_value(key_path, default)
-
-
-# 全局遗留适配器实例
-legacy_adapter = LegacyConfigAdapter()
-
-
-# 向后兼容的便捷函数
+# Direct backward-compatible convenience functions (without adapter layer)
 def get_data_source_priority() -> dict[str, list[str]]:
-    """获取数据源优先级配置（向后兼容）"""
-    return legacy_adapter.get_data_source_priority()
+    """获取数据源优先级配置"""
+    return _unified_config_manager.get_data_source_config().source_priority
 
 
 def get_tushare_config() -> dict[str, Any]:
-    """获取Tushare配置（向后兼容）"""
-    return legacy_adapter.get_tushare_config()
+    """获取Tushare配置"""
+    return _unified_config_manager.get_data_source_config().tushare
 
 
 def get_cache_config() -> dict[str, Any]:
-    """获取缓存配置（向后兼容）"""
-    return legacy_adapter.get_cache_config()
+    """获取缓存配置"""
+    config = _unified_config_manager.get_config()
+    return {
+        "redis": {
+            "host": config.redis.host,
+            "port": config.redis.port,
+            "db": config.redis.db,
+            "enabled": config.redis.enabled,
+            "password": config.redis.password,
+        },
+        "data_cache_path": config.data_cache_path,
+    }
 
 
 def get_mongodb_config() -> dict[str, Any]:
-    """获取MongoDB配置（向后兼容）"""
-    return legacy_adapter.get_mongodb_config()
+    """获取MongoDB配置"""
+    db_config = _unified_config_manager.get_database_config()
+    return {
+        "host": db_config.host,
+        "port": db_config.port,
+        "database": db_config.database,
+        "enabled": db_config.enabled,
+        "username": db_config.username,
+        "password": db_config.password,
+    }
 
 
 def get_config(key_path: str = None, default: Any = None) -> Any:
-    """获取配置（向后兼容）"""
+    """获取配置"""
     if key_path is None:
         return _unified_config_manager._config_to_dict()
-    return legacy_adapter.get_config(key_path, default)
+    return _unified_config_manager.get_value(key_path, default)
 
 
 def reload_config() -> None:

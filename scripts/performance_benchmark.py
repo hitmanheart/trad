@@ -15,9 +15,12 @@ try:
     app_config_module = importlib.import_module("core.app_config")
     get_service = app_config_module.get_service
 
-    bootstrap_module = importlib.import_module("core.bootstrap_legacy")
-    start_application = getattr(bootstrap_module, "start_application", lambda: None)
-    shutdown_application = getattr(bootstrap_module, "shutdown_application", lambda: None)
+    # bootstrap_legacy 已删除，使用空函数
+    def start_application():
+        pass
+
+    def shutdown_application():
+        pass
 
     # 动态导入接口
     i_cache_manager_module = importlib.import_module("infra.interfaces.i_cache_manager")

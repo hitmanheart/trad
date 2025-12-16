@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""服务治理接口定义模块
-定义服务治理框架的核心接口, 包括:
-- 服务编排器接口(IServiceOrchestrator)
-- 服务适配器接口(IServiceAdapter)
-- 服务工厂接口(IServiceFactory)
+"""治理接口模块
+
+注意：ServiceState 已迁移到 share.types.performance_types
 """
 
-from .i_service_orchestrator import IServiceOrchestrator, ServiceState
+# 向后兼容导入
+from share.types.performance_types import ServiceState
+
+from .i_service_orchestrator import IServiceOrchestrator
 
 __all__ = ["IServiceOrchestrator", "ServiceState"]

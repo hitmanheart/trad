@@ -519,21 +519,31 @@ class DataLoaderError(BaseException):
 class FactoryError(BaseException):
     """工厂异常
 
-    当工厂操作失败时抛出。
+    当工厂创建对象失败时抛出此异常。
     """
 
     def __init__(
-        self, message: str, factory_name: str | None = None, factory_type: str | None = None
+        self,
+        message: str = "Factory operation failed",
+        error_code: str = "FACTORY_ERROR",
+        details: Any | None = None,
     ):
-        """初始化工厂异常
+        super().__init__(message, error_code, details, "ERROR")
 
-        Args:
-            message: 异常消息
-            factory_name: 工厂名称
-            factory_type: 工厂类型
-        """
-        details = {"factory_name": factory_name, "factory_type": factory_type}
-        super().__init__(message, "FACTORY_ERROR", details, "ERROR")
+
+class ServiceCreationError(FactoryError):
+    """服务创建异常
+
+    当服务创建失败时抛出此异常。
+    """
+
+    def __init__(
+        self,
+        message: str = "Service creation failed",
+        error_code: str = "SERVICE_CREATION_ERROR",
+        details: Any | None = None,
+    ):
+        super().__init__(message, error_code, details)
 
 
 class ConcurrencyError(BaseException):

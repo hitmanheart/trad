@@ -13,10 +13,10 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
-from zservices.services.gap_analysis_service import GapAnalysisService, GateDecision
 
-from share.types.data_types import DataType as GapDataType
-from zinfra.exceptions import GapAnalysisException, ValidationError
+from share.types import DataType as GapDataType
+from zinfra.exceptions import BusinessLogicError, ValidationError
+from zservices.data.gap_analysis_service import GapAnalysisService, GateDecision
 from zservices.interfaces.i_gap_analysis_service import GapAnalysisResult, GapInfo
 
 
@@ -99,7 +99,7 @@ class TestGapAnalysisService:
         # Mock analyze_gaps method returning PASS decision
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=2,
                 gaps=[],
@@ -126,7 +126,7 @@ class TestGapAnalysisService:
         # Mock analyze_gaps method returning WARN decision
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=50,
                 total_gaps=15,
                 gaps=[],
@@ -156,7 +156,7 @@ class TestGapAnalysisService:
         # Mock analyze_gaps method returning BLOCK decision
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=100,
                 total_gaps=50,
                 gaps=[],
@@ -186,7 +186,7 @@ class TestGapAnalysisService:
         # Mock analyze_gaps method
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=5,
                 total_gaps=1,
                 gaps=[],
@@ -218,7 +218,7 @@ class TestGapAnalysisService:
         # Mock analyze_gaps method
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=3,
                 gaps=[],
@@ -247,7 +247,7 @@ class TestGapAnalysisService:
         # Configure mock object to return GapAnalysisResult
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=2,
                 gaps=[],
@@ -277,7 +277,7 @@ class TestGapAnalysisService:
         # Use mock to simulate analyze_gaps method returning result
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=2,
                 gaps=[],
@@ -305,7 +305,7 @@ class TestGapAnalysisService:
         # Use mock to simulate analyze_gaps method returning result
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=2,
                 gaps=[],
@@ -483,7 +483,7 @@ class TestGapAnalysisService:
         """Test batch data type analysis"""
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=2,
                 gaps=[],
@@ -512,7 +512,7 @@ class TestGapAnalysisService:
         """Test empty stock list"""
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=0,
                 total_gaps=0,
                 gaps=[],
@@ -673,7 +673,7 @@ class TestGapAnalysisServiceExtended:
                 diagnosis = {"status": "blocked", "reason": "excessive_volume"}
 
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=expected_symbols,
                 total_gaps=total_gaps,
                 gaps=[],
@@ -701,7 +701,7 @@ class TestGapAnalysisServiceExtended:
         # Mock analyze_gaps方法
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=5,
                 total_gaps=1,
                 gaps=[],
@@ -733,7 +733,7 @@ class TestGapAnalysisServiceExtended:
         # Mock analyze_gaps方法
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=3,
                 gaps=[],
@@ -762,7 +762,7 @@ class TestGapAnalysisServiceExtended:
         # 配置模拟对象返回GapAnalysisResult
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=2,
                 gaps=[],
@@ -792,7 +792,7 @@ class TestGapAnalysisServiceExtended:
         # 使用mock模拟analyze_gaps方法返回错误结果
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=2,
                 gaps=[],
@@ -820,7 +820,7 @@ class TestGapAnalysisServiceExtended:
         # 使用mock模拟analyze_gaps方法返回错误结果
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.return_value = GapAnalysisResult(
-                data_type="stock_daily",
+                data_type="stock",
                 total_symbols=10,
                 total_gaps=2,
                 gaps=[],
@@ -880,7 +880,7 @@ def test_ensure_dependency_health_baseline_failure(monkeypatch):
     audit_log_mock = Mock()
     monkeypatch.setattr(gap_module.audit_logger, "log", audit_log_mock)
 
-    with pytest.raises(GapAnalysisException):
+    with pytest.raises(BusinessLogicError):
         service._ensure_dependency_health("trace", force_refresh=True)
 
     audit_log_mock.assert_called_once()
@@ -902,7 +902,7 @@ def test_get_trading_days_fallback_detection(monkeypatch):
     audit_log_mock = Mock()
     monkeypatch.setattr(gap_module.audit_logger, "log", audit_log_mock)
 
-    with pytest.raises(GapAnalysisException):
+    with pytest.raises(BusinessLogicError):
         service._get_trading_days("2024-01-01", "2024-01-07")
 
     audit_log_mock.assert_called_once()

@@ -11,13 +11,13 @@ from unittest.mock import Mock, patch
 import pandas as pd
 import pytest
 
-from contracts.evolution_monitoring_contracts import (
+from share.contracts.evolution_monitoring_contracts import (
     EvolutionGenerationRecord,
     EvolutionSummaryStats,
     EvolutionTimeRange,
     EvolutionTribeKPI,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zservices.adapters.evolution_data_adapter import EvolutionDataAdapter
 
 

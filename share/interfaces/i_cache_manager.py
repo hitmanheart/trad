@@ -7,26 +7,10 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
 from typing import Any
 
-
-class CacheLevel(Enum):
-    """缓存级别枚举"""
-
-    MEMORY_ONLY = "memory_only"
-    DISK_ONLY = "disk_only"
-    HYBRID = "hybrid"
-    DISTRIBUTED = "distributed"
-
-
-class CachePriority(Enum):
-    """缓存优先级枚举"""
-
-    LOW = 1
-    MEDIUM = 2
-    HIGH = 3
-    CRITICAL = 4
+from share.types import CacheLevel
+from share.types.business.data_types import CachePriority
 
 
 @dataclass

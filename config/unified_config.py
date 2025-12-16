@@ -53,7 +53,7 @@ class UnifiedConfigManager:
         """获取回退配置"""
         return {
             "data_sources": {
-                "source_priority": {"stock_daily": ["tushare", "akshare", "baostock"]},
+                "source_priority": {"stock": ["tushare", "akshare", "baostock"]},
             },
             "strategies": {
                 "available": ["trader_opportunistic"],

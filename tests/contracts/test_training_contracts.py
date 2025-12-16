@@ -12,7 +12,7 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from contracts.training_contracts import (
+from share.contracts.training_contracts import (
     EvaluationMetrics,
     ParameterMigrationInfo,
     TrainingAlgorithm,

@@ -256,7 +256,31 @@ def get_global_registry() -> ServiceRegistry:
         with _registry_lock:
             if _global_registry is None:
                 _global_registry = ServiceRegistry()
+                # 初始化核心服务
+                _initialize_core_services(_global_registry)
     return _global_registry
+
+
+def _initialize_core_services(registry: ServiceRegistry) -> None:
+    """初始化核心服务"""
+    try:
+        from share.interfaces.i_audit_service import IAuditService
+        from share.interfaces.i_logger import ILogger
+        from zinfra.adapters.audit_service_adapter import AuditServiceAdapter
+        from zinfra.adapters.logger_adapter import LoggerAdapter
+
+        # 注册日志服务
+        logger_instance = LoggerAdapter("global", "INFO")
+        registry.register_service(ILogger, logger_instance, singleton=True)
+
+        # 注册审计服务
+        audit_instance = AuditServiceAdapter()
+        registry.register_service(IAuditService, audit_instance, singleton=True)
+
+    except ImportError as e:
+        # 如果导入失败，记录错误但不阻止注册表创建
+        import logging
+        logging.getLogger(__name__).warning(f"Failed to initialize core services: {e}")
 
 
 def reset_global_registry() -> None:

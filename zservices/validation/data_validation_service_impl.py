@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from zcore.interfaces.i_data_orchestrator import IDataValidationService
-from zcore.interfaces.i_unified_data_validation_service import IUnifiedDataValidationService
 
-from share.types.data_types import DataType
+from share.interfaces import IUnifiedDataValidationService
+from share.types import DataType
 from share.types.validation_types import ValidationResult
+from zservices.interfaces.i_data_orchestrator import IDataValidationService
 from zservices.validation.validation_service_factory import validation_service_factory
 
 

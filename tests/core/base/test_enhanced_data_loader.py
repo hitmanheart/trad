@@ -9,8 +9,8 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from core.base.base_data_loader import BaseDataLoader
-from core.base.enhanced_data_loader import EnhancedDataLoader
+from zinfra.base.base_data_loader import BaseDataLoader
+from zinfra.base.enhanced_data_loader import EnhancedDataLoader
 
 
 class ConcreteEnhancedDataLoader(EnhancedDataLoader):

@@ -1,10 +1,10 @@
-"""新闻政策训练仪表板
+"""æ°é»æ¿ç­è®­ç»ä»ªè¡¨æ¿
 
-提供新闻和政策数据的训练管理界面：
-- 训练任务管理
-- 数据预处理
-- 模型训练监控
-- 结果评估
+æä¾æ°é»åæ¿ç­æ°æ®çè®­ç»ç®¡ççé¢ï¼
+- è®­ç»ä»»å¡ç®¡ç
+- æ°æ®é¢å¤ç
+- æ¨¡åè®­ç»çæ§
+- ç»æè¯ä¼°
 """
 
 from datetime import datetime
@@ -17,29 +17,29 @@ from zui.base.base_page import BasePage
 
 
 class NewsPolicyTrainingDashboard(BasePage):
-    """新闻政策训练仪表板
+    """æ°é»æ¿ç­è®­ç»ä»ªè¡¨æ¿
 
-    管理新闻和政策数据的机器学习训练流程
+    ç®¡çæ°é»åæ¿ç­æ°æ®çæºå¨å­¦ä¹ è®­ç»æµç¨
     """
 
     def __init__(self, config_manager=None):
-        """初始化新闻政策训练仪表板
+        """åå§åæ°é»æ¿ç­è®­ç»ä»ªè¡¨æ¿
 
         Args:
-            config_manager: 配置管理器
+            config_manager: éç½®ç®¡çå¨
 
         """
-        super().__init__("news_policy_training", "新闻政策训练", config_manager)
+        super().__init__("news_policy_training", "æ°é»æ¿ç­è®­ç»", config_manager)
         self._training_tasks = []
         self._models = []
 
     def render(self) -> None:
-        """渲染新闻政策训练仪表板"""
-        st.title("📰 新闻政策训练仪表板")
+        """æ¸²ææ°é»æ¿ç­è®­ç»ä»ªè¡¨æ¿"""
+        st.title("ð° æ°é»æ¿ç­è®­ç»ä»ªè¡¨æ¿")
 
-        # 创建标签页
+        # åå»ºæ ç­¾é¡µ
         tab1, tab2, tab3, tab4 = st.tabs([
-            "训练任务", "数据预处理", "模型监控", "结果评估",
+            "è®­ç»ä»»å¡", "æ°æ®é¢å¤ç", "æ¨¡åçæ§", "ç»æè¯ä¼°",
         ])
 
         with tab1:
@@ -55,232 +55,232 @@ class NewsPolicyTrainingDashboard(BasePage):
             self._render_result_evaluation()
 
     def _render_training_tasks(self):
-        """渲染训练任务管理"""
-        st.subheader("训练任务管理")
+        """æ¸²æè®­ç»ä»»å¡ç®¡ç"""
+        st.subheader("è®­ç»ä»»å¡ç®¡ç")
 
-        # 任务创建区域
-        with st.expander("创建新训练任务", expanded=False):
+        # ä»»å¡åå»ºåºå
+        with st.expander("åå»ºæ°è®­ç»ä»»å¡", expanded=False):
             col1, col2 = st.columns(2)
 
             with col1:
-                task_name = st.text_input("任务名称")
+                task_name = st.text_input("ä»»å¡åç§°")
                 data_source = st.selectbox(
-                    "数据源",
-                    ["新闻数据", "政策文档", "混合数据"],
+                    "æ°æ®æº",
+                    ["æ°é»æ°æ®", "æ¿ç­ææ¡£", "æ··åæ°æ®"],
                 )
                 model_type = st.selectbox(
-                    "模型类型",
-                    ["BERT", "GPT", "RoBERTa", "自定义"],
+                    "æ¨¡åç±»å",
+                    ["BERT", "GPT", "RoBERTa", "èªå®ä¹"],
                 )
 
             with col2:
-                training_epochs = st.number_input("训练轮数", min_value=1, value=10)
-                batch_size = st.number_input("批次大小", min_value=1, value=32)
+                training_epochs = st.number_input("è®­ç»è½®æ°", min_value=1, value=10)
+                batch_size = st.number_input("æ¹æ¬¡å¤§å°", min_value=1, value=32)
                 learning_rate = st.number_input(
-                    "学习率",
+                    "å­¦ä¹ ç",
                     min_value=0.0001,
                     max_value=0.1,
                     value=0.001,
                     format="%.4f",
                 )
 
-            if st.button("创建训练任务"):
+            if st.button("åå»ºè®­ç»ä»»å¡"):
                 self._create_training_task(
                     task_name, data_source, model_type,
                     training_epochs, batch_size, learning_rate,
                 )
 
-        # 现有任务列表
-        st.subheader("当前训练任务")
+        # ç°æä»»å¡åè¡¨
+        st.subheader("å½åè®­ç»ä»»å¡")
         tasks = self._get_training_tasks()
 
         if tasks:
             task_df = pd.DataFrame(tasks)
             st.dataframe(task_df, use_container_width=True)
 
-            # 任务操作
+            # ä»»å¡æä½
             selected_task = st.selectbox(
-                "选择任务进行操作",
+                "éæ©ä»»å¡è¿è¡æä½",
                 options=range(len(tasks)),
                 format_func=lambda x: tasks[x]["name"],
             )
 
             col1, col2, col3 = st.columns(3)
             with col1:
-                if st.button("开始训练"):
+                if st.button("å¼å§è®­ç»"):
                     self._start_training(selected_task)
             with col2:
-                if st.button("暂停训练"):
+                if st.button("æåè®­ç»"):
                     self._pause_training(selected_task)
             with col3:
-                if st.button("停止训练"):
+                if st.button("åæ­¢è®­ç»"):
                     self._stop_training(selected_task)
         else:
-            st.info("暂无训练任务")
+            st.info("ææ è®­ç»ä»»å¡")
 
     def _render_data_preprocessing(self):
-        """渲染数据预处理"""
-        st.subheader("数据预处理")
+        """æ¸²ææ°æ®é¢å¤ç"""
+        st.subheader("æ°æ®é¢å¤ç")
 
-        # 数据源选择
+        # æ°æ®æºéæ©
         data_source = st.selectbox(
-            "选择数据源",
-            ["新闻数据集", "政策文档集", "历史训练数据"],
+            "éæ©æ°æ®æº",
+            ["æ°é»æ°æ®é", "æ¿ç­ææ¡£é", "åå²è®­ç»æ°æ®"],
         )
 
-        # 预处理选项
-        st.subheader("预处理选项")
+        # é¢å¤çéé¡¹
+        st.subheader("é¢å¤çéé¡¹")
 
         col1, col2 = st.columns(2)
 
         with col1:
-            st.checkbox("文本清洗", value=True)
-            st.checkbox("去除停用词", value=True)
-            st.checkbox("词干提取", value=False)
-            st.checkbox("词性标注", value=False)
+            st.checkbox("ææ¬æ¸æ´", value=True)
+            st.checkbox("å»é¤åç¨è¯", value=True)
+            st.checkbox("è¯å¹²æå", value=False)
+            st.checkbox("è¯æ§æ æ³¨", value=False)
 
         with col2:
-            st.checkbox("分词处理", value=True)
-            st.checkbox("实体识别", value=False)
-            st.checkbox("情感分析", value=False)
-            st.checkbox("关键词提取", value=False)
+            st.checkbox("åè¯å¤ç", value=True)
+            st.checkbox("å®ä½è¯å«", value=False)
+            st.checkbox("ææåæ", value=False)
+            st.checkbox("å³é®è¯æå", value=False)
 
-        # 预处理参数
-        st.subheader("预处理参数")
+        # é¢å¤çåæ°
+        st.subheader("é¢å¤çåæ°")
 
         col1, col2, col3 = st.columns(3)
 
         with col1:
-            max_length = st.number_input("最大文本长度", min_value=50, value=512)
+            max_length = st.number_input("æå¤§ææ¬é¿åº¦", min_value=50, value=512)
 
         with col2:
-            min_frequency = st.number_input("最小词频", min_value=1, value=2)
+            min_frequency = st.number_input("æå°è¯é¢", min_value=1, value=2)
 
         with col3:
-            vocab_size = st.number_input("词汇表大小", min_value=1000, value=30000)
+            vocab_size = st.number_input("è¯æ±è¡¨å¤§å°", min_value=1000, value=30000)
 
-        # 执行预处理
-        if st.button("开始预处理"):
+        # æ§è¡é¢å¤ç
+        if st.button("å¼å§é¢å¤ç"):
             self._start_preprocessing(data_source, max_length, min_frequency, vocab_size)
 
-        # 预处理状态
+        # é¢å¤çç¶æ
         self._show_preprocessing_status()
 
     def _render_model_monitoring(self):
-        """渲染模型监控"""
-        st.subheader("模型训练监控")
+        """æ¸²ææ¨¡åçæ§"""
+        st.subheader("æ¨¡åè®­ç»çæ§")
 
-        # 选择监控的模型
+        # éæ©çæ§çæ¨¡å
         models = self._get_active_models()
 
         if models:
             selected_model = st.selectbox(
-                "选择模型",
+                "éæ©æ¨¡å",
                 options=models,
                 format_func=lambda x: x["name"],
             )
 
-            # 训练指标
-            st.subheader("训练指标")
+            # è®­ç»ææ 
+            st.subheader("è®­ç»ææ ")
 
             col1, col2, col3, col4 = st.columns(4)
 
             with col1:
-                st.metric("当前轮数", selected_model.get("current_epoch", 0))
+                st.metric("å½åè½®æ°", selected_model.get("current_epoch", 0))
 
             with col2:
-                st.metric("训练损失", f"{selected_model.get('train_loss', 0):.4f}")
+                st.metric("è®­ç»æå¤±", f"{selected_model.get('train_loss', 0):.4f}")
 
             with col3:
-                st.metric("验证损失", f"{selected_model.get('val_loss', 0):.4f}")
+                st.metric("éªè¯æå¤±", f"{selected_model.get('val_loss', 0):.4f}")
 
             with col4:
-                st.metric("准确率", f"{selected_model.get('accuracy', 0):.2%}")
+                st.metric("åç¡®ç", f"{selected_model.get('accuracy', 0):.2%}")
 
-            # 训练曲线
-            st.subheader("训练曲线")
+            # è®­ç»æ²çº¿
+            st.subheader("è®­ç»æ²çº¿")
 
-            # 这里应该显示实际的训练曲线图
-            st.info("训练曲线图功能开发中...")
+            # è¿éåºè¯¥æ¾ç¤ºå®éçè®­ç»æ²çº¿å¾
+            st.info("è®­ç»æ²çº¿å¾åè½å¼åä¸­...")
 
-            # 模型状态
-            st.subheader("模型状态")
+            # æ¨¡åç¶æ
+            st.subheader("æ¨¡åç¶æ")
             status = selected_model.get("status", "unknown")
 
             if status == "training":
-                st.success("🟢 正在训练")
+                st.success("ð¢ æ­£å¨è®­ç»")
             elif status == "paused":
-                st.warning("🟡 已暂停")
+                st.warning("ð¡ å·²æå")
             elif status == "completed":
-                st.info("🔵 训练完成")
+                st.info("ðµ è®­ç»å®æ")
             elif status == "failed":
-                st.error("🔴 训练失败")
+                st.error("ð´ è®­ç»å¤±è´¥")
             else:
-                st.info("⚪ 状态未知")
+                st.info("âª ç¶ææªç¥")
         else:
-            st.info("暂无活跃的训练模型")
+            st.info("ææ æ´»è·çè®­ç»æ¨¡å")
 
     def _render_result_evaluation(self):
-        """渲染结果评估"""
-        st.subheader("训练结果评估")
+        """æ¸²æç»æè¯ä¼°"""
+        st.subheader("è®­ç»ç»æè¯ä¼°")
 
-        # 选择评估的模型
+        # éæ©è¯ä¼°çæ¨¡å
         completed_models = self._get_completed_models()
 
         if completed_models:
             selected_model = st.selectbox(
-                "选择已完成的模型",
+                "éæ©å·²å®æçæ¨¡å",
                 options=completed_models,
                 format_func=lambda x: x["name"],
             )
 
-            # 评估指标
-            st.subheader("评估指标")
+            # è¯ä¼°ææ 
+            st.subheader("è¯ä¼°ææ ")
 
             col1, col2, col3, col4 = st.columns(4)
 
             with col1:
-                st.metric("准确率", f"{selected_model.get('accuracy', 0):.2%}")
+                st.metric("åç¡®ç", f"{selected_model.get('accuracy', 0):.2%}")
 
             with col2:
-                st.metric("精确率", f"{selected_model.get('precision', 0):.2%}")
+                st.metric("ç²¾ç¡®ç", f"{selected_model.get('precision', 0):.2%}")
 
             with col3:
-                st.metric("召回率", f"{selected_model.get('recall', 0):.2%}")
+                st.metric("å¬åç", f"{selected_model.get('recall', 0):.2%}")
 
             with col4:
-                st.metric("F1分数", f"{selected_model.get('f1_score', 0):.2%}")
+                st.metric("F1åæ°", f"{selected_model.get('f1_score', 0):.2%}")
 
-            # 混淆矩阵
-            st.subheader("混淆矩阵")
-            st.info("混淆矩阵显示功能开发中...")
+            # æ··æ·ç©éµ
+            st.subheader("æ··æ·ç©éµ")
+            st.info("æ··æ·ç©éµæ¾ç¤ºåè½å¼åä¸­...")
 
-            # 预测示例
-            st.subheader("预测示例")
+            # é¢æµç¤ºä¾
+            st.subheader("é¢æµç¤ºä¾")
 
-            test_text = st.text_area("输入测试文本", height=100)
+            test_text = st.text_area("è¾å¥æµè¯ææ¬", height=100)
 
-            if st.button("进行预测") and test_text:
+            if st.button("è¿è¡é¢æµ") and test_text:
                 prediction = self._predict_text(selected_model, test_text)
-                st.write(f"预测结果: {prediction}")
+                st.write(f"é¢æµç»æ: {prediction}")
 
-            # 模型导出
-            st.subheader("模型导出")
+            # æ¨¡åå¯¼åº
+            st.subheader("æ¨¡åå¯¼åº")
 
             col1, col2 = st.columns(2)
 
             with col1:
-                if st.button("导出模型"):
+                if st.button("å¯¼åºæ¨¡å"):
                     self._export_model(selected_model)
 
             with col2:
-                if st.button("生成报告"):
+                if st.button("çææ¥å"):
                     self._generate_report(selected_model)
         else:
-            st.info("暂无已完成的训练模型")
+            st.info("ææ å·²å®æçè®­ç»æ¨¡å")
 
     def _create_training_task(self, name, data_source, model_type, epochs, batch_size, lr):
-        """创建训练任务"""
+        """åå»ºè®­ç»ä»»å¡"""
         task = {
             "id": len(self._training_tasks) + 1,
             "name": name,
@@ -294,10 +294,10 @@ class NewsPolicyTrainingDashboard(BasePage):
             "progress": 0,
         }
         self._training_tasks.append(task)
-        st.success(f"训练任务 '{name}' 创建成功！")
+        st.success(f"è®­ç»ä»»å¡ '{name}' åå»ºæåï¼")
 
     def _get_training_tasks(self) -> list[dict[str, Any]]:
-        """获取训练任务列表"""
+        """è·åè®­ç»ä»»å¡åè¡¨"""
         return [
             {
                 "name": task["name"],
@@ -311,39 +311,39 @@ class NewsPolicyTrainingDashboard(BasePage):
         ]
 
     def _start_training(self, task_index):
-        """开始训练"""
+        """å¼å§è®­ç»"""
         if task_index < len(self._training_tasks):
             self._training_tasks[task_index]["status"] = "training"
-            st.success("训练已开始！")
+            st.success("è®­ç»å·²å¼å§ï¼")
 
     def _pause_training(self, task_index):
-        """暂停训练"""
+        """æåè®­ç»"""
         if task_index < len(self._training_tasks):
             self._training_tasks[task_index]["status"] = "paused"
-            st.warning("训练已暂停！")
+            st.warning("è®­ç»å·²æåï¼")
 
     def _stop_training(self, task_index):
-        """停止训练"""
+        """åæ­¢è®­ç»"""
         if task_index < len(self._training_tasks):
             self._training_tasks[task_index]["status"] = "stopped"
-            st.error("训练已停止！")
+            st.error("è®­ç»å·²åæ­¢ï¼")
 
     def _start_preprocessing(self, data_source, max_length, min_frequency, vocab_size):
-        """开始数据预处理"""
-        st.info(f"开始预处理 {data_source}...")
-        # 这里应该实现实际的预处理逻辑
+        """å¼å§æ°æ®é¢å¤ç"""
+        st.info(f"å¼å§é¢å¤ç {data_source}...")
+        # è¿éåºè¯¥å®ç°å®éçé¢å¤çé»è¾
 
     def _show_preprocessing_status(self):
-        """显示预处理状态"""
-        st.subheader("预处理状态")
-        st.info("预处理状态监控功能开发中...")
+        """æ¾ç¤ºé¢å¤çç¶æ"""
+        st.subheader("é¢å¤çç¶æ")
+        st.info("é¢å¤çç¶æçæ§åè½å¼åä¸­...")
 
     def _get_active_models(self) -> list[dict[str, Any]]:
-        """获取活跃模型列表"""
-        # 返回模拟数据
+        """è·åæ´»è·æ¨¡ååè¡¨"""
+        # è¿åæ¨¡ææ°æ®
         return [
             {
-                "name": "BERT新闻分类模型",
+                "name": "BERTæ°é»åç±»æ¨¡å",
                 "current_epoch": 5,
                 "train_loss": 0.2345,
                 "val_loss": 0.2678,
@@ -353,11 +353,11 @@ class NewsPolicyTrainingDashboard(BasePage):
         ]
 
     def _get_completed_models(self) -> list[dict[str, Any]]:
-        """获取已完成模型列表"""
-        # 返回模拟数据
+        """è·åå·²å®ææ¨¡ååè¡¨"""
+        # è¿åæ¨¡ææ°æ®
         return [
             {
-                "name": "BERT政策分析模型",
+                "name": "BERTæ¿ç­åææ¨¡å",
                 "accuracy": 0.9123,
                 "precision": 0.8945,
                 "recall": 0.9234,
@@ -367,14 +367,14 @@ class NewsPolicyTrainingDashboard(BasePage):
         ]
 
     def _predict_text(self, model, text) -> str:
-        """对文本进行预测"""
-        # 这里应该实现实际的预测逻辑
-        return "正面情感 (置信度: 85.6%)"
+        """å¯¹ææ¬è¿è¡é¢æµ"""
+        # è¿éåºè¯¥å®ç°å®éçé¢æµé»è¾
+        return "æ­£é¢ææ (ç½®ä¿¡åº¦: 85.6%)"
 
     def _export_model(self, model):
-        """导出模型"""
-        st.success(f"模型 '{model['name']}' 导出成功！")
+        """å¯¼åºæ¨¡å"""
+        st.success(f"æ¨¡å '{model['name']}' å¯¼åºæåï¼")
 
     def _generate_report(self, model):
-        """生成评估报告"""
-        st.success(f"模型 '{model['name']}' 评估报告生成成功！")
+        """çæè¯ä¼°æ¥å"""
+        st.success(f"æ¨¡å '{model['name']}' è¯ä¼°æ¥åçææåï¼")

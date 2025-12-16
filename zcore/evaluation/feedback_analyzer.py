@@ -6,9 +6,10 @@ from typing import Any
 
 import pandas as pd
 
-from zinfra.logging.log_config import get_logger
+from share.di import get_global_registry
+from share.interfaces import ILogger
 
-logger = get_logger(__name__)
+logger = get_global_registry().get_service(ILogger)
 
 
 class FeedbackAnalyzer:

@@ -2,11 +2,12 @@
 
 from typing import Any
 
+from share.di import get_global_registry
+from share.interfaces import ILogger
 from zcore.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
 from zcore.evaluation.feedback_analyzer import FeedbackAnalyzer
-from zinfra.logging.log_config import get_logger
 
-logger = get_logger(__name__)
+logger = get_global_registry().get_service(ILogger)
 
 
 class OptimizationLoop:
@@ -26,18 +27,31 @@ class OptimizationLoop:
         self.feedback_analyzer = feedback_analyzer
         self.parameter_adjuster = parameter_adjuster
 
-    def run_cycle(self, trace_id: str | None = None):
+    def run_cycle(self, trace_id: str | None = None, current_market_data: Any | None = None) -> dict[str, Any]:
         """执行一个完整的优化周期.
 
         1. 从日志中分析反馈.
         2. 将分析结果传递给参数调整器.
-        3. （未来）生成并应用新的参数建议.
+        3. 基于更新后的内部状态, 生成新的参数建议.
 
         Args:
             trace_id (str, optional): 如果提供, 则只分析与此追踪ID相关的周期.
+            current_market_data (Any, optional): 当前市场数据, 用于生成参数建议. 如果未提供, 则跳过参数建议生成.
+
+        Returns:
+            dict[str, Any]: 包含优化周期结果的字典, 包括:
+                - insights: 提取的反馈见解
+                - suggested_parameters: 建议的策略参数 (如果提供了market_data)
+                - feedback_applied: 是否成功应用了反馈
 
         """
         logger.info(f"开始执行优化周期 (Trace ID: {trace_id or 'All'}). ")
+
+        result: dict[str, Any] = {
+            "insights": {},
+            "suggested_parameters": None,
+            "feedback_applied": False,
+        }
 
         # 1. 分析反馈
         logs = self.feedback_analyzer.load_logs()
@@ -46,17 +60,29 @@ class OptimizationLoop:
 
         # 2. 从反馈中提取见解 (Insights)
         insights = self._extract_insights_from_analysis(rebalance_cycles, gating_decisions)
+        result["insights"] = insights
 
         # 3. 将见解融入参数调整器
         if insights:
             self.parameter_adjuster.incorporate_feedback(insights)
+            result["feedback_applied"] = True
             logger.info("优化周期执行完毕. 参数调整器已更新反馈见解. ")
         else:
             logger.info("未从分析中提取到有效见解, 参数调整器未更新. ")
 
-        # 4. (占位) 基于更新后的内部状态, 生成新的参数建议
-        # new_params = self.parameter_adjuster.suggest_parameters(current_market_condition)
-        # logger.info(f"生成新的参数建议: {new_params}")
+        # 4. 基于更新后的内部状态, 生成新的参数建议
+        if current_market_data is not None:
+            try:
+                new_params = self.parameter_adjuster.suggest_parameters(current_market_data)
+                result["suggested_parameters"] = new_params
+                logger.info(f"生成新的参数建议: {new_params}")
+            except Exception as e:
+                logger.error(f"参数建议生成失败: {e}", exc_info=True)
+                result["suggested_parameters"] = None
+        else:
+            logger.debug("未提供市场数据, 跳过参数建议生成. ")
+
+        return result
 
     def _extract_insights_from_analysis(
         self, rebalance_cycles: dict, gating_decisions: dict,

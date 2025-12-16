@@ -15,7 +15,7 @@ import unittest
 from typing import Any
 from unittest.mock import Mock, patch
 
-from core.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 class ConcreteManager(UnifiedBaseManager):

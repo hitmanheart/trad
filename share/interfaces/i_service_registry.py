@@ -29,18 +29,6 @@ class IServiceRegistry(ABC, Generic[T]):
         """注销服务"""
 
 
-class IDataDownloadAdapter(ABC):
-    """数据下载适配器接口"""
-
-    @abstractmethod
-    async def download_data(self, symbol: str, start_date: str, end_date: str, **kwargs) -> Any:
-        """下载数据"""
-
-    @abstractmethod
-    def get_supported_symbols(self) -> list[str]:
-        """获取支持的交易品种"""
-
-
 class IDataStatusChecker(ABC):
     """数据状态检查器接口"""
 

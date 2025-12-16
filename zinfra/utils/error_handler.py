@@ -9,8 +9,8 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-from ...zcore.kernel.exceptions import DataError, ServiceError
-from ..exceptions import CacheError, ConfigurationError, ValidationError
+# 延迟导入避免循环依赖
+from zinfra.exceptions import CacheError, ConfigurationError, ValidationError
 
 
 class ErrorHandler:
@@ -206,14 +206,30 @@ class ErrorHandler:
             self._error_stats["validation_errors"] += 1
         elif isinstance(error, ConfigurationError):
             self._error_stats["configuration_errors"] += 1
-        elif isinstance(error, DataError):
+        elif self._is_data_error(error):
             self._error_stats["data_errors"] += 1
         elif isinstance(error, CacheError):
             self._error_stats["cache_errors"] += 1
-        elif isinstance(error, ServiceError):
+        elif self._is_service_error(error):
             self._error_stats["service_errors"] += 1
         else:
             self._error_stats["other_errors"] += 1
+
+    def _is_data_error(self, error):
+        """检查是否为数据错误，使用延迟导入避免循环依赖"""
+        try:
+            from share.exceptions import DataError
+            return isinstance(error, DataError)
+        except ImportError:
+            return False
+
+    def _is_service_error(self, error):
+        """检查是否为服务错误，使用延迟导入避免循环依赖"""
+        try:
+            from share.exceptions import ServiceError
+            return isinstance(error, ServiceError)
+        except ImportError:
+            return False
 
     def _log_error(
         self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
@@ -319,6 +335,9 @@ class ErrorHandler:
 
 # 全局错误处理器实例
 _default_error_handler = ErrorHandler()
+
+# 导出的错误处理器实例和装饰器
+error_handler = _default_error_handler.catch_errors
 
 
 def handle_error(

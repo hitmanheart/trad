@@ -7,6 +7,8 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any
 
+from share.types import TaskStatus
+
 
 class OperationType(Enum):
     """操作类型枚举"""
@@ -15,16 +17,6 @@ class OperationType(Enum):
     INCREMENTAL = "incremental"  # 增量更新
     UNIFIED_DOWNLOAD = "unified_download"  # 统一下载(基于缺口分析)
     STATUS_CHECK = "status_check"  # 状态检查
-
-class TaskStatus(Enum):
-    """任务状态枚举"""
-
-    IDLE = "idle"  # 空闲
-    PENDING = "pending"  # 待执行
-    RUNNING = "running"  # 执行中
-    COMPLETED = "completed"  # 已完成
-    FAILED = "failed"  # 失败
-    CANCELLED = "cancelled"  # 已取消
 
 class IDataOperationService(ABC):
     """数据操作服务接口

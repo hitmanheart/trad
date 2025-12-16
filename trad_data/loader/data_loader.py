@@ -4,7 +4,7 @@ from typing import Any, Optional
 
 import pandas as pd
 
-from zinfra.base.enhanced_data_loader import BaseDataLoader
+from zinfra.base.base_data_loader import BaseDataLoader
 from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
 # 导入统一数据管理器
@@ -56,6 +56,7 @@ class DataLoader(BaseDataLoader):
 
         # 延迟初始化统一数据管理器用于数据保存
         self._data_manager = None
+
     def _validate_config_impl(self, config: dict[str, Any]) -> dict[str, Any]:
         """验证配置的具体实现"""
         validated_config = config.copy()
@@ -121,6 +122,7 @@ class DataLoader(BaseDataLoader):
         # 从 unified_config_v2 获取配置
         try:
             from config.unified_config_v2 import get_data_source_config
+
             data_source_config = get_data_source_config()
             return {
                 "source_priority": data_source_config.source_priority,
@@ -228,7 +230,12 @@ class DataLoader(BaseDataLoader):
 
             if self._is_minute_freq(frequency):
                 return self._load_minute_data(
-                    symbol, start_date, end_date, frequency, source, **kwargs,
+                    symbol,
+                    start_date,
+                    end_date,
+                    frequency,
+                    source,
+                    **kwargs,
                 )
             return self._load_daily_data(symbol, start_date, end_date, source, **kwargs)
         except Exception as e:
@@ -403,7 +410,11 @@ class DataLoader(BaseDataLoader):
         return loader.get_stock_basic(**kwargs)
 
     def get_financial_reports(
-        self, symbol: str, years: int = 3, source: str | None = None, **kwargs: Any,
+        self,
+        symbol: str,
+        years: int = 3,
+        source: str | None = None,
+        **kwargs: Any,
     ) -> Any:
         """获取财务报告数据
 
@@ -492,7 +503,11 @@ class DataLoader(BaseDataLoader):
             return {"pe_ttm": 15.5, "pb": 1.2, "dv_ratio": 0.03, "debt_to_assets": 0.4}
 
     def get_news_sentiment_data(
-        self, symbol: str, days_back: int = 7, source: str | None = None, **kwargs: Any,
+        self,
+        symbol: str,
+        days_back: int = 7,
+        source: str | None = None,
+        **kwargs: Any,
     ) -> Any:
         """获取股票新闻情感数据
 
@@ -525,7 +540,10 @@ class DataLoader(BaseDataLoader):
         return mock_data
 
     def get_all_fundamental_data(
-        self, symbols: list[str], source: str | None = None, **kwargs: Any,
+        self,
+        symbols: list[str],
+        source: str | None = None,
+        **kwargs: Any,
     ) -> Any:
         """批量获取多只股票的基本面数据
 
@@ -581,7 +599,11 @@ class DataLoader(BaseDataLoader):
 
         """
         return self.load_stock_daily(
-            symbol, start_date=start_date, end_date=end_date, source=source, **kwargs,
+            symbol,
+            start_date=start_date,
+            end_date=end_date,
+            source=source,
+            **kwargs,
         )
 
     def get_latest_prices(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
@@ -754,6 +776,9 @@ class DataLoader(BaseDataLoader):
         batch_size: int = 50,
         max_workers: int = 4,
         progress_callback: Callable | None = None,
+        enable_resource_monitor: bool = False,
+        resource_threshold: dict[str, float] | None = None,
+        auto_downgrade: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """批量加载股票数据
@@ -768,6 +793,9 @@ class DataLoader(BaseDataLoader):
             batch_size: 批次大小
             max_workers: 最大工作线程数
             progress_callback: 进度回调函数，接收(completed_count, total_count, current_symbol)参数
+            enable_resource_monitor: 是否启用资源监控（需要psutil）
+            resource_threshold: 资源阈值，如 {'cpu': 70, 'memory': 80}
+            auto_downgrade: 资源超限时自动降级为顺序加载
             **kwargs: 其他参数
 
         Returns:
@@ -782,7 +810,38 @@ class DataLoader(BaseDataLoader):
             "failed_count": 0,
             "failed_symbols": [],
             "total_symbols": len(symbols),
+            "mode": "parallel",  # parallel or sequential
         }
+
+        # 资源监控和自动降级（任务8整合）
+        if enable_resource_monitor and auto_downgrade:
+            try:
+                import psutil
+
+                cpu_percent = psutil.cpu_percent(interval=0.1)
+                memory_percent = psutil.virtual_memory().percent
+
+                threshold = resource_threshold or {"cpu": 70, "memory": 80}
+
+                if cpu_percent > threshold.get("cpu", 70) or memory_percent > threshold.get(
+                    "memory", 80
+                ):
+                    logging.getLogger(__name__).warning(
+                        f"资源超限（CPU: {cpu_percent:.1f}%, 内存: {memory_percent:.1f}%），"
+                        f"自动降级为顺序加载"
+                    )
+                    return self._batch_load_sequential(
+                        symbols,
+                        start_date,
+                        end_date,
+                        frequency,
+                        source,
+                        fields,
+                        progress_callback,
+                        **kwargs,
+                    )
+            except ImportError:
+                logging.getLogger(__name__).warning("psutil未安装，跳过资源监控")
 
         lock = Lock()
 
@@ -831,6 +890,72 @@ class DataLoader(BaseDataLoader):
 
         logging.getLogger(__name__).info(
             f"批量加载完成: 成功 {results['success_count']}/{results['total_symbols']} 只股票",
+        )
+
+        return results
+
+    def _batch_load_sequential(
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
+        frequency: str = "daily",
+        source: str | None = None,
+        fields: Iterable[str] | None = None,
+        progress_callback: Callable | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """顺序批量加载（降级方案）
+
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            frequency: 数据频率
+            source: 数据源
+            fields: 字段列表
+            progress_callback: 进度回调函数
+            **kwargs: 其他参数
+
+        Returns:
+            dict: 包含成功和失败统计的结果字典
+
+        """
+        results = {
+            "success_count": 0,
+            "failed_count": 0,
+            "failed_symbols": [],
+            "total_symbols": len(symbols),
+            "mode": "sequential",  # 标记为顺序模式
+        }
+
+        for idx, symbol in enumerate(symbols, 1):
+            try:
+                self.load_stock_data(
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    frequency=frequency,
+                    source=source,
+                    fields=fields,
+                    **kwargs,
+                )
+                results["success_count"] += 1
+            except Exception as e:
+                error_msg = str(e)
+                logging.getLogger(__name__).warning(f"加载股票 {symbol} 数据失败: {error_msg}")
+                results["failed_count"] += 1
+                results["failed_symbols"].append({"symbol": symbol, "error": error_msg})
+
+            # 调用进度回调
+            if progress_callback:
+                try:
+                    progress_callback(idx, results["total_symbols"], symbol)
+                except Exception as e:
+                    logging.getLogger(__name__).warning(f"进度回调函数执行失败: {e}")
+
+        logging.getLogger(__name__).info(
+            f"顺序加载完成: 成功 {results['success_count']}/{results['total_symbols']} 只股票",
         )
 
         return results

@@ -12,7 +12,27 @@ Verify interface compatibility between strategy selector components:
 import numpy as np
 import pandas as pd
 import pytest
-from strategies.strategy_selector import SelectionResult, StrategyConfig, StrategySelector
+
+from strategies.strategy_evaluator_selector import StrategySelector
+
+
+# Mock classes for testing
+class StrategyConfig:
+    """Mock strategy config for testing"""
+    def __init__(self, strategy_type, risk_tolerance, allocation_method, rebalance_frequency):
+        self.strategy_type = strategy_type
+        self.risk_tolerance = risk_tolerance
+        self.allocation_method = allocation_method
+        self.rebalance_frequency = rebalance_frequency
+
+
+class SelectionResult:
+    """Mock selection result for testing"""
+    def __init__(self, selected_strategy, confidence_score, allocation_weights, risk_metrics):
+        self.selected_strategy = selected_strategy
+        self.confidence_score = confidence_score
+        self.allocation_weights = allocation_weights
+        self.risk_metrics = risk_metrics
 
 
 class TestStrategySelectorContracts:

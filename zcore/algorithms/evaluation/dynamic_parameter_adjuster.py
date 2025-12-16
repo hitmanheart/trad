@@ -5,7 +5,15 @@ from datetime import datetime
 from typing import Any
 
 from zcore.algorithms.evaluation.ssot_evaluator import SSOTEvaluator
-from zservices.market_env.market_env_factory import MarketEnvJudge
+
+# 延迟导入避免循环依赖
+try:
+    market_env_module = importlib.import_module("zservices.market_env.market_env_factory")
+    MarketEnvJudge = market_env_module.MarketEnvJudge
+except ImportError:
+    # 降级处理：提供占位符类
+    class MarketEnvJudge:
+        pass
 
 # 创建占位符logger
 logger = None

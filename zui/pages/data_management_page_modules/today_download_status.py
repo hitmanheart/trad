@@ -1,0 +1,166 @@
+"""今日下载状态显示模块
+
+显示今日是否已完成数据下载任务
+"""
+import logging
+from datetime import datetime, timedelta
+
+import streamlit as st
+
+_module_logger = logging.getLogger(__name__)
+
+
+def _get_today_download_status() -> dict:
+    """获取今日下载状态
+
+    Returns:
+        {
+            "status": "completed" | "running" | "not_started",
+            "task_id": str | None,
+            "completed_at": datetime | None,
+            "progress": int,
+            "current_step": str | None,
+            "total_gaps": int | None,
+            "duration_minutes": float | None,
+        }
+    """
+    try:
+        from zservices.jobs.task_queue_manager import get_task_queue_manager
+
+        task_manager = get_task_queue_manager()
+
+        # 获取今天的起始时间（00:00:00）
+        today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+
+        # 查询今天创建的任务（按创建时间倒序）
+        today_tasks = list(
+            task_manager.tasks.find(
+                {"created_at": {"$gte": today_start}}
+            ).sort("created_at", -1)
+        )
+
+        if not today_tasks:
+            return {"status": "not_started"}
+
+        # 优先查找运行中的任务
+        for task in today_tasks:
+            if task.get("status") == "running":
+                return {
+                    "status": "running",
+                    "task_id": str(task["_id"]),
+                    "progress": task.get("progress", 0),
+                    "current_step": task.get("current_step", "处理中..."),
+                    "total_gaps": task.get("metadata", {}).get("total_gaps"),
+                    "started_at": task.get("started_at"),
+                }
+
+        # 然后查找已完成的任务
+        for task in today_tasks:
+            if task.get("status") == "completed":
+                completed_at = task.get("completed_at")
+                started_at = task.get("started_at")
+
+                # 计算耗时
+                duration_minutes = None
+                if completed_at and started_at:
+                    if isinstance(completed_at, datetime) and isinstance(started_at, datetime):
+                        duration_minutes = (completed_at - started_at).total_seconds() / 60.0
+
+                return {
+                    "status": "completed",
+                    "task_id": str(task["_id"]),
+                    "completed_at": completed_at,
+                    "total_gaps": task.get("metadata", {}).get("total_gaps"),
+                    "duration_minutes": duration_minutes,
+                }
+
+        # 检查pending任务
+        for task in today_tasks:
+            if task.get("status") == "pending":
+                return {
+                    "status": "pending",
+                    "task_id": str(task["_id"]),
+                    "total_gaps": task.get("metadata", {}).get("total_gaps"),
+                }
+
+        # 如果有任务但都是其他状态（比如failed/cancelled）
+        return {"status": "not_started"}
+
+    except Exception as e:
+        _module_logger.error(f"获取今日下载状态失败: {e}", exc_info=True)
+        return {"status": "error", "error": str(e)}
+
+
+def render_today_download_status():
+    """渲染今日下载状态显示"""
+    st.subheader("📅 今日数据下载状态")
+
+    status_info = _get_today_download_status()
+
+    if status_info["status"] == "completed":
+        # ✅ 已完成
+        task_id = status_info.get("task_id", "")[:8]
+        completed_at = status_info.get("completed_at")
+        total_gaps = status_info.get("total_gaps", 0)
+        duration = status_info.get("duration_minutes", 0)
+
+        # 格式化时间
+        if isinstance(completed_at, datetime):
+            time_str = completed_at.strftime("%H:%M:%S")
+        else:
+            time_str = "未知"
+
+        st.success(
+            f"✅ **今日数据下载已完成**\n\n"
+            f"- 完成时间: {time_str}\n"
+            f"- 下载缺口数: {total_gaps}\n"
+            f"- 耗时: {duration:.1f} 分钟\n"
+            f"- 任务ID: `{task_id}`"
+        )
+
+    elif status_info["status"] == "running":
+        # ⏳ 进行中
+        task_id = status_info.get("task_id", "")[:8]
+        progress = status_info.get("progress", 0)
+        current_step = status_info.get("current_step", "处理中...")
+        total_gaps = status_info.get("total_gaps", 0)
+
+        st.warning(
+            f"⏳ **今日数据下载进行中**\n\n"
+            f"- 当前步骤: {current_step}\n"
+            f"- 进度: {progress}%\n"
+            f"- 总缺口数: {total_gaps}\n"
+            f"- 任务ID: `{task_id}`"
+        )
+
+        # 显示进度条
+        st.progress(progress / 100 if progress > 0 else 0)
+
+    elif status_info["status"] == "pending":
+        # ⏰ 排队中
+        task_id = status_info.get("task_id", "")[:8]
+        total_gaps = status_info.get("total_gaps", 0)
+
+        st.info(
+            f"⏰ **今日数据下载任务排队中**\n\n"
+            f"- 总缺口数: {total_gaps}\n"
+            f"- 任务ID: `{task_id}`\n\n"
+            f"💡 任务将在后台自动执行（最多延迟10秒）"
+        )
+
+    elif status_info["status"] == "not_started":
+        # ⚠️ 未开始
+        st.info(
+            f"💤 **今日尚未执行数据下载**\n\n"
+            f"💡 建议每日执行一次数据下载，以保持数据最新\n\n"
+            f"⏰ 定时任务时间: 每日 17:30"
+        )
+
+    elif status_info["status"] == "error":
+        # ❌ 错误
+        error_msg = status_info.get("error", "未知错误")
+        st.error(f"❌ 无法获取今日下载状态: {error_msg}")
+
+    else:
+        # 未知状态
+        st.warning(f"⚠️ 未知的下载状态: {status_info.get('status')}")

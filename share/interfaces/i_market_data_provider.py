@@ -1,42 +1,17 @@
-"""市场数据提供者接口定义
+"""Market Data Provider Interface
 
-定义统一的市场数据获取抽象接口，支持股票、指数、期货等多种金融数据的获取。
-通过接口抽象实现市场数据提供者与业务层的解耦。
+提供统一的市场数据访问接口，支持多种数据源和频率。
 """
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
 from typing import Any
 
 import pandas as pd
 
-
-class DataFrequency(Enum):
-    """数据频率枚举"""
-
-    TICK = "tick"
-    MINUTE_1 = "1min"
-    MINUTE_5 = "5min"
-    MINUTE_15 = "15min"
-    MINUTE_30 = "30min"
-    HOUR_1 = "1h"
-    DAILY = "daily"
-    WEEKLY = "weekly"
-    MONTHLY = "monthly"
-
-
-class MarketType(Enum):
-    """市场类型枚举"""
-
-    STOCK = "stock"
-    INDEX = "index"
-    FUTURE = "future"
-    OPTION = "option"
-    BOND = "bond"
-    FUND = "fund"
-    CRYPTO = "crypto"
+# 从统一类型包导入枚举
+from share.types import DataFrequency, MarketType
 
 
 @dataclass

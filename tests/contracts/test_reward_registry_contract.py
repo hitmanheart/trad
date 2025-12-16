@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     IRewardFunction,
     IRewardFunctionRegistry,
     RewardCalculationContext,
@@ -16,7 +16,7 @@ from contracts.reward_function_contracts import (
     RewardFunctionType,
     RewardResult,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zcore.evaluation.reward_functions import MaxDrawdownPenalty, SharpeRatioReward
 from zcore.evaluation.reward_registry import RewardFunctionRegistry
 

@@ -13,28 +13,9 @@ from typing import Any
 
 import pandas as pd
 
-# 使用字符串导入避免架构违规
-try:
-    import importlib
-    validation_module = importlib.import_module(
-        "zcore.interfaces.i_unified_data_validation_service",
-    )
-    IUnifiedDataValidationService = validation_module.IUnifiedDataValidationService
-    IValidationRuleRegistry = validation_module.IValidationRuleRegistry
-    ValidationContext = validation_module.ValidationContext
-    ValidationRule = validation_module.ValidationRule
-except (ImportError, AttributeError):
-    # 创建占位符类以保持兼容性
-    class IUnifiedDataValidationService:
-        pass
-    class IValidationRuleRegistry:
-        pass
-    class ValidationContext:
-        pass
-    class ValidationRule:
-        pass
-
-
+# 直接导入接口，现在已移动到share.interfaces
+from share.interfaces import IUnifiedDataValidationService
+from share.interfaces.i_unified_data_validation_service import ValidationContext, ValidationRule
 from zinfra.persistence.data_validation_framework import (
     DataValidationFramework,
     ValidationIssue,
@@ -44,7 +25,7 @@ from zinfra.persistence.data_validation_framework import (
 )
 
 
-class ValidationRuleRegistry(IValidationRuleRegistry):
+class ValidationRuleRegistry:
     """验证规则注册表"""
 
     def get_rules_for_data_type(self, data_type: str) -> list[ValidationRule]:

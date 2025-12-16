@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import streamlit as st
 
-from contracts.progress_renderer_contract import ProgressInfo
+from share.contracts.progress_renderer_contract import ProgressInfo
 from zui.components.progress_renderer import ProgressRenderer
 
 

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.ui_components import RenderContext
+from share.contracts.ui_components import RenderContext
 from share.types.ui_types import ComponentMetadata
 from zui.components.data_management.data_operations import DataOperationsComponent
 from zui.components.data_management.data_overview import DataOverviewComponent

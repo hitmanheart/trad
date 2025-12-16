@@ -1,35 +1,18 @@
-"""Share层服务治理工厂
+"""Service Factory
 
-从zservices.governance.service_factory迁移的服务治理工厂，避免循环依赖。
-遵循新五层架构设计，Share层提供零依赖的服务治理机制。
-
-提供统一的服务创建、注册和管理机制, 确保所有服务都遵循标准化的治理规范.
-
-核心功能:
-1. 服务实例创建和管理
-2. 服务注册和发现
-3. 服务健康状态监控
-4. 服务生命周期管理
-5. 配置统一分发
+服务工厂，负责创建和管理各种服务实例。
 """
 
 import logging
 from datetime import datetime
-from enum import Enum
 from threading import Lock
 from typing import Any
 
 from share.interfaces import IUnifiedServiceFactory
+
+# 从统一类型包导入枚举
+from share.types import ServiceHealthStatus
 from share.utils import generate_trace_id
-
-
-class ServiceHealthStatus(Enum):
-    """服务健康状态枚举"""
-
-    HEALTHY = "healthy"
-    DEGRADED = "degraded"
-    UNHEALTHY = "unhealthy"
-    UNKNOWN = "unknown"
 
 
 class ServiceGovernanceBase:

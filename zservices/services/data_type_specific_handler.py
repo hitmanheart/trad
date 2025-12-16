@@ -12,7 +12,7 @@ from datetime import date
 from enum import Enum
 from typing import Any
 
-from share.types.data_types import DataType
+from share.types import DataType
 
 logger = logging.getLogger(__name__)
 
@@ -253,10 +253,10 @@ class DataTypeSpecificHandler:
 
     def __init__(self):
         self.handlers = {
-            DataType.STOCK_DAILY: StockDataTypeHandler(),
+            DataType.STOCK: StockDataTypeHandler(),
             DataType.STOCK: StockDataTypeHandler(),
             DataType.STOCK_BASIC: StockDataTypeHandler(),
-            DataType.STOCK_MINUTE: StockDataTypeHandler(),
+            # DataType.STOCK_MINUTE: StockDataTypeHandler(),  # 已删除 - 无消费者
             DataType.STOCK_FUNDAMENTAL: StockDataTypeHandler(),
             DataType.STOCK_TECHNICAL: StockDataTypeHandler(),
             DataType.FUND_DATA: FundDataTypeHandler(),

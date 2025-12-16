@@ -476,3 +476,5 @@ class StockTechnicalDataMetaManager(DataMetaManager):
 
         """
         return True
+
+    # ========== UnifiedBaseManager 抽象方法实现 ==========

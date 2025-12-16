@@ -74,16 +74,18 @@ def initialize_services():
     logger.info("开始注册服务容器")
 
     try:
-        # 注册数据目录相关服务
-        # register_data_catalog_services()  # 函数不存在，暂时注释
+        container = get_container()
 
-        # 可以在这里添加注册其他服务
-        # register_other_services()
+        # 注册核心服务
+        from share.interfaces.i_logger import ILogger
+        from zinfra.adapters.logger_adapter import LoggerAdapter
+
+        # 注册日志服务
+        container.register(ILogger, LoggerAdapter, scope="singleton")
 
         logger.info("服务容器注册完成")
 
         # 返回已初始化的容器
-        container = get_container()
         _container_cache["initialized"] = container
         return container
 

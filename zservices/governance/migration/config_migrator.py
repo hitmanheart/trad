@@ -9,7 +9,6 @@
 import json
 import logging
 from datetime import datetime
-from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -18,19 +17,12 @@ from config.service_governance_validator import (
     validate_service_governance_config,
 )
 
+# 向后兼容导入
+from share.types.config_types import RestartPolicy
+
 # 修复导入问题，使用正确的模块路径
 from zservices.interfaces.i_unified_service_registry import ServiceType
 from zservices.services.service_registry_adapters import DataServiceRegistryAdapter
-
-
-# 创建一个简单的RestartPolicy枚举，因为我们无法找到原始定义
-class RestartPolicy(Enum):
-    """重启策略枚举"""
-
-    NEVER = "never"
-    ALWAYS = "always"
-    ON_FAILURE = "on_failure"
-    UNLESS_STOPPED = "unless_stopped"
 
 
 # 创建一个简单的AuditLogger类，因为我们无法找到原始定义

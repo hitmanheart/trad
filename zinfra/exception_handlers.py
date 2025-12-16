@@ -5,7 +5,9 @@
 
 import logging
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from enum import Enum
 from functools import wraps
 from typing import Any
 
@@ -23,6 +25,19 @@ from .exceptions import (
     TimeoutError,
     ValidationError,
 )
+
+
+class ExceptionHandlingStrategy(Enum):
+    """异常处理策略枚举
+
+    定义系统中异常处理的不同策略，用于控制异常发生时的行为。
+    """
+
+    FAIL_FAST = "fail_fast"  # 快速失败，立即抛出异常
+    LOG_AND_CONTINUE = "log_and_continue"  # 记录日志并继续执行
+    RETRY = "retry"  # 重试操作
+    FALLBACK = "fallback"  # 使用降级方案
+    SILENT = "silent"  # 静默处理，不记录日志
 
 
 class ExceptionHandler:
@@ -454,3 +469,198 @@ def create_error_response(
         Dict[str, Any]: 错误响应
     """
     return get_default_handler().create_error_response(error_code, message, details, context)
+
+
+@contextmanager
+def exception_context(
+    operation: str, module: str = "default", category: str = "generic_operation"
+) -> Generator[dict[str, Any], None, None]:
+    """异常处理上下文管理器
+
+    提供统一的异常处理上下文，自动捕获和处理异常。
+
+    Args:
+        operation: 操作名称
+        module: 模块名称
+        category: 操作类别
+
+    Yields:
+        dict: 上下文信息字典
+
+    Example:
+        with exception_context("data_loading", "data_module", "io") as ctx:
+            # 执行可能抛出异常的操作
+            data = load_data()
+            ctx["result"] = data
+    """
+    context = {
+        "operation": operation,
+        "module": module,
+        "category": category,
+        "timestamp": None,
+        "result": None,
+        "error": None,
+    }
+
+    try:
+        import time
+
+        context["timestamp"] = time.time()
+        yield context
+    except Exception as e:
+        context["error"] = str(e)
+        # 使用全局异常处理器处理异常
+        error_response = handle_exception(e, context)
+
+        # 记录异常信息到上下文
+        context["error_response"] = error_response
+
+        # 重新抛出异常，让调用方决定如何处理
+        raise
+
+
+def exception_handler(
+    operation: str,
+    module: str = "default",
+    handler_type: str = "generic",
+    strategy: ExceptionHandlingStrategy = ExceptionHandlingStrategy.LOG_AND_CONTINUE,
+    fallback_value: Any = None,
+    max_retries: int = 3,
+    retry_delay: float = 1.0,
+) -> Callable:
+    """异常处理装饰器
+
+    提供统一的异常处理机制，支持多种处理策略。
+
+    Args:
+        operation: 操作名称
+        module: 模块名称
+        handler_type: 处理器类型
+        strategy: 异常处理策略
+        fallback_value: 降级返回值
+        max_retries: 最大重试次数
+        retry_delay: 重试延迟时间
+
+    Returns:
+        装饰器函数
+
+    Example:
+        @exception_handler("data_load", "data_module", strategy=ExceptionHandlingStrategy.RETRY)
+        def load_data():
+            # 业务逻辑
+            pass
+    """
+
+    def decorator(func: Callable) -> Callable:
+        @wraps(func)
+        def wrapper(*args, **kwargs) -> Any:
+            context = {
+                "operation": operation,
+                "module": module,
+                "handler_type": handler_type,
+                "function": func.__name__,
+                "strategy": strategy.value,
+            }
+
+            if strategy == ExceptionHandlingStrategy.RETRY:
+                # 重试策略
+                for attempt in range(max_retries):
+                    try:
+                        return func(*args, **kwargs)
+                    except Exception as e:
+                        if attempt == max_retries - 1:
+                            # 最后一次重试失败
+                            if strategy == ExceptionHandlingStrategy.FALLBACK:
+                                get_default_handler().logger.error(
+                                    f"Operation {operation} failed after "
+                                    f"{max_retries} retries: {e}",
+                                    extra=context,
+                                )
+                                return fallback_value
+                            raise
+                        else:
+                            get_default_handler().logger.warning(
+                                f"Operation {operation} attempt {attempt + 1} "
+                                f"failed, retrying: {e}",
+                                extra=context,
+                            )
+                            import time
+
+                            time.sleep(retry_delay)
+            else:
+                # 其他策略
+                try:
+                    return func(*args, **kwargs)
+                except Exception as e:
+                    if strategy == ExceptionHandlingStrategy.FAIL_FAST:
+                        raise
+                    elif strategy == ExceptionHandlingStrategy.LOG_AND_CONTINUE:
+                        get_default_handler().logger.error(
+                            f"Operation {operation} failed: {e}", extra=context
+                        )
+                        return fallback_value
+                    elif strategy == ExceptionHandlingStrategy.FALLBACK:
+                        get_default_handler().logger.error(
+                            f"Operation {operation} failed, using fallback: {e}", extra=context
+                        )
+                        return fallback_value
+                    elif strategy == ExceptionHandlingStrategy.SILENT:
+                        return fallback_value
+                    else:
+                        raise
+
+        return wrapper
+
+    return decorator
+
+
+def data_exception_handler(
+    operation: str,
+    strategy: ExceptionHandlingStrategy = ExceptionHandlingStrategy.FALLBACK,
+    fallback_value: Any = None,
+) -> Callable:
+    """数据异常处理装饰器
+
+    专门用于数据处理操作的异常处理。
+
+    Args:
+        operation: 操作名称
+        strategy: 异常处理策略
+        fallback_value: 降级返回值
+
+    Returns:
+        装饰器函数
+    """
+    return exception_handler(
+        operation=operation,
+        module="data",
+        handler_type="data",
+        strategy=strategy,
+        fallback_value=fallback_value,
+    )
+
+
+def strategy_exception_handler(
+    operation: str,
+    strategy: ExceptionHandlingStrategy = ExceptionHandlingStrategy.FALLBACK,
+    fallback_value: Any = None,
+) -> Callable:
+    """策略异常处理装饰器
+
+    专门用于策略操作的异常处理。
+
+    Args:
+        operation: 操作名称
+        strategy: 异常处理策略
+        fallback_value: 降级返回值
+
+    Returns:
+        装饰器函数
+    """
+    return exception_handler(
+        operation=operation,
+        module="strategy",
+        handler_type="strategy",
+        strategy=strategy,
+        fallback_value=fallback_value,
+    )

@@ -3,13 +3,12 @@
 提供系统核心接口的统一导入入口。
 """
 
-# 从zinfra.interfaces导入IConfigManager和IDataManager接口
-from zinfra.interfaces.i_config_manager import IConfigManager
-from zinfra.interfaces.i_data_manager import IDataManager
+# 从share.interfaces导入统一接口
+from share.interfaces import ICacheManager, IConfigManager, IDataManager
 
 # 导入IDataCatalogService接口
 try:
-    from zinfra.interfaces.data_catalog_service import IDataCatalogService
+    from share.interfaces import IDataCatalogService
 except ImportError:
     IDataCatalogService = None
 

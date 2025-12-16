@@ -11,13 +11,14 @@ from datetime import datetime
 from typing import Any
 
 import pandas as pd
-from zservices.evolution.evolution_monitor import EvolutionMonitor
-from zservices.evolution.refresh_manager import RefreshTrigger
-from zservices.evolution.types import (
+
+from share.contracts.evolution_monitoring_contracts import (
     EvolutionGenerationRecord,
     EvolutionTimeRange,
-    TraderType,
 )
+from share.types.business_types import TraderType
+from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
+from zservices.governance.evolution_monitor import EvolutionMonitor
 
 
 class EvolutionDataAdapter:

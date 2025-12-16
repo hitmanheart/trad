@@ -1,22 +1,15 @@
 #!/usr/bin/env python3
-"""服务健康监控器
-提供统一的服务健康检查、错误处理和自动恢复机制.
-支持多种健康检查策略和自定义恢复动作.
+"""健康监控模块
 
-核心功能:
-1. 定期健康检查
-2. 异常检测和告警
-3. 自动恢复机制
-4. 健康状态历史记录
-5. 性能指标监控
-6. 服务依赖关系检查
+提供服务健康检查、监控和恢复功能
+
+注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
 """
 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from enum import Enum
 from threading import Event, Lock, Thread
 from typing import Any
 
@@ -24,6 +17,7 @@ from config.unified_config import UnifiedConfigManager
 
 # 从share.governance.service_factory导入ServiceGovernanceFactory
 from share.governance.service_factory import ServiceGovernanceFactory
+from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import AuditAction, AuditLevel, audit_logger, generate_trace_id
 from zservices.governance.service_base import ServiceHealthStatus
 
@@ -34,21 +28,8 @@ UNHEALTHY_STATUS = ServiceHealthStatus.UNHEALTHY
 UNKNOWN_STATUS = ServiceHealthStatus.UNKNOWN
 
 
-class HealthCheckStrategy(Enum):
-    """健康检查策略"""
-
-    BASIC = "basic"  # 基础检查, 服务可用性
-    DETAILED = "detailed"  # 详细检查, 包含性能指标
-    COMPREHENSIVE = "comprehensive"  # 全面检查, 包含依赖关系
-
-
-class RecoveryAction(Enum):
-    """恢复动作类型"""
-
-    NONE = "none"  # 不执行恢复动作
-    RESTART = "restart"  # 重启服务
-    RESET = "reset"  # 重置服务状态
-    CUSTOM = "custom"  # 自定义恢复动作
+# 注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
+# 此处保留注释以说明迁移情况
 
 
 @dataclass

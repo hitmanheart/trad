@@ -4,7 +4,8 @@ This package provides data access, caching, loading, and transformation utilitie
 """
 
 from .alerting_manager import AlertingManager
-from .clean_transform import DataCleaner
+
+# from .clean_transform import DataCleaner  # 模块不存在，暂时注释
 from .data_cache import DataCache
 from .data_interface import BaseDataInterface, DataQualityStandards, StandardDataFormat
 from .data_processor import DataProcessor
@@ -16,7 +17,7 @@ __all__ = [
     "AlertingManager",
     "BaseDataInterface",
     "DataCache",
-    "DataCleaner",
+    # "DataCleaner",  # 模块不存在，暂时注释
     "DataProcessor",
     "DataQualityReport",
     "DataQualityStandards",

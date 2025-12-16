@@ -4,14 +4,14 @@
 验证奖励函数抽象层的接口签名、字段完整性和错误码约定。确保所有实现类都符合契约规范。
 """
 
-from contracts.reward_function_contracts import (
+from share.contracts.reward_function_contracts import (
     IRewardFunction,
     RewardCalculationContext,
     RewardFunctionConfig,
     RewardFunctionType,
     RewardResult,
 )
-from zcore.enums import TraderType
+from share.types.business_types import TraderType
 from zcore.evaluation import (
     BaseRewardFunction,
     MaxDrawdownPenalty,

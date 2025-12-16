@@ -20,16 +20,10 @@ from functools import wraps
 from typing import Any
 
 from config.unified_config import UnifiedConfigManager
+
+# 从统一类型包导入枚举
+from share.types import ServiceHealthStatus
 from zinfra.base.audit import AuditLevel, audit_logger, generate_trace_id
-
-
-class ServiceHealthStatus:
-    """服务健康状态枚举"""
-
-    HEALTHY = "healthy"
-    DEGRADED = "degraded"
-    UNHEALTHY = "unhealthy"
-    UNKNOWN = "unknown"
 
 
 class ServiceGovernanceBase(ABC):

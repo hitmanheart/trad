@@ -45,6 +45,171 @@
 - UI 环境提示：如出现 ModuleNotFoundError，请优先检查 UI 进程的 PYTHONPATH 或 sys.path 是否包含项目根目录；这属于环境配置问题，并非代码侧实现问题。
 - 扩展新数据类型：在 MetaManagerFactory 注册新的 DataMetaManager，并实现 get_metadata、refresh_cache、export_metadata；同时更新类型规范化映射以保持一致性。
 
+### 2025-10-20: 每日工作流DAG任务调度系统 - 智能化全流程自动执行
+
+**系统设计哲学**: "前面的工作完成了，后面的工作就可以启动" - 基于任务依赖的智能触发，而非固定时间调度
+
+#### 核心架构
+
+**主调度器**: `zservices/jobs/data_update_scheduler.py`
+- **唯一性保证**: 系统仅有一个调度器实现，避免脑裂开发
+- **DAG支持**: 内置有向无环图（Directed Acyclic Graph）依赖管理
+- **智能触发**: 前序任务完成自动触发下游任务，无需人工干预
+
+#### 每日工作流任务链（6个步骤）
+
+**执行时间**: 每日17:30（工作日）自动启动
+
+```
+📥 数据采集 (17:30)
+   ↓ 完成后自动触发
+🎯 股票池更新 (约17:40)
+   ↓ 完成后自动触发
+📊 基本面分析 (约17:45)
+   ↓ 完成后自动触发
+⚔️ 对手盘分析 (约17:55) ⭐ 核心
+   ↓ 完成后自动触发
+🔍 智能选股 (约18:10)
+   ↓ 完成后自动触发
+📡 信号生成 (约18:15)
+   → 输出: runtime_data/daily_signals/
+```
+
+**预计总时长**: 45-50分钟（取决于数据量和网络状况）
+
+#### 技术实现
+
+**1. 任务依赖管理**
+
+```python
+@dataclass
+class DataUpdateTask:
+    # DAG支持字段
+    depends_on: list[str]          # 依赖的上游任务ID
+    dependent_tasks: list[str]     # 下游任务ID（完成后触发）
+    max_retries: int = 5           # 最大重试次数
+```
+
+**2. 差异化重试策略**
+
+| 任务类型 | 重试间隔 | 重试次数 | 适用场景 |
+|---------|---------|---------|---------|
+| 数据采集 | 30分钟 | 5次 | 网络波动、API限流 |
+| 业务任务 | 2分钟起步 | 3次 | 逻辑错误、资源竞争 |
+
+**3. 业务任务类型扩展** (`share/types/business/data_types.py:376-381`)
+
+```python
+class DataUpdateTaskType(Enum):
+    # 每日工作流业务任务（2025-10-20新增）
+    STOCK_POOL_UPDATE = "stock_pool_update"        # 股票池更新
+    FUNDAMENTAL_ANALYSIS = "fundamental_analysis"   # 基本面分析
+    OPPONENT_ANALYSIS = "opponent_analysis"         # 对手盘分析
+    STOCK_SELECTION = "stock_selection"             # 智能选股
+    SIGNAL_GENERATION = "signal_generation"         # 交易信号生成
+```
+
+**4. DAG执行流程**
+
+```python
+# 工作流创建（每日17:30触发）
+def _create_daily_workflow(self):
+    # 1. 创建6个任务，设置依赖关系
+    # 2. 仅将起点任务加入执行队列
+    # 3. 其余任务存入待触发队列
+
+# 下游任务自动触发
+def _trigger_dependent_tasks(self, completed_task):
+    # 1. 检查下游任务的所有依赖是否完成
+    # 2. 若全部完成，移入执行队列
+    # 3. 若部分未完成，继续等待
+```
+
+#### WEB可视化监控
+
+**位置**: 数据管理页面 → 下载管理标签页
+
+**展示内容**:
+- 6列任务状态卡片（✅完成/⏳运行/❌失败/⏰等待）
+- 当前运行任务详情（已运行时间/预计总时长）
+- 工作流ID和创建时间
+- 实时进度刷新
+
+**实现文件**: `zui/pages/data_management_page_modules/download_tab_renderer.py:20-124`
+
+#### 配置文件
+
+**工作流配置**: `config/daily_workflow_config.json`
+
+```json
+{
+  "workflow_schedule": {
+    "start_time": "17:30",
+    "start_cron": "30 17 * * 1-5"
+  },
+  "retry_config": {
+    "data_collection_retry_interval_minutes": 30,
+    "data_collection_max_retries": 5,
+    "business_task_retry_interval_minutes": 2,
+    "business_task_max_retries": 3
+  },
+  "task_chain": [
+    {"task_id": "data_collection", "estimated_duration_minutes": 10},
+    {"task_id": "stock_pool_update", "depends_on": ["data_collection"]},
+    {"task_id": "fundamental_analysis", "depends_on": ["stock_pool_update"]},
+    {"task_id": "opponent_analysis", "depends_on": ["fundamental_analysis"]},
+    {"task_id": "stock_selection", "depends_on": ["opponent_analysis"]},
+    {"task_id": "signal_generation", "depends_on": ["stock_selection"]}
+  ]
+}
+```
+
+#### 实现状态
+
+| 任务步骤 | 执行方法 | 实现状态 | 说明 |
+|---------|---------|---------|------|
+| 数据采集 | `_update_stock_price_data` | ✅ 完整实现 | 调用统一数据下载服务 |
+| 股票池更新 | `_execute_stock_pool_update` | ✅ 完整实现 | 调用StockPoolManager |
+| 基本面分析 | `_execute_fundamental_analysis` | ⚠️ 占位实现 | 返回成功，待后续实现 |
+| 对手盘分析 | `_execute_opponent_analysis` | ⚠️ 占位实现 | 返回成功，待后续实现 |
+| 智能选股 | `_execute_stock_selection` | ⚠️ 占位实现 | 返回成功，待后续实现 |
+| 信号生成 | `_execute_signal_generation` | ⚠️ 占位实现 | 返回成功，待后续实现 |
+
+#### 测试验证
+
+**测试脚本**: `test_daily_workflow.py`
+
+**测试结果**:
+- ✅ 工作流创建: 1个起点任务 + 5个待触发任务
+- ✅ 任务类型枚举: 所有5个业务类型已定义
+- ✅ DAG依赖结构: 完整的6任务依赖链验证通过
+
+**运行命令**: `docker compose exec app python test_daily_workflow.py`
+
+#### 核心优势
+
+1. **失败隔离**: 某个任务失败不影响已完成任务和独立任务
+2. **智能重试**: 根据任务类型自动选择重试策略（30分钟 vs 2分钟）
+3. **资源优化**: 任务串行执行，避免并发竞争和资源浪费
+4. **可观测性**: WEB界面实时监控，日志完整追踪
+5. **可扩展性**: 新增任务只需实现执行方法并配置依赖关系
+
+#### 扩展指南
+
+**添加新业务任务**:
+
+1. 在 `DataUpdateTaskType` 枚举中添加新类型
+2. 在 `_execute_data_update_task` 中添加分发逻辑
+3. 实现执行方法 `_execute_xxx(task, trace_id) -> bool`
+4. 在 `_create_daily_workflow` 中创建任务并设置依赖
+5. 更新 `config/daily_workflow_config.json` 配置
+
+**关键注意事项**:
+- 执行方法必须返回 `bool` 表示成功/失败
+- 失败时通过 `task.error_message` 记录错误信息
+- 使用 `trace_id` 参数进行日志追踪
+- 任务元数据通过 `task.metadata` 传递参数
+
 ## 开发环境设置
 本项目采用 **Docker** 作为统一的开发和运行环境，确保在不同机器上获得一致的体验。
 
@@ -219,7 +384,8 @@ data = loader.get_stock_data("000001", "20240101", "20241231")
 15. **数据管理中心**：整合式数据管理界面，提供股票、新闻、政策数据的统一操作、统计分析和实时监控。**重要：系统强制要求所有缺口数据必须通过统一数据来源（UnifiedDataAccessService）进行管理，禁止使用多个独立的数据源接口，确保数据一致性和完整性。**
 16. **进化监控看板**：✅ **已完成** - 实现了专业级进化监控看板，提供AI策略进化过程的实时监控和可视化分析。核心功能包括：适应度进化趋势图表、代际对比分析、部落性能雷达图、收敛分析和进化热力图。集成 `EvolutionDataAdapter` 数据适配器连接 `EvolutionMonitor` 与Web展示层，提供标准化的数据访问接口。通过 `EvolutionVisualizationComponent` 可视化组件实现专业的图表渲染和交互功能。支持多种时间范围选择（最近10代、50代、100代、全部历史），提供进化概览统计、部落KPI排行榜和收敛状态监控。通过完整的单元测试和集成测试验证，确保监控数据的准确性和系统的稳定性。
 17. **资金数据统一管理架构**：✅ **已完成** - 建立了完整的资金数据管理体系，包括统一的元数据管理、数据获取、缺口分析和测试验证。实现了 `FundDataMetaManager` 资金数据元信息管理器，支持融资融券、大宗交易、资金流向、北向资金四类数据的统一管理。集成到 `UnifiedDataManager` 提供统一的数据加载和缓存功能，并通过 `DataGapPlanner` 支持资金数据的缺口分析和增量更新。同时保留了 `FundBehaviorAnalyzer` 模块用于资金行为分析，提供统一的 `analyze` 接口识别异常资金行为。通过完整的单元测试和集成测试验证，确保架构稳定可靠。
-24. **深度集成架构**：✅ **已完成** - 实现了Catalog与MetaManager的深度融合，建立了统一的数据访问层架构。通过 `CatalogServiceAdapter` 和 `MetaManagerFactoryAdapter` 提供向后兼容的接口适配，确保现有代码无缝迁移。核心组件包括：统一数据访问服务（`UnifiedDataAccessService`）作为底层数据引擎，兼容性适配器提供平滑过渡，完整的错误处理和回退机制。架构支持多种数据类型的统一管理，提供高性能的数据查询和覆盖分析功能。通过15个深度集成测试验证，包括基础功能、兼容性、性能和错误处理等场景，确保系统稳定可靠。**重要：所有缺口数据分析必须通过UnifiedDataAccessService进行，严禁绕过统一数据访问层直接操作数据源。**
+18. **服务编排器 (ServiceOrchestrator)**：✅ **已完成** - 实现了统一的服务编排器，负责管理服务的生命周期、依赖关系和编排逻辑。核心功能包括：**服务依赖关系管理**（支持复杂的服务依赖图构建和循环依赖检测）、**服务生命周期编排**（提供服务启动、停止、重启的统一接口）、**批量服务操作**（支持按依赖顺序批量启动/停止所有服务）、**服务启动顺序控制**（基于依赖关系自动计算最优启动顺序）、**故障隔离和恢复**（集成健康监控器，支持自动故障检测和恢复）、**服务状态同步**（实时维护所有服务的状态信息）。系统采用任务队列机制处理编排请求，支持并发任务执行和超时控制。集成审计日志记录所有编排操作，提供完整的操作追踪。通过接口抽象（`IServiceOrchestrator`）实现了良好的可测试性和扩展性。**重要：ServiceOrchestrator已替代原有的SystemStatus，成为系统状态管理的统一入口，所有服务状态查询和管理操作必须通过ServiceOrchestrator进行，避免脑裂开发。**
+19. **深度集成架构**：✅ **已完成** - 实现了Catalog与MetaManager的深度融合，建立了统一的数据访问层架构。通过 `CatalogServiceAdapter` 和 `MetaManagerFactoryAdapter` 提供向后兼容的接口适配，确保现有代码无缝迁移。核心组件包括：统一数据访问服务（`UnifiedDataAccessService`）作为底层数据引擎，兼容性适配器提供平滑过渡，完整的错误处理和回退机制。架构支持多种数据类型的统一管理，提供高性能的数据查询和覆盖分析功能。通过15个深度集成测试验证，包括基础功能、兼容性、性能和错误处理等场景，确保系统稳定可靠。**重要：所有缺口数据分析必须通过UnifiedDataAccessService进行，严禁绕过统一数据访问层直接操作数据源。**
 25. **Catalog接口迁移**：✅ **已完成** - 完成了系统中所有catalog相关接口的统一迁移和标准化。修复了 `GapAnalysisService` 中 `get_current_snapshot()` 方法的参数传递问题，确保与 `CatalogService` 接口规范一致。通过完整的E2E测试验证，包括正常交易场景、审计日志完整性、数据缺口分析等8个测试用例全部通过。系统警告已降至预期水平，catalog接口调用规范化，为后续UI层统一接口调用奠定了基础。
 17. **数据变更事件系统**：✅ **已完成** - 建立了完整的数据变更事件驱动架构，实现数据保存、批量操作和元数据更新的统一事件处理机制。包括统一队列处理器、版本指纹去重、WAL崩溃恢复等核心功能，确保数据变更的可靠性和一致性。集成了 `DataUpdateNotifier` 数据更新通知器，提供统一的事件发布和订阅机制，支持数据变更的实时通知和异步处理。通过事件总线架构实现了模块间的松耦合通信，显著提升了系统的可扩展性和维护性。
 18. **数据服务协调器架构**：✅ **已完成** - 实现了统一的数据服务协调器（`DataServiceCoordinator`），整合数据验证、缺口分析、完整性检查等功能，提供统一的数据服务接口。支持股票和资金数据的统一管理，集成了 `DataGapPlanner`、`DataIntegrityService` 和 `DataValidationFramework`，实现了数据处理的标准化和模块化。通过适配器模式保持向后兼容性，并提供完整的单元测试和集成测试覆盖。
@@ -227,7 +393,7 @@ data = loader.get_stock_data("000001", "20240101", "20241231")
 20. **统一路径管理系统**：✅ **已完成** - 实现了环境感知的路径配置架构，包括 `PathConfig` 环境检测、`PathService` 统一路径服务和 `EnvironmentConfig` 环境配置管理。支持Docker容器内外路径自动映射、多环境配置切换和向后兼容性保证。通过单例模式提供全局统一的路径获取接口，集成缓存机制提升性能，并提供完整的测试覆盖确保系统稳定性。
 21. **统一数据管理架构**：✅ **已完成** - 完成了从 `EnhancedDataManager` 到 `UnifiedDataManager` 的架构重构，建立了统一的数据类型管理框架。实现了 `DataTypeRegistry` 数据类型注册中心，支持股票、资金、指数、新闻、政策等多种数据类型的统一注册、加载和管理。通过工厂模式和依赖注入实现了数据处理器的标准化，提供了完整的向后兼容性支持。所有相关测试通过，确保了系统的稳定性和可扩展性。
 22. **基准结果缓存系统**：✅ **已完成** - 实现了专门为 `DataBaselineService` 优化的结果级缓存系统，显著提升基准计算性能。采用双层缓存架构：内存热缓存（2小时TTL）+ 文件持久化缓存（1天TTL），缓存文件存储在 `data_cache/baseline/` 目录。智能缓存键基于 `data_type`、时间范围、股票池版本号、退市/停牌标记生成，确保缓存精确性。透明集成到 `DataBaselineService.calculate_baseline()` 方法，不影响现有接口。支持缓存命中率监控、自动过期清理和性能统计。通过完整的集成测试验证，包括缓存命中、失效、并发访问等场景，确保系统稳定可靠。
-23. **统一数据类型管理体系**：✅ **已完成** - 实现了方案C统一数据类型体系，彻底消除了数据类型管理的复杂性。建立了以 `DataType` 枚举为核心的统一数据源，通过 `UnifiedDataTypeManager` 提供类型转换、验证和审计功能。在关键边界注入点（数据下载、缺口分析、UI触发）实现了透明的类型转换，确保内部统一使用枚举类型。集成完整的审计追踪机制，使用统一 `trace_id` 串联数据流转过程。保持向后兼容性的同时，为系统提供了清晰、一致的数据类型管理架构。通过18个单元测试和集成测试验证，包括边界注入、类型转换、审计日志等核心功能，确保架构稳定可靠。
+23. **统一数据类型管理体系**：✅ **已完成** - 实现了统一数据类型体系，彻底消除了数据类型管理的复杂性。建立了以 `share.types.data_types.DataType` 枚举为**唯一权威定义源**的统一数据类型架构，所有模块必须从此处导入DataType，禁止重复定义。通过 `UnifiedDataTypeManager` 提供类型转换、验证和审计功能。在关键边界注入点（数据下载、缺口分析、UI触发）实现了透明的类型转换，确保内部统一使用枚举类型。集成完整的审计追踪机制，使用统一 `trace_id` 串联数据流转过程。保持向后兼容性的同时，为系统提供了清晰、一致的数据类型管理架构。**权威定义文件**：`share.types.data_types.DataType` - 系统中所有DataType的唯一定义源，支持股票、基金、指数、新闻、政策等核心数据类型。通过18个单元测试和集成测试验证，包括边界注入、类型转换、审计日志等核心功能，确保架构稳定可靠。
 25. **统一服务工厂架构**：✅ **已完成** - 建立了基于Share层抽象接口的统一服务工厂架构，彻底解决了循环依赖问题。核心设计采用直接导入模式，通过Share层的抽象接口实现层间解耦。技术实现包括：**抽象接口层**（share/interfaces/定义统一契约，包含IServiceFactory、IServiceRegistry、IServiceContainer、IServiceLocator等核心接口）、**服务实现层**（各层通过DI容器注册具体实现）、**服务工厂层**（zinfra/di/service_factory.py通过DI容器获取服务）、**服务注册层**（zinfra/di/service_bootstrap.py负责服务注册和生命周期管理）。架构优势：零循环依赖（通过Share层抽象彻底消除循环依赖）、类型安全（完整的泛型类型注解和契约定义，使用现代Python 3.10+类型语法）、简洁清晰（直接导入Share层接口，无需额外适配层）、测试友好（通过依赖注入实现完美的测试隔离）。通过完整的单元测试、集成测试和契约测试验证，确保架构的稳定性和可维护性。
 26. **组合优化系统**：✅ **已完成** - 实现了完整的组合优化算法体系，集成到统一仓位定尺器（`PositionSizer`）中。支持三种核心优化算法：均值方差优化（基于现代投资组合理论，平衡收益与风险）、风险平价优化（等风险贡献分配，提升组合稳定性）、等权重优化（简单均等分配策略）。系统提供灵活的参数配置，包括风险厌恶系数、权重边界约束等。集成到 `determine_target_positions` 方法中，在风险管理和环境策略调整后进行组合优化，确保最终仓位的科学性和合理性。通过完整的单元测试验证，包括多种市场场景和边界条件测试，确保算法稳定可靠。
 27. **监控持久化系统**：✅ **已完成** - 建立了完整的监控数据持久化架构，支持多种存储后端的统一管理。核心组件包括：`BaseAdapter` 抽象基类定义统一接口规范，`MongoAdapter` MongoDB持久化适配器支持文档型数据存储，`FileSystemAdapter` 文件系统适配器提供本地文件存储能力。系统实现了监控指标收集、干预动作触发逻辑和数据查询分析功能。通过适配器模式实现存储后端的灵活切换，支持监控数据的高效保存、查询和分析。集成完整的契约测试和集成测试，验证适配器接口实现、方法签名一致性、错误处理机制和完整工作流程，确保监控数据的可靠性和系统的稳定性。
@@ -3586,6 +3752,7 @@ class NewsEventConsumer: ✅
 服务层 (Service Layer)
 ├── 数据管理服务 (DataManager)
 ├── 数据服务协调器 (DataServiceCoordinator) ✅
+├── 服务编排器 (ServiceOrchestrator) ✅
 ├── 缓存管理服务 (CacheManager)
 ├── 指标计算服务 (IndicatorCalculator)
 ├── 策略执行服务 (StrategyExecutor)
@@ -3608,6 +3775,7 @@ class NewsEventConsumer: ✅
 - **ApplicationBootstrap**: 应用启动引导器，负责服务初始化和依赖验证，包含健康检查和状态管理
 - **ServiceLocator**: 服务定位器，提供便捷的服务获取接口
 - **AppConfig**: 全局应用配置管理器，与依赖注入容器深度集成
+- **ServiceOrchestrator**: 服务编排器，统一管理服务生命周期、依赖关系和编排逻辑，提供服务启动、停止、重启、依赖检查等核心编排功能
 
 **架构改进 (2025年1月)**：
 - ✅ **递归调用修复**: 解决了 `reset_app()` 和 `reset_container()` 之间的相互调用导致的递归错误

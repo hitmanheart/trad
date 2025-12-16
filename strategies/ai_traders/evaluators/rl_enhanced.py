@@ -11,7 +11,7 @@ import pandas as pd
 
 # 条件导入
 try:
-    import gym  # noqa: F401
+    import gymnasium as gym  # noqa: F401
 
     GYM_AVAILABLE = True
 except ImportError:
@@ -24,12 +24,12 @@ try:
 except ImportError:
     SB3_AVAILABLE = False
 
-from contracts.evaluation_contracts import (
+from share.contracts.evaluation_contracts import (
     EvaluationConfig,
     EvaluationResult,
     EvaluatorType,
 )
-from contracts.unified_evaluator_schema import PerformanceMetrics
+from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 logger = logging.getLogger(__name__)
 

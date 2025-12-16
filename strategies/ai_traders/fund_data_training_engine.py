@@ -7,8 +7,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-# 任务8：并行优化组件
-from cache.safe_parallel_data_loader import SafeParallelDataLoader
+# 任务8：并行优化组件（已整合到DataLoader）
 from cache.safe_parallel_feature_calculator import SafeParallelFeatureCalculator
 from cache.training_data_cache import TrainingDataCache
 from indicators import (
@@ -19,6 +18,7 @@ from indicators import (
     safe_divide,
 )
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
+from trad_data.loader.data_loader import DataLoader as TradDataLoader
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
 from .unified_training_engine import (
@@ -110,9 +110,9 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         self.fund_analyzer = FundBehaviorAnalyzer()
         self.data_manager = get_unified_data_manager()
 
-        # 任务8：初始化并行优化组件（2线程/2进程，稳健模式）
-        self.parallel_loader = SafeParallelDataLoader()
-        logger.info("已初始化并行数据加载器（2线程，稳健模式）")
+        # 任务8：初始化并行优化组件（已整合到DataLoader）
+        self.trad_data_loader = TradDataLoader()
+        logger.info("已初始化统一数据加载器（支持并行加载+资源监控+自动降级）")
 
         self.parallel_feature_calc = SafeParallelFeatureCalculator()
         logger.info("已初始化并行特征计算器（2进程，loky后端，稳健模式）")
@@ -192,24 +192,33 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         if symbols is None:
             symbols = ["000001", "000002", "600000", "600036"]  # 默认测试股票
 
-        # 任务8：使用并行加载器（可选）
-        if use_parallel and hasattr(self, "parallel_loader"):
-            logger.info(f"使用并行加载器加载{len(symbols)}只股票数据")
+        # 任务8整合：使用DataLoader的batch_load_stock_data（支持资源监控和自动降级）
+        if use_parallel:
+            logger.info(f"使用并行加载器加载{len(symbols)}只股票数据（DataLoader，稳健模式）")
             try:
-                combined_data, failed_symbols = self.parallel_loader.load_data_parallel(
+                # 使用DataLoader的批量加载功能（2线程，资源监控，自动降级）
+                load_results = self.trad_data_loader.batch_load_stock_data(
                     symbols=symbols,
-                    load_func=self.data_manager.get_fund_data,
                     start_date=start_date,
                     end_date=end_date,
+                    max_workers=2,  # 稳健模式：2线程
+                    enable_resource_monitor=True,
+                    resource_threshold={"cpu": 70, "memory": 80},
+                    auto_downgrade=True,
                 )
-                if failed_symbols:
-                    logger.warning(f"并行加载失败的股票: {len(failed_symbols)}只")
-                if combined_data.empty:
+
+                # 检查加载结果
+                if load_results["success_count"] == 0:
                     raise ValueError("并行加载未获取到任何数据")
+
                 logger.info(
-                    f"并行加载完成：成功{len(symbols) - len(failed_symbols)}只，"
-                    f"失败{len(failed_symbols)}只，共{len(combined_data)}条记录"
+                    f"并行加载完成（{load_results['mode']}模式）：成功{load_results['success_count']}只，"
+                    f"失败{load_results['failed_count']}只，共{load_results['total_symbols']}只"
                 )
+
+                # 从data_manager获取合并后的数据
+                combined_data = self._merge_loaded_data(symbols, start_date, end_date)
+
             except Exception as e:
                 logger.error(f"并行加载失败: {e}，回退到顺序加载")
                 combined_data = self._load_data_sequential(symbols, start_date, end_date)
@@ -263,6 +272,39 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         logger.info(f"顺序加载完成：成功{len(all_fund_data)}只，共{len(combined_data)}条记录")
         return combined_data
 
+    def _merge_loaded_data(
+        self, symbols: list[str], start_date: str = None, end_date: str = None
+    ) -> pd.DataFrame:
+        """合并已加载的数据（从data_manager获取）
+
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+
+        Returns:
+            合并后的DataFrame
+        """
+        all_fund_data = []
+        for symbol in symbols:
+            try:
+                fund_data = self.data_manager.get_fund_data(
+                    symbol=symbol, start_date=start_date, end_date=end_date
+                )
+                if not fund_data.empty:
+                    fund_data["symbol"] = symbol
+                    all_fund_data.append(fund_data)
+            except Exception as e:
+                logger.warning(f"获取{symbol}资金数据失败: {e}")
+                continue
+
+        if not all_fund_data:
+            raise ValueError("未能获取到任何资金数据")
+
+        combined_data = pd.concat(all_fund_data, ignore_index=True)
+        logger.info(f"数据合并完成：{len(all_fund_data)}只股票，共{len(combined_data)}条记录")
+        return combined_data
+
     @log_execution_time
     def _feature_engineering_parallel(self, data: pd.DataFrame) -> pd.DataFrame:
         """并行特征工程（稳健版，2进程）
@@ -286,7 +328,6 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
             logger.warning("数据中缺少symbol列，回退到顺序计算")
             return self._feature_engineering(data)
 
-        grouped_data = []
         symbols = data["symbol"].unique()
         logger.info(f"将数据分组：{len(symbols)}只股票")
 

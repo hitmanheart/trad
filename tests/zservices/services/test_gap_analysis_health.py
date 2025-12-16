@@ -185,10 +185,10 @@ from unittest.mock import Mock
 
 import pytest
 import zservices.services.gap_analysis_service as gap_module
-from zservices.services.gap_analysis_service import GapAnalysisService
-from zservices.trading.calendar_service import CalendarSource
 
-from zinfra.exceptions import GapAnalysisException
+from zinfra.exceptions import BusinessLogicError
+from zservices.data.gap_analysis_service import GapAnalysisService
+from zservices.trading.calendar_service import CalendarSource
 
 
 def _make_service_for_health_checks() -> GapAnalysisService:
@@ -213,7 +213,7 @@ def test_dependency_health_failure_reports_and_raises(monkeypatch) -> None:
     audit_log_mock = Mock()
     monkeypatch.setattr(gap_module.audit_logger, "log", audit_log_mock)
 
-    with pytest.raises(GapAnalysisException):
+    with pytest.raises(BusinessLogicError):
         service._ensure_dependency_health("trace", force_refresh=True)
 
     audit_log_mock.assert_called_once()
@@ -226,14 +226,17 @@ def test_get_trading_days_detects_calendar_fallback(monkeypatch) -> None:
 
     fallback_calendar = Mock()
     fallback_calendar.get_trading_days.return_value = Mock(
-        trading_days=[], source=CalendarSource.WORKDAY_FALLBACK, cache_hit=False, error_message=None,
+        trading_days=[],
+        source=CalendarSource.WORKDAY_FALLBACK,
+        cache_hit=False,
+        error_message=None,
     )
     monkeypatch.setattr(gap_module, "get_calendar_service", lambda: fallback_calendar)
 
     audit_log_mock = Mock()
     monkeypatch.setattr(gap_module.audit_logger, "log", audit_log_mock)
 
-    with pytest.raises(GapAnalysisException):
+    with pytest.raises(BusinessLogicError):
         service._get_trading_days("2024-01-01", "2024-01-07")
 
     audit_log_mock.assert_called_once()

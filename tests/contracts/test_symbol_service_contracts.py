@@ -5,7 +5,7 @@ UnifiedSymbolService 契约测试
 """
 from unittest.mock import Mock
 
-from contracts.symbol_service_contracts import (
+from share.contracts.symbol_service_contracts import (
     IUnifiedSymbolService,
     SymbolResult,
     SymbolServiceConfig,

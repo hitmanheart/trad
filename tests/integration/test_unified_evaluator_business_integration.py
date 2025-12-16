@@ -10,12 +10,12 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from contracts.evaluation_contracts import (
+from share.contracts.evaluation_contracts import (
     EvaluationMode,
     EvaluationResult,
     EvaluatorType,
 )
-from contracts.unified_evaluator_schema import (
+from share.contracts.unified_evaluator_schema import (
     PerformanceMetrics,
 )
 

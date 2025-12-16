@@ -12,10 +12,10 @@ from datetime import datetime
 from unittest.mock import patch
 
 import pytest
-from zservices.services.gap_analysis_service import get_gap_analysis_service
 
-from share.types.data_types import DataType as GapDataType
+from share.types import DataType as GapDataType
 from zinfra.base.audit import generate_trace_id
+from zservices.data.gap_analysis_service import get_gap_analysis_service
 from zservices.data.unified_data_downloader import UnifiedDataDownloader
 
 

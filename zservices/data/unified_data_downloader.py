@@ -1,6 +1,26 @@
 #!/usr/bin/env python3
 """
-统一数据下载服务
+⚠️ DEPRECATED - 此模块已废弃,将在6个月后移除 (2025-04-18)
+
+请迁移到新的分层架构:
+- 简单使用: from zservices.data.download_facade import DataDownloadFacade
+- 高级使用: from zservices.data.unified_download_service import UnifiedDataDownloadService
+
+迁移示例:
+    # 旧代码
+    downloader = UnifiedDataDownloader()
+    result = downloader.analyze_data_gaps(use_full_market=True)
+
+    # 新代码
+    from zservices.data.download_facade import DataDownloadFacade
+    facade = DataDownloadFacade()
+    result = facade.download_stock_data(use_full_market=True)
+
+查看 DOWNLOADER_REFACTORING_PLAN.md 获取完整迁移指南.
+
+---
+
+统一数据下载服务 (LEGACY)
 统一的数据下载和管理服务，支持股票、资金等多种数据类型的下载。主要功能：
 - 多数据类型支持：股票数据、资金数据等
 - 批量数据获取：调用数据API(Tushare/Akshare/Baostock)
@@ -13,6 +33,16 @@
 - 完整的状态检查和反馈
 - 支持dry-run模式
 """
+import warnings
+
+# 发出运行时警告
+warnings.warn(
+    "UnifiedDataDownloader is deprecated and will be removed in 6 months (2025-04-18). "
+    "Please migrate to DataDownloadFacade or UnifiedDataDownloadService. "
+    "See DOWNLOADER_REFACTORING_PLAN.md for migration guide.",
+    DeprecationWarning,
+    stacklevel=2
+)
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -22,13 +52,13 @@ from typing import TYPE_CHECKING
 sys.path.insert(0, "/app")
 
 from config.path_manager import get_path_manager
-from share.types.data_types import DataType as GapDataType
+from share.types import DataType as GapDataType
 from trad_data.stock_pool_manager import StockPoolManager
 from zcore.interfaces.i_data_download_service import (
     IDataDownloadService,
 )
 from zinfra.base.audit import audit_logger
-from zinfra.base.unified_base_manager import UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.persistence.catalog_service import CatalogService
 from zinfra.persistence.data_validation_framework import DataValidationFramework
 
@@ -71,6 +101,14 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
 
         self.data_status_checker = DataStatusChecker(data_dir, self.config_manager)
         self.gap_analysis_service = GapAnalysisService()
+        # ✅ 初始化并启动缺口分析服务
+        try:
+            if not self.gap_analysis_service.is_initialized:
+                self.gap_analysis_service.initialize()
+            if not self.gap_analysis_service.is_started:
+                self.gap_analysis_service.start()
+        except Exception as e:
+            self.logger.warning(f"启动缺口分析服务失败: {e}，将在首次使用时重试")
 
         # 初始化核心组件 - 延迟初始化以避免循环依赖
         self.dsm = None  # 延迟初始化
@@ -214,7 +252,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
                 )
             else:
                 gap_result = self.gap_analysis_service.analyze_gaps(
-                    symbols=symbols, data_type=GapDataType.STOCK_DAILY, trace_id=trace_id
+                    symbols=symbols, data_type=GapDataType.STOCK, trace_id=trace_id
                 )
 
             gaps = gap_result.gaps

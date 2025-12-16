@@ -13,7 +13,7 @@ import pytest
 
 # 修复导入，使用延迟导入
 # import streamlit as st
-from contracts.evolution_monitoring_contracts import (
+from share.contracts.evolution_monitoring_contracts import (
     EvolutionSummaryStats,
     EvolutionTribeKPI,
     EvolutionVisualizationResponse,

@@ -23,7 +23,7 @@ from typing import Any
 # Add sys.path configuration
 sys.path.insert(0, "/app")
 
-from contracts.coverage_analysis_contract import (
+from share.contracts.coverage_analysis_contract import (
     AccurateDataTypeCoverage,
     AccurateSymbolCoverage,
 )

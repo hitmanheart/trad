@@ -6,7 +6,6 @@ Support CLI mode and Web interface mode
 import argparse
 import sys
 
-from zcore.utils.random_utils import set_global_seed
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -112,7 +111,8 @@ def start_strategy_generation(args):
 
 def main():
     """Main entry function"""
-    # Set global random seed
+    # Set global random seed - lazy import to reduce startup time
+    from zcore.utils.random_utils import set_global_seed
     set_global_seed()
     parser = argparse.ArgumentParser(
         description="AI Intelligent Trading System",

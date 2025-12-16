@@ -126,7 +126,19 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
 
                 # 创建加载器实例
                 loader_class = self._loader_classes[name]
-                loader = loader_class(config=final_config)
+
+                # 根据加载器类型传递正确的参数
+                if name == "tushare":
+                    # TushareLoader需要TushareConfig对象
+                    from trad_data.sources.tushare.tushare_config import TushareConfig
+                    tushare_config = TushareConfig.from_unified_config(final_config)
+                    loader = loader_class(tushare_config)
+                elif name == "akshare":
+                    # AkshareLoader不接受任何参数
+                    loader = loader_class()
+                else:
+                    # 其他加载器使用标准的config参数
+                    loader = loader_class(config=final_config)
 
                 # 缓存实例
                 self._loaders[name] = loader

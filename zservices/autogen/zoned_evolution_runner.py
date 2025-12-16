@@ -15,8 +15,8 @@ from typing import Any
 
 import pandas as pd
 
+from share.types.business_types import TraderType
 from zcore.domain.environment_data_partitioner import EnvironmentDataPartitioner, MarketEnvironment
-from zcore.enums import TraderType
 from zcore.rules.governance.evolution_monitor import EvolutionMonitor
 from zinfra.logging import get_logger
 from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework

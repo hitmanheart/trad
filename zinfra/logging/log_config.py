@@ -8,6 +8,7 @@ import json
 import logging
 import logging.config
 import sys
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +30,7 @@ class LogConfig:
             "version": 1,
             "disable_existing_loggers": False,
             "formatters": {
-                "standard": {
-                    "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-                },
+                "standard": {"format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s"},
                 "detailed": {
                     "format": (
                         "%(asctime)s - %(name)s - %(levelname)s - "
@@ -397,3 +396,16 @@ def get_logging_config() -> dict[str, Any]:
         Dict[str, Any]: 日志配置字典
     """
     return _default_log_config.get_config()
+
+
+def log_exception(e: Exception, msg: str = "") -> None:
+    """记录异常日志，包含自定义消息和堆栈跟踪
+
+    Args:
+        e: 异常对象
+        msg: 自定义消息，默认为空字符串
+    """
+    logger = logging.getLogger(__name__)
+    exc_info = traceback.format_exc()
+    detailed_msg = f"{msg}: {e}\n{exc_info}" if msg else f"{e}\n{exc_info}"
+    logger.error(detailed_msg)

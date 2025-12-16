@@ -1,14 +1,31 @@
+"""统一训练引擎 - 多算法训练支持
+
+提供统一的训练接口，支持多种机器学习算法：
+- 强化学习算法 (PPO, SAC, DQN等)
+- 监督学习算法
+- 混合学习算法
+- 迁移学习算法
+"""
+
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import torch
 from stable_baselines3.common.base_class import BaseAlgorithm
 from torch import nn
 from torch.utils.data import DataLoader
+
+# Migrated to share.types.training_types - 2024-12-19
+from share.types.training_types import ModelType
+from zinfra.base.audit import generate_trace_id
+
+# Backward compatibility imports
 
 logger = logging.getLogger(__name__)
 
@@ -19,15 +36,6 @@ class TrainingMode(Enum):
     REINFORCEMENT_LEARNING = "rl"  # 强化学习模式
     SUPERVISED_LEARNING = "sl"  # 监督学习模式
     HYBRID = "hybrid"  # 混合模式
-
-
-class ModelType(Enum):
-    """模型类型枚举"""
-
-    PYTORCH = "pytorch"  # PyTorch模型
-    STABLE_BASELINES = "sb3"  # Stable-Baselines3模型
-    CUSTOM = "custom"  # 自定义模型
-    NEURAL_NETWORK = "neural_network"  # 神经网络模型
 
     @classmethod
     def from_string(cls, value: str) -> "ModelType":
@@ -138,7 +146,6 @@ class UnifiedTrainingEngine(ABC):
         """设置随机种子以确保结果可重现"""
         import random
 
-        import numpy as np
 
         random.seed(seed)
         np.random.seed(seed)
@@ -188,7 +195,10 @@ class UnifiedTrainingEngine(ABC):
         Returns:
             创建的RL环境实例
         """
-        from contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvironmentType
+        from share.contracts.rl_environment_contracts import (
+            RLEnvironmentConfig,
+            RLEnvironmentType,
+        )
         from zcore.evaluation.rl_environment_factory import RLEnvironmentFactory
 
         # 获取角色默认值
@@ -516,7 +526,6 @@ class UnifiedTrainingEngine(ABC):
         Returns:
             Dict[str, Any]: 健康检查结果
         """
-        from datetime import datetime
 
         service_name = getattr(self, "service_name", self.__class__.__name__)
         health_info = {
@@ -613,7 +622,7 @@ class UnifiedTrainingEngine(ABC):
         Returns:
             Dict[str, Any]: 监督学习专用参数
         """
-        from zinfra.base.audit import audit_logger, generate_trace_id
+        from zinfra.base.audit import audit_logger
 
         trace_id = generate_trace_id()
         service_name = getattr(self, "service_name", self.__class__.__name__)

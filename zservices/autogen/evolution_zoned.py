@@ -47,18 +47,24 @@ class ZonedEvolutionExecutor:
         self,
         partitioner: EnvironmentDataPartitioner | None = None,
         strategy_manager: StrategyManager | None = None,
+        use_enhanced_optimizer: bool = True,
+        constraints: dict[str, Any] | None = None,
     ):
         """
         初始化分区进化执行器
         Args:
             partitioner: 数据分区器实例
             strategy_manager: 策略管理器实例
+            use_enhanced_optimizer: 是否使用增强的进化优化器 (集成约束处理和自适应变异)
+            constraints: 约束配置 (当use_enhanced_optimizer=True时生效)
         """
         self.partitioner = partitioner or EnvironmentDataPartitioner()
         if strategy_manager is None:
             self.strategy_manager = StrategyManager(data_cache={}, load_strategies=False)
         else:
             self.strategy_manager = strategy_manager
+
+        self.use_enhanced_optimizer = use_enhanced_optimizer
 
         # 构建进化优化器的参数
         def env_creator(data=None):
@@ -76,7 +82,7 @@ class ZonedEvolutionExecutor:
             """策略创建函数"""
             # 修复导入路径，使用延迟导入
             try:
-                from zcore.strategies.genetic_trader import GeneticTrader
+                from zcore.strategies.genetic_trader import GeneticOptimizer
 
                 # 构建临时环境获取维度信息
                 temp_env = env_creator()
@@ -89,12 +95,12 @@ class ZonedEvolutionExecutor:
                         temp_env.observation_space.shape[0] * temp_env.observation_space.shape[1]
                     )
                     action_size = temp_env.action_space.n
-                    return GeneticTrader(
+                    return GeneticOptimizer(
                         state_size=state_size, action_size=action_size, config=params
                     )
                 else:
                     # 如果无法获取环境信息，使用默认值
-                    return GeneticTrader(state_size=10, action_size=3, config=params)
+                    return GeneticOptimizer(state_size=10, action_size=3, config=params)
             except ImportError:
                 # 如果无法导入，创建一个模拟策略
                 return None
@@ -107,12 +113,39 @@ class ZonedEvolutionExecutor:
             "dropout_rate": {"type": "float", "low": 0.1, "high": 0.5},
         }
 
-        self.evolution_optimizer = EvolutionaryOptimizer(
-            env_creator=env_creator,
-            strategy_creator=strategy_creator,
-            param_space=param_space,
-            n_jobs=1,
-        )
+        # 根据配置选择优化器
+        if self.use_enhanced_optimizer:
+            try:
+                from zservices.autogen.enhanced_evolutionary_optimizer import (
+                    EnhancedEvolutionaryOptimizer,
+                )
+
+                logger.info("使用增强的进化优化器 (集成约束处理和自适应变异)")
+                self.evolution_optimizer = EnhancedEvolutionaryOptimizer(
+                    env_creator=env_creator,
+                    strategy_creator=strategy_creator,
+                    param_space=param_space,
+                    n_jobs=1,
+                    use_adaptive_mutation=True,
+                    use_constraint_handler=True,
+                    constraints=constraints,
+                )
+            except ImportError as e:
+                logger.warning(f"无法导入增强优化器,回退到基础优化器: {e}")
+                self.evolution_optimizer = EvolutionaryOptimizer(
+                    env_creator=env_creator,
+                    strategy_creator=strategy_creator,
+                    param_space=param_space,
+                    n_jobs=1,
+                )
+        else:
+            logger.info("使用基础进化优化器")
+            self.evolution_optimizer = EvolutionaryOptimizer(
+                env_creator=env_creator,
+                strategy_creator=strategy_creator,
+                param_space=param_space,
+                n_jobs=1,
+            )
 
         # 构建策略评估器
         try:

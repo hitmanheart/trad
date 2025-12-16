@@ -1,23 +1,14 @@
-"""统一数据下载服务接口
+"""Unified Data Download Service Interface
 
-定义统一数据下载的抽象接口，避免循环依赖。
+统一数据下载服务接口，提供标准化的数据下载功能。
 """
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
 from datetime import datetime
-from enum import Enum
 from typing import Any
 
-
-class DownloadStatus(Enum):
-    """下载状态枚举"""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
+# 从统一类型包导入枚举
 
 
 class IUnifiedDataDownloadService(ABC):

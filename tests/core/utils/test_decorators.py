@@ -13,7 +13,7 @@ import unittest
 from io import StringIO
 from unittest.mock import patch
 
-from zinfra.utils.decorators import timer_decorator
+from zinfra.utils.decorators import timeit as timer_decorator
 
 
 class TestDecorators(unittest.TestCase):

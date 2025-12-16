@@ -11,7 +11,8 @@ from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
-from zcore.domain.trading_env import TradingEnv
+
+from strategies.ai_traders.trader_stable import TradingEnv
 
 
 def create_test_data() -> pd.DataFrame:

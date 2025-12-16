@@ -56,9 +56,14 @@ class StockPoolManagerFactory:
 
         """
         with self._lock:
+            print(f"🔍 [FACTORY] 步骤1: get_stock_pool_manager被调用, _stock_pool_manager is None = {self._stock_pool_manager is None}, force_recreate = {force_recreate}")
             if self._stock_pool_manager is None or force_recreate:
+                print("🔍 [FACTORY] 步骤2: 需要创建StockPoolManager，调用_create_stock_pool_manager")
                 self._create_stock_pool_manager(config_manager)
+            else:
+                print(f"🔍 [FACTORY] 步骤2: 使用已存在的StockPoolManager, data_loader = {self._stock_pool_manager.data_loader}")
 
+            print(f"🔍 [FACTORY] 步骤3: 返回StockPoolManager, data_loader = {self._stock_pool_manager.data_loader if self._stock_pool_manager else None}")
             return self._stock_pool_manager
 
     def _create_stock_pool_manager(self, config_manager: Any | None = None) -> None:
@@ -69,23 +74,36 @@ class StockPoolManagerFactory:
 
         """
         try:
+            print(f"🔍 [FACTORY] 步骤4: 开始创建StockPoolManager, config_manager = {config_manager}")
             # 创建StockPoolManager实例
             if config_manager:
                 self._stock_pool_manager = StockPoolManager(config_manager)
             else:
                 self._stock_pool_manager = StockPoolManager()
+            print(f"🔍 [FACTORY] 步骤5: StockPoolManager创建成功 = {self._stock_pool_manager}")
 
             # 获取或创建DataLoader实例
+            print(f"🔍 [FACTORY] 步骤6: 检查_data_loader是否为None = {self._data_loader is None}")
             if self._data_loader is None:
+                print("🔍 [FACTORY] 步骤7: 开始创建DataLoader")
                 self._data_loader = self._create_data_loader()
+                print(f"🔍 [FACTORY] 步骤8: DataLoader创建完成 = {self._data_loader}")
+            else:
+                print(f"🔍 [FACTORY] 步骤7: 使用已存在的DataLoader = {self._data_loader}")
 
             # 注入DataLoader到StockPoolManager
+            print("🔍 [FACTORY] 步骤9: 开始注入DataLoader到StockPoolManager")
             self._stock_pool_manager.set_data_loader(self._data_loader)
+            print(f"🔍 [FACTORY] 步骤10: DataLoader注入完成, spm.data_loader = {self._stock_pool_manager.data_loader}")
 
             self.logger.info("StockPoolManager实例创建完成，DataLoader已注入")
+            print("🔍 [FACTORY] ✅ StockPoolManager实例创建完成，DataLoader已注入")
 
         except Exception as e:
+            print(f"🔍 [FACTORY] ❌ 创建StockPoolManager实例失败: {e}")
             self.logger.error(f"创建StockPoolManager实例失败: {e}")
+            import traceback
+            print(f"🔍 [FACTORY] 异常堆栈:\n{traceback.format_exc()}")
             raise
 
     def _create_data_loader(self) -> DataLoader:

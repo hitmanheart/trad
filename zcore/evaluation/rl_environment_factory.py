@@ -10,17 +10,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvironmentType
+from share.contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvironmentType
 
 logger = logging.getLogger(__name__)
 
-# 检查gym依赖
+# 检查gymnasium依赖
 try:
-    from gym import spaces
+    from gymnasium import spaces
     HAS_GYM_SUPPORT = True
 except ImportError:
     HAS_GYM_SUPPORT = False
-    logger.warning("gym未安装，RL环境功能将受限")
+    logger.warning("gymnasium未安装，RL环境功能将受限")
 
 # 检查stable_baselines3依赖
 try:
@@ -30,13 +30,8 @@ except ImportError:
     HAS_SB3_SUPPORT = False
     logger.warning("stable_baselines3未安装，部分RL功能将受限")
 
-# 尝试导入实际的TradingEnv
-try:
-    from strategies.ai_traders.trader_stable import TradingEnv
-    HAS_TRADING_ENV = True
-except ImportError:
-    HAS_TRADING_ENV = False
-    logger.warning("无法导入TradingEnv，将使用模拟环境")
+# 延迟导入TradingEnv以避免循环依赖
+HAS_TRADING_ENV = True  # 假设可用，在实际使用时再检查
 
 
 class RLEnvironmentFactory:
@@ -52,7 +47,7 @@ class RLEnvironmentFactory:
         self._env_cache = {}
 
         if not HAS_GYM_SUPPORT:
-            self.logger.warning("缺少gym依赖，环境创建功能将受限")
+            self.logger.warning("缺少gymnasium依赖，环境创建功能将受限")
 
     def create_trading_env(self, config: RLEnvironmentConfig) -> Any:
         """创建标准化交易环境
@@ -123,6 +118,9 @@ class RLEnvironmentFactory:
         # 尝试使用实际的TradingEnv
         if HAS_TRADING_ENV:
             try:
+                # 延迟导入TradingEnv以避免循环依赖
+                from strategies.ai_traders.trader_stable import TradingEnv
+
                 # 准备市场数据
                 market_data = self._prepare_market_data(config)
 

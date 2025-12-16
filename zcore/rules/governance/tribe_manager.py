@@ -10,8 +10,8 @@ from typing import Any
 import pandas as pd
 
 from config.unified_config_v2 import UnifiedConfigManagerV2
+from share.types.business_types import TraderType
 from share.types.market_environment_types import MarketEnvironment
-from zcore.enums import TraderType
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 logger = logging.getLogger(__name__)
