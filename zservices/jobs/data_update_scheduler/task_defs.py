@@ -1,0 +1,101 @@
+"""任务参数映射子模块（仅重导出，保持兼容）。"""
+
+from __future__ import annotations
+
+from share.types.business.data_types import DataUpdateTaskType
+from enum import Enum
+
+class TaskPriority(Enum):
+    """任务优先级枚举"""
+
+    EMERGENCY = "emergency"
+    HIGH = "high"
+    NORMAL = "normal"
+    LOW = "low"
+
+_DEFAULT_TASK_PARAMS: dict[str, dict] = {
+    "data_type": "stock",
+    "use_full_market": True,
+    "description": "更新股票数据",
+}
+
+_TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
+    DataUpdateTaskType.SHARE_CAPITAL: {
+        "data_type": "stock",
+        "use_full_market": True,
+        "description": "更新股本数据",
+    },
+    DataUpdateTaskType.DAILY_BASIC: {
+        "data_type": "stock",
+        "use_full_market": True,
+        "description": "更新基本面数据",
+    },
+    DataUpdateTaskType.STOCK_PRICE: {
+        "data_type": "stock",
+        "use_full_market": True,
+        "description": "更新股价数据",
+    },
+    DataUpdateTaskType.NEWS_DATA: {
+        "data_type": "news",
+        "use_full_market": False,
+        "description": "更新新闻数据",
+    },
+    DataUpdateTaskType.INDEX_DATA: {
+        "data_type": "index",
+        "use_full_market": True,
+        "description": "更新指数数据",
+    },
+    DataUpdateTaskType.FINANCIAL_DATA: {
+        "data_type": "stock",
+        "use_full_market": True,
+        "description": "更新财务数据",
+    },
+    DataUpdateTaskType.TRADING_CALENDAR: {
+        "data_type": "trading_calendar",
+        "use_full_market": False,
+        "description": "刷新交易日历",
+    },
+    # Trader 计划导出任务（消费 RL/Trader 生成的交易计划文件，用于报表/人工执行）
+    DataUpdateTaskType.TRADER_PLAN_EXPORT: {
+        "data_type": "trader_plan",
+        "use_full_market": False,
+        "description": "导出 Trader 交易计划汇总报表",
+    },
+    # RL/Trader 训练任务（通过 DAG/调度器触发 Trader 内部 RL 训练）
+    DataUpdateTaskType.RL_TRAINING: {
+        "data_type": "trainer",
+        "use_full_market": False,
+        "description": "触发 Trader 级 RL 训练任务",
+    },
+    # MarketEnv 模型训练任务（通过调度触发市场环境模型离线训练）
+    DataUpdateTaskType.MARKET_ENV_TRAINING: {
+        "data_type": "index_daily",
+        "use_full_market": False,
+        "description": "触发 MarketEnv 模型离线训练任务",
+    },
+    # MoE 选股器训练任务（通过调度触发 MoE 训练运行时）
+    DataUpdateTaskType.MOE_TRAINING: {
+        "data_type": "trainer",
+        "use_full_market": False,
+        "description": "触发 MoE 选股器训练任务",
+    },
+    # MoE Canary 治理任务：定期执行门禁评估并在需要时自动回滚
+    DataUpdateTaskType.MOE_CANARY_GOVERNANCE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "MoE Canary 治理评估（必要时回滚 champion）",
+    },
+    # CandidateGeneration 治理任务：评估 shadow challenger 并自动晋升
+    DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "CandidateGeneration shadow 治理评估与自动晋升",
+    },
+}
+
+__all__ = [
+    "DataUpdateTaskType",
+    "TaskPriority",
+    "_DEFAULT_TASK_PARAMS",
+    "_TASK_TYPE_PARAMS",
+]

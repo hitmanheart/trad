@@ -1,0 +1,38 @@
+"""
+Default values for DataUpdateScheduler to keep config in one place and avoid scattered
+hardcoded paths/thresholds. Behavior is unchanged; this module only centralizes defaults.
+"""
+
+# Core scheduler settings
+DEFAULT_MAX_CONCURRENT_TASKS = 3
+DEFAULT_QUEUE_CHECK_INTERVAL = 10
+DEFAULT_TASK_TIMEOUT = 1800
+DEFAULT_RETRY_DELAY = 1800
+DEFAULT_HISTORY_RETENTION_DAYS = 90
+
+# Persistence paths
+DEFAULT_HISTORY_DIR = "data_cache/data_update_history"
+DEFAULT_SIGNAL_OUTPUT_DIR = "runtime_data/daily_signals"
+DEFAULT_TRADER_PLAN_ROOT = "reports/trader_plans"
+
+# Workflow defaults
+DEFAULT_MAX_FUNDAMENTAL_SYMBOLS = 200
+DEFAULT_TOP_N_SELECTIONS = 20
+
+# Cron expressions for built-in tasks
+DEFAULT_SCHEDULE_CONFIG = {
+    # 数据更新与每日工作流
+    "daily_basic_update": "0 18 * * 1-5",
+    "stock_price_update": "0 16 * * 1-5",
+    "news_data_update": "0 */6 * * *",
+    "daily_workflow": "30 17 * * 1-5",
+    "weekly_redownload": "0 3 * * 6",
+    "monthly_trading_calendar_update": "0 5 1 * *",
+    # RL / MoE 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
+    # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
+    "training_schedule_runner": "0 4 * * *",
+    # CandidateGeneration shadow 治理：每周六运行一次（不影响生产选股，自动晋升通过门槛的 challenger）
+    "candidate_generation_governance": "0 6 * * 6",
+    # MoE Canary 治理：每 6 小时运行一次（低风险守护：必要时自动回滚）
+    "moe_canary_governance": "20 */6 * * *",
+}

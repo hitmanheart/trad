@@ -373,6 +373,15 @@ class DataUpdateTaskType(Enum):
     INDEX_DATA = "index_data"            # 指数数据
     FINANCIAL_DATA = "financial_data"    # 财务数据
 
+    # ✅ 调度器/治理类任务（被 DataUpdateScheduler/Preflight 等模块消费）
+    TRADING_CALENDAR = "trading_calendar"  # 刷新交易日历
+    TRADER_PLAN_EXPORT = "trader_plan_export"  # 导出 Trader 交易计划
+    RL_TRAINING = "rl_training"  # 触发 Trader/RL 训练任务
+    MARKET_ENV_TRAINING = "market_env_training"  # 触发 MarketEnv 模型训练
+    MOE_TRAINING = "moe_training"  # 触发 MoE 训练任务
+    MOE_CANARY_GOVERNANCE = "moe_canary_governance"  # MoE Canary 治理评估
+    CANDIDATE_GENERATION_GOVERNANCE = "candidate_generation_governance"  # 候选集治理评估/晋升
+
     # ✅ 每日工作流业务任务（2025-10-20新增）
     STOCK_POOL_UPDATE = "stock_pool_update"        # 股票池更新
     FUNDAMENTAL_ANALYSIS = "fundamental_analysis"   # 基本面分析

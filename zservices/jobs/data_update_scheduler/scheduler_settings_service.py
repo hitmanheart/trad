@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+"""Scheduler settings service for DataUpdateScheduler.
+
+提供一个轻量的配置读写层，用于控制“是否启用每日自动调度”：
+
+- 配置文件：`runtime_data/system_scheduler_settings.json`；
+- 字段：
+    - enable_daily_scheduler: bool，默认 True。
+
+注意：
+- 此模块只负责读取/写入配置，不直接操作 APScheduler 或线程；
+- 调度器在执行定时任务时应通过 `is_daily_scheduler_enabled()` 判断是否真正创建任务。
+"""
+
+import json
+import logging
+from pathlib import Path
+from typing import Any, Dict
+
+from config.path_service import get_runtime_dir
+
+logger = logging.getLogger(__name__)
+
+# 当前文件位于 zservices/jobs/data_update_scheduler/ 下，向上三级为项目根目录
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+SETTINGS_PATH = Path(get_runtime_dir("system_scheduler_settings.json"))
+
+_DEFAULT_SETTINGS: Dict[str, Any] = {"enable_daily_scheduler": True}
+
+
+def load_scheduler_settings() -> Dict[str, Any]:
+    """加载调度器设置，失败时返回默认值。
+
+    返回结构至少包含：
+        - enable_daily_scheduler: bool
+    """
+    try:
+        if SETTINGS_PATH.exists():
+            with SETTINGS_PATH.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                # 以默认值为基础，覆盖用户配置
+                merged = dict(_DEFAULT_SETTINGS)
+                merged.update(data)
+                return merged
+    except Exception as exc:  # pragma: no cover - 防御性日志
+        logger.warning(
+            "Failed to load scheduler settings from %s: %s",
+            SETTINGS_PATH,
+            exc,
+        )
+    return dict(_DEFAULT_SETTINGS)
+
+
+def is_daily_scheduler_enabled() -> bool:
+    """是否启用每日自动调度（默认 True）。
+
+    若配置损坏或缺失，视为 True，以保持与历史行为一致。
+    """
+    settings = load_scheduler_settings()
+    return bool(settings.get("enable_daily_scheduler", True))
+
+
+def update_scheduler_settings(enable_daily_scheduler: bool) -> Dict[str, Any]:
+    """更新调度器设置并返回最新配置（best-effort）。"""
+    settings = load_scheduler_settings()
+    settings["enable_daily_scheduler"] = bool(enable_daily_scheduler)
+    try:
+        SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with SETTINGS_PATH.open("w", encoding="utf-8") as f:
+            json.dump(settings, f, ensure_ascii=False, indent=2)
+    except Exception as exc:  # pragma: no cover - 防御性日志
+        logger.warning(
+            "Failed to save scheduler settings to %s: %s",
+            SETTINGS_PATH,
+            exc,
+        )
+    return settings
+
+
+__all__ = [
+    "load_scheduler_settings",
+    "is_daily_scheduler_enabled",
+    "update_scheduler_settings",
+]
