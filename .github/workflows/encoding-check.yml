@@ -14,14 +14,16 @@ jobs:
     - name: 检出代码
       uses: actions/checkout@v4
 
-    - name: 设置 Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.11'
-
-    - name: UTF-8 编码检查
+    - name: Build image
       run: |
-        python scripts/check_encoding.py
+        docker compose build
+
+    - name: UTF-8 编码检查（容器内，唯一官方路径）
+      run: |
+        docker compose run --rm --no-deps app sh -lc '
+          git ls-files -z "*.py" "*.md" "*.yml" "*.yaml" "*.toml" "*.ini" "*.cfg" "*.sh" "*.txt" "*.json" \
+            | xargs -0 python scripts/hooks/check_utf8_readonly.py
+        '
 
     - name: 检查结果
       if: failure()

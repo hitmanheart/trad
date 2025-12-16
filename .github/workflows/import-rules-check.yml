@@ -14,14 +14,13 @@ jobs:
     - name: 检出代码
       uses: actions/checkout@v4
 
-    - name: 设置 Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.11'
-
-    - name: 导入守则检查
+    - name: Build image
       run: |
-        python scripts/check_import_rules.py
+        docker compose build
+
+    - name: 导入守则检查（容器内，唯一官方路径）
+      run: |
+        docker compose run --rm --no-deps app sh -lc 'lint-imports --config tools/importlinter/contracts_blocking.ini'
 
     - name: 检查结果
       if: failure()

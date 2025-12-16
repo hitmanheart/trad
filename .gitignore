@@ -52,6 +52,10 @@ htmlcov/
 coverage_html/
 htmlcov/
 .coverage_cache/
+# 清理本地测试产物（新增）
+test-results/
+temp/htmlcov/
+test-results/coverage.xml
 
 # ---------------------------
 # Logs & Results
@@ -67,6 +71,15 @@ reports/
 reports/
 _audit_out/
 hpo_results/
+
+# Runtime outputs (must not be committed; historical tracked files require `git rm --cached`)
+data_cache/
+runtime_data/
+evaluation_results/
+.reports/
+
+# Local caches
+.syntax_check_cache.json
 
 # ---------------------------
 # Data & Temporary Files
@@ -347,6 +360,9 @@ trad_data/unified/processed/
 trad_data/unified/archive/
 trad_data/unified/metadata*/
 trad_data/unified/calendar_cache/
+trad_data/backup/
+trad_data/migration_backup/
+trad_data/environment_partitions/
 
 # 特别需要包含的JSON配置文件 (白名单机制)
 !*config*.json
