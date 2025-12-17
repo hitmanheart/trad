@@ -228,6 +228,9 @@ class ServiceBootstrap:
                 IDataAccessFacade,
                 IGapAnalysisService,
                 IIndicatorCalculator,
+                IModelArtifactStore,
+                IModelEvaluator,
+                INewsFeatureProvider,
             )
 
             # 注册缺口分析服务接口（占位符，由zservices层提供实现）
@@ -255,6 +258,35 @@ class ServiceBootstrap:
             self.container.register(
                 IDataAccessFacade,
                 lambda: None,  # 占位符实现，由zservices层提供
+                allow_override=True,
+            )
+
+            # 模型产物存储：zinfra 可提供实现（不依赖 zservices）
+            from zinfra.persistence.model_artifact_store import ModelArtifactStore
+
+            self.container.register(
+                IModelArtifactStore,
+                lambda: ModelArtifactStore(),
+                scope=LifecycleScope.SINGLETON,
+                allow_override=True,
+            )
+
+            # 训练域依赖的评估/新闻特征：zinfra 侧注册 fail-fast 占位符（避免静默降级）
+            from zinfra.di.contract_placeholders import (
+                MissingModelEvaluator,
+                MissingNewsFeatureProvider,
+            )
+
+            self.container.register(
+                IModelEvaluator,
+                lambda: MissingModelEvaluator(),
+                scope=LifecycleScope.SINGLETON,
+                allow_override=True,
+            )
+            self.container.register(
+                INewsFeatureProvider,
+                lambda: MissingNewsFeatureProvider(),
+                scope=LifecycleScope.SINGLETON,
                 allow_override=True,
             )
 
