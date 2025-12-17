@@ -15,7 +15,7 @@ from typing import Any
 
 from config.unified_config import UnifiedConfigManager
 from zinfra.base.audit import generate_trace_id
-from zservices.data.unified_data_downloader import UnifiedDataDownloader
+from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 
 
