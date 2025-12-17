@@ -388,6 +388,11 @@ trad_data/environment_partitions/
 !news_topics.json
 !signal_caps.json
 
+
+# ---------------------------
+# test_models：可生成产物不入库（Git 可恢复代码即可）
+# ---------------------------
+/test_models/
 # ---------------------------
 # Re-ignore generated artifacts (whitelists above can re-include them)
 # ---------------------------

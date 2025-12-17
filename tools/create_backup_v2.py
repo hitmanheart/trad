@@ -2,7 +2,7 @@
 """改进版项目备份工具
 
 支持三种备份模式:
-- code: 仅代码和配置 (轻量级)
+- code: 仅代码和配置 (以 Git 跟踪文件为准)
 - data: 代码 + 核心数据文件
 - full: 完整系统备份 (代码 + 数据 + 模型 + MongoDB)
 
@@ -76,18 +76,8 @@ class ProjectBackupV2:
     def _configure_by_mode(self):
         """根据备份模式配置排除规则"""
         if self.mode == "code":
-            # 代码模式: 排除所有数据和模型
-            self.excluded_files.update({
-                "*.csv", "*.parquet", "*.feather", "*.h5", "*.hdf5",
-                "*.db", "*.sqlite", "*.sqlite3",
-            })
-            self.excluded_dir_names.update({
-                "test_models", "runtime_data", "data_cache",
-            })
-            self.excluded_relative_dirs.update({
-                Path("docker_data/data/trad_data/unified/cache"),
-                Path("docker_data/data/trad_data/unified/raw"),
-            })
+            # 代码模式: 严格按 Git 跟踪文件清单备份（见 get_files_to_backup），不使用排除规则。
+            return
 
         elif self.mode == "data":
             # 数据模式: 保留核心数据，排除缓存和模型
@@ -141,8 +131,46 @@ class ProjectBackupV2:
 
         return False
 
+    def _get_git_tracked_files(self) -> list[Path]:
+        """获取 Git 跟踪文件列表（作为 code 模式的 SSOT）。"""
+        try:
+            result = subprocess.run(
+                ["git", "ls-files", "-z"],
+                cwd=self.project_root,
+                capture_output=True,
+                check=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError("code 模式需要在 Git 仓库中运行且可执行 `git ls-files`") from exc
+
+        raw = result.stdout or b""
+        rel_paths = [p for p in raw.split(b"\x00") if p]
+
+        files: list[Path] = []
+        missing: list[str] = []
+        for rel_b in rel_paths:
+            rel = rel_b.decode("utf-8", errors="surrogateescape")
+            file_path = self.project_root / rel
+            if not file_path.exists():
+                missing.append(rel)
+                continue
+            files.append(file_path)
+
+        if missing:
+            preview = ", ".join(missing[:10])
+            raise RuntimeError(
+                "Git 跟踪文件在工作区缺失，无法创建一致的 code 备份: "
+                f"missing={len(missing)} ({preview})"
+            )
+
+        files.sort(key=lambda p: str(p.relative_to(self.project_root)))
+        return files
+
     def get_files_to_backup(self) -> list[Path]:
         """获取需要备份的文件列表"""
+        if self.mode == "code":
+            return self._get_git_tracked_files()
+
         files_to_backup: list[Path] = []
 
         for root, dirs, files in os.walk(self.project_root):
@@ -159,6 +187,7 @@ class ProjectBackupV2:
                 if not self.is_excluded_file(file_path):
                     files_to_backup.append(file_path)
 
+        files_to_backup.sort(key=lambda p: str(p.relative_to(self.project_root)))
         return files_to_backup
 
     def backup_mongodb(self) -> Path | None:
