@@ -100,7 +100,7 @@ def get_unified_data_downloader():
         return container.get("IUnifiedDataDownloader")
     except (ValueError, KeyError):
         # 降级到直接创建
-        from zservices.data.unified_data_downloader import UnifiedDataDownloader
+        from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader
         return UnifiedDataDownloader(config_manager=get_unified_config_manager())
 
 
