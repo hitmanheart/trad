@@ -9,6 +9,7 @@
 - 本脚本只负责“报告生成”，不负责修复。
 - 生成的报告写入 `reports/architecture/`。
 """
+import re
 import json
 import subprocess
 import sys
@@ -65,23 +66,51 @@ class ArchitectureReporter:
                 text=True,
                 cwd=self.project_root,
             )
-            violations = self._parse_violations(result.stdout)
+            raw_output = result.stdout or ""
+            violations = self._parse_violations(raw_output)
+            parse_failed = bool(result.returncode != 0 and not violations and raw_output.strip())
             return {
                 "available": True,
                 "exit_code": result.returncode,
                 "violations": violations,
                 "violation_count": len(violations),
-                "output": result.stdout,
+                "parse_failed": parse_failed,
+                "output": raw_output,
                 "stderr": result.stderr,
             }
         except Exception as e:
             return {"available": False, "error": str(e)}
 
+    _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+    def _strip_ansi(self, text: str) -> str:
+        return self._ANSI_ESCAPE_RE.sub("", text or "")
+
+    def _parse_line_numbers(self, raw: str) -> list[str]:
+        if not raw:
+            return []
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        numbers: list[str] = []
+        for p in parts:
+            p = p.strip()
+            if p.startswith("l."):
+                p = p[2:]
+            p = p.strip()
+            if not p:
+                continue
+            # 只保留数字部分，避免出现 l.l.470 之类格式
+            m = re.match(r"(\d+)", p)
+            if not m:
+                continue
+            numbers.append(f"l.{m.group(1)}")
+        return numbers
+
     def _parse_violations(self, output: str) -> list[dict[str, Any]]:
         """解析 import-linter 输出中的违规信息。"""
-        violations = []
-        lines = output.split("\n")
-        current_contract = None
+        violations: list[dict[str, Any]] = []
+        cleaned = self._strip_ansi(output)
+        lines = cleaned.splitlines()
+        current_contract: str | None = None
 
         for line in lines:
             line = line.strip()
@@ -94,16 +123,30 @@ class ArchitectureReporter:
                     current_contract = f"{source} -> {target}"
 
             # 检测具体违规
-            elif line.startswith("- ") and " -> " in line and current_contract:
-                violation_line = line[2:]  # 移除 "- "
-                if " (l." in violation_line:
-                    import_info, line_info = violation_line.split(" (l.", 1)
-                    line_numbers = line_info.rstrip(")").split(", ")
+            elif current_contract and "->" in line and " (l." in line:
+                # 支持多行链路输出：
+                # - a -> b (l.1)
+                #   & c -> d (l.2)
+                #   e -> f (l.3, l.4)
+                normalized = line
+                if normalized.startswith("- "):
+                    normalized = normalized[2:].strip()
+                if normalized.startswith("&"):
+                    normalized = normalized[1:].strip()
+
+                # 有些行包含多段（用 & 连接）；拆分后逐段记录
+                segments = [s.strip() for s in normalized.split("&") if s.strip()]
+                for seg in segments:
+                    if " (l." not in seg:
+                        continue
+                    import_info, line_info = seg.split(" (l.", 1)
+                    line_numbers = self._parse_line_numbers(line_info.rstrip(")"))
                     violations.append(
                         {
                             "contract": current_contract,
-                            "import": import_info,
-                            "lines": [f"l.{ln}" for ln in line_numbers],
+                            "import": import_info.strip(),
+                            "lines": line_numbers,
+                            "raw": seg.strip(),
                         },
                     )
         return violations
@@ -187,10 +230,20 @@ class ArchitectureReporter:
         }
 
         # 检查 import-linter 违规
-        if report["import_linter"].get("violations"):
-            violation_count = len(report["import_linter"]["violations"])
+        import_linter = report.get("import_linter") or {}
+        exit_code = import_linter.get("exit_code", 0)
+        parsed_violations = import_linter.get("violations") or []
+        if parsed_violations:
+            violation_count = len(parsed_violations)
             summary["health_score"] -= min(50, violation_count * 5)
             summary["issues"].append(f"发现 {violation_count} 个架构违规")
+        elif exit_code != 0:
+            # fail-fast：即使解析失败，也必须把门禁失败显式反映在摘要中
+            summary["health_score"] -= 50
+            if import_linter.get("parse_failed"):
+                summary["issues"].append("import-linter 检测到违规，但报告脚本解析失败（需修复解析器）")
+            else:
+                summary["issues"].append("import-linter 检测到架构违规")
 
         # 检查复杂度
         if report["complexity"].get("available"):
