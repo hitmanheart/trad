@@ -101,6 +101,13 @@ def start_strategy_generation(args):
         app_config = get_app_config()
         container = app_config.get_container()
 
+        # B3: 入口层显式覆盖训练域 share 契约占位符（避免静默缺失）
+        from zservices.bootstrap.training_contract_registration import (
+            register_training_contract_services,
+        )
+
+        register_training_contract_services(container)
+
         # Get strategy service through dependency injection
         service = container.resolve(IStrategyService)
 
