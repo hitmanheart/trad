@@ -18,7 +18,7 @@ class DataStatusChecker:
         self.data_dir = data_dir
         self.config_manager = config_manager
 
-    @error_handler
+    @error_handler()
     def check_data_status(self, symbol: str) -> dict[str, Any]:
         """检查股票数据状态
 
@@ -63,7 +63,7 @@ class DataStatusChecker:
         except Exception:
             return {}
 
-    @error_handler
+    @error_handler()
     def get_recommended_action_text(self, status: dict[str, Any]) -> str:
         """获取推荐操作文本"""
         symbol = status["symbol"]
@@ -85,7 +85,7 @@ class DataStatusChecker:
         except Exception:
             return f"股票 {symbol} 数据状态未知"
 
-    @error_handler
+    @error_handler()
     def check(self) -> dict[str, Any]:
         """检查数据目录状态
 
