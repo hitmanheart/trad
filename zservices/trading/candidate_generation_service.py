@@ -1,92 +1,103 @@
-"""候选预收敛服务（SSOT）。"""
+"""Candidate generation service (Layer-1 候选预收敛，最小实现)."""
 
 from __future__ import annotations
 
 import json
-import os
-from typing import Any, Sequence
-
-from share.contracts.candidate_generation_contracts import (
-    CandidateGenerationRequest,
-    CandidateGenerationResult,
-    CandidateScoreDict,
-)
+from dataclasses import asdict
+from typing import Any
 
 
-def _rank_symbols(*, universe: Sequence[str], stock_pool: Any | None) -> tuple[list[str], str | None]:
-    symbols = [str(s).strip() for s in universe if str(s).strip()]
-    if not symbols:
-        return [], None
-    if stock_pool is None:
-        return list(symbols), None
-
-    preferred_cols = [
-        "amount",
-        "turnover",
-        "turnover_rate",
-        "float_mv",
-        "total_mv",
-        "market_cap",
-        "circulating_market_cap",
-    ]
+def _safe_float(value: Any) -> float | None:
     try:
-        cols = list(getattr(stock_pool, "columns", []))
-        col = next((c for c in preferred_cols if c in cols), None)
-        if col and "symbol" in cols:
-            tmp = stock_pool[["symbol", col]].copy()
-            tmp["symbol"] = tmp["symbol"].astype(str)
-            tmp = tmp[tmp["symbol"].isin(symbols)]
-            tmp[col] = tmp[col].astype(float)
-            tmp = tmp.sort_values(col, ascending=False)
-            ranked = [str(x) for x in tmp["symbol"].tolist()]
-            seen = set(ranked)
-            for s in symbols:
-                if s not in seen:
-                    ranked.append(s)
-            return ranked, col
+        if value is None:
+            return None
+        return float(value)
     except Exception:
-        pass
-    return list(symbols), None
+        return None
 
 
 def generate_candidates_by_trader(
-    request: CandidateGenerationRequest,
+    request,
     *,
-    stock_pool: Any | None = None,
+    stock_pool,
     config: dict[str, Any] | None = None,
-) -> CandidateGenerationResult:
-    config = config or {}
-    ranked, sort_col = _rank_symbols(universe=request.universe_symbols, stock_pool=stock_pool)
+):
+    from share.contracts.candidate_generation_contracts import CandidateGenerationResult
 
-    by_trader: dict[str, list[str]] = {}
-    scores_by_trader: dict[str, list[CandidateScoreDict]] = {}
+    if request is None:
+        raise ValueError("request is required")
+    if stock_pool is None:
+        raise ValueError("stock_pool is required")
 
-    for tt in [str(t).lower() for t in request.trader_types]:
-        limit = int(request.max_candidates_by_trader.get(tt, len(ranked)) or 0)
-        limit = max(0, min(limit, len(ranked)))
-        picks = ranked[:limit]
-        by_trader[tt] = picks
-        scores_by_trader[tt] = [{"symbol": sym, "rank": i, "score": float(limit - i + 1)} for i, sym in enumerate(picks, 1)]
+    cfg = dict(config) if isinstance(config, dict) else {}
+    score_field = str(cfg.get("score_field") or "amount")
 
-    diagnostics = {
-        "universe_size": len(request.universe_symbols),
-        "rank_method": "stock_pool_column" if sort_col else "input_order",
-        "rank_column": sort_col,
-        "config": dict(config),
-    }
+    try:
+        import pandas as pd
+    except Exception as exc:  # pragma: no cover
+        raise RuntimeError("pandas is required for candidate generation") from exc
+
+    df: pd.DataFrame = stock_pool
+    if df.empty:
+        return CandidateGenerationResult(request=request, base_trade_date=request.as_of_date)
+
+    work = df.copy()
+    if "symbol" not in work.columns:
+        work = work.reset_index().rename(columns={"index": "symbol"})
+
+    if score_field not in work.columns:
+        score_field = "amount" if "amount" in work.columns else "float_mv" if "float_mv" in work.columns else ""
+
+    if score_field:
+        work["_cg_score"] = work[score_field].apply(_safe_float)
+        work = work.sort_values(by=["_cg_score", "symbol"], ascending=[False, True])
+    else:
+        work = work.sort_values(by=["symbol"], ascending=[True])
+
+    candidate_symbols_by_trader: dict[str, list[str]] = {}
+    candidate_scores_by_trader: dict[str, list[dict[str, Any]]] = {}
+
+    for trader_type in list(getattr(request, "trader_types", []) or []):
+        tt = str(trader_type).lower()
+        limit = None
+        try:
+            limit = int((getattr(request, "max_candidates_by_trader", {}) or {}).get(tt))
+        except Exception:
+            limit = None
+
+        picked = work if not limit or limit <= 0 else work.head(int(limit))
+        syms = picked["symbol"].astype(str).tolist()
+        candidate_symbols_by_trader[tt] = syms
+
+        scores: list[dict[str, Any]] = []
+        if "_cg_score" in picked.columns:
+            for idx, (_, row) in enumerate(picked.iterrows(), start=1):
+                scores.append(
+                    {
+                        "symbol": str(row.get("symbol")),
+                        "score": _safe_float(row.get("_cg_score")),
+                        "rank": int(idx),
+                        "factors": {score_field: _safe_float(row.get(score_field))} if score_field else {},
+                        "meta": {},
+                    }
+                )
+        candidate_scores_by_trader[tt] = scores
+
     return CandidateGenerationResult(
         request=request,
-        base_trade_date=request.as_of_date,
-        candidate_symbols_by_trader=by_trader,
-        candidate_scores_by_trader=scores_by_trader,
-        diagnostics=diagnostics,
+        base_trade_date=getattr(request, "as_of_date", None),
+        candidate_symbols_by_trader=candidate_symbols_by_trader,
+        candidate_scores_by_trader=candidate_scores_by_trader,
+        diagnostics={"config": cfg},
     )
 
 
-def write_candidate_generation_snapshot(result: CandidateGenerationResult, path: str) -> None:
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+def write_candidate_generation_snapshot(result, path: str) -> None:
+    if not path:
+        raise ValueError("path is required")
+    data = result.to_dict() if hasattr(result, "to_dict") else asdict(result)
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(result.to_dict(), f, ensure_ascii=False, indent=2)
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
 
 __all__ = ["generate_candidates_by_trader", "write_candidate_generation_snapshot"]

@@ -1,55 +1,96 @@
-"""Candidate Generation 配置版本注册表（最小实现）。"""
+"""CandidateGeneration 配置版本注册表（最小实现）。
+
+目标：
+- 支持 env_tag 维度的 current/challenger 配置切换；
+- 让调度器在没有外部存储时也能 bootstrap；
+- 以 JSON 文件落盘，便于运维与回放。
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from threading import Lock
+import json
+import os
+from dataclasses import dataclass
 from typing import Any
 
 
-@dataclass
+@dataclass(frozen=True)
+class CandidateGenerationConfigVersion:
+    version_id: str
+    config: dict[str, Any]
+
+
 class CandidateGenerationConfigRegistry:
-    _production_by_env: dict[str, dict[str, Any]] = field(default_factory=dict)
-    _challenger_by_env: dict[str, dict[str, Any]] = field(default_factory=dict)
+    def __init__(self, *, base_dir: str = "runtime_data") -> None:
+        self.base_dir = str(base_dir)
+        os.makedirs(self.base_dir, exist_ok=True)
+
+    def _get_registry_path(self, env_tag: str) -> str:
+        safe = (env_tag or "global").replace("/", "_")
+        return os.path.join(self.base_dir, f"candidate_generation_registry__{safe}.json")
+
+    def _load(self, env_tag: str) -> dict[str, Any]:
+        path = self._get_registry_path(env_tag)
+        if not os.path.exists(path):
+            return {}
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+
+    def _save(self, env_tag: str, data: dict[str, Any]) -> None:
+        path = self._get_registry_path(env_tag)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
 
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> None:
-        key = str(env_tag or "global")
-        self._production_by_env.setdefault(key, {"version_id": None, "config": {}})
+        data = self._load(env_tag)
+        if "current" not in data:
+            data["current"] = {"version_id": "baseline", "config": {}}
+        if "challenger" not in data:
+            data["challenger"] = {"version_id": "challenger", "config": {}}
+        self._save(env_tag, data)
+
+    def get_current(self, env_tag: str) -> dict[str, Any] | None:
+        data = self._load(env_tag)
+        current = data.get("current")
+        return current if isinstance(current, dict) else None
 
     def get_challenger(self, env_tag: str) -> dict[str, Any] | None:
-        return self._challenger_by_env.get(str(env_tag or "global"))
+        data = self._load(env_tag)
+        challenger = data.get("challenger")
+        return challenger if isinstance(challenger, dict) else None
 
 
 _REGISTRY: CandidateGenerationConfigRegistry | None = None
-_LOCK = Lock()
 
 
 def get_candidate_generation_config_registry(*, bootstrap: bool = False) -> CandidateGenerationConfigRegistry:
     global _REGISTRY
     if _REGISTRY is None:
-        with _LOCK:
-            if _REGISTRY is None:
-                _REGISTRY = CandidateGenerationConfigRegistry()
+        _REGISTRY = CandidateGenerationConfigRegistry()
     if bootstrap:
         _REGISTRY.ensure_bootstrap_defaults(env_tag="global")
     return _REGISTRY
 
 
 def load_effective_candidate_generation_config(
-    base_config: dict[str, Any],
-    *,
-    env_tag: str | None = None,
+    base_config: dict[str, Any], *, env_tag: str
 ) -> tuple[dict[str, Any], str | None]:
-    registry = get_candidate_generation_config_registry()
-    registry.ensure_bootstrap_defaults(env_tag=str(env_tag or "global"))
-    production = registry._production_by_env.get(str(env_tag or "global")) or {}
-    prod_cfg = production.get("config") if isinstance(production.get("config"), dict) else {}
-    merged = {**dict(base_config or {}), **dict(prod_cfg or {})}
-    return merged, production.get("version_id")
+    reg = get_candidate_generation_config_registry(bootstrap=True)
+    reg.ensure_bootstrap_defaults(env_tag=str(env_tag))
+    current = reg.get_current(str(env_tag)) or {}
+    version_id = current.get("version_id")
+    cfg = dict(base_config) if isinstance(base_config, dict) else {}
+    current_cfg = current.get("config")
+    if isinstance(current_cfg, dict):
+        cfg.update(current_cfg)
+    return cfg, (str(version_id) if version_id else None)
 
 
 __all__ = [
     "CandidateGenerationConfigRegistry",
+    "CandidateGenerationConfigVersion",
     "get_candidate_generation_config_registry",
     "load_effective_candidate_generation_config",
 ]

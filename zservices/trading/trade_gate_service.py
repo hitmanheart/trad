@@ -1,32 +1,56 @@
-"""TradeGate（交易门禁）服务（最小实现）。"""
+"""TradeGate service (门禁事实输出，最小实现).
+
+注意：该实现只输出“可回放的门禁决策事实”，不直接改变生产交易行为。
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any
 
 
-@dataclass
-class TradeGateService:
-    gate_version_id: str = "v0_allow_all"
+@dataclass(frozen=True)
+class TradeGateDecision:
+    trade_enabled: bool
+    decision: str
+    reason: str
+    evidence: dict[str, Any]
+    gate_version_id: str
 
-    def decide(
-        self,
-        *,
-        as_of_date: str,
-        trader_type: str,
-        selected_symbols: Sequence[str],
-    ) -> dict[str, Any]:
-        symbols = [str(s).strip() for s in selected_symbols if str(s).strip()]
+    def to_dict(self) -> dict[str, Any]:
         return {
-            "as_of_date": str(as_of_date),
-            "trader_type": str(trader_type),
-            "decision": "allow_all",
-            "allowed_symbols": symbols,
-            "blocked_symbols": [],
-            "reasons": [],
-            "gate_version_id": self.gate_version_id,
+            "trade_enabled": bool(self.trade_enabled),
+            "decision": str(self.decision),
+            "reason": str(self.reason),
+            "evidence": dict(self.evidence),
+            "gate_version_id": str(self.gate_version_id),
         }
 
 
-__all__ = ["TradeGateService"]
+class TradeGateService:
+    def __init__(self, *, gate_version_id: str = "gate_v0") -> None:
+        self.gate_version_id = str(gate_version_id)
+
+    def decide(self, *, as_of_date: str, trader_type: str, selected_symbols: list[str]) -> dict[str, Any]:
+        if not as_of_date:
+            raise ValueError("as_of_date is required")
+        if not trader_type:
+            raise ValueError("trader_type is required")
+        if not isinstance(selected_symbols, list):
+            raise ValueError("selected_symbols must be a list")
+
+        decision = TradeGateDecision(
+            trade_enabled=True,
+            decision="PASS",
+            reason="gate_v0 emits decision facts only (no behavior change)",
+            evidence={
+                "as_of_date": str(as_of_date),
+                "trader_type": str(trader_type),
+                "selected_count": len(selected_symbols),
+            },
+            gate_version_id=self.gate_version_id,
+        )
+        return decision.to_dict()
+
+
+__all__ = ["TradeGateDecision", "TradeGateService"]

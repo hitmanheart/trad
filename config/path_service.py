@@ -359,3 +359,13 @@ def get_model_dir(sub_path: str | None = None) -> str:
 def get_results_dir(sub_path: str | None = None) -> str:
     """获取结果目录（兼容旧接口）"""
     return str(get_path_service().get_results_path(sub_path))
+
+
+def get_runtime_dir(sub_path: str | None = None) -> str:
+    """获取运行时目录（runtime_data）。
+
+    用于写入“最新快照/可回放事实/轻量开关配置”等运行期文件。
+    """
+    project_root = Path(__file__).resolve().parents[1]
+    runtime_root = project_root / "runtime_data"
+    return str(runtime_root / sub_path) if sub_path else str(runtime_root)

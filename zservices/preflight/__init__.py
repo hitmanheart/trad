@@ -1,3 +1,3 @@
-"""Preflight（数据就绪性门禁）子包。"""
+"""Preflight checks for zservices runtime."""
 
 __all__ = []

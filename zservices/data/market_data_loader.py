@@ -1,92 +1,67 @@
-"""行情快照加载（SSOT）。
+"""Market data loader helpers for scheduler.
 
-调度器/选股等上层逻辑需要一个“按 symbol 聚合的一行快照”，用于过滤与打分。
-
-注意：
-- 这里做的是“快照”而不是全量历史行情；
-- 真实数据源由调用方传入的 data_manager 决定（通常为 UnifiedDataManager）。
+该模块提供最小的“行情快照”加载能力，供 DataUpdateScheduler 在选股时使用。
+设计目标：
+- 尽量依赖已存在的 UnifiedDataManager API（若注入了 data_manager）；
+- 输出 pandas DataFrame（StockSelector 兼容），并包含 symbol 列；
+- 数据缺失时 fail-fast（抛异常），由上层任务决定是否兜底。
 """
 
 from __future__ import annotations
 
-import datetime as _dt
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Sequence
-
-import pandas as pd
+from typing import Any
 
 
-def _parse_date(value: str) -> _dt.date:
-    return _dt.datetime.strptime(value, "%Y-%m-%d").date()
+def load_equity_market_snapshot(*, as_of_date: str, universe: list[str], data_manager: Any) -> Any:
+    """加载指定 universe 在 as_of_date 的一行行情快照（按 symbol 聚合）。
 
+    Returns:
+        pandas.DataFrame: 每行一个 symbol，至少包含列 `symbol`。
+    """
+    if not as_of_date:
+        raise ValueError("as_of_date is required")
+    if not universe:
+        raise ValueError("universe is required")
+    if data_manager is None:
+        raise ValueError("data_manager is required")
 
-def _safe_last_row(df: pd.DataFrame) -> pd.Series | None:
-    if df is None or df.empty:
-        return None
-    if "date" in df.columns:
-        try:
-            return df.sort_values("date").iloc[-1]
-        except Exception:
-            return df.iloc[-1]
-    return df.iloc[-1]
-
-
-def load_equity_market_snapshot(
-    *,
-    as_of_date: str,
-    universe: Sequence[str],
-    data_manager: Any,
-    lookback_days: int = 60,
-    max_workers: int = 8,
-) -> pd.DataFrame:
-    """加载股票快照（每个 symbol 一行）。"""
-
-    symbols = [str(s).strip() for s in universe if str(s).strip()]
-    if not symbols:
-        return pd.DataFrame()
-
-    end = _parse_date(as_of_date)
-    start = end - _dt.timedelta(days=max(1, int(lookback_days)))
-    start_s = start.strftime("%Y-%m-%d")
-    end_s = end.strftime("%Y-%m-%d")
-
-    def load_one(sym: str) -> dict[str, Any] | None:
-        df = None
-        if hasattr(data_manager, "load_stock_data"):
-            df = data_manager.load_stock_data(sym, start_date=start_s, end_date=end_s)
-        elif hasattr(data_manager, "get_data"):
-            df = data_manager.get_data(sym, start_date=start_s, end_date=end_s)
-        if df is None:
-            return None
-        row = _safe_last_row(df)
-        if row is None:
-            return None
-        payload: dict[str, Any] = {"symbol": sym}
-        for k, v in row.items():
-            payload[str(k)] = v
-        return payload
+    try:
+        import pandas as pd
+    except Exception as exc:  # pragma: no cover
+        raise RuntimeError("pandas is required for market snapshot loading") from exc
 
     rows: list[dict[str, Any]] = []
-    if max_workers <= 1:
-        for sym in symbols:
-            item = load_one(sym)
-            if item:
-                rows.append(item)
-    else:
-        with ThreadPoolExecutor(max_workers=int(max_workers)) as ex:
-            futs = {ex.submit(load_one, sym): sym for sym in symbols}
-            for fut in as_completed(futs):
-                item = fut.result()
-                if item:
-                    rows.append(item)
+    errors: list[str] = []
+
+    for symbol in universe:
+        try:
+            df = data_manager.get_stock_data(
+                str(symbol),
+                start_date=str(as_of_date),
+                end_date=str(as_of_date),
+                with_indicators=False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{symbol}: {exc}")
+            continue
+
+        if df is None or getattr(df, "empty", True):
+            continue
+
+        try:
+            last_row = df.iloc[-1].to_dict()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{symbol}: {exc}")
+            continue
+
+        last_row["symbol"] = str(symbol)
+        rows.append(last_row)
 
     if not rows:
-        return pd.DataFrame()
+        detail = "; ".join(errors[:5])
+        raise RuntimeError(f"no market snapshot rows loaded (errors: {detail})")
 
-    df = pd.DataFrame(rows)
-    if "symbol" in df.columns:
-        df = df.set_index("symbol", drop=True)
-    return df
-
-
-__all__ = ["load_equity_market_snapshot"]
+    snapshot = pd.DataFrame(rows)
+    if "symbol" not in snapshot.columns:
+        snapshot["symbol"] = [str(s) for s in universe[: len(snapshot)]]
+    return snapshot
