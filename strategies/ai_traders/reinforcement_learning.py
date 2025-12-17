@@ -1,7 +1,6 @@
+import logging
 import numpy as np
 import pandas as pd
-
-from zinfra.logging.log_config import get_logger
 
 from .genetic_trader import GeneticOptimizer, crossover
 from .trader_stable import TradingEnv
@@ -19,7 +18,7 @@ class EvolutionManager:
             "population_size": 10,
             "mutation_strength": 0.05,
         }
-        self.logger = get_logger("EvolutionManager")
+        self.logger = logging.getLogger("EvolutionManager")
         self.traders = []
         self.best_performers = []
         self.state_size = state_size

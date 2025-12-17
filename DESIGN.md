@@ -107,3 +107,30 @@ DESIGN.md ＞ 用户当前指令 ＞ AI 默认判断。
 本文件用于固化高成本推理前提，
 
 减少重复思考，不降低分析深度
+
+
+11\. TradeGate（门禁）边界（文档约束）
+
+TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允许/证据是什么”变为可回放事实，并可被离线对照验证。
+
+- Gate 的职责（允许）
+  - 输出稳定契约的“门禁决策事实”：`trade_enabled/decision/reason/evidence/gate_version_id`；
+  - 写入落盘事实（SSOT），供回放、对照、审计与后续进化使用；
+  - 默认不改变生产交易行为（例如默认 PASS），直到离线对照（W10）证据充分。
+- Trader/Planner 的职责（禁止越界）
+  - Trader 不得依赖“隐式门禁/口头约定”；必须以落盘事实与契约为唯一依据；
+  - Planner 不得在 UI/脚本层发明新门禁规则绕开 Gate 契约。
+- 失效策略（强约束）
+  - 禁止静默降级：门禁依赖缺失/导入失败必须被健康检查与测试捕获；
+  - 对生产链路的影响必须可被回归验证（单测/集成/容器健康检查至少其一）。
+
+
+12\. 架构契约（Import Linter）
+
+分层与训练域边界以 Import Linter 合约为准（配置位置：`pyproject.toml` 的 `[tool.importlinter]`）。
+
+- 必须维持的核心契约（示例）
+  - `Layered Architecture`：`zui -> zservices -> zcore -> zinfra` 的依赖方向不得反向；
+  - `Training Layer Boundaries`：`strategies.ai_traders` 不得依赖 `zinfra/zcore/zservices/config/trad_data/news/zui`（训练域必须通过契约/类型层协作）。
+- 失效策略（强约束）
+  - 禁止静默降级：`lint-imports` 返回非 0 必须被健康检查或测试捕获（fail-fast）。

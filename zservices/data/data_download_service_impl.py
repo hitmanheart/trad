@@ -56,6 +56,7 @@ from pymongo import MongoClient
 
 from share.types import DataType
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, mongo_db_name_from_env, mongo_uri_from_env
 from zinfra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
 from zservices.data.gap_analysis_service import GapAnalysisService
 
@@ -314,11 +315,18 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
 
         # 初始化MongoDB客户端
         mongodb_config = self.get_config_value("mongodb", {})
-        mongo_uri = mongodb_config.get("uri", "mongodb://mongo:27017")
+        env_mongo_uri = mongo_uri_from_env()
+        mongo_uri = mongodb_config.get("uri") or env_mongo_uri or DEFAULT_MONGO_URI
         self.mongo_client = MongoClient(mongo_uri)
 
         # 初始化断点续传管理器
-        self.breakpoint_manager = BreakpointResumeManager(self.mongo_client)
+        env_db_name = mongo_db_name_from_env()
+        db_name = mongodb_config.get("database") or env_db_name
+        self.breakpoint_manager = (
+            BreakpointResumeManager(self.mongo_client, db_name=db_name)
+            if db_name
+            else BreakpointResumeManager(self.mongo_client)
+        )
 
         # 下载监控功能已集成到统一服务
         # 当前运行的任务
@@ -810,10 +818,13 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""
+        env_mongo_uri = mongo_uri_from_env()
+        env_db_name = mongo_db_name_from_env()
         return {
             "mongodb": {
-                "uri": "mongodb://mongo:27017",
-                "database": "trad_data",
+                "uri": env_mongo_uri or DEFAULT_MONGO_URI,
+                # 保持向后兼容：沿用历史默认值
+                "database": env_db_name or "trad_data",
                 "collection": "download_tasks"
             },
             "download": {

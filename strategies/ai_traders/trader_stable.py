@@ -1,5 +1,6 @@
+import logging
 import time
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import gymnasium as gym
 import numpy as np
@@ -10,16 +11,11 @@ from sklearn.preprocessing import StandardScaler
 from stable_baselines3 import PPO
 from stable_baselines3.common.evaluation import evaluate_policy
 
-from config import get_config
-from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
-from news.entity_relation_extractor import EntityRelationExtractor
+from share.interfaces import ICacheManager, INewsFeatureProvider
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from strategies.risk.risk_manager import RiskManager
-from trad_data.data_cache import DataCache
-from zinfra.logging.log_config import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class TradingEnv(gym.Env):
@@ -40,6 +36,7 @@ class TradingEnv(gym.Env):
         fundamental_analyzer = None,
         fundamental_weight: float = 0.15,
         enable_valuation_deviation: bool = False,
+        valuation_deviation_detector=None,
     ):
         super().__init__()
         # 处理多股票数据格式：检测是否为带前缀的列名格式
@@ -66,24 +63,10 @@ class TradingEnv(gym.Env):
 
         # 估值偏差分析支持（可选启用）
         self.enable_valuation_deviation = enable_valuation_deviation
-        self.valuation_deviation_detector = None
-        if self.enable_valuation_deviation and self.fundamental_analyzer:
-            from strategies.valuation_deviation_detector import (
-                ValuationDeviationConfig,
-                ValuationDeviationDetector,
-            )
-            # 创建估值偏差检测器配置
-            valuation_config = ValuationDeviationConfig(
-                short_term_days=30,  # 30天短期时间窗口
-                undervalued_percentile=0.2,  # 20分位数低估阈值
-                overvalued_percentile=0.8,  # 80分位数高估阈值
-                fund_flow_weight=0.3,  # 资金流向权重
-                pe_weight=0.25,  # PE权重
-                pb_weight=0.25,  # PB权重
-                ps_weight=0.25,   # PS权重
-            )
-            self.valuation_deviation_detector = ValuationDeviationDetector(
-                valuation_config, self.fundamental_analyzer,
+        self.valuation_deviation_detector = valuation_deviation_detector
+        if self.enable_valuation_deviation and self.fundamental_analyzer and self.valuation_deviation_detector is None:
+            raise ValueError(
+                "enable_valuation_deviation requires valuation_deviation_detector injected"
             )
 
         # 基本面权重配置（支持不同交易员类型使用不同权重）
@@ -612,6 +595,43 @@ class TradingEnv(gym.Env):
         }
 
 
+class _DictCacheManager(ICacheManager):
+    """最小可用的内存缓存实现（仅用于训练域隔离）。"""
+
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+    def set(self, key: str, value: Any, ttl: int | None = None, strategy: str | None = None) -> bool:
+        self._data[key] = value
+        return True
+
+    def delete(self, key: str) -> bool:
+        return self._data.pop(key, None) is not None
+
+    def exists(self, key: str) -> bool:
+        return key in self._data
+
+    def clear(self, pattern: str | None = None) -> int:
+        count = len(self._data)
+        self._data.clear()
+        return count
+
+    def get_stats(self):
+        raise NotImplementedError("DictCacheManager does not implement stats")
+
+    def register_strategy(self, strategy) -> bool:
+        return False
+
+    def get_strategy(self, name: str):
+        return None
+
+    def cleanup_expired(self) -> int:
+        return 0
+
+
 class StableTrader(BaseEnvTrader):
     """保守型AI交易员，优先考虑风险控制和资本保值。
     - 利用多种模型（PPO, SAC）进行训练，选择表现最稳健的模型。
@@ -622,22 +642,24 @@ class StableTrader(BaseEnvTrader):
     def __init__(
         self,
         config: dict,
-        news_loader: BaseNewsLoader,
-        entity_extractor: EntityRelationExtractor,
+        *,
+        news_feature_provider: INewsFeatureProvider | None = None,
+        cache_manager: ICacheManager | None = None,
     ):
         """初始化保守型交易员。
         """
         super().__init__(config)
-        self.logger = get_logger(__name__)
-        self.data_cache = DataCache()
+        self.logger = logger
+        self.cache_manager: ICacheManager = cache_manager or _DictCacheManager()
         self.risk_manager = RiskManager()
-        self.news_analyzer = NewsPolicyAnalyzer(
-            news_loader=news_loader,
-            entity_extractor=entity_extractor,
-        )
+        self.news_feature_provider = news_feature_provider
+        self.enable_news_policy_features = bool(self.config.get("enable_news_policy_features", True))
+        if self.enable_news_policy_features and self.news_feature_provider is None:
+            raise ValueError(
+                "StableTrader requires news_feature_provider when enable_news_policy_features is True"
+            )
 
-        app_config = get_config()
-        self.cache_dir = app_config.get("cache", {}).get("dir", "cache")
+        self.cache_dir = (self.config.get("cache", {}) or {}).get("dir", "cache")
 
         self.window_size = self.config.get("window_size", 30)
         self.total_timesteps = self.config.get("total_timesteps", 100000)
@@ -659,7 +681,7 @@ class StableTrader(BaseEnvTrader):
         cache_suffix = "_with_fundamental" if enable_fundamental else "_no_fundamental"
         cache_key = f"stable_trader_data_{stock_code}_{start_date}_{end_date}{cache_suffix}"
 
-        cached_df = self.data_cache.get(cache_key)
+        cached_df = self.cache_manager.get(cache_key)
         if cached_df is not None:
             self.logger.info(f"成功从缓存加载股票 {stock_code} 的数据。")
             return cached_df
@@ -679,14 +701,14 @@ class StableTrader(BaseEnvTrader):
             raise ValueError(f"无法获取股票数据: {stock_code}")
 
         df = self._calculate_technical_indicators(df)
-        df = self._integrate_news_policy_analysis(df)
+        df = self._integrate_news_policy_analysis(df, stock_code)
 
         # 集成基本面分析（如果启用）
         if enable_fundamental and self.fundamental_analyzer:
             df = self._integrate_fundamental_analysis(df, stock_code)
             self.logger.info(f"已为股票 {stock_code} 集成基本面分析特征")
 
-        self.data_cache.set(cache_key, df)
+        self.cache_manager.set(cache_key, df)
         self.logger.info(f"已将股票 {stock_code} 的处理后数据存入缓存。")
         return df
 
@@ -712,25 +734,32 @@ class StableTrader(BaseEnvTrader):
         df_copy["volume_ma10"] = ta.SMA(df_copy["volume"], timeperiod=10)
         return df_copy.dropna()
 
-    def _integrate_news_policy_analysis(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _integrate_news_policy_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
         """集成新闻和政策分析。"""
         df_copy = df.copy()
         df_copy["news_impact"] = 0.0
         df_copy["policy_impact"] = 0.0
-        for date in df_copy.index:
-            try:
-                news_impacts = self.news_analyzer.get_daily_news_impact(date.strftime("%Y-%m-%d"))
-                if news_impacts:
-                    avg_news_impact = (
-                        sum(i["impact_score"] for i in news_impacts) / len(news_impacts)
-                    )
-                    df_copy.at[date, "news_impact"] = avg_news_impact
 
-                policy_impact = self.news_analyzer.get_policy_impact(date.strftime("%Y-%m-%d"))
-                df_copy.at[date, "policy_impact"] = policy_impact
-            except Exception as e:
-                self.logger.error(f"处理日期 {date} 的新闻政策分析时出错: {e}")
-                continue
+        if not self.enable_news_policy_features:
+            return df_copy
+
+        provider = self.news_feature_provider
+        if provider is None:
+            raise RuntimeError("news_feature_provider is required but missing")
+
+        try:
+            start = df_copy.index.min().strftime("%Y-%m-%d")
+            end = df_copy.index.max().strftime("%Y-%m-%d")
+            impacts = provider.get_news_policy_impact(stock_code, start, end) or {}
+        except Exception as e:
+            self.logger.error(f"新闻/政策特征获取失败: {e}")
+            return df_copy
+
+        for date in df_copy.index:
+            key = date.strftime("%Y-%m-%d")
+            row = impacts.get(key) or {}
+            df_copy.at[date, "news_impact"] = float(row.get("news_impact", 0.0) or 0.0)
+            df_copy.at[date, "policy_impact"] = float(row.get("policy_impact", 0.0) or 0.0)
         return df_copy
 
     def _integrate_fundamental_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:

@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import Any
 
@@ -8,10 +9,8 @@ from stable_baselines3.common.evaluation import evaluate_policy
 
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from strategies.ai_traders.trader_stable import TradingEnv
-from zinfra.logging.log_config import get_logger
-from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class OpportunisticTrader(BaseEnvTrader):
@@ -29,7 +28,7 @@ class OpportunisticTrader(BaseEnvTrader):
         super().__init__(config=config)
         self.model = None
         self.is_trained = False
-        self._data_loader = None
+        self._data_loader = kwargs.get("data_loader")
 
         # 从kwargs中提取并设置属性，以满足测试期望
         self.ticker = kwargs.get("ticker")
@@ -55,12 +54,9 @@ class OpportunisticTrader(BaseEnvTrader):
     @property
     def data_loader(self):
         if self._data_loader is None:
-            # Lazy initialization of DataLoader
-            self._data_loader = (
-                get_unified_data_manager_factory()
-                .get_instance(source="local")
-                .get_loader()
-            )  # 使用本地数据源
+            raise ValueError(
+                "OpportunisticTrader.data_loader is not injected; pass `data_loader=` when constructing the trader."
+            )
         return self._data_loader
 
     def prepare_data(self, **kwargs) -> pd.DataFrame:

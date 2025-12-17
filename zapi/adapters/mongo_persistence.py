@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from zservices.autogen.persistence import MongoPersistenceAdapter as BaseMongoPersistenceAdapter
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_uri
 
 
 class MongoPersistenceAdapter(BaseMongoPersistenceAdapter):
@@ -80,8 +81,9 @@ def get_db_adapter() -> MongoPersistenceAdapter:
     """
     global _db_adapter_instance
     if _db_adapter_instance is None:
+        mongo_uri = resolve_mongo_uri(default=DEFAULT_MONGO_URI)
         _db_adapter_instance = MongoPersistenceAdapter(
-            connection_string="mongodb://mongo:27017",
+            connection_string=mongo_uri,
             database_name="evolution_data",
             collection_name="runs",
         )

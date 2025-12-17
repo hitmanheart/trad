@@ -387,3 +387,25 @@ trad_data/environment_partitions/
 !news_entity_mapping.json
 !news_topics.json
 !signal_caps.json
+
+# ---------------------------
+# Re-ignore generated artifacts (whitelists above can re-include them)
+# ---------------------------
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.import_linter_cache/
+.pytest_tmp/
+# ---------------------------
+# Root markdown policy
+#   - Track only: README.md, readme2.md, AGENT.md, DESIGN.md
+#   - Ignore all other root-level *.md
+# ---------------------------
+/*.md
+!/README.md
+!/readme.md
+!/readme2.md
+!/AGENT.md
+!/DESIGN.md

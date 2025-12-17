@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 
 import gymnasium as gym
@@ -8,9 +9,8 @@ from stable_baselines3 import SAC
 from stable_baselines3.common.evaluation import evaluate_policy
 
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
-from zinfra.logging.log_config import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class ExplorerTradingEnv(gym.Env):

@@ -8,14 +8,18 @@ import torch
 from stable_baselines3.common.base_class import BaseAlgorithm
 from torch import nn
 
-from zinfra.persistence.i_model_persistence import (
-    IModelPersistence,
-    ModelNotFoundError,
-    ModelPersistenceError,
-)
-from zinfra.persistence.model_persistence_factory import get_default_model_persistence
+from share.di import ServiceNotFoundError, get_global_registry
+from share.interfaces import IModelArtifactStore
 
 logger = logging.getLogger(__name__)
+
+
+class ModelPersistenceError(RuntimeError):
+    pass
+
+
+class ModelNotFoundError(FileNotFoundError):
+    pass
 
 
 class ModelFormat(Enum):
@@ -127,13 +131,18 @@ class ModelPersistenceManager:
     提供统一的模型文件管理、元数据管理和版本控制功能。
     """
 
-    def __init__(self, persistence: IModelPersistence | None = None):
+    def __init__(self, artifact_store: IModelArtifactStore | None = None):
         """初始化模型持久化管理器。
         Args:
-            persistence: 持久化接口实例，如果为None则使用默认实例
+            artifact_store: 由上层（zinfra/zservices）注入的模型产物存储实现；训练域不再直接依赖持久化实现层。
         """
-        self._persistence = persistence or get_default_model_persistence()
+        self._artifact_store = artifact_store
         logger.info("初始化统一模型持久化管理器")
+
+    def _require_store(self) -> IModelArtifactStore:
+        if self._artifact_store is None:
+            raise ModelPersistenceError("IModelArtifactStore 未注入，无法进行模型持久化操作")
+        return self._artifact_store
 
     def save_model(
         self,
@@ -209,10 +218,11 @@ class ModelPersistenceManager:
                 is_production=is_production,
             )
 
-            # 保存模型
-            result = self._persistence.save_model(
-                model=model, model_id=model_id, metadata=metadata.to_dict(), **kwargs,
-            )
+            # 保存模型（训练域仅调用契约，不绑定具体实现）
+            store = self._require_store()
+            payload = metadata.to_dict()
+            payload.update(kwargs)
+            result = store.save_model(model_key=model_id, model_obj=model, metadata=payload)
 
             logger.info(f"模型保存成功: {model_id} ({trainer_id})")
             return result
@@ -235,15 +245,16 @@ class ModelPersistenceManager:
 
         """
         try:
-            if not self._persistence.exists(model_id):
-                raise ModelNotFoundError(f"模型不存在: {model_id}")
+            store = self._require_store()
 
             # 加载模型
-            model = self._persistence.load_model(model_id=model_id, model_class=model_class)
+            model = store.load_model(artifact_id=model_id)
 
             # 获取元数据
-            metadata_dict = self._persistence.get_metadata(model_id)
-            metadata = ModelMetadata.from_dict(metadata_dict)
+            metadata_items = store.list_models(prefix=model_id)
+            if not metadata_items:
+                raise ModelNotFoundError(f"模型元数据不存在: {model_id}")
+            metadata = ModelMetadata.from_dict(metadata_items[0])
 
             # 处理PyTorch模型的设备设置
             if isinstance(model, nn.Module) and device:
@@ -523,7 +534,11 @@ def get_model_persistence_manager() -> ModelPersistenceManager:
     """
     global _global_persistence_manager
     if _global_persistence_manager is None:
-        _global_persistence_manager = ModelPersistenceManager()
+        try:
+            store = get_global_registry().get_service(IModelArtifactStore)
+        except ServiceNotFoundError:
+            store = None
+        _global_persistence_manager = ModelPersistenceManager(artifact_store=store)
     return _global_persistence_manager
 
 

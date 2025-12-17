@@ -13,7 +13,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from zservices.jobs.data_update_scheduler import TaskPriority
+from share.types.training_types import TrainingTaskPriority
 
 from .role_training_engines import RoleType, create_role_training_engine
 from .unified_training_engine import ModelType, TrainingConfig, TrainingMode, UnifiedTrainingEngine
@@ -29,7 +29,7 @@ class TrainingTask:
     task_id: str
     model_name: str
     task_type: str  # "supervised", "reinforcement", "hybrid"
-    priority: TaskPriority
+    priority: TrainingTaskPriority
     training_data_path: str
     config_params: dict[str, Any] = field(default_factory=dict)
     created_at: datetime.datetime = field(default_factory=datetime.datetime.now)
@@ -126,10 +126,10 @@ class UnifiedTrainingCoordinator:
 
         # 任务队列 - 按优先级分组
         self.task_queues = {
-            TaskPriority.EMERGENCY: deque(),
-            TaskPriority.HIGH: deque(),
-            TaskPriority.NORMAL: deque(),
-            TaskPriority.LOW: deque(),
+            TrainingTaskPriority.CRITICAL: deque(),
+            TrainingTaskPriority.HIGH: deque(),
+            TrainingTaskPriority.MEDIUM: deque(),
+            TrainingTaskPriority.LOW: deque(),
         }
 
         # 运行状态
@@ -188,7 +188,7 @@ class UnifiedTrainingCoordinator:
             self.task_queues[task.priority].append(task)
 
         logger.info(
-            f"添加训练任务: {task.task_id}, 优先级: {task.priority.value}, 类型: {task.task_type}",
+            f"添加训练任务: {task.task_id}, 优先级: {task.priority.name}, 类型: {task.task_type}",
         )
         return task.task_id
 
@@ -223,10 +223,10 @@ class UnifiedTrainingCoordinator:
 
             # 按优先级顺序获取任务
             for priority in [
-                TaskPriority.EMERGENCY,
-                TaskPriority.HIGH,
-                TaskPriority.NORMAL,
-                TaskPriority.LOW,
+                TrainingTaskPriority.CRITICAL,
+                TrainingTaskPriority.HIGH,
+                TrainingTaskPriority.MEDIUM,
+                TrainingTaskPriority.LOW,
             ]:
                 queue = self.task_queues[priority]
 

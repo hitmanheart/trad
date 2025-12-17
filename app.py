@@ -4,6 +4,7 @@ Support CLI mode and Web interface mode
 """
 
 import argparse
+import os
 import sys
 
 from zinfra.logging.log_config import get_logger
@@ -17,6 +18,14 @@ def start_web_interface():
     try:
         import subprocess
 
+        server_port = os.getenv("TRAD_WEB_PORT", "8501").strip()
+        if not server_port.isdigit():
+            raise ValueError(f"Invalid TRAD_WEB_PORT: {server_port!r}")
+
+        server_address = os.getenv("TRAD_WEB_ADDRESS", "0.0.0.0").strip()
+        if not server_address:
+            raise ValueError("TRAD_WEB_ADDRESS must not be empty")
+
         # Use current Python environment to start Streamlit
         cmd = [
             sys.executable,
@@ -24,8 +33,8 @@ def start_web_interface():
             "streamlit",
             "run",
             "dashboard.py",
-            "--server.port=8501",
-            "--server.address=0.0.0.0",
+            f"--server.port={server_port}",
+            f"--server.address={server_address}",
         ]
         logger.info(f"Executing command: {' '.join(cmd)}")
         result = subprocess.run(cmd, check=True)

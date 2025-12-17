@@ -271,6 +271,8 @@ class StableExpert(BaseExpert):
             "model_type": config.get("model_type", "PPO"),
             "enable_fundamental": config.get("enable_fundamental", True),
             "fundamental_weight": config.get("fundamental_weight", 0.15),
+            # 训练域边界：StableTrader 的新闻/政策特征需要通过注入提供；专家模型默认关闭该特征
+            "enable_news_policy_features": False,
             "window_size": config.get("window_size", 30),
             "total_timesteps": config.get("total_timesteps", 100000),
         }
@@ -1250,7 +1252,9 @@ class ExpertModelFactory:
         if expert_type == ExpertType.STABLE:
             from strategies.ai_traders.trader_stable import StableTrader
 
-            return StableTrader(config)
+            cfg = dict(config)
+            cfg.setdefault("enable_news_policy_features", False)
+            return StableTrader(cfg)
         if expert_type == ExpertType.OPPORTUNISTIC:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
@@ -1268,7 +1272,9 @@ class ExpertModelFactory:
             # 自定义专家类型，使用StableTrader作为默认实现
             from strategies.ai_traders.trader_stable import StableTrader
 
-            return StableTrader(config)
+            cfg = dict(config)
+            cfg.setdefault("enable_news_policy_features", False)
+            return StableTrader(cfg)
         raise ValueError(f"不支持的专家类型: {expert_type.value}")
 
 

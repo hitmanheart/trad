@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Migrated to share.types.training_types - 2024-12-19
 from share.types.training_types import TrainingMode
-from zinfra.base.audit import generate_trace_id
+from share.utils.trace_utils import generate_trace_id
 
 # Backward compatibility imports
 

@@ -1,12 +1,11 @@
+import logging
+from typing import Any
+
 import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
-from trad_data.sources.tushare.tushare_config import TushareConfig
-from trad_data.sources.tushare.tushare_loader import TushareLoader
-from zinfra.logging.log_config import get_logger
-
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class FundamentalAnalyzer:
@@ -18,7 +17,7 @@ class FundamentalAnalyzer:
         self,
         config: dict | None = None,
         data_processor=None,
-        tushare_loader: TushareLoader | None = None,
+        tushare_loader: Any | None = None,
     ):
         """初始化基本面分析模块
         :param config: 配置字典
@@ -44,16 +43,8 @@ class FundamentalAnalyzer:
         self.data_processor = data_processor
         self.tushare_loader = tushare_loader
 
-        # 如果没有提供tushare_loader，尝试创建一个默认实例
         if self.tushare_loader is None:
-            try:
-                # 使用默认配置创建TushareLoader
-                tushare_config = TushareConfig()
-                self.tushare_loader = TushareLoader(tushare_config)
-                logger.info("已创建默认TushareLoader实例")
-            except Exception as e:
-                logger.warning(f"无法创建TushareLoader实例: {e}，将使用模拟数据模式")
-                self.tushare_loader = None
+            logger.warning("未注入 tushare_loader，FundamentalAnalyzer 将处于无数据模式（返回空数据）")
         logger.info("基本面分析模块初始化完成")
 
     def get_fundamental_data(

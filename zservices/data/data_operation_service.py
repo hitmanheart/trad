@@ -40,6 +40,12 @@ else:
     DataLoader = Any  # 运行时使用Any类型
     ServiceOrchestrator = Any  # 运行时使用Any类型
 
+from zinfra.config.mongo_settings import (
+    DEFAULT_MONGO_URI,
+    mongo_db_name_from_env,
+    mongo_uri_from_env,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -1061,8 +1067,11 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             from pymongo import MongoClient
 
             # 连接MongoDB
-            client = MongoClient("mongodb://mongo:27017")
-            db = client["trad_test"]  # 使用测试数据库
+            mongo_uri = mongo_uri_from_env() or DEFAULT_MONGO_URI
+            db_name = mongo_db_name_from_env() or "trad_test"
+
+            client = MongoClient(mongo_uri)
+            db = client[db_name]
             collection = db["audit_logs"]
 
             # 构建查询
@@ -1109,6 +1118,8 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             client.close()
             return history
 
+        except ValueError:
+            raise
         except Exception as e:
             self.logger.error(f"获取操作历史记录失败: {e}")
             # 返回空列表而不是抛出异常，保证系统稳定性

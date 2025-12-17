@@ -15,6 +15,7 @@ from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
 from zinfra.logging.log_config import get_logger
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, mongo_uri_from_env
 
 from .i_model_persistence import IModelPersistence, ModelNotFoundError, ModelPersistenceError
 
@@ -34,7 +35,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
     def __init__(
         self,
-        connection_string: str = "mongodb://mongo:27017",
+        connection_string: str = DEFAULT_MONGO_URI,
         database_name: str = "trading_models",
         collection_name: str = "model_metadata",
         gridfs_bucket: str = "model_files",
@@ -50,6 +51,10 @@ class MongoDBModelPersistence(IModelPersistence):
             use_gridfs_threshold: 使用GridFS的文件大小阈值（字节）
 
         """
+        env_mongo_uri = mongo_uri_from_env()
+        if env_mongo_uri and connection_string == DEFAULT_MONGO_URI:
+            connection_string = env_mongo_uri
+
         self.connection_string = connection_string
         self.database_name = database_name
         self.collection_name = collection_name

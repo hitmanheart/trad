@@ -256,31 +256,143 @@ def get_global_registry() -> ServiceRegistry:
         with _registry_lock:
             if _global_registry is None:
                 _global_registry = ServiceRegistry()
-                # 初始化核心服务
                 _initialize_core_services(_global_registry)
     return _global_registry
 
 
 def _initialize_core_services(registry: ServiceRegistry) -> None:
-    """初始化核心服务"""
-    try:
-        from share.interfaces.i_audit_service import IAuditService
-        from share.interfaces.i_logger import ILogger
-        from zinfra.adapters.audit_service_adapter import AuditServiceAdapter
-        from zinfra.adapters.logger_adapter import LoggerAdapter
+    """初始化核心服务（Share-only）。
 
-        # 注册日志服务
-        logger_instance = LoggerAdapter("global", "INFO")
-        registry.register_service(ILogger, logger_instance, singleton=True)
+    目标：
+    - 保证核心链路在 import 阶段可获取 ILogger/IAuditService；
+    - 不引入 zinfra/zcore/zservices 等上层依赖，避免破坏训练域边界与分层契约。
+    """
 
-        # 注册审计服务
-        audit_instance = AuditServiceAdapter()
-        registry.register_service(IAuditService, audit_instance, singleton=True)
+    from share.interfaces.i_audit_service import AuditAction, IAuditService
+    from share.interfaces.i_logger import ILogger
+    from share.types import AuditLevel
 
-    except ImportError as e:
-        # 如果导入失败，记录错误但不阻止注册表创建
-        import logging
-        logging.getLogger(__name__).warning(f"Failed to initialize core services: {e}")
+    class _StdlibLogger(ILogger):
+        def __init__(self, name: str = "global") -> None:
+            self._logger = logging.getLogger(name)
+            self._context: dict[str, Any] = {}
+
+        def set_context(self, **kwargs: Any) -> None:
+            self._context.update(kwargs)
+
+        def clear_context(self) -> None:
+            self._context.clear()
+
+        def debug(self, message: str, **kwargs: Any) -> None:
+            self._logger.debug(message, extra={**self._context, **kwargs})
+
+        def info(self, message: str, **kwargs: Any) -> None:
+            self._logger.info(message, extra={**self._context, **kwargs})
+
+        def warning(self, message: str, **kwargs: Any) -> None:
+            self._logger.warning(message, extra={**self._context, **kwargs})
+
+        def error(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:
+            if exception is not None:
+                kwargs = {**kwargs, "exception": repr(exception)}
+            self._logger.error(message, extra={**self._context, **kwargs})
+
+        def critical(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:
+            if exception is not None:
+                kwargs = {**kwargs, "exception": repr(exception)}
+            self._logger.critical(message, extra={**self._context, **kwargs})
+
+        def log(self, level: str, message: str, **kwargs: Any) -> None:
+            level_upper = level.upper()
+            fn = getattr(self._logger, level_upper.lower(), None)
+            if callable(fn):
+                fn(message, extra={**self._context, **kwargs})
+            else:
+                self._logger.info(message, extra={**self._context, **kwargs})
+
+    class _StdlibAuditService(IAuditService):
+        def __init__(self, logger: _StdlibLogger) -> None:
+            self._logger = logger
+            self._context: dict[str, Any] = {}
+
+        def generate_trace_id(self) -> str:
+            return generate_trace_id()
+
+        def log_audit(
+            self,
+            action: AuditAction,
+            resource: str,
+            level: AuditLevel = AuditLevel.MEDIUM,
+            user_id: str | None = None,
+            trace_id: str | None = None,
+            **kwargs: Any,
+        ) -> None:
+            payload = {
+                "action": getattr(action, "value", str(action)),
+                "resource": resource,
+                "level": getattr(level, "value", str(level)),
+                "user_id": user_id,
+                "trace_id": trace_id or self.generate_trace_id(),
+                **kwargs,
+            }
+            self._logger.info("audit", **payload)
+
+        def start_audit_session(self, session_id: str, user_id: str | None = None) -> str:
+            trace_id = self.generate_trace_id()
+            self._context = {"session_id": session_id, "user_id": user_id, "trace_id": trace_id}
+            self._logger.info("audit_session_start", **self._context)
+            return trace_id
+
+        def end_audit_session(self, trace_id: str, status: str = "success") -> None:
+            self._logger.info("audit_session_end", trace_id=trace_id, status=status, **self._context)
+            self._context = {}
+
+        def log_performance_audit(
+            self,
+            operation: str,
+            duration_ms: float,
+            trace_id: str | None = None,
+            **kwargs: Any,
+        ) -> None:
+            self._logger.info(
+                "performance_audit",
+                operation=operation,
+                duration_ms=duration_ms,
+                trace_id=trace_id or self.generate_trace_id(),
+                **kwargs,
+            )
+
+        def log_security_audit(
+            self,
+            event: str,
+            level: AuditLevel,
+            user_id: str | None = None,
+            ip_address: str | None = None,
+            trace_id: str | None = None,
+            **kwargs: Any,
+        ) -> None:
+            self._logger.warning(
+                "security_audit",
+                event=event,
+                level=getattr(level, "value", str(level)),
+                user_id=user_id,
+                ip_address=ip_address,
+                trace_id=trace_id or self.generate_trace_id(),
+                **kwargs,
+            )
+
+        def get_audit_context(self) -> dict[str, Any]:
+            return dict(self._context)
+
+        def set_audit_context(self, **kwargs: Any) -> None:
+            self._context.update(kwargs)
+
+        def clear_audit_context(self) -> None:
+            self._context.clear()
+
+    logger_instance = _StdlibLogger("global")
+    registry.register_service(ILogger, logger_instance, singleton=True)
+    registry.register_service(IAuditService, _StdlibAuditService(logger_instance), singleton=True)
 
 
 def reset_global_registry() -> None:

@@ -45,6 +45,39 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+class _TrainingManagerNewsFeatureProvider:
+    """将 news 实现适配为 Share 层 INewsFeatureProvider（供训练域注入使用）。"""
+
+    def __init__(self, *, news_loader: BaseNewsLoader, entity_extractor: EntityRelationExtractor) -> None:
+        from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
+
+        self._analyzer = NewsPolicyAnalyzer(news_loader=news_loader, entity_extractor=entity_extractor)
+
+    def get_news_policy_impact(self, symbol: str, start_date: str, end_date: str) -> dict[str, dict[str, float]]:
+        import pandas as pd
+
+        result: dict[str, dict[str, float]] = {}
+        for dt in pd.date_range(start=start_date, end=end_date, freq="D"):
+            date_str = dt.strftime("%Y-%m-%d")
+            try:
+                news_impacts = self._analyzer.get_daily_news_impact(date_str) or []
+                avg_news_impact = (
+                    sum(i.get("impact_score", 0.0) for i in news_impacts) / len(news_impacts)
+                    if news_impacts
+                    else 0.0
+                )
+                policy_impact = float(self._analyzer.get_policy_impact(date_str) or 0.0)
+                result[date_str] = {
+                    "news_impact": float(avg_news_impact),
+                    "policy_impact": float(policy_impact),
+                }
+            except Exception:
+                # 训练域会以 0.0 填充缺失值；这里不抛出避免单日数据失败中断全链路
+                result[date_str] = {"news_impact": 0.0, "policy_impact": 0.0}
+
+        return result
+
+
 class StageOneStatus(TypedDict):
     completed: bool
     progress: int
@@ -151,12 +184,20 @@ class TrainingManager(TrainingOrchestratorInterface):
         self.market_judge = MarketEnvJudgeService()
         self.risk_manager = RiskManager()
         unified_config = get_config()
+
+        stable_config = dict(unified_config)
+        stable_config.setdefault("enable_news_policy_features", True)
+        news_feature_provider = _TrainingManagerNewsFeatureProvider(
+            news_loader=_news_loader,
+            entity_extractor=_entity_extractor,
+        )
         self.traders = {
             "stable": StableTrader(
-                unified_config, news_loader=_news_loader, entity_extractor=_entity_extractor,
+                stable_config,
+                news_feature_provider=news_feature_provider,
             ),
             "trend": TrendTrader(unified_config),
-            "opportunistic": OpportunisticTrader(unified_config),
+            "opportunistic": OpportunisticTrader(unified_config, data_loader=self.data_loader),
         }
 
         # 注册训练引擎到编排器
@@ -296,20 +337,11 @@ class TrainingManager(TrainingOrchestratorInterface):
         """提交训练任务"""
         if not self.legacy_mode:
             # 新编排器模式：使用UnifiedTrainingCoordinator
-            from zinfra.jobs.data_update_scheduler import TaskPriority
-
-            priority_mapping = {
-                TrainingTaskPriority.LOW: TaskPriority.LOW,
-                TrainingTaskPriority.MEDIUM: TaskPriority.NORMAL,
-                TrainingTaskPriority.HIGH: TaskPriority.HIGH,
-                TrainingTaskPriority.CRITICAL: TaskPriority.EMERGENCY,
-            }
-
             training_task = TrainingTask(
                 task_id=task_config.task_id,
                 model_name=task_config.task_id,  # 使用task_id作为model_name
                 task_type=task_config.task_type.value,
-                priority=priority_mapping[task_config.priority],
+                priority=task_config.priority,
                 training_data_path="",  # 默认空路径，实际训练时会设置
                 config_params=task_config.parameters or {},
             )

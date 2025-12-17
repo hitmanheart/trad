@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Any
 
 from zinfra.logging.log_config import get_logger
+from zinfra.config.mongo_settings import mongo_db_name_from_env, mongo_uri_from_env
 
 from .filesystem_model_persistence import FileSystemModelPersistence
 from .i_model_persistence import IModelPersistence, ModelPersistenceError
@@ -129,13 +130,13 @@ class ModelPersistenceFactory:
                 logger.warning(f"无效的持久化类型环境变量: {env_type}")
 
         # MongoDB配置
-        mongo_uri = os.getenv("MONGODB_URI")
-        if mongo_uri:
-            config["mongodb"]["connection_string"] = mongo_uri
+        env_mongo_uri = mongo_uri_from_env()
+        if env_mongo_uri:
+            config["mongodb"]["connection_string"] = env_mongo_uri
 
-        mongo_db = os.getenv("MONGODB_DATABASE")
-        if mongo_db:
-            config["mongodb"]["database_name"] = mongo_db
+        env_mongo_db = mongo_db_name_from_env()
+        if env_mongo_db:
+            config["mongodb"]["database_name"] = env_mongo_db
 
         # 文件系统配置
         fs_base_dir = os.getenv("MODEL_BASE_DIR")

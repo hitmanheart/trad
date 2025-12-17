@@ -6,24 +6,95 @@
 import logging
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote_plus
 
 from pymongo import MongoClient
+from zinfra.config.mongo_settings import mongo_db_name_from_env, mongo_uri_from_env
 
 logger = logging.getLogger(__name__)
+
+
+def _build_mongo_uri_from_config(mongodb_config: dict[str, Any]) -> tuple[str | None, str | None]:
+    host = mongodb_config.get("host")
+    port = mongodb_config.get("port")
+    database = mongodb_config.get("database")
+    username = mongodb_config.get("username")
+    password = mongodb_config.get("password")
+
+    if not host or not port:
+        return None, database
+
+    auth = ""
+    if username:
+        user = quote_plus(str(username))
+        pwd = quote_plus("" if password is None else str(password))
+        auth = f"{user}:{pwd}@"
+
+    uri = f"mongodb://{auth}{host}:{port}"
+    return uri, database
+
+
+def _resolve_task_queue_mongo_settings(
+    *,
+    mongo_uri: str | None,
+    db_name: str | None,
+) -> tuple[str, str]:
+    """解析任务队列 Mongo 配置。
+
+    优先级（高 -> 低）：
+    1) 显式传入参数
+    2) 环境变量（TRAD_MONGO_URI / TRAD_MONGO_DB_NAME）
+    3) 统一配置（config.unified_config_v2.get_mongodb_config）
+    4) 旧默认值（保持向后兼容）
+    """
+
+    if mongo_uri and db_name:
+        return mongo_uri, db_name
+
+    env_mongo_uri = mongo_uri_from_env()
+    env_db_name = mongo_db_name_from_env()
+
+    resolved_mongo_uri = mongo_uri or env_mongo_uri
+    resolved_db_name = db_name or env_db_name
+
+    if resolved_mongo_uri and resolved_db_name:
+        return resolved_mongo_uri, resolved_db_name
+
+    try:
+        from config.unified_config_v2 import get_mongodb_config
+
+        mongodb_config = get_mongodb_config()
+        config_uri, config_db_name = _build_mongo_uri_from_config(mongodb_config)
+        if not resolved_mongo_uri and config_uri:
+            resolved_mongo_uri = config_uri
+        if not resolved_db_name and config_db_name:
+            resolved_db_name = config_db_name
+    except Exception as e:
+        logger.debug(f"无法从统一配置读取 Mongo 设置，将回退到默认值: {e}")
+
+    resolved_mongo_uri = resolved_mongo_uri or "mongodb://mongo:27017"
+    resolved_db_name = resolved_db_name or "trad_test"
+
+    return resolved_mongo_uri, resolved_db_name
 
 
 class TaskQueueManager:
     """MongoDB任务队列管理器"""
 
-    def __init__(self, mongo_uri: str = "mongodb://mongo:27017", db_name: str = "trad_test"):
+    def __init__(self, mongo_uri: str | None = None, db_name: str | None = None):
         """初始化任务队列管理器
 
         Args:
             mongo_uri: MongoDB连接URI
             db_name: 数据库名称
         """
-        self.client = MongoClient(mongo_uri)
-        self.db = self.client[db_name]
+        resolved_mongo_uri, resolved_db_name = _resolve_task_queue_mongo_settings(
+            mongo_uri=mongo_uri,
+            db_name=db_name,
+        )
+
+        self.client = MongoClient(resolved_mongo_uri)
+        self.db = self.client[resolved_db_name]
         self.tasks = self.db["download_tasks"]
 
         # 创建索引

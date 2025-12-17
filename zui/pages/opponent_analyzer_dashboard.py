@@ -10,6 +10,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from pymongo import MongoClient
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, mongo_db_name_from_env, mongo_uri_from_env
 
 
 class OpponentAnalyzerDashboard:
@@ -28,9 +29,12 @@ class OpponentAnalyzerDashboard:
         """Ensure MongoDB connection is established (lazy initialization)"""
         if self._mongo_client is None:
             try:
+                mongo_uri = mongo_uri_from_env() or DEFAULT_MONGO_URI_SLASH
+                db_name = mongo_db_name_from_env() or "trad_db"
+
                 # Use shorter timeout to fail fast if MongoDB is unavailable
                 self._mongo_client = MongoClient(
-                    "mongodb://mongo:27017/",
+                    mongo_uri,
                     serverSelectionTimeoutMS=2000,  # 2 second timeout
                     connectTimeoutMS=2000,
                     socketTimeoutMS=5000,
@@ -38,7 +42,7 @@ class OpponentAnalyzerDashboard:
                 # Test connection
                 self._mongo_client.admin.command("ping")
 
-                self._db = self._mongo_client["trad_db"]
+                self._db = self._mongo_client[db_name]
                 self._analysis_collection = self._db["opponent_analysis"]
                 self._accuracy_collection = self._db["opponent_analysis_accuracy"]
                 self._connection_error = None
@@ -84,7 +88,9 @@ class OpponentAnalyzerDashboard:
 
             # Show connection details
             with st.expander("连接详情"):
-                st.code("连接地址: mongodb://mongo:27017/\n数据库: trad_db\n超时设置: 2秒")
+                mongo_uri = mongo_uri_from_env() or DEFAULT_MONGO_URI_SLASH
+                db_name = mongo_db_name_from_env() or "trad_db"
+                st.code(f"连接地址: {mongo_uri}\n数据库: {db_name}\n超时设置: 2秒")
                 st.markdown("### 解决方法：")
                 st.markdown("1. 检查Docker容器状态: `docker compose ps`")
                 st.markdown("2. 启动MongoDB: `docker compose up -d mongo`")

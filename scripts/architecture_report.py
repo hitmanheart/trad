@@ -1,10 +1,13 @@
-"""æ¶ææ¥åçæå¨
-åæé¡¹ç®æ¶æå¥åº·åº¦,çæç»¼åæ¥å,åæ¬:
-1. import-linterè¿è§æ£æ¥
-2. ä»£ç å¤æåº¦åæ
-3. éå¤ä»£ç æ£æµ
-4. å¤§æä»¶è¯å«
-5. æ¶æå¥åº·åº¦è¯å
+"""架构报告生成器。
+
+用于分析项目架构健康度并生成综合报告，包含：
+1) import-linter 合约检查（lint-imports）
+2) 复杂度分析（radon，如可用）
+3) 大文件识别（简单统计）
+
+注意：
+- 本脚本只负责“报告生成”，不负责修复。
+- 生成的报告写入 `reports/architecture/`。
 """
 import json
 import subprocess
@@ -15,45 +18,49 @@ from typing import Any
 
 
 class ArchitectureReporter:
-    """æ¶ææ¥åçæå¨"""
+    """架构报告生成器。"""
 
     def __init__(self, project_root: str = "."):
         self.project_root = Path(project_root)
         self.reports_dir = self.project_root / "reports" / "architecture"
         self.reports_dir.mkdir(parents=True, exist_ok=True)
 
-    def generate_report(self) -> dict[str, Any]:
-        """çæå®æ´çæ¶ææ¥å"""
-        print("ð çææ¶ææ¥å...")
+    def generate_report(self, *, quick: bool = False) -> dict[str, Any]:
+        """生成完整的架构报告。
+
+        Args:
+            quick: True 时只运行 import-linter，跳过复杂度与大文件扫描。
+        """
+        print("生成架构报告...")
 
         report = {
             "timestamp": datetime.now().isoformat(),
             "project_root": str(self.project_root),
             "import_linter": self._run_import_linter(),
-            "complexity": self._analyze_complexity(),
-            "duplicates": self._detect_duplicates(),
+            "complexity": {"available": False, "skipped": True} if quick else self._analyze_complexity(),
+            "duplicates": {"available": False, "skipped": True} if quick else self._detect_duplicates(),
             "summary": {},
         }
 
-        # çææ¥åæè¦
+        # 生成报告摘要
         report["summary"] = self._generate_summary(report)
 
-        # ä¿å­æ¥å
+        # 保存报告
         report_file = self.reports_dir / (
             f"architecture_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         )
         with open(report_file, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
 
-        print(f"ð æ¶ææ¥åå·²ä¿å­: {report_file}")
+        print(f"架构报告已保存: {report_file}")
         return report
 
     def _run_import_linter(self) -> dict[str, Any]:
-        """è¿è¡import-linteræ£æ¥"""
-        print("ð¦ è¿è¡import-linteræ£æ¥...")
+        """运行 import-linter 检查。"""
+        print("运行 import-linter 检查...")
         try:
             result = subprocess.run(
-                ["lint-imports"],
+                ["lint-imports", "--config", "pyproject.toml"],
                 check=False, capture_output=True,
                 text=True,
                 cwd=self.project_root,
@@ -71,14 +78,14 @@ class ArchitectureReporter:
             return {"available": False, "error": str(e)}
 
     def _parse_violations(self, output: str) -> list[dict[str, Any]]:
-        """è§£æ import-linter è¾åºä¸­çè¿è§ä¿¡æ¯"""
+        """解析 import-linter 输出中的违规信息。"""
         violations = []
         lines = output.split("\n")
         current_contract = None
 
         for line in lines:
             line = line.strip()
-            # æ£æµåçº¦åç§°
+            # 检测合约名称
             if "is not allowed to import" in line:
                 parts = line.split(" is not allowed to import ")
                 if len(parts) == 2:
@@ -86,9 +93,9 @@ class ArchitectureReporter:
                     target = parts[1].rstrip(":")
                     current_contract = f"{source} -> {target}"
 
-            # æ£æµå·ä½è¿è§
+            # 检测具体违规
             elif line.startswith("- ") and " -> " in line and current_contract:
-                violation_line = line[2:]  # ç§»é¤ "- "
+                violation_line = line[2:]  # 移除 "- "
                 if " (l." in violation_line:
                     import_info, line_info = violation_line.split(" (l.", 1)
                     line_numbers = line_info.rstrip(")").split(", ")
@@ -102,10 +109,10 @@ class ArchitectureReporter:
         return violations
 
     def _analyze_complexity(self) -> dict[str, Any]:
-        """åæä»£ç å¤æåº¦"""
-        print("ð åæä»£ç å¤æåº¦...")
+        """分析代码复杂度。"""
+        print("分析代码复杂度...")
         try:
-            # ä½¿ç¨ radon åæå¤æåº¦(å¦å¯ç¨)
+            # 使用 radon 分析复杂度（如可用）
             result = subprocess.run(
                 ["python", "-m", "radon", "cc", ".", "--json"],
                 check=False, capture_output=True,
@@ -124,14 +131,14 @@ class ArchitectureReporter:
             return {"available": False, "error": str(e)}
 
     def _summarize_complexity(self, complexity_data: dict) -> dict[str, Any]:
-        """æ±æ»å¤æåº¦æ°æ®"""
+        """汇总复杂度数据。"""
         total_functions = 0
         high_complexity = 0
 
         for _file_path, functions in complexity_data.items():
             for func in functions:
                 total_functions += 1
-                if func.get("complexity", 0) > 10:  # é«å¤æåº¦éå¼
+                if func.get("complexity", 0) > 10:  # 高复杂度阈值
                     high_complexity += 1
 
         return {
@@ -141,10 +148,10 @@ class ArchitectureReporter:
         }
 
     def _detect_duplicates(self) -> dict[str, Any]:
-        """æ£æµéå¤ä»£ç """
-        print("ð æ£æµéå¤ä»£ç ...")
+        """检测重复代码（简化实现：大文件统计）。"""
+        print("检测重复代码（简化统计）...")
         try:
-            # ä½¿ç¨ç®åçæä»¶å¤§å°ç»è®¡
+            # 使用简单的文件大小统计
             python_files = list(self.project_root.rglob("*.py"))
             file_stats = []
 
@@ -172,112 +179,122 @@ class ArchitectureReporter:
             return {"available": False, "error": str(e)}
 
     def _generate_summary(self, report: dict[str, Any]) -> dict[str, Any]:
-        """çææ¥åæè¦"""
+        """生成报告摘要。"""
         summary = {
-            "health_score": 100,  # åºç¡åæ°
+            "health_score": 100,  # 基础分数
             "issues": [],
             "recommendations": [],
         }
 
-        # æ£æ¥import-linterè¿è§
+        # 检查 import-linter 违规
         if report["import_linter"].get("violations"):
             violation_count = len(report["import_linter"]["violations"])
             summary["health_score"] -= min(50, violation_count * 5)
-            summary["issues"].append(f"åç° {violation_count} ä¸ªæ¶æè¿è§")
+            summary["issues"].append(f"发现 {violation_count} 个架构违规")
 
-        # æ£æ¥å¤æåº¦
+        # 检查复杂度
         if report["complexity"].get("available"):
             complexity_summary = report["complexity"]["summary"]
             high_complexity_ratio = complexity_summary.get("high_complexity_ratio", 0)
-            if high_complexity_ratio > 0.1:  # 10%ä»¥ä¸é«å¤æåº¦
+            if high_complexity_ratio > 0.1:  # 10% 以上高复杂度
                 summary["health_score"] -= 20
-                summary["issues"].append(f"é«å¤æåº¦å½æ°æ¯ä¾: {high_complexity_ratio:.1%}")
+                summary["issues"].append(f"高复杂度函数比例: {high_complexity_ratio:.1%}")
 
-        # æ£æ¥å¤§æä»¶
+        # 检查大文件
         if report["duplicates"].get("available"):
             large_files = report["duplicates"]["large_files"]
             if len(large_files) > 5:
                 summary["health_score"] -= 10
-                summary["issues"].append(f"åç° {len(large_files)} ä¸ªå¤§æä»¶ (>500è¡)")
+                summary["issues"].append(f"发现 {len(large_files)} 个大文件（>500 行）")
 
         summary["health_score"] = max(0, summary["health_score"])
         return summary
 
     def get_health_grade(self, score: int) -> str:
-        """è·åå¥åº·åº¦ç­çº§"""
+        """获取健康度等级。"""
         if score >= 90:
-            return "A (ä¼ç§)"
+            return "A (优秀)"
         if score >= 80:
-            return "B (è¯å¥½)"
+            return "B (良好)"
         if score >= 70:
-            return "C (ä¸­ç­)"
+            return "C (中等)"
         if score >= 60:
-            return "D (è¾å·®)"
-        return "F (ä¸åæ ¼)"
+            return "D (较差)"
+        return "F (不合格)"
 
     def print_report_summary(self, report: dict[str, Any]) -> None:
-        """æå°æ¥åæè¦"""
+        """打印报告摘要。"""
         summary = report["summary"]
         health_score = summary["health_score"]
 
         print("\n" + "=" * 60)
-        print("ð æ¶æå¥åº·åº¦æ¥åæè¦")
+        print("架构健康度报告摘要")
         print("=" * 60)
-        print(f"ð å¥åº·åº¦è¯å: {health_score}/100 ({self.get_health_grade(health_score)})")
+        print(f"健康度评分: {health_score}/100 ({self.get_health_grade(health_score)})")
 
         if summary["issues"]:
-            print("\nâ ï¸ åç°çé®é¢:")
+            print("\n发现的问题:")
             for issue in summary["issues"]:
                 print(f" - {issue}")
         else:
-            print("\nâ æªåç°æ¶æé®é¢")
+            print("\n未发现架构问题")
 
         if summary.get("recommendations"):
-            print("\nð¡ æ¹è¿å»ºè®®:")
+            print("\n改进建议:")
             for rec in summary["recommendations"]:
                 print(f" - {rec}")
 
-        # è¯¦ç»ç»è®¡
-        print("\nð ç»è®¡ä¿¡æ¯:")
+        # 详细统计
+        print("\n统计信息:")
         if report["import_linter"].get("available"):
             violation_count = report["import_linter"]["violation_count"]
-            print(f" - æ¶æè¿è§: {violation_count} ä¸ª")
+            print(f" - 架构违规: {violation_count} 个")
 
         if report["complexity"].get("available"):
             complexity_summary = report["complexity"]["summary"]
-            print(f" - æ»å½æ°æ°: {complexity_summary['total_functions']}")
-            print(f" - é«å¤æåº¦å½æ°: {complexity_summary['high_complexity_count']}")
+            print(f" - 总函数数: {complexity_summary['total_functions']}")
+            print(f" - 高复杂度函数: {complexity_summary['high_complexity_count']}")
 
         if report["duplicates"].get("available"):
             duplicates = report["duplicates"]
-            print(f" - æ»æä»¶æ°: {duplicates['total_files']}")
+            print(f" - 总文件数: {duplicates['total_files']}")
             total_lines = sum(f.get("lines", 0) for f in duplicates.get("files", []))
-            print(f" - æ»ä»£ç è¡æ°: {total_lines}")
-            print(f" - å¤§æä»¶æ°: {len(duplicates['large_files'])}")
+            print(f" - 总代码行数: {total_lines}")
+            print(f" - 大文件数: {len(duplicates['large_files'])}")
 
 
 def main():
-    """ä¸»å½æ°"""
+    """脚本主入口。"""
     import argparse
 
-    parser = argparse.ArgumentParser(description="çææ¶ææ¥å")
-    parser.add_argument("--project-root", default=".", help="é¡¹ç®æ ¹ç®å½")
-    parser.add_argument("--fail-threshold", type=int, default=70, help="å¤±è´¥éå¼")
+    parser = argparse.ArgumentParser(description="生成架构报告")
+    parser.add_argument("--project-root", default=".", help="项目根目录")
+    parser.add_argument("--fail-threshold", type=int, default=70, help="失败阈值")
+    parser.add_argument(
+        "--fail-on-import-violations",
+        action="store_true",
+        help="出现 import-linter 违规时直接失败（fail-fast）",
+    )
+    parser.add_argument("--quick", action="store_true", help="快速模式：只运行 import-linter")
     args = parser.parse_args()
 
     reporter = ArchitectureReporter(args.project_root)
-    report = reporter.generate_report()
+    report = reporter.generate_report(quick=bool(args.quick))
 
-    # æå°æè¦
+    # 打印摘要
     reporter.print_report_summary(report)
 
-    # å¦å¥åº·åº¦ä½äºéå¼,è¿åéè¯¯éåºç 
+    # 如健康度低于阈值，返回错误退出码
     health_score = report["summary"]["health_score"]
+    if args.fail_on_import_violations and report["import_linter"].get("exit_code", 0) != 0:
+        print("\nimport-linter 检测到架构违规（fail-fast）")
+        sys.exit(1)
+
     if health_score < args.fail_threshold:
-        print(f"\nð¥ æ¶æå¥åº·åº¦({health_score}) ä½äºéå¼({args.fail_threshold})")
+        print(f"\n架构健康度({health_score}) 低于阈值({args.fail_threshold})")
         sys.exit(1)
     else:
-        print("\nâ æ¶æå¥åº·åº¦æ£æ¥éè¿")
+        print("\n架构健康度检查通过")
 
 
 if __name__ == "__main__":

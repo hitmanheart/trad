@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 import docker
 from docker.errors import DockerException
+from zinfra.config.mongo_settings import mongo_uri_from_env
 
 # Optional imports - handle cases where these dependencies might not be available
 pymongo = None
@@ -90,7 +91,10 @@ class BaseTestContainerManager:
         """Get MongoDB client"""
         if self._mongo_client is None:
             if HAS_PYMONGO and pymongo:
-                if self._is_in_container:
+                mongo_uri = mongo_uri_from_env()
+                if mongo_uri:
+                    self._mongo_client = pymongo.MongoClient(mongo_uri)
+                elif self._is_in_container:
                     # Use service name to connect when in container
                     self._mongo_client = pymongo.MongoClient("mongodb://mongo:27017/")
                 else:

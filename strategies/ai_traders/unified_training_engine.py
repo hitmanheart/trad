@@ -23,7 +23,7 @@ from torch.utils.data import DataLoader
 
 # Migrated to share.types.training_types - 2024-12-19
 from share.types.training_types import ModelType
-from zinfra.base.audit import generate_trace_id
+from share.utils.trace_utils import generate_trace_id
 
 # Backward compatibility imports
 
@@ -622,23 +622,18 @@ class UnifiedTrainingEngine(ABC):
         Returns:
             Dict[str, Any]: 监督学习专用参数
         """
-        from zinfra.base.audit import audit_logger
-
         trace_id = generate_trace_id()
         service_name = getattr(self, "service_name", self.__class__.__name__)
 
-        # 审计日志：参数提取开始
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="开始提取监督学习参数",
-            data={
+        logger.debug(
+            "开始提取监督学习参数",
+            extra={
                 "trace_id": trace_id,
                 "service_name": service_name,
                 "training_mode": "sl",
                 "optimizer": getattr(config, "optimizer", "adam"),
                 "epochs": config.epochs,
             },
-            trace_id=trace_id,
         )
 
         # 基础参数
