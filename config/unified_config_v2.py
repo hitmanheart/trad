@@ -353,12 +353,15 @@ class UnifiedConfigManagerV2:
             "TUSHARE_TOKEN": "data_sources.tushare.token",
             "TUSHARE_RATE_LIMIT": "data_sources.tushare.rate_limit",
             # 数据库配置
+            # 兼容：TRAD_* 为本项目约定环境变量；MONGO_*/REDIS_* 为历史键
+            "TRAD_DB_HOST": "mongodb.host",
             "MONGO_HOST": "mongodb.host",
             "MONGO_PORT": "mongodb.port",
             "MONGO_DATABASE": "mongodb.database",
             "MONGO_USERNAME": "mongodb.username",
             "MONGO_PASSWORD": "mongodb.password",
             # Redis配置
+            "TRAD_REDIS_HOST": "redis.host",
             "REDIS_HOST": "redis.host",
             "REDIS_PORT": "redis.port",
             "REDIS_DB": "redis.db",
@@ -379,6 +382,14 @@ class UnifiedConfigManagerV2:
         for env_key, config_path in env_mappings.items():
             env_value = os.getenv(env_key)
             if env_value is not None:
+                if env_key in {
+                    "TRAD_DB_HOST",
+                    "MONGO_HOST",
+                    "MONGO_DATABASE",
+                    "TRAD_REDIS_HOST",
+                    "REDIS_HOST",
+                } and env_value.strip() == "":
+                    raise ValueError(f"{env_key} must not be empty")
                 self._set_nested_value(config_data, config_path, self._convert_env_value(env_value))
 
     def _set_nested_value(self, data: dict[str, Any], path: str, value: Any) -> None:
