@@ -30,6 +30,12 @@ from share.utils.trace_utils import generate_trace_id
 logger = logging.getLogger(__name__)
 
 
+def _audit_log(event: str, *, trace_id: str, data: dict[str, Any] | None = None) -> None:
+    """训练域内审计日志（最小实现）：不依赖 zinfra.audit，保持零下游依赖。"""
+    payload = {"trace_id": trace_id, "event": event, **(data or {})}
+    logger.info("audit:%s", event, extra=payload)
+
+
 class TrainingMode(Enum):
     """训练模式枚举"""
 
@@ -195,11 +201,7 @@ class UnifiedTrainingEngine(ABC):
         Returns:
             创建的RL环境实例
         """
-        from share.contracts.rl_environment_contracts import (
-            RLEnvironmentConfig,
-            RLEnvironmentType,
-        )
-        from zcore.evaluation.rl_environment_factory import RLEnvironmentFactory
+        from share.contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvironmentType
 
         # 获取角色默认值
         defaults = self._get_rl_environment_defaults()
@@ -222,15 +224,26 @@ class UnifiedTrainingEngine(ABC):
             },
         )
 
-        # 使用工厂创建环境
-        factory = RLEnvironmentFactory()
-        environment = factory.create_trading_env(config)
+        # 训练域不允许依赖 zcore 实现层的环境工厂：必须通过外部注入创建环境
+        env_factory = getattr(self, "_rl_environment_factory", None)
+        if env_factory is None:
+            raise RuntimeError(
+                "RL environment factory is not injected; "
+                "pass a callable via UnifiedTrainingEngine.set_rl_environment_factory()."
+            )
+        environment = env_factory(config)
 
         logger.info(
             f"{self.__class__.__name__} RL环境创建成功，数据长度: {len(data)}, "
             f"回溯窗口: {config.lookback_window}"
         )
         return environment
+
+    def set_rl_environment_factory(self, factory) -> None:
+        """注入 RL 环境工厂（B4：训练域仅持有 callable，不依赖实现层）。"""
+        if factory is None or not callable(factory):
+            raise ValueError("factory must be a callable")
+        self._rl_environment_factory = factory
 
     # ==================== 训练执行接口 ====================
 
@@ -675,11 +688,11 @@ class UnifiedTrainingEngine(ABC):
         sl_params.update(role_specific)
 
         # 审计日志：参数提取完成
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="监督学习参数提取完成",
+        _audit_log(
+            "监督学习参数提取完成",
+            trace_id=trace_id,
             data={
-                "trace_id": trace_id,
+                "stage": "parameter_extraction",
                 "service_name": service_name,
                 "training_mode": "sl",
                 "extracted_params_count": len(sl_params),
@@ -687,7 +700,6 @@ class UnifiedTrainingEngine(ABC):
                 "loss_function": sl_params["loss_function"],
                 "epochs": sl_params["epochs"],
             },
-            trace_id=trace_id,
         )
 
         logger.debug(f"提取的监督学习参数: {sl_params}")

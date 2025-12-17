@@ -17,9 +17,6 @@ from indicators import (
     log_execution_time,
     safe_divide,
 )
-from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
-from trad_data.loader.data_loader import DataLoader as TradDataLoader
-from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
 from .unified_training_engine import (
     TrainingConfig,
@@ -103,16 +100,37 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
     - 提供向后兼容性
     """
 
-    def __init__(self, config: TrainingConfig, trader_id: str = None):
+    def __init__(
+        self,
+        config: TrainingConfig,
+        trader_id: str = None,
+        *,
+        fund_analyzer: Any = None,
+        data_manager: Any = None,
+        trad_data_loader: Any = None,
+    ):
         super().__init__(config, trader_id)
 
-        # 初始化资金行为分析器
-        self.fund_analyzer = FundBehaviorAnalyzer()
-        self.data_manager = get_unified_data_manager()
+        # 训练域禁止直接依赖 trad_data/zinfra/config/news 等实现层。
+        # 因此这些能力必须由上层（zservices/zinfra/consumer）在构造时注入；
+        # 缺失时应 fail-fast，避免静默降级。
+        if fund_analyzer is None:
+            raise RuntimeError(
+                "fund_analyzer is required; inject a concrete FundBehaviorAnalyzer from service layer.",
+            )
+        if data_manager is None:
+            raise RuntimeError(
+                "data_manager is required; inject a unified data manager from service layer.",
+            )
+        if trad_data_loader is None:
+            raise RuntimeError(
+                "trad_data_loader is required; inject a trad_data DataLoader from service layer.",
+            )
 
-        # 任务8：初始化并行优化组件（已整合到DataLoader）
-        self.trad_data_loader = TradDataLoader()
-        logger.info("已初始化统一数据加载器（支持并行加载+资源监控+自动降级）")
+        self.fund_analyzer = fund_analyzer
+        self.data_manager = data_manager
+        self.trad_data_loader = trad_data_loader
+        logger.info("FundDataTrainingEngine 已接收外部注入的数据/分析依赖（训练域不直接创建实现）")
 
         self.parallel_feature_calc = SafeParallelFeatureCalculator()
         logger.info("已初始化并行特征计算器（2进程，loky后端，稳健模式）")

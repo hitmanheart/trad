@@ -4,9 +4,8 @@ import secrets
 
 import numpy as np
 
-from zcore.algorithms.adaptive_mutation_strategy import AdaptiveMutationStrategy
-
 from .base_agent import RLAgent
+from .adaptive_mutation_strategy import AdaptiveMutationStrategy
 
 
 class GeneticOptimizer(RLAgent):

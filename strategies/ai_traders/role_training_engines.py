@@ -26,9 +26,7 @@ from indicators import (
     TechnicalIndicators,
     safe_divide,
 )
-from zcore.rules.governance.service_base import ServiceGovernanceBase
-from zinfra.base.audit import audit_logger, generate_trace_id
-from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
+from share.utils.trace_utils import generate_trace_id
 
 from .unified_training_engine import (
     ModelType,
@@ -38,6 +36,11 @@ from .unified_training_engine import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _audit_log(event: str, *, trace_id: str, data: dict[str, Any] | None = None) -> None:
+    payload = {"trace_id": trace_id, "event": event, **(data or {})}
+    logger.info("audit:%s", event, extra=payload)
 
 
 def _create_placeholder_model(role_label: str, config: TrainingConfig):
@@ -356,11 +359,10 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
         """
         trace_id = generate_trace_id()
 
-        # 审计日志：参数提取开始
-        audit_logger.info(
+        _audit_log(
             "开始提取机会主义强化学习参数",
-            extra={
-                "trace_id": trace_id,
+            trace_id=trace_id,
+            data={
                 "service_name": self.service_name,
                 "stage": "parameter_extraction",
                 "training_mode": "rl",
@@ -412,19 +414,17 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             }
         )
 
-        # 审计日志：参数提取完成
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="机会主义强化学习参数提取完成",
+        _audit_log(
+            "机会主义强化学习参数提取完成",
+            trace_id=trace_id,
             data={
-                "trace_id": trace_id,
+                "stage": "parameter_extraction",
                 "service_name": self.service_name,
                 "training_mode": "rl",
                 "extracted_params_count": len(rl_params),
                 "algorithm": rl_params["algorithm"],
                 "total_timesteps": rl_params["total_timesteps"],
             },
-            trace_id=trace_id,
         )
 
         logger.debug(f"提取的强化学习参数: {rl_params}")
@@ -499,7 +499,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             return {"error": str(e), "signal": "hold", "target_position": 0.0}
 
 
-class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
+class OpportunisticTrainingEngine(UnifiedTrainingEngine):
     """机会主义角色训练引擎
 
     专注于捕捉短期市场机会，适合高频交易和套利策略
@@ -509,19 +509,15 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
     role_type = RoleType.OPPORTUNISTIC
 
     def __init__(self, config: TrainingConfig, role_config: RoleSpecificConfig | None = None):
-        # 初始化父类
-        UnifiedTrainingEngine.__init__(self, config)
-        ServiceGovernanceBase.__init__(self, "OpportunisticTrainingEngine")
+        super().__init__(config)
 
         self.role_config = role_config or RoleSpecificConfig(role_type=RoleType.OPPORTUNISTIC)
 
-        # 初始化模型持久化管理器
-        self.model_persistence = ModelPersistenceFactory.get_default_persistence()
-
-        # 审计初始化
-        self._audit_service_lifecycle(
+        trace_id = generate_trace_id()
+        _audit_log(
             "engine_initialized",
-            {
+            trace_id=trace_id,
+            data={
                 "role_type": self.role_type.value,
                 "config": {
                     "model_type": config.model_type.value,
@@ -863,12 +859,11 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
         """
         trace_id = generate_trace_id()
 
-        # 审计日志：参数提取开始
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="开始提取机会主义强化学习参数",
+        _audit_log(
+            "开始提取机会主义强化学习参数",
+            trace_id=trace_id,
             data={
-                "trace_id": trace_id,
+                "stage": "parameter_extraction",
                 "service_name": self.service_name,
                 "training_mode": "rl",
                 "model_type": (
@@ -877,7 +872,6 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
                     else str(config.model_type)
                 ),
             },
-            trace_id=trace_id,
         )
 
         # 基础参数
@@ -920,19 +914,17 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine, ServiceGovernanceBase):
             }
         )
 
-        # 审计日志：参数提取完成
-        audit_logger.log(
-            stage="parameter_extraction",
-            event="机会主义强化学习参数提取完成",
+        _audit_log(
+            "机会主义强化学习参数提取完成",
+            trace_id=trace_id,
             data={
-                "trace_id": trace_id,
+                "stage": "parameter_extraction",
                 "service_name": self.service_name,
                 "training_mode": "rl",
                 "extracted_params_count": len(rl_params),
                 "algorithm": rl_params["algorithm"],
                 "total_timesteps": rl_params["total_timesteps"],
             },
-            trace_id=trace_id,
         )
 
         logger.debug(f"提取的强化学习参数: {rl_params}")
