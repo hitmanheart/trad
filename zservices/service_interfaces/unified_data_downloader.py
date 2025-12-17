@@ -104,11 +104,11 @@ class UnifiedDataDownloader:
     ) -> dict[str, Any]:
         data_type_key = (data_type or "stock").lower()
         mapping: dict[str, DataType] = {
-            "stock": DataType.STOCK_DAILY,
-            "stock_daily": DataType.STOCK_DAILY,
+            "stock": DataType.STOCK,
+            "stock_daily": DataType.STOCK,
             "fund": DataType.FUND_DATA,
             "fund_data": DataType.FUND_DATA,
-            "index": DataType.INDEX,
+            "index": DataType.INDEX_DAILY,
         }
         if data_type_key not in mapping:
             raise ValueError(f"Unsupported data_type: {data_type!r}")

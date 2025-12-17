@@ -100,7 +100,7 @@ class DataDownloadFacade:
 
         # 1. 分析缺口
         gaps = self.service.analyze_gaps(
-            data_type=DataType.STOCK_DAILY,
+            data_type=DataType.STOCK,
             symbols=symbols,
             use_full_market=use_full_market,
             trace_id=trace_id,
@@ -111,7 +111,7 @@ class DataDownloadFacade:
 
         # 2. 下载数据
         result = self.service.download_data(
-            data_type=DataType.STOCK_DAILY,
+            data_type=DataType.STOCK,
             symbols=gaps.symbols,
         )
 
@@ -174,7 +174,7 @@ class DataDownloadFacade:
 
         # 1. 分析缺口
         gaps = self.service.analyze_gaps(
-            data_type=DataType.INDEX,
+            data_type=DataType.INDEX_DAILY,
             symbols=symbols,
             use_full_market=False,
             trace_id=trace_id,
@@ -185,7 +185,7 @@ class DataDownloadFacade:
 
         # 2. 下载数据
         result = self.service.download_data(
-            data_type=DataType.INDEX,
+            data_type=DataType.INDEX_DAILY,
             symbols=gaps.symbols,
         )
 
