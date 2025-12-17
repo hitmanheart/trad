@@ -2,20 +2,22 @@ import random
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import tushare as ts
 
 from trad_data.data_interface import StandardDataFormat
 from zinfra.logging.log_config import get_logger
-from zservices.utils.mapping.unified_mapper import UnifiedMapper
 
 # 导入兼容的数据加载器基类
 try:
     from zinfra.base.base_data_loader import BaseDataLoader
 except ImportError:
-    # 向后兼容：如果新基类不存在，使用旧接口
-    from trad_data.loader.loader_interface import DataInterface as BaseDataLoader
+    raise ImportError(
+        "Missing dependency: zinfra.base.base_data_loader.BaseDataLoader. "
+        "This project requires zinfra to be installed and importable.",
+    )
 
 from .tushare_config import TushareConfig
 
@@ -26,6 +28,67 @@ _GLOBAL_RATE_LOCK = threading.Lock()
 _GLOBAL_CALL_COUNT = 0
 _LAST_CALL_TIME = time.time()
 _GLOBAL_CALL_INTERVAL = 60 / 480  # 480 calls per minute
+
+
+class UnifiedMapper:
+    """trad_data 层的最小字段映射器。
+
+    目标：仅提供 TushareLoader 需要的方法集合，避免依赖 zservices/zcore，防止上层出现反向依赖。
+    """
+
+    _TUSHARE_MAPPING = {
+        "trade_date": "date",
+        "ts_code": "symbol",
+        "open": "open",
+        "high": "high",
+        "low": "low",
+        "close": "close",
+        "pre_close": "pre_close",
+        "change": "change",
+        "pct_chg": "pct_chg",
+        "vol": "volume",
+        "amount": "amount",
+        "turnover_rate": "turnover_rate",
+        "market_cap": "market_cap",
+        "circ_mv": "circ_mv",
+    }
+
+    def map_general_fields(self, df: pd.DataFrame, source: str) -> pd.DataFrame:
+        if source != "tushare":
+            raise ValueError(f"Unsupported data source for mapping: {source}")
+
+        mapped = df.rename(columns=self._TUSHARE_MAPPING)
+        if "date" in mapped.columns:
+            mapped["date"] = pd.to_datetime(mapped["date"], errors="coerce")
+        return mapped
+
+    def map_data_fields(self, df: pd.DataFrame, source: str) -> pd.DataFrame:
+        return self.map_general_fields(df, source)
+
+    def standardize_dataframe(self, df: pd.DataFrame, field_spec) -> pd.DataFrame:
+        if df is None or not isinstance(df, pd.DataFrame):
+            return pd.DataFrame()
+
+        standardized = df.copy()
+
+        if isinstance(field_spec, dict):
+            rename_map = {k: v for k, v in field_spec.items() if k in standardized.columns}
+            if rename_map:
+                standardized = standardized.rename(columns=rename_map)
+        elif isinstance(field_spec, list):
+            cols_to_keep = [c for c in field_spec if c in standardized.columns]
+            if cols_to_keep:
+                standardized = standardized.loc[:, cols_to_keep]
+        else:
+            raise TypeError(
+                "field_spec must be a dict(raw->standard) or a list of standard fields.",
+            )
+
+        for date_col in ("date", "trade_date", "datetime", "timestamp"):
+            if date_col in standardized.columns:
+                standardized[date_col] = pd.to_datetime(standardized[date_col], errors="coerce")
+
+        return standardized
 
 
 class TushareLoader(BaseDataLoader):
@@ -699,22 +762,16 @@ class TushareLoader(BaseDataLoader):
 
         """
         try:
-            # 导入UnifiedDataManager获取统一存储路径
-            import os
             from datetime import datetime
 
-            from zservices.data.unified_data_manager import (
-                EnhancedDataManager as UnifiedDataManager,
+            fundamental_path = (
+                Path(__file__).resolve().parents[2]
+                / "unified"
+                / "raw"
+                / "stock"
+                / "fundamental"
             )
-
-            # 获取股本数据存储路径
-            fundamental_path = UnifiedDataManager.get_data_path(
-                "unified",
-                "raw",
-                "stock",
-                "fundamental",
-            )
-            os.makedirs(fundamental_path, exist_ok=True)
+            fundamental_path.mkdir(parents=True, exist_ok=True)
 
             # 生成文件时间戳
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -751,7 +808,9 @@ class TushareLoader(BaseDataLoader):
 
         except Exception as e:
             logger.error(f"Failed to save share capital data: {e}")
-            # 不抛出异常，避免影响数据获取功能
+            raise RuntimeError(
+                "Failed to save share capital data while save_to_file=True.",
+            ) from e
 
     def get_daily_basic_data(
         self,
