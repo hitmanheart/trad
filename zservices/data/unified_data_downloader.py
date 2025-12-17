@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-⚠️ DEPRECATED - 此模块已废弃,将在6个月后移除 (2025-04-18)
+⚠️ DEPRECATED - 此模块已废弃，将在调用方迁移完成后移除（目标：2026-06-30）
 
 请迁移到新的分层架构:
 - 简单使用: from zservices.data.download_facade import DataDownloadFacade
@@ -33,23 +33,31 @@
 - 完整的状态检查和反馈
 - 支持dry-run模式
 """
-import warnings
-
-# 发出运行时警告
-warnings.warn(
-    "UnifiedDataDownloader is deprecated and will be removed in 6 months (2025-04-18). "
-    "Please migrate to DataDownloadFacade or UnifiedDataDownloadService. "
-    "See DOWNLOADER_REFACTORING_PLAN.md for migration guide.",
-    DeprecationWarning,
-    stacklevel=2
-)
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+# 注意：此 legacy 模块仍有消费者，禁止直接删除；迁移完成后再移除。
+#
+# 为避免在 import 阶段产生副作用（例如触发 warning / 修改 sys.path），这里仅做最小化的
+# “确保可导入”，并把弃用告警延迟到实例初始化阶段（第一次真正使用时）。
+import warnings
+
 # 确保项目根目录在 sys.path 中
-sys.path.insert(0, "/app")
+_project_root = str(Path(__file__).resolve().parents[2])
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+
+def _emit_deprecation_warning() -> None:
+    warnings.warn(
+        "UnifiedDataDownloader is deprecated and will be removed after callers are migrated. "
+        "Please migrate to DataDownloadFacade or UnifiedDataDownloadService. "
+        "See DOWNLOADER_REFACTORING_PLAN.md for migration guide.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 from config.path_manager import get_path_manager
 from share.types import DataType as GapDataType
@@ -93,6 +101,7 @@ class UnifiedDataDownloader(UnifiedBaseManager, IDataDownloadService, GapDownloa
         Args:
             **kwargs: 其他初始化参数
         """
+        _emit_deprecation_warning()
         # 延迟导入避免循环依赖
         self.service_orchestrator = None
 
