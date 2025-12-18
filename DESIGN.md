@@ -134,3 +134,17 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - `Training Layer Boundaries`：`strategies.ai_traders` 不得依赖 `zinfra/zcore/zservices/config/trad_data/news/zui`（训练域必须通过契约/类型层协作）。
 - 失效策略（强约束）
   - 禁止静默降级：`lint-imports` 返回非 0 必须被健康检查或测试捕获（fail-fast）。
+
+
+13. 配置治理（运行时 SSOT，强约束）
+
+目标：把环境差异相关的关键配置（Mongo/Redis/路径）收敛为“单一事实源”，避免硬编码散落与静默回退。
+
+- 允许的事实源（SSOT）
+  - Mongo：`zinfra.config.mongo_settings`
+  - Redis：`zinfra.config.redis_settings`
+  - 路径（data_dir 等）：`zinfra.config.path_settings`
+- 默认策略（强约束）
+  - 默认行为必须保持不变（未提供 env 时按既定默认值运行）。
+  - 仅当 env 显式提供且为空串时 fail-fast（禁止“空串当未设置”的静默降级）。
+  - 生产链路如依赖缺失/导入失败必须被健康检查或测试捕获（fail-fast）。

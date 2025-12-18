@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from share.types import DataType
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 
 
 class UnifiedDataDownloader:
@@ -34,22 +35,22 @@ class UnifiedDataDownloader:
 
     def _get_data_dir(self) -> str:
         if self._config_manager is None:
-            return "/app/data"
+            return resolve_data_dir(default=DEFAULT_DATA_DIR)
 
         get_config = getattr(self._config_manager, "get_config", None)
         if callable(get_config):
             try:
                 # Common patterns: get_config("data_dir", default) or get_config().get(...)
-                value = get_config("data_dir", "/app/data")
+                value = get_config("data_dir", DEFAULT_DATA_DIR)
                 if isinstance(value, dict):
-                    return str(value.get("data_dir", "/app/data"))
+                    return str(value.get("data_dir", DEFAULT_DATA_DIR))
                 return str(value)
             except TypeError:
                 value = get_config()
                 if isinstance(value, dict):
-                    return str(value.get("data_dir", "/app/data"))
+                    return str(value.get("data_dir", DEFAULT_DATA_DIR))
 
-        return "/app/data"
+        return resolve_data_dir(default=DEFAULT_DATA_DIR)
 
     def _get_facade(self):
         if self._facade is None:

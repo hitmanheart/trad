@@ -17,6 +17,7 @@ import uuid
 from typing import Any
 
 from .base_adapter import BaseAdapter, PersistenceError
+from zinfra.config.mongo_settings import resolve_mongo_uri
 
 
 class MongoPersistenceAdapter(BaseAdapter):
@@ -32,7 +33,7 @@ class MongoPersistenceAdapter(BaseAdapter):
         database_name: str | None = None,
         collection_name: str | None = None,
     ) -> None:
-        self.connection_string = connection_string or "mongodb://localhost:27017"
+        self.connection_string = connection_string or resolve_mongo_uri(default="mongodb://localhost:27017")
         self.database_name = database_name or "evolution_data"
         self.collection_name = collection_name or "runs"
         # 占位存储(内存)，仅用于最小运行

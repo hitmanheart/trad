@@ -11,12 +11,14 @@ import pandas as pd
 # pymongo在容器环境中可用，忽略导入警告
 import pymongo  # type: ignore
 
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
+
 
 def clear_collection(db_name="autogen_results", collection_name="generations"):
     """Clears the specified collection in MongoDB."""
     client = None
     try:
-        client = pymongo.MongoClient("mongodb://mongo:27017/")
+        client = pymongo.MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))
         db = client[db_name]
         collection = db[collection_name]
         result = collection.delete_many({})
@@ -36,7 +38,7 @@ def analyze_latest_generation(db_name="autogen_results", collection_name="genera
     """
     client = None
     try:
-        client = pymongo.MongoClient("mongodb://mongo:27017/")
+        client = pymongo.MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))
         db = client[db_name]
         collection = db[collection_name]
 

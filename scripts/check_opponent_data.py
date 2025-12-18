@@ -2,13 +2,15 @@
 
 from pymongo import MongoClient
 
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
+
 print("=" * 80)
 print("检查OpponentAnalyzer历史分析数据")
 print("=" * 80)
 
 try:
     # 连接MongoDB
-    client = MongoClient("mongodb://mongo:27017/")
+    client = MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))
     db = client["trad_db"]
     collection = db["opponent_analysis"]
 

@@ -7,7 +7,12 @@ from enum import Enum
 from typing import Any
 
 from zinfra.logging.log_config import get_logger
-from zinfra.config.mongo_settings import mongo_db_name_from_env, mongo_uri_from_env
+from zinfra.config.mongo_settings import (
+    DEFAULT_MONGO_URI,
+    mongo_db_name_from_env,
+    mongo_uri_from_env,
+    resolve_mongo_uri,
+)
 
 from .filesystem_model_persistence import FileSystemModelPersistence
 from .i_model_persistence import IModelPersistence, ModelPersistenceError
@@ -42,7 +47,7 @@ class ModelPersistenceFactory:
             "auto_backup": True,
         },
         "mongodb": {
-            "connection_string": "mongodb://mongo:27017",
+            "connection_string": DEFAULT_MONGO_URI,
             "database_name": "trading_models",
             "collection_name": "model_metadata",
             "gridfs_bucket": "model_files",
@@ -213,7 +218,7 @@ class ModelPersistenceFactory:
     def _create_mongodb_persistence(cls, config: dict[str, Any]) -> MongoDBModelPersistence:
         """创建MongoDB持久化实例"""
         return MongoDBModelPersistence(
-            connection_string=config.get("connection_string", "mongodb://mongo:27017"),
+            connection_string=config.get("connection_string") or resolve_mongo_uri(default=DEFAULT_MONGO_URI),
             database_name=config.get("database_name", "trading_models"),
             collection_name=config.get("collection_name", "model_metadata"),
             gridfs_bucket=config.get("gridfs_bucket", "model_files"),

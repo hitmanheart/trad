@@ -24,6 +24,7 @@ from config import get_config
 from traders.trader_manager import TraderManager
 from zinfra.logging.log_config import get_logger
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+from zinfra.config.mongo_settings import resolve_mongo_uri
 
 # 初始化日志
 logger = get_logger("AutoGenRunner")
@@ -115,7 +116,7 @@ async def main() -> None:
         # 修复类型错误：传入正确的参数类型
         evaluator = Evaluator(initial_capital=1000000.0, fitness_weights=fitness_weights["trend"])
         persistence = MongoPersistenceAdapter(
-            "mongodb://localhost:27017", "autogen_db", "evolution_results",
+            resolve_mongo_uri(default="mongodb://localhost:27017"), "autogen_db", "evolution_results",
         )
         # 创建监控适配器和监控器
         monitor_adapter = FileSystemAdapter(base_path="autogen/output/monitoring")

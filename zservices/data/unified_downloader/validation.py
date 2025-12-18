@@ -11,12 +11,13 @@ import pandas as pd
 
 from zinfra.persistence.data_validation_framework import DataValidationFramework
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 
 
 class DataValidator:
     """数据验证器"""
 
-    def __init__(self, config_manager, data_dir: str = "/app/data"):
+    def __init__(self, config_manager, data_dir: str | None = None):
         """初始化验证器
         Args:
             config_manager: 配置管理器
@@ -24,7 +25,7 @@ class DataValidator:
         """
         self.config_manager = config_manager
         self.data_validator = DataValidationFramework()
-        self.data_dir = Path(data_dir)
+        self.data_dir = Path(data_dir or resolve_data_dir(default=DEFAULT_DATA_DIR))
         # 创建各类数据目录
         self.fund_data_dir = self.data_dir / "trad_data" / "unified" / "raw" / "fund"
         self.fund_data_dir.mkdir(parents=True, exist_ok=True)

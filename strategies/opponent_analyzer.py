@@ -865,8 +865,9 @@ class OpponentAnalyzer:
         """存储分析结果到MongoDB"""
         try:
             from pymongo import ASCENDING, DESCENDING, MongoClient
+            from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 
-            mongo_client = MongoClient("mongodb://mongo:27017/")
+            mongo_client = MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))
             db = mongo_client["trad_db"]
             collection = db[MONGODB_COLLECTION_NAME]
 
@@ -901,8 +902,9 @@ class OpponentAnalyzer:
         """从MongoDB获取最新的分析结果"""
         try:
             from pymongo import MongoClient
+            from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 
-            mongo_client = MongoClient("mongodb://mongo:27017/")
+            mongo_client = MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))
             db = mongo_client["trad_db"]
             collection = db[MONGODB_COLLECTION_NAME]
 

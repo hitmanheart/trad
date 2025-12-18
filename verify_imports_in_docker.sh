@@ -27,12 +27,12 @@ run_test() {
     echo "测试: $test_name"
     if eval "$test_command" > /dev/null 2>&1; then
         echo -e "${GREEN}✓ 通过${NC}"
-        ((PASSED++))
+        PASSED=$((PASSED + 1))
     else
         echo -e "${RED}✗ 失败${NC}"
-        ((FAILED++))
+        FAILED=$((FAILED + 1))
         # 显示错误详情
-        eval "$test_command" 2>&1 | head -10
+        eval "$test_command" 2>&1 | head -10 || true
     fi
     echo ""
 }

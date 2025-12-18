@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import quote_plus
 
 from pymongo import MongoClient
-from zinfra.config.mongo_settings import mongo_db_name_from_env, mongo_uri_from_env
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, mongo_db_name_from_env, mongo_uri_from_env
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ def _resolve_task_queue_mongo_settings(
     except Exception as e:
         logger.debug(f"无法从统一配置读取 Mongo 设置，将回退到默认值: {e}")
 
-    resolved_mongo_uri = resolved_mongo_uri or "mongodb://mongo:27017"
+    resolved_mongo_uri = resolved_mongo_uri or DEFAULT_MONGO_URI
     resolved_db_name = resolved_db_name or "trad_test"
 
     return resolved_mongo_uri, resolved_db_name

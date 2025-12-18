@@ -11,6 +11,8 @@ from typing import Any
 import pandas as pd
 from pymongo import ASCENDING, DESCENDING, MongoClient
 
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
+
 logger = logging.getLogger(__name__)
 
 
@@ -28,7 +30,7 @@ class OpponentAnalyzerValidator:
         opponent_analyzer,
         data_loader,
         validation_window: int = 3,  # T+3验证窗口
-        mongodb_uri: str = "mongodb://mongo:27017/",
+        mongodb_uri: str | None = None,
     ):
         """初始化验证器
 
@@ -43,7 +45,8 @@ class OpponentAnalyzerValidator:
         self.validation_window = validation_window
 
         # MongoDB连接
-        self.mongo_client = MongoClient(mongodb_uri)
+        resolved_mongodb_uri = mongodb_uri or resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH)
+        self.mongo_client = MongoClient(resolved_mongodb_uri)
         self.db = self.mongo_client["trad_db"]
         self.accuracy_collection = self.db["opponent_analysis_accuracy"]
 

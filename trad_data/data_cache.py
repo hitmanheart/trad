@@ -6,7 +6,11 @@ from threading import Lock
 from typing import Any, ClassVar
 
 import psutil
-from zinfra.config.mongo_settings import mongo_db_name_from_env, mongo_uri_from_env
+from zinfra.config.mongo_settings import (
+    DEFAULT_MONGO_URI_SLASH,
+    mongo_db_name_from_env,
+    resolve_mongo_uri,
+)
 
 # 导入缓存装饰器和回写管理器
 try:
@@ -90,13 +94,12 @@ class DataCache:
     def __init__(
         self,
         cache_dir: str = "./cache",
-        mongodb_uri: str | None = "mongodb://mongo:27017/",
+        mongodb_uri: str | None = None,
         db_name: str = "stock_data",
         config: dict[str, Any] | None = None,
     ) -> None:
-        env_mongo_uri = mongo_uri_from_env()
-        if env_mongo_uri and mongodb_uri == "mongodb://mongo:27017/":
-            mongodb_uri = env_mongo_uri
+        if mongodb_uri is None:
+            mongodb_uri = resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH)
 
         env_db_name = mongo_db_name_from_env()
         if env_db_name and db_name == "stock_data":

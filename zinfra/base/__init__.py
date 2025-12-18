@@ -13,7 +13,19 @@ Date: 2024-12-19
 """
 
 # 审计日志
-from .audit import AuditLevel, AuditLogger, audit_logger, generate_trace_id
+from .audit import (
+    AuditAction,
+    AuditLevel,
+    AuditLogger,
+    AuditRecord,
+    audit_log,
+    audit_logger,
+    clear_audit_records,
+    export_audit_records,
+    generate_trace_id,
+    get_audit_logger,
+    get_audit_records,
+)
 
 # 基础数据加载器
 from .base_data_loader import BaseDataLoader
@@ -31,7 +43,10 @@ from .factory_testing import BaseFactoryTestCase, FactoryTestMixin
 from .lifecycle_hooks_mixin import LifecycleHooksMixin
 
 # 统一基础管理器
-from .unified_base_manager import UnifiedManager as UnifiedBaseManager
+from .unified_base_manager import BaseManager, UnifiedManager
+
+# 向后兼容别名：历史代码使用 UnifiedBaseManager
+UnifiedBaseManager = UnifiedManager
 
 __all__ = [
     # 审计相关
@@ -54,6 +69,8 @@ __all__ = [
     "BaseFactory",
     "SingletonFactory",
     "FactoryRegistry",
+    "BaseManager",
+    "UnifiedManager",
     "UnifiedBaseManager",
     # 生命周期钩子
     "LifecycleHooksMixin",
