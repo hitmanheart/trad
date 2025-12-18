@@ -14,7 +14,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from zcore.interfaces.i_config_manager import IConfigManager
+from zinfra.interfaces.i_config_manager import IConfigManager
 from zcore.rules.governance.adapters.base_unified_data_downloader_adapter import (
     BaseUnifiedDataDownloaderAdapter,
 )
@@ -22,13 +22,13 @@ from zcore.rules.governance.adapters.base_unified_data_downloader_adapter import
 # 使用动态导入避免架构违规
 try:
     unified_data_downloader_module = importlib.import_module(
-        "zservices.service_interfaces.unified_data_downloader",
+        "zservices.data.download_facade",
     )
-    UnifiedDataDownloader = unified_data_downloader_module.UnifiedDataDownloader
+    DataDownloadFacade = unified_data_downloader_module.DataDownloadFacade
 except ImportError as e:
     raise ImportError(
-        "Missing dependency: zservices.service_interfaces.unified_data_downloader. "
-        "This adapter requires the UnifiedDataDownloader shim to be importable (no silent downgrade).",
+        "Missing dependency: zservices.data.download_facade. "
+        "This adapter requires the new download pipeline facade to be importable (no silent downgrade).",
     ) from e
 
 
@@ -40,15 +40,14 @@ class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):
     ):
         super().__init__(config_manager, service_name)
         self.logger = logging.getLogger(__name__)
-        self._downloader: UnifiedDataDownloader | None = None
+        self._downloader: Any | None = None
         self._initialization_error: Exception | None = None
 
     def _collect_detailed_health_info(self) -> dict[str, Any]:
         """收集详细健康信息"""
         try:
-            # 尝试获取下载状态
-            if self._downloader and hasattr(self._downloader, "get_status"):
-                downloader_status = self._downloader.get_status()
+            if self._downloader is not None:
+                downloader_status = {"type": type(self._downloader).__name__}
             else:
                 downloader_status = "unavailable"
             return {
@@ -72,9 +71,7 @@ class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):
         try:
             # 清理资源
             if self._downloader:
-                # 如果下载器有关闭方法,调用它
-                if hasattr(self._downloader, "shutdown"):
-                    self._downloader.shutdown()
+                # facade 无显式 shutdown / 可取消任务；直接释放引用
                 self._downloader = None
             # 重置指标
             self._metrics = {
@@ -95,14 +92,14 @@ class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):
         """确保下载器已初始化"""
         if self._downloader is None and self._initialization_error is None:
             try:
-                self._downloader = UnifiedDataDownloader(self.config_manager)
-                self.logger.info("UnifiedDataDownloader初始化完成")
+                self._downloader = DataDownloadFacade()
+                self.logger.info("DataDownloadFacade 初始化完成")
             except Exception as e:
                 self._initialization_error = e
-                self.logger.error(f"UnifiedDataDownloader初始化失败: {e}")
+                self.logger.error(f"DataDownloadFacade 初始化失败: {e}")
                 raise
 
-    def get_downloader(self) -> UnifiedDataDownloader:
+    def get_downloader(self) -> Any:
         """获取下载器实例"""
         self._ensure_downloader_initialized()
         return self._downloader

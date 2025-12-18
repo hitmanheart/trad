@@ -6,11 +6,8 @@
 # 从share.interfaces导入统一接口
 from share.interfaces import ICacheManager, IConfigManager, IDataManager
 
-# 导入IDataCatalogService接口
-try:
-    from share.interfaces import IDataCatalogService
-except ImportError:
-    IDataCatalogService = None
+# 导入 IDataCatalogService 接口（以 zinfra.interfaces 为准，避免 NoneType 静默降级）
+from zinfra.interfaces import IDataCatalogService
 
 # 从其他模块导入接口 - 只捕获ImportError避免隐藏其他错误
 try:

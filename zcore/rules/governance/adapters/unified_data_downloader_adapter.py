@@ -15,17 +15,20 @@ from typing import Any
 
 # 修复导入路径
 from zinfra.base.audit import generate_trace_id
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
+
+from share.types import DataType
 
 # 使用动态导入避免架构违规
 try:
     unified_data_downloader_module = importlib.import_module(
-        "zservices.service_interfaces.unified_data_downloader",
+        "zservices.data.download_facade",
     )
-    UnifiedDataDownloader = unified_data_downloader_module.UnifiedDataDownloader
+    DataDownloadFacade = unified_data_downloader_module.DataDownloadFacade
 except ImportError as e:
     raise ImportError(
-        "Missing dependency: zservices.service_interfaces.unified_data_downloader. "
-        "This adapter requires the UnifiedDataDownloader shim to be importable (no silent downgrade).",
+        "Missing dependency: zservices.data.download_facade. "
+        "This adapter requires the new download pipeline facade to be importable (no silent downgrade).",
     ) from e
 
 try:
@@ -62,9 +65,10 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
         """
         super().__init__(service_name, config_manager)
-        # 延迟初始化原始服务,避免循环依赖
-        self._downloader: UnifiedDataDownloader | None = None
+        # 延迟初始化下载门面,避免循环依赖
+        self._downloader: Any | None = None
         self._initialization_error: Exception | None = None
+        self._status_checker: Any | None = None
         # 服务特定配置
         self._service_config = {
             "health_check_interval": self.get_config_value(
@@ -110,11 +114,11 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             return self.config_manager.get_config_value(key, default)
         return default
 
-    def _get_downloader(self) -> UnifiedDataDownloader:
-        """获取UnifiedDataDownloader实例 延迟初始化
+    def _get_downloader(self) -> Any:
+        """获取下载门面实例（延迟初始化）
 
         Returns:
-            UnifiedDataDownloader实例
+            DataDownloadFacade实例
 
         Raises:
             RuntimeError: 如果初始化失败
@@ -122,36 +126,50 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         """
         if self._downloader is None and self._initialization_error is None:
             try:
-                self.logger.info("正在初始化UnifiedDataDownloader...")
-                # 使用具体实现类而不是抽象类
-                # 修复导入路径
-                self._downloader = UnifiedDataDownloader(config_manager=self.config_manager)
+                self.logger.info("正在初始化 DataDownloadFacade...")
+                self._downloader = DataDownloadFacade()
                 # 审计服务初始化
                 self.audit_operation(
                     operation="service_initialization",
                     data={
-                        "service_type": "UnifiedDataDownloader",
+                        "service_type": "DataDownloadFacade",
                         "initialization_time": datetime.now().isoformat(),
                         "config_keys": list(self._service_config.keys()),
                     },
                 )
-                self.logger.info("UnifiedDataDownloader 初始化成功")
+                self.logger.info("DataDownloadFacade 初始化成功")
             except Exception as e:
                 self._initialization_error = e
-                self.logger.error(f"UnifiedDataDownloader 初始化失败: {e}")
+                self.logger.error(f"DataDownloadFacade 初始化失败: {e}")
                 # 审计初始化失败
                 self.audit_exception(
                     exception=e,
                     operation="service_initialization",
-                    additional_data={"service_type": "UnifiedDataDownloader"},
+                    additional_data={"service_type": "DataDownloadFacade"},
                 )
-                raise RuntimeError(f"UnifiedDataDownloader 初始化失败: {e}") from e
+                raise RuntimeError(f"DataDownloadFacade 初始化失败: {e}") from e
         if self._initialization_error:
-            raise RuntimeError(f"UnifiedDataDownloader 初始化失败: {self._initialization_error}")
+            raise RuntimeError(f"DataDownloadFacade 初始化失败: {self._initialization_error}")
         # 确保返回非None值
         if self._downloader is None:
-            raise RuntimeError("UnifiedDataDownloader 未正确初始化")
+            raise RuntimeError("DataDownloadFacade 未正确初始化")
         return self._downloader
+
+    def _get_status_checker(self) -> Any:
+        if self._status_checker is None:
+            try:
+                module = importlib.import_module("zservices.utils.data_status_checker")
+            except ImportError as e:
+                raise ImportError(
+                    "Missing dependency: zservices.utils.data_status_checker. "
+                    "This adapter requires DataStatusChecker to be importable (no silent downgrade).",
+                ) from e
+            checker_cls = getattr(module, "DataStatusChecker")
+            self._status_checker = checker_cls(
+                data_dir=resolve_data_dir(default=DEFAULT_DATA_DIR),
+                config_manager=self.config_manager,
+            )
+        return self._status_checker
 
     def _perform_health_check(self) -> dict[str, Any]:
         """具体健康检查逻辑
@@ -227,11 +245,26 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             )
             # 获取下载器并下载
             downloader = self._get_downloader()
-            # 使用getattr安全调用方法
-            download_method = getattr(downloader, "download_stock_data", None)
-            if download_method is None:
-                raise AttributeError("下载器不支持 download_stock_data 方法")
-            result = download_method(symbols, start_date, end_date, **kwargs)
+            if start_date is not None or end_date is not None:
+                raise ValueError(
+                    "Date-range download is not supported in the new download pipeline facade; "
+                    "use UnifiedDataDownloadService APIs instead.",
+                )
+
+            raw = downloader.download_stock_data(
+                symbols=symbols,
+                use_full_market=False,
+                dry_run=bool(kwargs.get("dry_run", False)),
+                trace_id=trace_id,
+            )
+            status = raw.get("status", "unknown")
+            result = {
+                "success": status in {"completed", "dry_run"},
+                "status": status,
+                "symbols_count": len(symbols),
+                "errors": [raw.get("error_message")] if raw.get("error_message") else [],
+                "result": raw,
+            }
             # 更新指标
             download_time = (datetime.now() - start_time).total_seconds()
             self._update_metrics(success=result.get("success", False), download_time=download_time)
@@ -299,11 +332,22 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             )
             # 缺口分析
             downloader = self._get_downloader()
-            # 使用getattr安全调用方法
-            analyze_method = getattr(downloader, "analyze_data_gaps", None)
-            if analyze_method is None:
-                raise AttributeError("下载器不支持 analyze_data_gaps 方法")
-            result = analyze_method(symbols, use_full_market, data_type)
+            data_type_key = (data_type or "stock").lower()
+            mapping: dict[str, DataType] = {
+                "stock": DataType.STOCK,
+                "stock_daily": DataType.STOCK,
+                "fund": DataType.FUND_DATA,
+                "fund_data": DataType.FUND_DATA,
+                "index": DataType.INDEX_DAILY,
+            }
+            if data_type_key not in mapping:
+                raise ValueError(f"Unsupported data_type: {data_type!r}")
+            result = downloader.analyze_data_gaps(
+                data_type=mapping[data_type_key],
+                symbols=symbols,
+                use_full_market=use_full_market,
+                trace_id=trace_id,
+            )
             # 审计分析结果
             self.audit_operation(
                 operation="analyze_data_gaps_complete",
@@ -334,12 +378,12 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
         """
         try:
-            downloader = self._get_downloader()
-            # 使用getattr安全调用方法
-            status_method = getattr(downloader, "get_data_status", None)
-            if status_method is None:
-                raise AttributeError("下载器不支持 get_data_status 方法")
-            status = status_method()
+            raw = self._get_status_checker().check()
+            status = {
+                "total_files": raw.get("file_count", 0),
+                "latest_date": raw.get("latest_update", raw.get("last_check", "unknown")),
+                "details": raw,
+            }
             # 审计状态查询
             self.audit_operation(
                 operation="get_data_status",
@@ -388,11 +432,9 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         """关闭服务"""
         try:
             if self._downloader:
-                # 使用getattr安全调用方法
-                stop_method = getattr(self._downloader, "stop_current_task", None)
-                if stop_method:
-                    stop_method()
-                # 审计服务关闭
+                # facade 不维护可取消任务ID；保留向后兼容行为（无任务可取消）
+                _ = False
+
                 self.audit_operation(
                     operation="service_shutdown",
                     data={
@@ -400,6 +442,8 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
                         "final_metrics": self._metrics.copy(),
                     },
                 )
+                self._downloader = None
+                self._status_checker = None
             self.logger.info(f"服务 {self.service_name} 已关闭")
         except Exception as e:
             self.logger.error(f"关闭服务异常: {e}")
