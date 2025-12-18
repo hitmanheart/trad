@@ -7,7 +7,7 @@ from typing import Any
 from zservices.governance.adapters.base_unified_data_downloader_adapter import (
     BaseUnifiedDataDownloaderAdapter,
 )
-from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader
+from zservices.data.download_facade import DataDownloadFacade
 
 from zinfra.interfaces.i_config_manager import IConfigManager
 
@@ -20,17 +20,15 @@ class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):
     ):
         super().__init__(config_manager, service_name)
         self.logger = logging.getLogger(__name__)
-        self._downloader: UnifiedDataDownloader | None = None
+        self._downloader: DataDownloadFacade | None = None
         self._initialization_error: Exception | None = None
 
     def _collect_detailed_health_info(self) -> dict[str, Any]:
         """收集详细的健康信息"""
         try:
-            # 尝试获取下载器状态
-            if self._downloader and hasattr(self._downloader, "get_status"):
-                downloader_status = self._downloader.get_status()
-            else:
-                downloader_status = "unavailable"
+            downloader_status = (
+                {"type": type(self._downloader).__name__} if self._downloader is not None else "unavailable"
+            )
 
             return {
                 "status": "healthy" if self._downloader else "unhealthy",
@@ -53,9 +51,6 @@ class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):
         try:
             # 清理资源
             if self._downloader:
-                # 如果下载器有关闭方法，调用它
-                if hasattr(self._downloader, "shutdown"):
-                    self._downloader.shutdown()
                 self._downloader = None
 
             # 重置指标
@@ -79,14 +74,14 @@ class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):
         """确保下载器已初始化"""
         if self._downloader is None and self._initialization_error is None:
             try:
-                self._downloader = UnifiedDataDownloader(self.config_manager)
-                self.logger.info("UnifiedDataDownloader初始化完成")
+                self._downloader = DataDownloadFacade()
+                self.logger.info("DataDownloadFacade 初始化完成")
             except Exception as e:
                 self._initialization_error = e
-                self.logger.error(f"UnifiedDataDownloader初始化失败: {e}")
+                self.logger.error(f"DataDownloadFacade 初始化失败: {e}")
                 raise
 
-    def get_downloader(self) -> UnifiedDataDownloader:
+    def get_downloader(self) -> DataDownloadFacade:
         """获取下载器实例"""
         self._ensure_downloader_initialized()
         return self._downloader
