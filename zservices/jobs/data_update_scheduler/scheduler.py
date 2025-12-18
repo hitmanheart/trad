@@ -1163,7 +1163,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
             lookback_calendar_days = int(task.metadata.get("lookback_calendar_days", 45) or 45)
             min_samples = int(task.metadata.get("min_samples", 15) or 15)
 
-            # 默认自动晋升（你不需要人工决策），但保留 dry_run 以便应急排查
+            # 默认不自动晋升（避免在未建立收益评估口径前引入不可控行为变更），但保留 dry_run 以便应急排查
             dry_run = bool(task.metadata.get("dry_run", False))
 
             # 确保注册表已 bootstrap（无文件时也能生成 baseline/challenger）
@@ -1183,7 +1183,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 "as_of_date": as_of_date,
                 "env_tag": env_tag,
                 "dry_run": dry_run,
-                "decision": decision.__dict__,
+                "decision": decision.to_dict(),
             }
 
             # 快照落盘：便于不看日志也能快速确认“上次治理结论与原因”
@@ -1196,7 +1196,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
                     "dry_run": dry_run,
                     "generated_at": _dt.datetime.now().isoformat(),
                     "trace_id": trace_id,
-                    "decision": decision.__dict__,
+                    "decision": decision.to_dict(),
                 }
                 last_path = os.path.join(runtime_dir, "candidate_generation_governance_last.json")
                 with open(last_path, "w", encoding="utf-8") as f:
@@ -1208,12 +1208,16 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 with open(dated_path, "w", encoding="utf-8") as f:
                     json.dump(snapshot, f, ensure_ascii=False, indent=2)
             except Exception as exc:  # pragma: no cover - 观测增强兜底
+                task.metadata["candidate_generation_governance"]["snapshot_written"] = False
+                task.metadata["candidate_generation_governance"]["snapshot_write_error"] = str(exc)
                 logger.warning(
                     "[%s] 写入 CandidateGeneration 治理快照失败: %s",
                     trace_id,
                     exc,
                     exc_info=True,
                 )
+            else:
+                task.metadata["candidate_generation_governance"]["snapshot_written"] = True
 
             logger.info(
                 "[%s] CandidateGeneration 治理评估完成: action=%s, reason=%s, current=%s, challenger=%s",
