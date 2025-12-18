@@ -94,6 +94,15 @@ echo "6️⃣ 测试 dashboard.py 导入..."
 run_test "dashboard.py 导入" \
     "python -c 'import sys; sys.path.insert(0, \"/app\"); import dashboard; print(\"OK\")'"
 
+# 7. 契约测试（下载管道入口）
+echo "7️⃣ 运行下载管道契约测试..."
+if [ -f "tests/contracts/test_data_download_facade_contract.py" ]; then
+    run_test "DataDownloadFacade 契约测试" \
+        "pytest --no-cov -q -p no:cacheprovider tests/contracts/test_data_download_facade_contract.py"
+else
+    echo -e "${YELLOW}⚠ 契约测试文件不存在,跳过${NC}"
+fi
+
 # 总结
 echo "=========================================="
 echo "验证结果总结"

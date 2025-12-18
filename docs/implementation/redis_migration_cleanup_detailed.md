@@ -263,7 +263,7 @@ ls tests/integration/test_async_download_handlers.py 2>/dev/null
 
 ---
 
-**文件：** `tests/contracts/test_unified_data_downloader_contract.py`
+**文件：** `tests/contracts/test_data_download_facade_contract.py`
 
 **修改：**
 - [ ] 更新下载器契约测试

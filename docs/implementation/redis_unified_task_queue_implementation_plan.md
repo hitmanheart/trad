@@ -525,7 +525,7 @@ for task in running_tasks:
 |---------|---------|-----------|
 | `tests/integration/test_data_download_web_service_integration.py` | 移除Session State断言，增加Redis任务队列断言 | 2小时 |
 | `tests/contracts/test_download_entry_contract.py` | 更新下载入口契约测试 | 1小时 |
-| `tests/contracts/test_unified_data_downloader_contract.py` | 更新下载器契约测试 | 1小时 |
+| `tests/contracts/test_data_download_facade_contract.py` | 更新下载器契约测试（Facade 入口） | 1小时 |
 
 ### 新增测试文件
 
