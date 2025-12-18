@@ -1,16 +1,16 @@
-"""统一数据下载器工厂（兼容入口）。
+"""统一数据下载器工厂（新下载管道入口）。
 
-注意：工厂返回的是 `zservices.service_interfaces.unified_data_downloader.UnifiedDataDownloader` shim。
+注意：工厂返回的是 `zservices.data.download_facade.DataDownloadFacade`。
 """
 
-from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader
+from zservices.data.download_facade import DataDownloadFacade
 
 
-def get_unified_downloader(**kwargs) -> UnifiedDataDownloader:
-    """获取统一数据下载器实例
+def get_unified_downloader(**kwargs) -> DataDownloadFacade:
+    """获取统一数据下载门面实例
     Args:
-        **kwargs: 传递给UnifiedDataDownloader的参数
+        **kwargs: 传递给 DataDownloadFacade 的参数（可选）
     Returns:
-        UnifiedDataDownloader: 统一数据下载器实例
+        DataDownloadFacade: 统一数据下载门面实例
     """
-    return UnifiedDataDownloader(**kwargs)
+    return DataDownloadFacade(**kwargs)

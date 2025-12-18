@@ -15,7 +15,6 @@ __all__ = [
     "get_unified_download_service",
     "DataOperationService",
     "get_data_operation_service",
-    "UnifiedDataDownloader",
     "get_unified_downloader",
 ]
 
@@ -26,9 +25,6 @@ def __getattr__(name: str) -> Any:  # PEP 562 lazy attribute access
         return _C
     if name == "DataOperationService":
         from .data_operation_service import DataOperationService as _C
-        return _C
-    if name == "UnifiedDataDownloader":
-        from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader as _C
         return _C
     raise AttributeError(name)
 
@@ -45,4 +41,5 @@ def get_data_operation_service(config: dict[str, Any] | None = None) -> Any:
 
 def get_unified_downloader(config: dict[str, Any] | None = None) -> Any:
     from .unified_data_downloader_factory import get_unified_downloader as _f
-    return _f(config=config)
+    _ = config  # reserved for backward-compatible call sites
+    return _f()

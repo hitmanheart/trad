@@ -14,9 +14,12 @@ from datetime import datetime
 from typing import Any
 
 from config.unified_config import UnifiedConfigManager
+from share.types import DataType
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zinfra.base.audit import generate_trace_id
-from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader
+from zservices.data.download_facade import DataDownloadFacade
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+from zservices.utils.data_status_checker import DataStatusChecker
 
 
 class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
@@ -40,9 +43,10 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         """
         super().__init__(service_name, config_manager)
 
-        # 延迟初始化原始服务, 避免循环依赖
-        self._downloader: UnifiedDataDownloader | None = None
+        # 延迟初始化 Facade（新下载管道入口）, 避免循环依赖
+        self._facade: DataDownloadFacade | None = None
         self._initialization_error: Exception | None = None
+        self._status_checker: DataStatusChecker | None = None
 
         # 服务特定配置
         self._service_config = {
@@ -78,49 +82,55 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             return self.config_manager.get_config(key, default)
         return default
 
-    def _get_downloader(self) -> UnifiedDataDownloader:
-        """获取UnifiedDataDownloader实例（延迟初始化）
+    def _get_facade(self) -> DataDownloadFacade:
+        """获取 DataDownloadFacade 实例（延迟初始化）
         Returns:
-            UnifiedDataDownloader实例
+            DataDownloadFacade 实例
 
         Raises:
             RuntimeError: 如果初始化失败
 
         """
-        if self._downloader is None and self._initialization_error is None:
+        if self._facade is None and self._initialization_error is None:
             try:
-                self.logger.info("正在初始化UnifiedDataDownloader...")
-                self._downloader = UnifiedDataDownloader(config_manager=self.config_manager)
+                self.logger.info("正在初始化 DataDownloadFacade...")
+                self._facade = DataDownloadFacade()
 
                 # 审计服务初始化
                 self.audit_operation(
                     operation="service_initialization",
                     data={
-                        "service_type": "UnifiedDataDownloader",
+                        "service_type": "DataDownloadFacade",
                         "initialization_time": datetime.now().isoformat(),
                         "config_keys": list(self._service_config.keys()),
                     },
                 )
 
-                self.logger.info("UnifiedDataDownloader初始化成功")
+                self.logger.info("DataDownloadFacade 初始化成功")
 
             except Exception as e:
                 self._initialization_error = e
-                self.logger.error(f"UnifiedDataDownloader初始化失败: {e}")
+                self.logger.error(f"DataDownloadFacade 初始化失败: {e}")
 
                 # 审计初始化失败
                 self.audit_exception(
                     exception=e,
                     operation="service_initialization",
-                    additional_data={"service_type": "UnifiedDataDownloader"},
+                    additional_data={"service_type": "DataDownloadFacade"},
                 )
 
-                raise RuntimeError(f"UnifiedDataDownloader初始化失败: {e}") from e
+                raise RuntimeError(f"DataDownloadFacade 初始化失败: {e}") from e
 
         if self._initialization_error:
-            raise RuntimeError(f"UnifiedDataDownloader初始化失败: {self._initialization_error}")
+            raise RuntimeError(f"DataDownloadFacade 初始化失败: {self._initialization_error}")
 
-        return self._downloader
+        return self._facade
+
+    def _get_status_checker(self) -> DataStatusChecker:
+        if self._status_checker is None:
+            data_dir = resolve_data_dir(default=DEFAULT_DATA_DIR)
+            self._status_checker = DataStatusChecker(data_dir=data_dir, config_manager=self.config_manager)
+        return self._status_checker
 
     def _perform_health_check(self) -> dict[str, Any]:
         """执行具体的健康检查逻辑
@@ -130,8 +140,8 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
         """
         try:
-            # 检查下载器是否可用
-            downloader = self._get_downloader()
+            # 检查 Facade 是否可用
+            downloader = self._get_facade()
 
             # 基本健康检查
             health_info = {
@@ -195,9 +205,27 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
                 trace_id=trace_id,
             )
 
-            # 获取下载器并执行下载
-            downloader = self._get_downloader()
-            result = downloader.download_stock_data(symbols, start_date, end_date, **kwargs)
+            if start_date is not None or end_date is not None:
+                raise ValueError(
+                    "Date-range download is not supported in the new download pipeline facade; "
+                    "use UnifiedDataDownloadService APIs instead.",
+                )
+
+            facade = self._get_facade()
+            raw = facade.download_stock_data(
+                symbols=symbols,
+                use_full_market=False,
+                dry_run=bool(kwargs.get("dry_run", False)),
+                trace_id=trace_id,
+            )
+            status = raw.get("status", "unknown")
+            result = {
+                "success": status in {"completed", "dry_run"},
+                "status": status,
+                "symbols_count": len(symbols),
+                "errors": [raw.get("error_message")] if raw.get("error_message") else [],
+                "result": raw,
+            }
 
             # 更新性能指标
             download_time = (datetime.now() - start_time).total_seconds()
@@ -267,9 +295,24 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
                 trace_id=trace_id,
             )
 
-            # 执行缺口分析
-            downloader = self._get_downloader()
-            result = downloader.analyze_data_gaps(symbols, use_full_market, data_type)
+            data_type_key = (data_type or "stock").lower()
+            mapping: dict[str, DataType] = {
+                "stock": DataType.STOCK,
+                "stock_daily": DataType.STOCK,
+                "fund": DataType.FUND_DATA,
+                "fund_data": DataType.FUND_DATA,
+                "index": DataType.INDEX_DAILY,
+            }
+            if data_type_key not in mapping:
+                raise ValueError(f"Unsupported data_type: {data_type!r}")
+
+            facade = self._get_facade()
+            result = facade.analyze_data_gaps(
+                data_type=mapping[data_type_key],
+                symbols=symbols,
+                use_full_market=use_full_market,
+                trace_id=trace_id,
+            )
 
             # 审计分析结果
             self.audit_operation(
@@ -304,8 +347,12 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
         """
         try:
-            downloader = self._get_downloader()
-            status = downloader.get_data_status()
+            raw = self._get_status_checker().check()
+            status = {
+                "total_files": raw.get("file_count", 0),
+                "latest_date": raw.get("latest_update", raw.get("last_check", "unknown")),
+                "details": raw,
+            }
 
             # 审计状态查询
             self.audit_operation(
@@ -364,9 +411,9 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         """执行具体的关闭逻辑
         """
         try:
-            if self._downloader:
-                # 停止当前任务
-                self._downloader.stop_current_task()
+            if self._facade:
+                # facade 不维护可取消任务ID；保留向后兼容行为（无任务可取消）
+                _ = False
 
                 # 审计服务关闭
                 self.audit_operation(
