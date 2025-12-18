@@ -70,14 +70,10 @@ class ServiceFactory:
         Returns:
             UnifiedDataDownloader实例
         """
-        try:
-            return self.adapter.create_service(
-                'UnifiedDataDownloader',
-                catalog_service=catalog_service
-            )
-        except Exception as e:
-            self.logger.warning(f"无法创建UnifiedDataDownloader: {e}")
-            return None
+        return self.adapter.create_service(
+            "UnifiedDataDownloader",
+            catalog_service=catalog_service,
+        )
 
     def create_gap_analysis_service(self, catalog_service=None):
         """构建GapAnalysisService实例
@@ -88,14 +84,10 @@ class ServiceFactory:
         Returns:
             GapAnalysisService实例
         """
-        try:
-            return self.adapter.create_service(
-                'GapAnalysisService',
-                catalog_service=catalog_service
-            )
-        except Exception as e:
-            self.logger.warning(f"无法创建GapAnalysisService: {e}")
-            return None
+        return self.adapter.create_service(
+            "GapAnalysisService",
+            catalog_service=catalog_service,
+        )
 
     def get_data_catalog_service(self):
         """获取数据目录服务实例
@@ -103,11 +95,7 @@ class ServiceFactory:
         Returns:
             数据目录服务实例或None
         """
-        try:
-            return self.adapter.create_service('IDataCatalogService')
-        except Exception as e:
-            self.logger.warning(f"无法获取IDataCatalogService: {e}")
-            return None
+        return self.adapter.create_service("IDataCatalogService")
 
     def get_market_env_judge(self, config=None):
         """获取市场环境判断服务实例
