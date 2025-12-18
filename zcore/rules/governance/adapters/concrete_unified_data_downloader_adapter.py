@@ -22,14 +22,14 @@ from zcore.rules.governance.adapters.base_unified_data_downloader_adapter import
 # 使用动态导入避免架构违规
 try:
     unified_data_downloader_module = importlib.import_module(
-        "zservices.data.unified_data_downloader",
+        "zservices.service_interfaces.unified_data_downloader",
     )
     UnifiedDataDownloader = unified_data_downloader_module.UnifiedDataDownloader
-except ImportError:
-    # 降级处理：提供占位符类
-    class UnifiedDataDownloader:
-        def __init__(self, *args, **kwargs):
-            pass
+except ImportError as e:
+    raise ImportError(
+        "Missing dependency: zservices.service_interfaces.unified_data_downloader. "
+        "This adapter requires the UnifiedDataDownloader shim to be importable (no silent downgrade).",
+    ) from e
 
 
 class ConcreteUnifiedDataDownloaderAdapter(BaseUnifiedDataDownloaderAdapter):
