@@ -29,13 +29,13 @@ class TestUnifiedDataDownloaderCatalogUpdate(unittest.TestCase):
         }
 
         # Mock all dependency components
-        with patch('zservices.data.unified_data_downloader.get_unified_data_manager'), \
-             patch('zservices.data.unified_data_downloader.ServiceOrchestrator', create=True), \
-             patch('zservices.data.unified_data_downloader.GapAnalysisService'), \
-             patch('zservices.data.unified_data_downloader.DataValidator'), \
-             patch('zservices.data.unified_data_downloader.CatalogService') as mock_catalog_service, \
-             patch('zservices.data.unified_data_downloader.DataValidationFramework'), \
-             patch('zservices.data.unified_data_downloader.StockPoolManager'):
+        with patch('zservices.service_interfaces.unified_data_downloader.get_unified_data_manager', create=True), \
+             patch('zservices.service_interfaces.unified_data_downloader.ServiceOrchestrator', create=True), \
+             patch('zservices.service_interfaces.unified_data_downloader.GapAnalysisService', create=True), \
+             patch('zservices.service_interfaces.unified_data_downloader.DataValidator', create=True), \
+             patch('zservices.service_interfaces.unified_data_downloader.CatalogService', create=True) as mock_catalog_service, \
+             patch('zservices.service_interfaces.unified_data_downloader.DataValidationFramework', create=True), \
+             patch('zservices.service_interfaces.unified_data_downloader.StockPoolManager', create=True):
 
             self.downloader = UnifiedDataDownloader(
                 config_manager=self.mock_config_manager

@@ -35,15 +35,15 @@ class TestUnifiedDataDownloader:
     def downloader(self, mock_config_manager):
         """Create test downloader instance"""
         with (
-            patch('zservices.data.unified_data_downloader.ServiceOrchestrator', create=True),
-            patch('zservices.data.unified_data_downloader.DataStatusChecker'),
-            patch('zservices.data.unified_data_downloader.GapAnalysisService'),
-            patch('zservices.data.unified_data_downloader.StockPoolManager'),
-            patch('zservices.data.unified_data_downloader.get_loader', create=True),
-            patch('zservices.data.unified_data_downloader.DataValidationFramework'),
-            patch('zservices.data.unified_data_downloader.DataValidator'),
-            patch('zservices.data.unified_data_downloader.get_path_manager'),
-            patch('zservices.data.unified_data_downloader.CatalogService'),
+            patch('zservices.service_interfaces.unified_data_downloader.ServiceOrchestrator', create=True),
+            patch('zservices.service_interfaces.unified_data_downloader.DataStatusChecker', create=True),
+            patch('zservices.service_interfaces.unified_data_downloader.GapAnalysisService', create=True),
+            patch('zservices.service_interfaces.unified_data_downloader.StockPoolManager', create=True),
+            patch('zservices.service_interfaces.unified_data_downloader.get_loader', create=True),
+            patch('zservices.service_interfaces.unified_data_downloader.DataValidationFramework', create=True),
+            patch('zservices.service_interfaces.unified_data_downloader.DataValidator', create=True),
+            patch('zservices.service_interfaces.unified_data_downloader.get_path_manager', create=True),
+            patch('zservices.service_interfaces.unified_data_downloader.CatalogService', create=True),
         ):
 
             downloader = UnifiedDataDownloader(config_manager=mock_config_manager)
@@ -380,7 +380,7 @@ class TestUnifiedDataDownloader:
         # Arrange
         assert downloader.dsm is None
 
-        with patch('zservices.data.unified_data_downloader.get_unified_data_manager') as mock_get_dsm:
+        with patch('zservices.service_interfaces.unified_data_downloader.get_unified_data_manager', create=True) as mock_get_dsm:
             mock_dsm = Mock()
             mock_get_dsm.return_value = mock_dsm
 
@@ -674,7 +674,7 @@ class TestUnifiedDataDownloader:
             assert "errors" in result  # 修正为检查"errors"键
             assert len(result["errors"]) > 0
 
-    @patch('zservices.data.unified_data_downloader.Path')
+    @patch('zservices.service_interfaces.unified_data_downloader.Path', create=True)
     def test_save_fund_data_to_files_enhanced_success(self, mock_path, downloader):
         """Test save fund data to files - success case"""
         # Arrange

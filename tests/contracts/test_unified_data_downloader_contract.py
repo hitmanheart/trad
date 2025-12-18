@@ -4,7 +4,7 @@ This suite validates the minimal contract exposed by:
 `zservices.service_interfaces.unified_data_downloader.UnifiedDataDownloader`.
 
 It intentionally does not assert legacy-only behaviors from
-`zservices.data.unified_data_downloader` (deprecated).
+the deprecated legacy downloader implementation.
 """
 
 from __future__ import annotations
