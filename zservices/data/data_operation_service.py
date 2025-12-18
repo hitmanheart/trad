@@ -290,7 +290,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
     ) -> dict[str, Any]:
         """统一触发数据下载（基于缺口检测的增量更新）
 
-        使用UnifiedDataDownloader的缺口检测逻辑，统一进行增量更新
+        使用新下载管线（DataDownloadFacade/UnifiedDataDownloadService）的缺口检测逻辑，统一进行增量更新
 
         Args:
             dry_run: 是否为预演模式，仅分析不下载
@@ -320,11 +320,10 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                 trace_id=trace_id,
             )
 
-            # 导入UnifiedDataDownloader
-            from zservices.data.unified_data_downloader import UnifiedDataDownloader
+            # 创建下载门面（新管线）
+            from zservices.data.download_facade import DataDownloadFacade
 
-            # 创建下载器
-            downloader = UnifiedDataDownloader(self.config_manager)
+            facade = DataDownloadFacade()
 
             result = {
                 "success": False,
@@ -333,19 +332,21 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                 "dry_run": dry_run,
             }
 
-            # 使用缺口分析进行股票数据下载
-            stock_result = downloader.trigger_unified_download(
-                symbols=None, dry_run=dry_run, use_full_market=True, data_type="stock"
+            stock_result = facade.download_stock_data(
+                symbols=None,
+                use_full_market=True,
+                dry_run=dry_run,
+                trace_id=trace_id,
             )
-
-            # 使用缺口分析进行资金数据下载
-            fund_result = downloader.trigger_unified_download(
-                symbols=None, dry_run=dry_run, use_full_market=True, data_type="fund"
+            fund_result = facade.download_fund_data(
+                symbols=None,
+                dry_run=dry_run,
+                trace_id=trace_id,
             )
-
-            # 使用缺口分析进行指数数据下载
-            index_result = downloader.trigger_unified_download(
-                symbols=None, dry_run=dry_run, use_full_market=True, data_type="index"
+            index_result = facade.download_index_data(
+                symbols=None,
+                dry_run=dry_run,
+                trace_id=trace_id,
             )
 
             if dry_run:
@@ -386,21 +387,9 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                 )
             else:
                 # 实际执行模式
-                stock_success = (
-                    stock_result
-                    if isinstance(stock_result, bool)
-                    else stock_result.get("success", False)
-                )
-                fund_success = (
-                    fund_result
-                    if isinstance(fund_result, bool)
-                    else fund_result.get("success", False)
-                )
-                index_success = (
-                    index_result
-                    if isinstance(index_result, bool)
-                    else index_result.get("success", False)
-                )
+                stock_success = stock_result.get("status") == "completed"
+                fund_success = fund_result.get("status") == "completed"
+                index_success = index_result.get("status") == "completed"
 
                 overall_success = stock_success and fund_success and index_success
 

@@ -1,11 +1,10 @@
-"""统一数据下载器工厂
-负责创建和管理各种数据下载器实例，支持股票、基金、指数等多种数据类型。
-核心功能：1. 数据下载器实例管理 - 统一创建和缓存下载器实例 2. 多数据源支持 - 支持多种数据源和格式
-3. 下载策略配置 - 支持不同的下载策略和参数配置 4. 错误处理和重试机制 - 提供完善的错误处理机制
-设计原则：- 工厂模式，统一管理数据下载器 - 支持插件化扩展新的数据源 - 提供配置化的下载策略
-- 集成到现有的数据管道和监控系统"""
+"""统一数据下载器工厂（兼容入口）。
 
-from .unified_data_downloader import UnifiedDataDownloader
+注意：legacy 实现 `zservices.data.unified_data_downloader` 处于废弃期，工厂返回的是
+`zservices.service_interfaces.unified_data_downloader.UnifiedDataDownloader` shim。
+"""
+
+from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader
 
 
 def get_unified_downloader(**kwargs) -> UnifiedDataDownloader:

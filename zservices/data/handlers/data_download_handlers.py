@@ -32,26 +32,19 @@ class UnifiedDownloadCommandHandler(CommandHandler):
         self._logger = logging.getLogger(logger_name)
         self._downloader = None  # 延迟初始化
     def _get_downloader(self):
-        """获取UnifiedDataDownloader实例（延迟初始化）
+        """获取 DataDownloadFacade 实例（延迟初始化）
         Returns:
-            UnifiedDataDownloader实例
+            DataDownloadFacade实例
         """
         if self._downloader is None:
             try:
-                # 延迟导入避免循环依赖
-                from zservices.data.unified_data_downloader import UnifiedDataDownloader
+                from zservices.data.download_facade import DataDownloadFacade
 
-                # 从容器获取配置管理器
-                config_manager = self._container.resolve(IConfigManager)
-
-                # 创建UnifiedDataDownloader实例
-                self._downloader = UnifiedDataDownloader(
-                    config_manager=config_manager, logger_name="unified_data_downloader"
-                )
-                self._logger.debug("UnifiedDataDownloader实例创建成功")
+                self._downloader = DataDownloadFacade()
+                self._logger.debug("DataDownloadFacade实例创建成功")
 
             except Exception as e:
-                self._logger.error(f"创建UnifiedDataDownloader实例失败: {str(e)}")
+                self._logger.error(f"创建 DataDownloadFacade 实例失败: {str(e)}")
                 raise
 
         return self._downloader
@@ -77,13 +70,42 @@ class UnifiedDownloadCommandHandler(CommandHandler):
         )
 
         try:
-            downloader = self._get_downloader()
-            result = downloader.trigger_unified_download(
-                symbols=command.symbols,
-                dry_run=command.dry_run,
-                use_full_market=command.use_full_market,
-                data_type=command.data_type,
-            )
+            facade = self._get_downloader()
+
+            data_type = (command.data_type or "all").lower()
+            if data_type in ("stock", "all"):
+                stock_result = facade.download_stock_data(
+                    symbols=command.symbols,
+                    use_full_market=command.use_full_market,
+                    dry_run=command.dry_run,
+                )
+            else:
+                stock_result = None
+
+            if data_type in ("fund", "fund_data", "all"):
+                fund_result = facade.download_fund_data(
+                    symbols=command.symbols,
+                    dry_run=command.dry_run,
+                )
+            else:
+                fund_result = None
+
+            if data_type in ("index", "index_daily", "all"):
+                index_result = facade.download_index_data(
+                    symbols=command.symbols,
+                    dry_run=command.dry_run,
+                )
+            else:
+                index_result = None
+
+            result = {
+                "data_type": command.data_type,
+                "dry_run": command.dry_run,
+                "use_full_market": command.use_full_market,
+                "stock_result": stock_result,
+                "fund_result": fund_result,
+                "index_result": index_result,
+            }
 
             self._logger.info(f"统一下载命令处理完成: result={result}")
             return result
@@ -111,26 +133,19 @@ class FundGapDownloadCommandHandler(CommandHandler):
         self._logger = logging.getLogger(logger_name)
         self._downloader = None  # 延迟初始化
     def _get_downloader(self):
-        """获取UnifiedDataDownloader实例（延迟初始化）
+        """获取 DataDownloadFacade 实例（延迟初始化）
         Returns:
-            UnifiedDataDownloader实例
+            DataDownloadFacade实例
         """
         if self._downloader is None:
             try:
-                # 延迟导入避免循环依赖
-                from zservices.data.unified_data_downloader import UnifiedDataDownloader
+                from zservices.data.download_facade import DataDownloadFacade
 
-                # 从容器获取配置管理器
-                config_manager = self._container.resolve(IConfigManager)
-
-                # 创建UnifiedDataDownloader实例
-                self._downloader = UnifiedDataDownloader(
-                    config_manager=config_manager, logger_name="unified_data_downloader"
-                )
-                self._logger.debug("UnifiedDataDownloader实例创建成功")
+                self._downloader = DataDownloadFacade()
+                self._logger.debug("DataDownloadFacade实例创建成功")
 
             except Exception as e:
-                self._logger.error(f"创建UnifiedDataDownloader实例失败: {str(e)}")
+                self._logger.error(f"创建 DataDownloadFacade 实例失败: {str(e)}")
                 raise
 
         return self._downloader
@@ -154,9 +169,22 @@ class FundGapDownloadCommandHandler(CommandHandler):
         self._logger.info(f"开始资金缺口下载命令: gaps={len(command.gaps)}")
 
         try:
-            downloader = self._get_downloader()
-            result = downloader.trigger_fund_gap_based_download(gaps=command.gaps)
+            facade = self._get_downloader()
 
+            gaps_payload = command.gaps
+            gaps = gaps_payload.get("gaps") if isinstance(gaps_payload, dict) else None
+            if not gaps:
+                raise ValueError("gaps payload must include a non-empty 'gaps' list")
+
+            symbols = []
+            for item in gaps:
+                if isinstance(item, dict) and item.get("symbol"):
+                    symbols.append(item["symbol"])
+            symbols = sorted(set(symbols))
+            if not symbols:
+                raise ValueError("gaps list contains no symbols")
+
+            result = facade.download_fund_data(symbols=symbols, dry_run=False)
             self._logger.info(f"资金缺口下载命令处理完成: result={result}")
             return result
 

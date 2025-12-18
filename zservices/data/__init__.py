@@ -28,7 +28,7 @@ def __getattr__(name: str) -> Any:  # PEP 562 lazy attribute access
         from .data_operation_service import DataOperationService as _C
         return _C
     if name == "UnifiedDataDownloader":
-        from .unified_data_downloader import UnifiedDataDownloader as _C
+        from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader as _C
         return _C
     raise AttributeError(name)
 
