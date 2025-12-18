@@ -93,15 +93,18 @@ def get_data_status_checker_service():
 
 @st.cache_resource(show_spinner=False)
 def get_unified_data_downloader():
-    """Return a shared UnifiedDataDownloader instance via DI container."""
+    """Return a shared UnifiedDataDownloadService instance via DI container.
+
+    Note: historical name kept for UI backward-compat; callers should treat the
+    returned object as the unified download *service* (not the legacy shim).
+    """
     container = get_di_container()
     try:
-        # 尝试从DI容器获取
-        return container.get("IUnifiedDataDownloader")
+        return container.get("IUnifiedDataDownloadService")
     except (ValueError, KeyError):
-        # 降级到直接创建
-        from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader
-        return UnifiedDataDownloader(config_manager=get_unified_config_manager())
+        from zservices.data.unified_download_service import UnifiedDataDownloadService
+
+        return UnifiedDataDownloadService()
 
 
 @st.cache_resource(show_spinner=False)

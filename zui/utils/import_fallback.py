@@ -199,7 +199,7 @@ def setup_common_fallbacks():
         "zservices.data.gap_analysis_service",
         "zservices.system.system_status",
         "zservices.utils.data_status_checker",
-        "zservices.service_interfaces.unified_data_downloader",
+        "zservices.data.unified_download_service",
         "zservices.system.background_service_manager",
         "zservices.data.unified_data_status_service",
         "zservices.backtest.engine.backtest_engine",
