@@ -480,14 +480,14 @@ def download_3year_data(data_type: DataType):
 
     print(f"下载 {data_type.value} 数据: {start_date.date()} ~ {end_date.date()}")
 
-    # 调用下载服务
-    from zservices.data.unified_data_downloader import UnifiedDataDownloader
-    downloader = UnifiedDataDownloader()
+    # 调用下载服务（新管线）
+    from zservices.data.unified_download_service import UnifiedDataDownloadService
+    service = UnifiedDataDownloadService()
 
-    downloader.download(
+    service.download_data(
         data_type=data_type,
-        start_date=start_date.strftime('%Y-%m-%d'),
-        end_date=end_date.strftime('%Y-%m-%d')
+        symbols=[],  # TODO: 指定 symbols，或由上层按数据类型生成
+        date_range={"start": start_date.strftime('%Y-%m-%d'), "end": end_date.strftime('%Y-%m-%d')},
     )
 
 if __name__ == "__main__":
@@ -541,17 +541,17 @@ def weekly_refresh():
     end_date = datetime.now()
     start_date = end_date - timedelta(days=7)
 
-    from zservices.data.unified_data_downloader import UnifiedDataDownloader
-    downloader = UnifiedDataDownloader()
+    from zservices.data.unified_download_service import UnifiedDataDownloadService
+    service = UnifiedDataDownloadService()
 
     for data_type in TYPE_B_DATA_TYPES:
         print(f"[{datetime.now()}] 刷新 {data_type.value}...")
 
         try:
-            downloader.download(
+            service.download_data(
                 data_type=data_type,
-                start_date=start_date.strftime('%Y-%m-%d'),
-                end_date=end_date.strftime('%Y-%m-%d')
+                symbols=[],  # TODO: 指定 symbols，或由上层按数据类型生成
+                date_range={"start": start_date.strftime('%Y-%m-%d'), "end": end_date.strftime('%Y-%m-%d')},
             )
         except Exception as e:
             print(f"  ❌ 失败: {e}")
