@@ -1,7 +1,6 @@
 """统一数据下载器工厂（兼容入口）。
 
-注意：legacy 实现 `zservices.data.unified_data_downloader` 处于废弃期，工厂返回的是
-`zservices.service_interfaces.unified_data_downloader.UnifiedDataDownloader` shim。
+注意：工厂返回的是 `zservices.service_interfaces.unified_data_downloader.UnifiedDataDownloader` shim。
 """
 
 from zservices.service_interfaces.unified_data_downloader import UnifiedDataDownloader
