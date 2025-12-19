@@ -41,7 +41,7 @@ class TestUnifiedDataManagerFactory(unittest.TestCase):
         # Verify singleton behavior
         self.assertIs(instance1, instance2)
 
-    @patch('zinfra.persistence.unified_data_manager_factory.UnifiedDataManager')
+    @patch('zinfra.persistence.unified_data_manager.UnifiedDataManager')
     def test_multi_instance_management(self, mock_class):
         """Test multi-instance management"""
         # Return different Mock instances for each call
@@ -65,7 +65,7 @@ class TestUnifiedDataManagerFactory(unittest.TestCase):
         instance1_again = UnifiedDataManagerFactory.get_instance(instance_key="test1")
         self.assertIs(instance1_again, instance1)
 
-    @patch('zinfra.persistence.unified_data_manager_factory.UnifiedDataManager')
+    @patch('zinfra.persistence.unified_data_manager.UnifiedDataManager')
     def test_force_new_instance(self, mock_class):
         """Test force new instance creation"""
         # Return different Mock instances for each call
@@ -116,7 +116,7 @@ class TestUnifiedDataManagerFactory(unittest.TestCase):
             for instance in instances[1:]:
                 self.assertIs(instance, first_instance)
 
-    @patch('zinfra.persistence.unified_data_manager_factory.UnifiedDataManager')
+    @patch('zinfra.persistence.unified_data_manager.UnifiedDataManager')
     def test_config_management(self, mock_class):
         """Test configuration management"""
         mock_instance = MagicMock()
@@ -140,7 +140,7 @@ class TestUnifiedDataManagerFactory(unittest.TestCase):
 
     def test_clear_instances(self):
         """Test clear instances"""
-        with patch('zinfra.persistence.unified_data_manager_factory.UnifiedDataManager') as mock_class:
+        with patch('zinfra.persistence.unified_data_manager.UnifiedDataManager') as mock_class:
             mock_instance = MagicMock()
             mock_class.return_value = mock_instance
 
@@ -164,7 +164,7 @@ class TestUnifiedDataManagerFactory(unittest.TestCase):
 
     def test_get_instance_keys(self):
         """Test get instance keys"""
-        with patch('zinfra.persistence.unified_data_manager_factory.UnifiedDataManager') as mock_class:
+        with patch('zinfra.persistence.unified_data_manager.UnifiedDataManager') as mock_class:
             mock_instance = MagicMock()
             mock_class.return_value = mock_instance
 

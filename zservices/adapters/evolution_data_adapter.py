@@ -8,16 +8,20 @@ performance data retrieval, fitness trend analysis, and data refresh management.
 
 import logging
 from datetime import datetime
+from datetime import timedelta
 from typing import Any
 
 import pandas as pd
 
 from share.contracts.evolution_monitoring_contracts import (
     EvolutionGenerationRecord,
+    EvolutionSummaryStats,
     EvolutionTimeRange,
+    EvolutionTribeKPI,
 )
 from share.types.business_types import TraderType
 from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
+from zinfra.web_performance.smart_refresh_engine import get_unified_refresh_manager
 from zservices.governance.evolution_monitor import EvolutionMonitor
 
 
@@ -31,7 +35,7 @@ class EvolutionDataAdapter:
     def __init__(
         self,
         evolution_monitor: EvolutionMonitor,
-        refresh_manager: Any,
+        refresh_manager: Any | None = None,
         cache_ttl_seconds: int = 300,
     ):
         """Initialize the evolution data adapter.
@@ -42,11 +46,104 @@ class EvolutionDataAdapter:
             cache_ttl_seconds: Cache time-to-live in seconds
         """
         self.evolution_monitor = evolution_monitor
-        self.refresh_manager = refresh_manager
-        self._cache_ttl = cache_ttl_seconds
+        self.refresh_manager = refresh_manager or get_unified_refresh_manager()
+        self._cache_ttl = timedelta(seconds=cache_ttl_seconds)
         self._cache: dict[str, Any] = {}
         self._cache_timestamps: dict[str, datetime] = {}
         self.logger = logging.getLogger(__name__)
+
+    def get_generation_records(
+        self,
+        time_range: EvolutionTimeRange,
+        trader_types: list[TraderType] | None = None,
+        start_generation: int | None = None,
+        end_generation: int | None = None,
+    ) -> list[EvolutionGenerationRecord]:
+        """Get evolution generation records.
+
+        This is the primary adapter API expected by contract/unit tests.
+        """
+        try:
+            start_gen, end_gen = self._resolve_generation_range(
+                time_range, start_generation, end_generation
+            )
+
+            cache_key = f"generation_records_{start_gen}_{end_gen}_{trader_types}"
+            if self._is_cache_valid(cache_key):
+                return self._cache[cache_key]
+
+            records: list[EvolutionGenerationRecord] = []
+            allowed_types: set[str] | None = None
+            if trader_types:
+                allowed_types = {
+                    (t.value if hasattr(t, "value") else str(t)).lower() for t in trader_types
+                }
+
+            for generation in range(start_gen, end_gen + 1):
+                generation_data = self.evolution_monitor.performance_archive.get(generation, {})
+                if not generation_data:
+                    continue
+
+                if allowed_types is not None:
+                    generation_data = {
+                        trader_id: data
+                        for trader_id, data in generation_data.items()
+                        if str(data.get("trader_type", "")).lower() in allowed_types
+                    }
+
+                if generation_data:
+                    records.extend(self._convert_to_generation_record(generation, generation_data))
+
+            self._update_cache(cache_key, records)
+            return records
+
+        except Exception as e:
+            self.logger.error(f"Failed to get generation records: {e}")
+            return []
+
+    def get_tribe_kpis(self) -> list[EvolutionTribeKPI]:
+        """Get tribe KPI list."""
+        try:
+            kpi_df = self.evolution_monitor.get_kpi_report()
+            if kpi_df is None or getattr(kpi_df, "empty", True):
+                return []
+
+            kpis: list[EvolutionTribeKPI] = []
+            for row in kpi_df.to_dict(orient="records"):
+                kpis.append(EvolutionTribeKPI(**row))
+            return kpis
+        except Exception as e:
+            self.logger.error(f"Failed to get tribe KPIs: {e}")
+            return []
+
+    def get_summary_stats(self, time_range: EvolutionTimeRange) -> EvolutionSummaryStats:
+        """Get summary stats for monitoring dashboard."""
+        try:
+            try:
+                summary = self.evolution_monitor.get_evolution_summary()
+            except TypeError:
+                summary = self.evolution_monitor.get_evolution_summary(time_range=time_range)
+
+            return EvolutionSummaryStats(
+                total_generations=int(summary.get("total_generations", 0)),
+                active_tribes=list(summary.get("active_tribes", [])),
+                best_overall_fitness=float(summary.get("best_overall_fitness", 0.0)),
+                best_tribe=str(summary.get("best_tribe", "")),
+                convergence_status=str(summary.get("convergence_status", "")),
+                diversity_index=float(summary.get("diversity_index", 0.0)),
+                last_update=summary.get("last_update", datetime.now()),
+            )
+        except Exception as e:
+            self.logger.error(f"Failed to get summary stats: {e}")
+            return EvolutionSummaryStats(
+                total_generations=0,
+                active_tribes=[],
+                best_overall_fitness=0.0,
+                best_tribe="",
+                convergence_status="unknown",
+                diversity_index=0.0,
+                last_update=datetime.now(),
+            )
 
     def get_performance_data(
         self,
@@ -317,7 +414,10 @@ class EvolutionDataAdapter:
             return False
 
         timestamp = self._cache_timestamps[cache_key]
-        return datetime.now() - timestamp < self._cache_ttl
+        ttl = self._cache_ttl
+        if isinstance(ttl, (int, float)):
+            ttl = timedelta(seconds=float(ttl))
+        return datetime.now() - timestamp < ttl
 
     def _update_cache(self, cache_key: str, data: Any) -> None:
         """Update cache with new data.

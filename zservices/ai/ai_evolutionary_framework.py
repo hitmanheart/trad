@@ -16,15 +16,32 @@ logger = logging.getLogger(__name__)
 class RLEvaluationConfig:
     """RL评估配置"""
 
-    def __init__(self,
-                 training_steps: int = 10000,
-                 evaluation_episodes: int = 100,
-                 model_type: str = "PPO",
-                 environment_config: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        training_steps: int = 10000,
+        evaluation_episodes: int = 100,
+        model_type: str = "PPO",
+        environment_config: dict[str, Any] | None = None,
+        # Contract-compatible fields (tests and parameter optimizer depend on these names)
+        n_eval_episodes: int | None = None,
+        eval_freq: int | None = None,
+        deterministic: bool = True,
+        **_extra: Any,
+    ):
+        # Keep original fields used by the framework.
         self.training_steps = training_steps
-        self.evaluation_episodes = evaluation_episodes
         self.model_type = model_type
         self.environment_config = environment_config or {}
+
+        # Compatibility mapping:
+        # - `n_eval_episodes` is the canonical contract name.
+        # - `evaluation_episodes` is the legacy name used by the framework.
+        resolved_eval_episodes = n_eval_episodes if n_eval_episodes is not None else evaluation_episodes
+        self.n_eval_episodes = resolved_eval_episodes
+        self.evaluation_episodes = resolved_eval_episodes
+
+        self.eval_freq = eval_freq if eval_freq is not None else 1000
+        self.deterministic = deterministic
 
 class RLEvaluationResult:
     """RL评估结果"""

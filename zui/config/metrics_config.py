@@ -14,9 +14,19 @@ class MetricConfig:
     """Configuration for a single metric"""
     label: str
     help: str
+    help_text: str | None = None
     delta_color: str | None = None
     format_type: str = "default"  # default, percentage, bytes, count
     unit: str | None = None
+
+    def __post_init__(self) -> None:
+        # Backward/forward compatibility:
+        # - legacy tests use `help_text`
+        # - existing code uses `help`
+        if self.help_text is None:
+            self.help_text = self.help
+        else:
+            self.help = self.help_text
 
 
 class MetricsConfigManager:
@@ -125,7 +135,9 @@ class MetricsConfigManager:
     ]
 
     @classmethod
-    def get_metrics_config(cls, page_type: str, section: str) -> list[MetricConfig]:
+    def get_metrics_config(
+        cls, page_type: str, section: str | None = None
+    ) -> dict[str, list[MetricConfig]] | list[MetricConfig]:
         """
         Get metrics configuration for specific page and section
 
@@ -134,7 +146,8 @@ class MetricsConfigManager:
             section: Section within the page (status, resource, overview, etc.)
 
         Returns:
-            List of MetricConfig objects
+            If `section` is provided: List of MetricConfig objects.
+            If `section` is None: Dict of section -> list[MetricConfig].
         """
         config_map = {
             "system_overview": {
@@ -150,7 +163,10 @@ class MetricsConfigManager:
             }
         }
 
-        return config_map.get(page_type, {}).get(section, [])
+        page_config = config_map.get(page_type, {})
+        if section is None:
+            return page_config
+        return page_config.get(section, [])
 
     @classmethod
     def get_metric_labels(cls, page_type: str, section: str) -> list[str]:
@@ -162,9 +178,10 @@ class MetricsConfigManager:
     def get_metric_help_text(cls, page_type: str, section: str, label: str) -> str:
         """Get help text for specific metric"""
         configs = cls.get_metrics_config(page_type, section)
-        for config in configs:
-            if config.label == label:
-                return config.help
+        if isinstance(configs, list):
+            for config in configs:
+                if config.label == label:
+                    return config.help_text or ""
         return ""
 
     @classmethod

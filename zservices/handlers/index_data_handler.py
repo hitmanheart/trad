@@ -84,6 +84,8 @@ class IndexDataHandler:
             )
 
             # 兼容性处理：适配器返回 success/message 时转换为 status 字段
+            if "success" not in adapted:
+                adapted["success"] = adapted.get("status") == "completed"
             if "status" not in adapted:
                 adapted["status"] = "completed" if adapted.get("success") else "failed"
 

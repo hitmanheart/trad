@@ -111,6 +111,12 @@ class TradingEnv(gym.Env):
             "volume_ma10",
         ]
 
+        # Ensure technical indicator columns exist for standard (non-prefixed) OHLCV inputs.
+        # Upstream pipelines may already provide these columns; only compute when missing.
+        indicator_cols = self.technical_features[5:]
+        if any(col not in self.data.columns for col in indicator_cols):
+            self.data = self._calculate_technical_indicators_for_env(self.data)
+
         # 基本面特征（可选）
         self.fundamental_features = []
         if self.enable_fundamental and self.fundamental_analyzer:

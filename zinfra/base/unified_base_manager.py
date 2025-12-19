@@ -3,8 +3,10 @@
 提供统一的基础管理器实现，支持配置管理、生命周期管理和插件扩展。
 """
 
+import json
 import logging
 from abc import ABC, abstractmethod
+from pathlib import Path
 from typing import Any, TypeVar
 
 from ..exceptions import ManagerError
@@ -354,18 +356,158 @@ class UnifiedManager(BaseManager):
     """
 
     def __init__(
-        self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
+        self,
+        name: str,
+        config: dict[str, Any] | str | None = None,
+        config_manager: Any | None = None,
+        logger: logging.Logger | None = None,
+        logger_name: str | None = None,
+        auto_initialize: bool = True,
+        **init_kwargs: Any,
     ):
         """初始化统一管理器
 
         Args:
             name: 管理器名称
             config: 配置字典，默认为None
+            config_manager: 配置管理器（兼容旧入口）
             logger: 日志记录器，默认为None
+            logger_name: 自定义 logger 名称（兼容参数；默认忽略，使用类名 logger）
+            auto_initialize: 构造后是否自动 initialize（默认 True，测试/调用方依赖）
+            **init_kwargs: 额外初始化参数（传递给子类 _initialize）
         """
-        super().__init__(name, config, logger)
+        # 防御：防止对同一实例重复调用 __init__ 导致状态被覆盖（部分测试会直接调用 __init__）。
+        if getattr(self, "_initialized", False):
+            return
+
+        effective_config = self._resolve_effective_config(config=config, config_manager=config_manager)
+        class_logger = logger or logging.getLogger(
+            f"{self.__class__.__module__}.{self.__class__.__name__}",
+        )
+
+        super().__init__(name, effective_config, class_logger)
         self._sub_managers = {}
         self._dependencies = {}
+
+        # 兼容：部分旧调用方使用 config_manager 属性名。
+        self.config_manager = config_manager if config_manager is not None else self._config
+
+        if auto_initialize:
+            self.initialize(**init_kwargs)
+
+    @property
+    def config(self) -> dict[str, Any]:
+        """Expose mutable config dict (tests and legacy callers depend on in-place update)."""
+        return self._config
+
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取默认配置（子类可覆盖）"""
+        return {}
+
+    def _resolve_effective_config(self, *, config: dict[str, Any] | str | None, config_manager: Any | None) -> dict[str, Any]:
+        """Resolve final config from default + config_manager + explicit config/file."""
+        merged: dict[str, Any] = {}
+
+        try:
+            merged.update(self._get_default_config() or {})
+        except Exception:
+            # Default config must never break construction.
+            merged.update({})
+
+        manager_config = self._get_config_from_config_manager(config_manager)
+        if manager_config:
+            merged.update(manager_config)
+
+        if isinstance(config, dict):
+            merged.update(config)
+        elif isinstance(config, str):
+            file_config = self._load_config_from_file(config)
+            if file_config:
+                merged.update(file_config)
+
+        return merged
+
+    @staticmethod
+    def _load_config_from_file(path: str) -> dict[str, Any] | None:
+        try:
+            config_path = Path(path)
+            if not config_path.exists() or not config_path.is_file():
+                return None
+            return json.loads(config_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    @staticmethod
+    def _get_config_from_config_manager(config_manager: Any | None) -> dict[str, Any] | None:
+        if config_manager is None:
+            return None
+
+        # Preferred: get_config() -> dict
+        get_config = getattr(config_manager, "get_config", None)
+        if callable(get_config):
+            try:
+                value = get_config()
+                return value if isinstance(value, dict) else None
+            except TypeError:
+                # Old signature: get_config(key)
+                pass
+            except Exception:
+                return None
+
+        # Backward compatibility: attribute-based config dict
+        for attr_name in ("config", "test_config"):
+            value = getattr(config_manager, attr_name, None)
+            if isinstance(value, dict):
+                return value
+
+        return None
+
+    @property
+    def full_config(self) -> dict[str, Any]:
+        """Merged configuration (alias for current config)."""
+        return self._config
+
+    def get_config_value(self, key: str, default: Any = None) -> Any:
+        """Get config value by key, support dotted path (e.g. 'a.b.c')."""
+        if not key:
+            return default
+
+        current: Any = self._config
+        for part in key.split("."):
+            if not isinstance(current, dict) or part not in current:
+                return default
+            current = current[part]
+        return current
+
+    def initialize(self, **kwargs: Any) -> None:
+        """Initialize manager (compat layer for `_initialize` hook).
+
+        This overrides BaseManager.initialize() to support legacy managers that
+        implement `_initialize(**kwargs)` rather than `_initialize_impl()`.
+        """
+        if self._initialized:
+            return
+
+        try:
+            self._logger.info(f"初始化管理器 {self._name}")
+
+            # Prefer legacy hook if subclass defines it.
+            initialize_hook = getattr(self, "_initialize", None)
+            if callable(initialize_hook) and initialize_hook.__func__ is not UnifiedManager._initialize:
+                initialize_hook(**kwargs)
+            else:
+                # Fall back to BaseManager-style implementation.
+                self._initialize_impl()
+
+            self._initialized = True
+            self._logger.info(f"管理器 {self._name} 初始化完成")
+        except Exception as e:
+            self._logger.error(f"初始化管理器 {self._name} 失败: {e!s}")
+            raise
+
+    def _initialize(self, **kwargs: Any) -> None:
+        """Legacy initialization hook (subclasses may override)."""
+        return None
 
     def register_sub_manager(self, name: str, manager: BaseManager) -> None:
         """注册子管理器

@@ -28,20 +28,23 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
     # 类级别的多实例管理
     _managers: dict[str, IUnifiedDataManager] = {}
     _managers_lock = RLock()
+    _default_instance: IUnifiedDataManager | None = None
 
     # 递归防护机制
     _creating = False
     _creation_lock = RLock()
 
-    def __init__(self, config: dict = None):
+    def __init__(self, config: dict[str, Any] | None = None, logger: logging.Logger | None = None):
         """初始化工厂
 
         Args:
             config: 配置字典
+            logger: 日志记录器（可选）
 
         """
-        super().__init__(config or {})
-        self.logger = logging.getLogger(self.__class__.__name__)
+        super().__init__(name=self.__class__.__name__, config=config or {}, logger=logger)
+        # 兼容旧代码：使用 self.logger 字段
+        self.logger = self._logger
         self.logger.info(f"初始化{self.__class__.__name__}")
 
     def _create_instance(self, **kwargs) -> IUnifiedDataManager:
@@ -85,29 +88,34 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
             with self._creation_lock:
                 self._creating = False
 
+    @classmethod
     def get_instance(
-        self, instance_key: str = "default", create_if_not_exists: bool = True, **kwargs
+        cls,
+        instance_key: str = "default",
+        force_new: bool = False,
+        **kwargs: Any,
     ) -> IUnifiedDataManager:
-        """获取UnifiedDataManager实例（实例方法）
+        """获取UnifiedDataManager实例（契约：支持单例 + 多实例 + force_new）。
 
-        Args:
-            instance_key: 实例键名，用于多实例管理
-            create_if_not_exists: 如果不存在是否创建，默认为True
-            **kwargs: 传递给UnifiedDataManager的参数
-
-        Returns:
-            IUnifiedDataManager: 数据管理器实例
+        注意：该方法同时作为类方法/实例方法入口使用（测试与旧调用方均依赖）。
         """
-        with self._managers_lock:
-            if instance_key in self._managers:
-                return self._managers[instance_key]
+        factory = get_unified_data_manager_factory()
+        assert isinstance(factory, UnifiedDataManagerFactory)
 
-            if create_if_not_exists:
-                manager = self._create_instance(**kwargs)
-                self._managers[instance_key] = manager
-                return manager
+        with cls._managers_lock:
+            if instance_key == "default":
+                if cls._default_instance is not None and not force_new:
+                    return cls._default_instance
 
-            return None
+                cls._default_instance = factory._create_instance(**kwargs)
+                return cls._default_instance
+
+            if instance_key in cls._managers and not force_new:
+                return cls._managers[instance_key]
+
+            manager = factory._create_instance(**kwargs)
+            cls._managers[instance_key] = manager
+            return manager
 
     @classmethod
     def get_instance_static(
@@ -116,18 +124,8 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         force_new: bool = False,
         **kwargs,
     ) -> IUnifiedDataManager:
-        """静态方法获取实例
-
-        Args:
-            instance_key: 实例键，默认为"default"
-            force_new: 是否强制创建新实例，默认为False
-            **kwargs: 额外参数
-
-        Returns:
-            IUnifiedDataManager: 数据管理器实例
-        """
-        factory = cls._get_singleton()
-        return factory.get_instance(instance_key, True, **kwargs)
+        """静态方法获取实例（兼容别名）"""
+        return cls.get_instance(instance_key=instance_key, force_new=force_new, **kwargs)
 
     def create_instance(
         self,
@@ -170,8 +168,8 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         """
         with self._managers_lock:
             result = dict(self._managers)
-            if self._instance is not None:
-                result["default"] = self._instance
+            if self._default_instance is not None:
+                result["default"] = self._default_instance
             return result
 
     def remove_instance(self, instance_key: str = "default") -> bool:
@@ -184,8 +182,8 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
             是否成功移除
         """
         if instance_key == "default":
-            if self._instance is not None:
-                self._instance = None
+            if self._default_instance is not None:
+                self._default_instance = None
                 return True
             return False
 
@@ -200,7 +198,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         """清除所有实例（主要用于测试）"""
         with cls._managers_lock:
             cls._managers.clear()
-            cls._instance = None
+            cls._default_instance = None
             # 重置递归防护标志
             with cls._creation_lock:
                 cls._creating = False
@@ -210,7 +208,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
     def get_instance_count(cls) -> int:
         """获取当前实例数量"""
         count = len(cls._managers)
-        if cls._instance is not None:
+        if cls._default_instance is not None:
             count += 1
         return count
 

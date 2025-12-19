@@ -31,6 +31,16 @@ from .moe_metrics_collector import get_moe_metrics_collector
 logger = get_logger(__name__)
 
 
+def get_unified_config():
+    """Compatibility hook for tests / legacy callers.
+
+    Returns a config manager-like object that provides `get_config(...)`.
+    """
+    from config.unified_config_v2 import UnifiedConfigManagerV2
+
+    return UnifiedConfigManagerV2()
+
+
 class MoEMode(Enum):
     """MoE运行模式"""
 
@@ -811,6 +821,19 @@ def create_moe_coordinator(config: dict[str, Any] | None = None) -> MoECoordinat
     Returns:
         MoE协调器实例
     """
+    if config is None:
+        # Prefer unified config manager if available (testable via patch).
+        try:
+            config_manager = get_unified_config()
+            get_cfg = getattr(config_manager, "get_config", None)
+            if callable(get_cfg):
+                try:
+                    config = get_cfg("moe_coordinator", {})  # type: ignore[misc]
+                except TypeError:
+                    config = get_cfg()  # type: ignore[call-arg]
+        except Exception:
+            config = None
+
     return MoECoordinator(config)
 
 

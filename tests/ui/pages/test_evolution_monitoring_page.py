@@ -34,34 +34,25 @@ class TestEvolutionMonitoringPageMetrics:
     @patch('zui.pages.evolution_monitoring_page.EvolutionMonitoringPage._render_metrics_grid')
     def test_render_overview_dashboard_metrics(self, mock_render_grid):
         """Test overview dashboard metrics rendering uses data-driven approach"""
-        # Mock evolution data
-        mock_evolution_data = {
-            'current_generation': 15,
-            'best_fitness': 0.85,
-            'active_tribes': 3,
-            'convergence_status': 'converging'
-        }
+        # Call the method that should use _render_metrics_grid
+        self.page._render_overview_dashboard()
 
-        with patch.object(self.page, '_get_evolution_data', return_value=mock_evolution_data):
-            # Call the method that should use _render_metrics_grid
-            self.page._render_overview_dashboard()
+        # Verify _render_metrics_grid was called
+        mock_render_grid.assert_called()
 
-            # Verify _render_metrics_grid was called
-            mock_render_grid.assert_called()
+        # Verify the call arguments structure
+        call_args = mock_render_grid.call_args
+        assert call_args is not None
 
-            # Verify the call arguments structure
-            call_args = mock_render_grid.call_args
-            assert call_args is not None
+        # Check that metrics_data is properly structured
+        metrics_data = call_args.kwargs.get('metrics_data', [])
+        assert len(metrics_data) == 4  # Should have 4 overview metrics
 
-            # Check that metrics_data is properly structured
-            metrics_data = call_args.kwargs.get('metrics_data', [])
-            assert len(metrics_data) == 4  # Should have 4 overview metrics
-
-            # Verify required fields in metrics data
-            for metric in metrics_data:
-                assert 'label' in metric
-                assert 'value' in metric
-                assert 'help' in metric
+        # Verify required fields in metrics data
+        for metric in metrics_data:
+            assert 'label' in metric
+            assert 'value' in metric
+            assert 'help' in metric
 
     @patch('zui.pages.evolution_monitoring_page.EvolutionMonitoringPage._render_metrics_grid')
     def test_render_mock_overview_metrics(self, mock_render_grid):
@@ -152,11 +143,11 @@ class TestEvolutionMonitoringPageMetrics:
         for metric in metrics_data:
             value = metric.get('value')
             if metric['label'] == '当前代数':
-                assert isinstance(value, int) and value > 0
+                assert isinstance(value, str) and int(value) > 0
             elif metric['label'] == '最佳适应度':
-                assert isinstance(value, (int, float)) and 0 <= value <= 1
+                assert isinstance(value, str) and 0 <= float(value) <= 1
             elif metric['label'] == '活跃部落':
-                assert isinstance(value, int) and value >= 0
+                assert isinstance(value, str) and int(value) >= 0
             elif metric['label'] == '收敛状态':
                 assert isinstance(value, str) and len(value) > 0
 

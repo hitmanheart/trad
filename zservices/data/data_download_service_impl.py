@@ -133,9 +133,10 @@ class DataTypeRegistry:
     管理不同数据类型的处理器, 支持动态注册和扩展.
     """
 
-    def __init__(self):
+    def __init__(self, download_service: Any | None = None):
         self.logger = logging.getLogger(__name__)
         self._handlers: dict[DataType, DataHandler] = {}
+        self._download_service = download_service
         self._register_default_handlers()
 
     def _register_default_handlers(self):
@@ -149,15 +150,19 @@ class DataTypeRegistry:
         from .handlers.institutional_flow_handler import InstitutionalFlowHandler
         from .handlers.stock_data_handler import StockDataHandler
 
-        # 注册原有处理器
-        self._handlers[DataType.STOCK] = StockDataHandler()
-        self._handlers[DataType.FUND_DATA] = FundDataHandler()
-        self._handlers[DataType.INDEX_DAILY] = IndexDataHandler()
-        self._handlers[DataType.NEWS] = NewsDataProcessor()
+        # 注册原有处理器（注入 download_service 以避免递归构造）
+        self._handlers[DataType.STOCK] = StockDataHandler(download_service=self._download_service)
+        self._handlers[DataType.FUND_DATA] = FundDataHandler(download_service=self._download_service)
+        self._handlers[DataType.INDEX_DAILY] = IndexDataHandler(download_service=self._download_service)
+        # News pipeline has optional dependencies; failure must not block other data handlers.
+        try:
+            self._handlers[DataType.NEWS] = NewsDataProcessor()
+        except Exception as e:
+            self.logger.warning(f"NEWS 数据处理器初始化失败，将跳过注册: {e!s}")
 
         # 注册新增的AI角色数据增强处理器
-        self._handlers[DataType.DRAGON_TIGER_LIST] = DragonTigerListHandler()
-        self._handlers[DataType.INSTITUTIONAL_FLOW] = InstitutionalFlowHandler()
+        self._handlers[DataType.DRAGON_TIGER_LIST] = DragonTigerListHandler(download_service=self._download_service)
+        self._handlers[DataType.INSTITUTIONAL_FLOW] = InstitutionalFlowHandler(download_service=self._download_service)
 
         self.logger.info(f"已注册{len(self._handlers)} 个数据处理器")
 
@@ -307,9 +312,19 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
     支持股票,基金,指数,新闻等多种数据类型的统一下载管理.
     """
 
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        manager_name: str = "unified_data_download_service",
+        **kwargs: Any,
+    ) -> None:
+        # UnifiedManager requires a `name` parameter; provide a stable default for legacy callers.
+        super().__init__(name=manager_name, config=config or {}, **kwargs)
+
     def _initialize(self, *args, **kwargs) -> None:
         """初始化统一数据下载服务"""
-        self.data_type_registry = DataTypeRegistry()
+        # Inject self to default handlers to avoid recursive construction
+        self.data_type_registry = DataTypeRegistry(download_service=self)
         self.gap_analysis_service = GapAnalysisService()
         self.validation_framework = DataValidationFramework(ValidationLevel.NORMAL)
 
@@ -439,6 +454,27 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             f"创建下载任务: {task_id}, 数据类型: {data_type.value}, 股票数量: {len(symbols)}"
         )
         return task_id
+
+    async def download_fund_data(
+        self,
+        symbols: list[str],
+        start_date: datetime,
+        end_date: datetime,
+        fund_types: list[str] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Legacy compatibility: fund handlers expect a dedicated API.
+
+        Map fund download to the unified `download_data` entrypoint.
+        """
+        data_type = (fund_types[0] if fund_types else DataType.FUND_DATA.value)
+        return await self.download_data(
+            data_types=[data_type],
+            symbols=symbols,
+            start_date=start_date,
+            end_date=end_date,
+            **kwargs,
+        )
 
     async def start_download(self, task_id: str, resume: bool = False) -> DownloadResult:
         """开始下载任务

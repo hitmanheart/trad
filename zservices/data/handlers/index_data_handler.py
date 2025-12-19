@@ -14,6 +14,7 @@ from zservices.trading.universe_resolver import UniverseResolver
 from share.interfaces.i_validation_framework import IValidationFramework
 from share.types import DataType as GapDataType
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+from zservices.data.gap_analysis_service import GapAnalysisService
 from zservices.data.data_download_service_impl import UnifiedDataDownloadService
 
 
@@ -22,14 +23,19 @@ class IndexDataHandler:
     负责指数数据的下载、验证、缺口分析和覆盖状态检查
     """
 
-    def __init__(self, download_service: UnifiedDataDownloadService | None = None, gap_analysis_service: GapAnalysisService | None = None):
+    def __init__(
+        self,
+        download_service: UnifiedDataDownloadService | None = None,
+        gap_analysis_service: GapAnalysisService | None = None,
+    ):
         """初始化指数数据处理器"""
         self.logger = logging.getLogger(__name__)
 
         # 设置数据类型
         self.data_type = GapDataType.INDEX_DAILY
 
-        # 初始化依赖组件        self.gap_analysis_service = GapAnalysisService(manager_name="index_gap_analysis")
+        # 初始化依赖组件
+        self.gap_analysis_service = gap_analysis_service or GapAnalysisService()
         # 验证框架将通过依赖注入获取
         self.validation_framework: IValidationFramework = None
         self.universe_resolver = UniverseResolver()

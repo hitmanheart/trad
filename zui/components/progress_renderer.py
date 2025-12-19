@@ -23,6 +23,131 @@ class ProgressRenderer:
         self.progress_bars = {}  # 存储进度条引用
         self.status_containers = {}  # 存储状态容器引用
 
+    @staticmethod
+    def render_single_progress(
+        progress_key: str,
+        data_name: str,
+        show_clear_button: bool = False,
+        clear_button_key: str | None = None,
+    ) -> None:
+        """渲染单个进度条（契约入口：使用 session_state 数据）"""
+        if not data_name:
+            raise ValueError("data_name 不能为空")
+        if show_clear_button and clear_button_key is None:
+            raise ValueError("show_clear_button=True 时 clear_button_key 不能为空")
+
+        if progress_key not in st.session_state:
+            return
+
+        progress_data = st.session_state.get(progress_key) or {}
+        status = progress_data.get("status", "pending")
+        current_step = progress_data.get("current_step", "")
+        progress = int(progress_data.get("progress", 0) or 0)
+        downloaded = progress_data.get("downloaded")
+        total = progress_data.get("total")
+
+        # Header + optional clear button
+        cols = st.columns(3 if show_clear_button else 2)
+        with cols[0]:
+            st.write(f"**{data_name}**")
+        with cols[1]:
+            st.write(f"{progress}%")
+        if show_clear_button:
+            with cols[2]:
+                clicked = st.button("清除", key=clear_button_key)
+                if clicked is True:
+                    try:
+                        del st.session_state[progress_key]
+                    except Exception:
+                        pass
+                    st.rerun()
+
+        # Status
+        if status in {"completed", "success"}:
+            st.success("完成")
+        elif status in {"error", "failed"}:
+            st.error("错误")
+        elif status in {"retrying"}:
+            st.warning("重试中")
+        else:
+            st.info("进行中")
+
+        st.progress(max(0, min(100, progress)) / 100.0)
+
+        if downloaded is not None and total is not None:
+            st.write(f"{downloaded}/{total}")
+        if current_step:
+            st.write(current_step)
+
+    @staticmethod
+    def render_dual_progress(
+        stock_progress_key: str = "stock_download_progress",
+        fund_progress_key: str = "fund_download_progress",
+        clear_button_key: str = "clear_dual_progress",
+    ) -> None:
+        """渲染双进度条布局（契约入口）"""
+        cols = st.columns(2)
+        with cols[0]:
+            ProgressRenderer.render_single_progress(
+                progress_key=stock_progress_key,
+                data_name="股票数据",
+                show_clear_button=False,
+            )
+        with cols[1]:
+            ProgressRenderer.render_single_progress(
+                progress_key=fund_progress_key,
+                data_name="基金数据",
+                show_clear_button=False,
+            )
+
+        # Only show the clear button when both are completed.
+        stock_status = (st.session_state.get(stock_progress_key) or {}).get("status")
+        fund_status = (st.session_state.get(fund_progress_key) or {}).get("status")
+        if stock_status == "completed" and fund_status == "completed":
+            clicked = st.button("清除进度", key=clear_button_key)
+            if clicked is True:
+                st.session_state.pop(stock_progress_key, None)
+                st.session_state.pop(fund_progress_key, None)
+                st.rerun()
+
+    @staticmethod
+    def render_news_progress(
+        progress_key: str = "news_download_progress",
+        clear_button_key: str = "clear_news_progress",
+    ) -> None:
+        """渲染新闻下载进度（契约入口）"""
+        if progress_key not in st.session_state:
+            return
+
+        progress_data = st.session_state.get(progress_key) or {}
+        status = progress_data.get("status", "pending")
+        progress = int(progress_data.get("progress", 0) or 0)
+        downloaded = progress_data.get("downloaded")
+        current_step = progress_data.get("current_step", "")
+
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            if status in {"completed", "success"}:
+                st.success("完成")
+            elif status in {"error", "failed"}:
+                st.error("错误")
+            else:
+                st.info("进行中")
+        with col2:
+            if downloaded is not None:
+                st.write(str(downloaded))
+            else:
+                st.write(f"{progress}%")
+        with col3:
+            clicked = st.button("清除", key=clear_button_key)
+            if clicked is True:
+                st.session_state.pop(progress_key, None)
+                st.rerun()
+
+        st.progress(max(0, min(100, progress)) / 100.0)
+        if current_step:
+            st.write(current_step)
+
     def render_download_progress(self, task_name: str, progress: float,
                                status: str = "进行中", details: dict | None = None) -> None:
         """渲染下载进度

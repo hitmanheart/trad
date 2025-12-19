@@ -16,18 +16,21 @@ import streamlit as st
 
 from zinfra.web_performance.optimization_engine import get_unified_optimization_engine
 from zui.base import BasePage
+from zui.mixins import DownloadMixin
 
 _module_logger = logging.getLogger(__name__)
 
 
-class DataManagementPage(BasePage):
+class DataManagementPage(BasePage, DownloadMixin):
     """数据管理页面"""
 
     def __init__(self, metadata: dict[str, Any] | None = None):
         """初始化数据管理页面"""
         super().__init__(page_name="data_management", title="数据管理")
+        DownloadMixin.__init__(self)
         self.metadata = metadata or {}
         self.optimizer = get_unified_optimization_engine()
+        self.data_adapter = None
 
         # 初始化状态检查器
         try:
@@ -39,6 +42,53 @@ class DataManagementPage(BasePage):
             self.data_status_checker = None
 
         _module_logger.info("数据管理页面初始化完成")
+
+    # ---------------------------------------------------------------------
+    # Legacy/private wrappers kept for backward compatibility & tests.
+    # These names were used by older UI implementations and some integration tests.
+    # ---------------------------------------------------------------------
+
+    def _download_unified_data(self) -> None:
+        if self.data_adapter is None:
+            st.error("Data download adapter not initialized")
+            return
+        from zui.pages.data_management_page_modules import execute_unified_data_download
+
+        execute_unified_data_download(data_adapter=self.data_adapter)
+
+    def _download_fund_data(self) -> None:
+        if self.data_adapter is None:
+            st.error("Data download adapter not initialized")
+            return
+        # Keep behavior minimal: delegate to unified download entry point for now.
+        from zui.pages.data_management_page_modules import execute_unified_data_download
+
+        execute_unified_data_download(data_adapter=self.data_adapter)
+
+    def _start_news_download(self, max_articles: int, source_selection: str) -> None:
+        if self.data_adapter is None:
+            st.error("Data download adapter not initialized")
+            return
+        if hasattr(self.data_adapter, "trigger_news_download"):
+            self.data_adapter.trigger_news_download(max_articles=max_articles, source_selection=source_selection)
+            return
+        raise AttributeError("data_adapter does not support trigger_news_download")
+
+    def _is_download_task_running(self) -> bool:
+        return self._is_any_download_running()
+
+    def _refresh_download_caches(self) -> dict[str, Any]:
+        results = DownloadMixin._refresh_download_caches(self)
+        success_count = sum(1 for x in results if x)
+        error_count = sum(1 for x in results if not x)
+        return {"success_count": success_count, "error_count": error_count, "errors": []}
+
+    def _refresh_all_caches(self) -> None:
+        results = self._refresh_download_caches()
+        total = int(results.get("success_count", 0)) + int(results.get("error_count", 0))
+        with st.progress(0):
+            pass
+        st.success(f"Successfully refreshed {results.get('success_count', 0)}/{max(total, 1)} caches")
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""

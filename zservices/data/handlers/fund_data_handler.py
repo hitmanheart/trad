@@ -76,6 +76,8 @@ class FundDataHandler:
             )
 
             # 兼容性处理：适配器返回success/message 时转换为 status 字段
+            if "success" not in result:
+                result["success"] = result.get("status") == "completed"
             if "status" not in result:
                 result["status"] = "completed" if result.get("success") else "failed"
 

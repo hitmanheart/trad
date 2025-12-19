@@ -7,7 +7,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from share.types import CacheLevel
 from share.types.business.data_types import CachePriority
@@ -161,3 +161,36 @@ class ICacheManager(ABC):
             清理的缓存数量
 
         """
+
+    # ---------------------------------------------------------------------
+    # Compatibility shims (migration contract)
+    #
+    # NOTE:
+    # - These methods are intentionally non-abstract to avoid breaking existing
+    #   implementations during progressive refactoring.
+    # - Tests may use `Mock(spec=ICacheManager)` and expect these attributes to exist.
+    # ---------------------------------------------------------------------
+
+    def invalidate(self, key: str | None = None, pattern: str | None = None) -> int | bool:
+        """Invalidate a single key or keys matching a pattern."""
+        raise NotImplementedError
+
+    def refresh(self, key: str, refresh_func: Callable[[], Any], ttl: int | None = None) -> Any:
+        """Refresh a cache key with a function and return the refreshed value."""
+        raise NotImplementedError
+
+    def get_keys(self, pattern: str | None = None) -> list[str]:
+        """Return keys optionally filtered by pattern."""
+        raise NotImplementedError
+
+    def get_ttl(self, key: str) -> int | None:
+        """Return remaining TTL seconds; None if key missing."""
+        raise NotImplementedError
+
+    def set_ttl(self, key: str, ttl: int) -> bool:
+        """Set key TTL seconds."""
+        raise NotImplementedError
+
+    def get_size(self) -> int:
+        """Return cache size (implementation-defined)."""
+        raise NotImplementedError

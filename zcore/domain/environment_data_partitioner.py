@@ -5,6 +5,7 @@
 """
 
 import json
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ class EnvironmentDataPartitioner:
             market_judge: 市场环境识别器实例，如果为None则创建新实例
 
         """
+        self.logger = logging.getLogger(__name__)
         self.market_judge = market_judge or self._create_market_judge()
 
         # 获取服务实例
@@ -68,6 +70,16 @@ class EnvironmentDataPartitioner:
         # 合并配置
         self.config = {**self._default_config, **self.partition_config}
 
+        # 初始化分区存储路径
+        self.partition_base_path = Path(self.config["partition_base_path"])
+        self.partition_base_path.mkdir(parents=True, exist_ok=True)
+
+        # 分区缓存
+        self._partition_cache = {}
+        self._cache_timestamps = {}
+
+        self.logger.info(f"环境数据分区器初始化完成，配置: {self.config}")
+
     def _create_market_judge(self):
         """创建市场环境判断器实例，使用服务注册机制避免循环依赖"""
         try:
@@ -80,16 +92,6 @@ class EnvironmentDataPartitioner:
             self.logger.warning(f"无法获取MarketEnvJudge服务: {e}")
 
         return None
-
-        # 初始化分区存储路径
-        self.partition_base_path = Path(self.config["partition_base_path"])
-        self.partition_base_path.mkdir(parents=True, exist_ok=True)
-
-        # 分区缓存
-        self._partition_cache = {}
-        self._cache_timestamps = {}
-
-        self.logger.info(f"环境数据分区器初始化完成，配置: {self.config}")
 
     def create_environment_partitions(
         self,

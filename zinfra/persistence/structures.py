@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+import pandas as pd
+
 
 # 定义本地异常类，避免对zcore的直接依赖
 class InsufficientPositionError(Exception):
@@ -30,6 +32,70 @@ class MarketData:
     - data: 行为真实索引(DatetimeIndex), 列为 MultiIndex[(symbol, field)] 或单层命名symbol。
     - price_field: 用于价格测算字段，默认 'close'。
     """
+
+    def __init__(self, data: pd.DataFrame, price_field: str = "close"):
+        self.data: pd.DataFrame = data
+        self.price_field = price_field
+        self.assets: list[str] = self._infer_assets(data)
+        self.start_date = pd.Timestamp(data.index.min()) if not data.empty else None
+        self.end_date = pd.Timestamp(data.index.max()) if not data.empty else None
+
+    @staticmethod
+    def _infer_assets(data: pd.DataFrame) -> list[str]:
+        if data.empty:
+            return []
+        if isinstance(data.columns, pd.MultiIndex):
+            return list(data.columns.get_level_values(0).unique())
+        return [str(c) for c in data.columns]
+
+    def get_history_for_symbol(
+        self,
+        symbol: str,
+        end_date: pd.Timestamp,
+        lookback_days: int,
+    ) -> pd.DataFrame | pd.Series | None:
+        if self.data.empty:
+            return None
+
+        end_dt = pd.Timestamp(end_date)
+        window = self.data.loc[:end_dt].tail(int(lookback_days))
+        if window.empty:
+            return None
+
+        if isinstance(window.columns, pd.MultiIndex):
+            try:
+                return window.xs(symbol, axis=1, level=0, drop_level=True)
+            except Exception:
+                return None
+
+        if symbol in window.columns:
+            return window[symbol]
+        return None
+
+    def get_snapshot(self, date: pd.Timestamp) -> dict[str, dict[str, Any]]:
+        if self.data.empty:
+            return {}
+
+        dt = pd.Timestamp(date)
+        if dt not in self.data.index:
+            subset = self.data.loc[:dt]
+            if subset.empty:
+                return {}
+            dt = subset.index[-1]
+
+        row = self.data.loc[dt]
+        if isinstance(self.data.columns, pd.MultiIndex):
+            snapshot: dict[str, dict[str, Any]] = {}
+            for symbol in self.assets:
+                try:
+                    fields = row[symbol]
+                except Exception:
+                    continue
+                if isinstance(fields, pd.Series):
+                    snapshot[symbol] = {str(k): fields[k] for k in fields.index}
+            return snapshot
+
+        return {str(sym): {self.price_field: row[sym]} for sym in self.assets if sym in row.index}
 
 
 

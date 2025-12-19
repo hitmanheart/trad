@@ -53,7 +53,8 @@ class DownloadMixin:
 
     def __init__(self):
         """初始化下载混入"""
-        self.logger = logging.getLogger(__name__)
+        # BasePage defines a read-only `logger` property; avoid clobbering it.
+        self._download_logger = logging.getLogger(__name__)
 
     def _validate_download_adapter(self) -> DownloadValidationResult:
         """检查data_adapter是否已初始化且可用
@@ -87,7 +88,7 @@ class DownloadMixin:
             )
 
         except Exception as e:
-            self.logger.error(f"适配器校验异常: {e}")
+            self._download_logger.error(f"适配器校验异常: {e}")
             return DownloadValidationResult(
                 success=False,
                 message=f"适配器校验异常: {e!s}",
@@ -103,7 +104,7 @@ class DownloadMixin:
         """
         try:
             if unified_status_query_service is None:
-                self.logger.warning("统一状态查询服务不可用")
+                self._download_logger.warning("统一状态查询服务不可用")
                 return False
 
             # 查询系统状态
@@ -115,7 +116,7 @@ class DownloadMixin:
             return False
 
         except Exception as e:
-            self.logger.error(f"检查下载状态异常: {e}")
+            self._download_logger.error(f"检查下载状态异常: {e}")
             return False
 
     def _refresh_download_caches(self) -> list[bool]:
@@ -133,10 +134,10 @@ class DownloadMixin:
                 unified_data_status_service.invalidate_all_caches()
                 results.append(True)
             else:
-                self.logger.warning("统一数据状态服务不可用")
+                self._download_logger.warning("统一数据状态服务不可用")
                 results.append(False)
         except Exception as e:
-            self.logger.error(f"刷新数据状态缓存失败: {e}")
+            self._download_logger.error(f"刷新数据状态缓存失败: {e}")
             results.append(False)
 
         # 刷新状态查询服务缓存
@@ -145,10 +146,10 @@ class DownloadMixin:
                 unified_status_query_service.invalidate_cache()
                 results.append(True)
             else:
-                self.logger.warning("统一状态查询服务不可用")
+                self._download_logger.warning("统一状态查询服务不可用")
                 results.append(False)
         except Exception as e:
-            self.logger.error(f"刷新状态查询缓存失败: {e}")
+            self._download_logger.error(f"刷新状态查询缓存失败: {e}")
             results.append(False)
 
         return results

@@ -114,7 +114,9 @@ class RoleSpecificConfig:
         if self.feature_importance_weights:
             total_weight = sum(self.feature_importance_weights.values())
             if abs(total_weight - 1.0) > 0.01:
-                raise ValueError(f"特征权重总和必须为1.0，当前为{total_weight}")
+                raise ValueError(
+                    f"Feature weights sum must be 1.0 (特征权重总和必须为1.0), got {total_weight}",
+                )
 
         # 验证风险容忍度范围
         if not 0 <= self.risk_tolerance <= 1:

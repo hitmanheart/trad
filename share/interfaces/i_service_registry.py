@@ -28,6 +28,27 @@ class IServiceRegistry(ABC, Generic[T]):
     def unregister_service(self, service_name: str) -> None:
         """注销服务"""
 
+    # Compatibility helpers (non-abstract):
+    # Some migration/integration tests expect basic lifecycle helpers on the registry.
+    # Implementations may override these with real lifecycle control.
+    def service_exists(self, service_name: str) -> bool:
+        """Check whether a service exists in the registry."""
+        return self.has_service(service_name)
+
+    def start_service(self, service_name: str) -> bool:
+        """Best-effort start for a named service.
+
+        If the resolved service provides a `start()` method, call it.
+        """
+        service = self.get_service(service_name)
+        if service is None:
+            return False
+        start_method = getattr(service, "start", None)
+        if callable(start_method):
+            start_method()
+            return True
+        return False
+
 
 class IDataStatusChecker(ABC):
     """数据状态检查器接口"""

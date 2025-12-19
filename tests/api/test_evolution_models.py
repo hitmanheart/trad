@@ -270,7 +270,7 @@ class TestModelIntegration:
         # 验证模型字段有适当的描述
         strategy_fields = Strategy.model_fields
 
-        assert "description" in strategy_fields["strategy_id"].json_schema()
-        assert "description" in strategy_fields["code"].json_schema()
-        assert "description" in strategy_fields["fitness"].json_schema()
-        assert "description" in strategy_fields["metrics"].json_schema()
+        assert strategy_fields["strategy_id"].description
+        assert strategy_fields["code"].description
+        assert strategy_fields["fitness"].description
+        assert strategy_fields["metrics"].description

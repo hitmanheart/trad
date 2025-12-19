@@ -182,6 +182,42 @@ class BasePage(UnifiedBaseManager, ABC):
         if f"{self.page_name}_page_state" in st.session_state:
             st.session_state[f"{self.page_name}_page_state"]["cache_valid"] = False
 
+    def _render_metrics_grid(
+        self,
+        title: str | None,
+        metrics_data: list[dict[str, Any]],
+        num_columns: int = 2,
+    ) -> None:
+        """以网格布局渲染指标（数据驱动）"""
+        if title:
+            st.markdown(f"#### {title}")
+
+        cols = st.columns(num_columns)
+
+        for idx, metric_data in enumerate(metrics_data):
+            col = cols[idx % num_columns]
+            with col:
+                label = metric_data.get("label", "")
+                value = metric_data.get("value", "")
+                delta = metric_data.get("delta")
+                help_text = metric_data.get("help")
+
+                format_str = metric_data.get("format")
+                if format_str and isinstance(value, (int, float)):
+                    try:
+                        formatted_value = format_str.format(value)
+                    except (ValueError, TypeError):
+                        formatted_value = str(value)
+                else:
+                    formatted_value = str(value)
+
+                st.metric(
+                    label=label,
+                    value=formatted_value,
+                    delta=delta,
+                    help=help_text,
+                )
+
     def get_page_state(self) -> dict[str, Any]:
         """获取页面状态
 

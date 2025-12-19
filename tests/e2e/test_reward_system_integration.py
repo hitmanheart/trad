@@ -112,7 +112,8 @@ class TestRewardSystemE2EIntegration:
         )
 
         # 7. Calculate reward
-        total_reward = enhanced_mechanism.calculate_total_reward(test_context)
+        # EnhancedRewardMechanism.calculate_total_reward is backward-compatible and expects a metrics dict.
+        total_reward = enhanced_mechanism.calculate_total_reward(test_context.performance_metrics)
 
         # 8. Verify results
         assert isinstance(total_reward, float)
@@ -120,17 +121,23 @@ class TestRewardSystemE2EIntegration:
         assert not np.isinf(total_reward)
 
         # 9. Verify reward breakdown
-        reward_breakdown = enhanced_mechanism.get_reward_breakdown(test_context)
+        reward_breakdown = enhanced_mechanism.get_reward_breakdown(test_context.performance_metrics)
 
         assert isinstance(reward_breakdown, dict)
-        assert len(reward_breakdown) > 0
+        assert "total_reward" in reward_breakdown
+        assert "new_system" in reward_breakdown
 
-        # Verify each component is a valid number
-        for component_name, component_value in reward_breakdown.items():
-            assert isinstance(component_name, str)
-            assert isinstance(component_value, int | float)
-            assert not np.isnan(component_value)
-            assert not np.isinf(component_value)
+        new_system = reward_breakdown["new_system"]
+        assert new_system["enabled"] is True
+        assert isinstance(new_system["functions"], dict)
+        assert len(new_system["functions"]) > 0
+
+        for function_name, details in new_system["functions"].items():
+            assert isinstance(function_name, str)
+            assert isinstance(details, dict)
+            assert isinstance(details.get("value"), (int, float))
+            assert not np.isnan(details["value"])
+            assert not np.isinf(details["value"])
 
     def test_training_evaluator_selector_integration(self, setup_test_environment):
         """Test integration with TrainingEvaluatorSelector"""

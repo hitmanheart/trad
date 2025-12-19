@@ -80,6 +80,12 @@ AI 不负责：自行补目标、引入新概念、结构性扩张。
 
 未写入 DESIGN.md 的内容视为禁止。
 
+Exception (migration shim modules)
+
+- Allowed only to restore legacy import surfaces (e.g., old test patch paths) that block the minimal verification loop.
+- Content must be thin: re-export, aliases, simple delegation; no new business rules, no silent exception swallowing.
+- Must not violate Import Linter layering contracts; record each shim in the active fix document with a removal window and verification command.
+
 
 
 8\. 决策优先级

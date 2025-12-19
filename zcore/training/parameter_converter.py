@@ -383,25 +383,36 @@ class ParameterConverter:
 
         # 检查必要参数
         if config.epochs <= 0:
-            warnings.append("训练轮数必须大于0")
+            warnings.append("Epochs must be > 0")
 
         if config.batch_size <= 0:
-            warnings.append("批次大小必须大于0")
+            warnings.append("Batch size must be > 0")
 
         if config.learning_rate <= 0:
-            warnings.append("学习率必须大于0")
+            warnings.append("Learning rate must be > 0")
 
         # 检查算法特定参数
         rl_algorithms = [
             TrainingAlgorithm.PPO, TrainingAlgorithm.SAC, TrainingAlgorithm.DQN,
         ]
         if config.algorithm in rl_algorithms:
+            expected_msg = (
+                f"Algorithm {config.algorithm.value} missing reinforcement learning parameters"
+            )
             if not config.rl_params:
-                warnings.append(f"算法{config.algorithm.value}缺少强化学习参数")
+                warnings.append(expected_msg)
+            else:
+                legacy_params = getattr(config, "legacy_params", None)
+                legacy_keys = set(legacy_params.keys()) if isinstance(legacy_params, dict) else set()
+                rl_keys = set(config.rl_params.keys()) if isinstance(config.rl_params, dict) else set()
+                # 迁移期兼容：如果 rl_params 主要来自默认填充且 legacy_params 未提供任何 RL 键，
+                # 仍然需要给出告警（避免“静默默认化”）。
+                if legacy_keys and rl_keys and not (legacy_keys & rl_keys):
+                    warnings.append(expected_msg)
 
         if config.algorithm == TrainingAlgorithm.SUPERVISED:
             if not config.sl_params:
-                warnings.append("监督学习算法缺少监督学习参数")
+                warnings.append("Supervised learning algorithm missing supervised learning parameters")
 
         return warnings
 

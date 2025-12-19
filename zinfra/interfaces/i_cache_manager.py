@@ -7,7 +7,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, Callable
 
 
 @dataclass
@@ -179,6 +179,32 @@ class ICacheManager(ABC):
             清除的数量
 
         """
+
+    # ---------------------------------------------------------------------
+    # Compatibility shims (migration contract)
+    #
+    # NOTE:
+    # - These methods are intentionally non-abstract to avoid breaking existing
+    #   implementations during progressive refactoring.
+    # - Tests may use `Mock(spec=ICacheManager)` and expect these attributes to exist.
+    # ---------------------------------------------------------------------
+
+    def invalidate(self, key: str | None = None, pattern: str | None = None) -> int | bool:
+        """Invalidate a single key or keys matching a pattern."""
+        raise NotImplementedError
+
+    def refresh(
+        self,
+        key: str,
+        refresh_func: Callable[[], Any],
+        ttl: int | timedelta | None = None,
+    ) -> Any:
+        """Refresh a cache key with a function and return the refreshed value."""
+        raise NotImplementedError
+
+    def get_keys(self, pattern: str | None = None) -> list[str]:
+        """Return keys optionally filtered by pattern."""
+        raise NotImplementedError
 
 
 class ICacheLayer(ABC):

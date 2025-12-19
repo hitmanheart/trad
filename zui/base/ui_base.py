@@ -46,8 +46,15 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         """
         # 兼容：部分测试/调用方会把 RenderContext 作为第一个参数传入（历史构造方式）
         injected_context: RenderContext | None = None
-        if isinstance(metadata, RenderContext):
-            injected_context = metadata
+
+        def _is_render_context(obj: Any) -> bool:
+            return obj is not None and hasattr(obj, "page_name") and hasattr(obj, "session_data")
+
+        if _is_render_context(component_name):
+            injected_context = component_name  # type: ignore[assignment]
+            component_name = None
+        if _is_render_context(metadata):
+            injected_context = metadata  # type: ignore[assignment]
             metadata = None
 
         # 处理统一架构的metadata参数

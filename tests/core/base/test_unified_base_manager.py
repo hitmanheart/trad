@@ -243,7 +243,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         manager = ConcreteManager("test_manager", config=malformed_file)
         self.assertIsInstance(manager.config, dict)
 
-    @patch("core.base.unified_base_manager.logging.getLogger")
+    @patch("zinfra.base.unified_base_manager.logging.getLogger")
     def test_logging_during_initialization(self, mock_get_logger):
         """Test logging during initialization"""
         mock_logger = Mock()
@@ -256,7 +256,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         # Verify logger is used
         mock_logger.info.assert_called()
 
-    @patch("core.base.unified_base_manager.logging.getLogger")
+    @patch("zinfra.base.unified_base_manager.logging.getLogger")
     def test_logging_during_initialization_failure(self, mock_get_logger):
         """Test logging during initialization failure"""
         mock_logger = Mock()

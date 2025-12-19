@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from fastapi import HTTPException
+
 from zapi.adapters.mongo_persistence import MongoPersistenceAdapter, get_db_adapter
 
 
@@ -18,8 +20,10 @@ def get_db() -> MongoPersistenceAdapter:
       避免在模块 import 时把函数对象提前绑定到 Depends 内。
     """
 
-    return get_db_adapter()
+    try:
+        return get_db_adapter()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="Database connection failed") from e
 
 
 __all__ = ["MongoPersistenceAdapter", "get_db_adapter", "get_db"]
-

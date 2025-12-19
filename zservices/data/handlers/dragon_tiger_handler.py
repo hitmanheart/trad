@@ -148,7 +148,7 @@ class DragonTigerListHandler:
 
     def get_data_gaps(
         self, symbols: list[str], start_date: datetime, end_date: datetime
-    ) -> dict[str, list[tuple]]:
+    ) -> dict[str, Any]:
         """获取龙虎榜数据缺口
 
         Args:
@@ -157,7 +157,7 @@ class DragonTigerListHandler:
             end_date: 结束日期
 
         Returns:
-            Dict[str, List[tuple]]: 每只股票的缺口列表，格式为(start_date, end_date)
+            Dict[str, Any]: 缺口分析结果（兼容：同时提供 summary + gaps_by_symbol 以及顶层按 symbol 的旧访问方式）
         """
         try:
             self.logger.info(f"开始分析龙虎榜数据缺口 {len(symbols)} 只股票")
@@ -168,7 +168,7 @@ class DragonTigerListHandler:
             )
 
             # 转换为标准格式
-            gaps = {}
+            gaps: dict[str, list[tuple]] = {}
             for gap in gap_result.gaps:
                 symbol = gap.symbol
                 if symbol not in gaps:
@@ -179,25 +179,50 @@ class DragonTigerListHandler:
 
             total_gaps = sum(len(symbol_gaps) for symbol_gaps in gaps.values())
             self.logger.info(f"龙虎榜数据缺口分析完成: 发现 {total_gaps} 个缺口")
-            return gaps
+            result: dict[str, Any] = {
+                "gaps_by_symbol": gaps,
+                "summary": {
+                    "total_symbols": len(symbols),
+                    "total_gaps": total_gaps,
+                    "gate_decision": getattr(gap_result.gate_decision, "value", str(gap_result.gate_decision)),
+                    "status": gap_result.diagnosis.get("status") if hasattr(gap_result, "diagnosis") else None,
+                },
+            }
+            # Backward compatibility: allow callers to keep using `result[symbol]`.
+            result.update(gaps)
+            return result
 
         except Exception as e:
             self.logger.error(f"龙虎榜数据缺口分析失败: {e}")
-            # 返回空缺口列表表示无法分析
-            return {symbol: [] for symbol in symbols}
+            gaps = {symbol: [] for symbol in symbols}
+            result = {
+                "gaps_by_symbol": gaps,
+                "summary": {
+                    "total_symbols": len(symbols),
+                    "total_gaps": 0,
+                    "gate_decision": "error",
+                    "status": "error",
+                    "error": str(e),
+                },
+            }
+            result.update(gaps)
+            return result
 
     def get_coverage_status(
-        self, symbols: list[str], start_date: datetime, end_date: datetime
-    ) -> dict[str, dict[str, Any]]:
+        self,
+        symbols: list[str],
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+    ) -> dict[str, Any]:
         """获取龙虎榜数据覆盖状态
 
         Args:
             symbols: 股票代码列表
-            start_date: 开始日期
-            end_date: 结束日期
+            start_date: 开始日期（可选，当前实现不依赖）
+            end_date: 结束日期（可选，当前实现不依赖）
 
         Returns:
-            Dict[str, Dict[str, Any]]: 每只股票的覆盖状态
+            Dict[str, Any]: 覆盖状态结果（兼容：同时提供 overall_coverage + coverage_by_symbol 以及顶层按 symbol 的旧访问方式）
         """
         try:
             self.logger.info(f"开始获取龙虎榜数据覆盖状态 {len(symbols)} 只股票")
@@ -244,11 +269,23 @@ class DragonTigerListHandler:
                     }
 
             self.logger.info("龙虎榜数据覆盖状态获取完成")
-            return coverage_status
+            overall_coverage_rate = (
+                sum(1 for s in coverage_status.values() if s.get("has_data")) / len(symbols)
+                if symbols else 0.0
+            )
+            result: dict[str, Any] = {
+                "coverage_by_symbol": coverage_status,
+                "overall_coverage": {
+                    "total_symbols": len(symbols),
+                    "coverage_rate": overall_coverage_rate,
+                },
+            }
+            result.update(coverage_status)
+            return result
 
         except Exception as e:
             self.logger.error(f"龙虎榜数据覆盖状态获取失败: {e}")
-            return {
+            coverage_status = {
                 symbol: {
                     "has_data": False,
                     "coverage_days": 0,
@@ -260,6 +297,16 @@ class DragonTigerListHandler:
                 }
                 for symbol in symbols
             }
+            result = {
+                "coverage_by_symbol": coverage_status,
+                "overall_coverage": {
+                    "total_symbols": len(symbols),
+                    "coverage_rate": 0.0,
+                    "error": str(e),
+                },
+            }
+            result.update(coverage_status)
+            return result
 
     def get_data_summary(self) -> dict[str, Any]:
         """获取龙虎榜数据概要信息

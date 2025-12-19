@@ -67,6 +67,8 @@ class StockDataHandler:
                 **kwargs,
             )
             # Compatibility with old format
+            if "success" not in result:
+                result["success"] = result.get("status") == "completed"
             if "status" not in result:
                 result["status"] = "completed" if result.get("success") else "failed"
             self.logger.info(f"Stock data download completed: {result.get('status', 'unknown')}")
