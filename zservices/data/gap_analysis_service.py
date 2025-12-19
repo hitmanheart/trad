@@ -372,16 +372,34 @@ class GapAnalysisService(UnifiedBaseManager):
         covered_ranges: list[dict[str, Any]] = []
         for r in ranges:
             # 支持多种形态：contract(CoverageRange.date_range) / legacy(start_date/end_date) / dict
-            if hasattr(r, "date_range"):
-                dr = getattr(r, "date_range")
-                start = getattr(dr, "start", None)
-                end = getattr(dr, "end", None)
-            elif isinstance(r, dict):
+            start = None
+            end = None
+
+            if isinstance(r, dict):
                 start = r.get("start") or r.get("start_date")
                 end = r.get("end") or r.get("end_date")
             else:
-                start = getattr(r, "start", None) or getattr(r, "start_date", None)
-                end = getattr(r, "end", None) or getattr(r, "end_date", None)
+                dr = getattr(r, "date_range", None)
+                if dr is not None:
+                    dr_start = getattr(dr, "start", None)
+                    dr_end = getattr(dr, "end", None)
+                    if isinstance(dr_start, str) and isinstance(dr_end, str):
+                        start = dr_start
+                        end = dr_end
+
+                if start is None or end is None:
+                    s = getattr(r, "start", None)
+                    e = getattr(r, "end", None)
+                    if isinstance(s, str) and isinstance(e, str):
+                        start = s
+                        end = e
+
+                if start is None or end is None:
+                    s = getattr(r, "start_date", None)
+                    e = getattr(r, "end_date", None)
+                    if isinstance(s, str) and isinstance(e, str):
+                        start = s
+                        end = e
 
             if start is None or end is None:
                 continue
@@ -438,6 +456,8 @@ class GapAnalysisService(UnifiedBaseManager):
             start = r.get("start") or r.get("start_date")
             end = r.get("end") or r.get("end_date")
             if not start or not end:
+                continue
+            if not isinstance(start, str) or not isinstance(end, str):
                 continue
 
             # YYYY-MM-DD 字符串可按字典序比较

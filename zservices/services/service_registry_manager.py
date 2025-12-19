@@ -18,8 +18,6 @@ import logging
 import threading
 from typing import Any
 
-from zinfra.exceptions import ServiceRegistrationError
-
 from ..facade.service_registry_facade import ServiceRegistryFacade
 from ..interfaces.i_unified_service_registry import (
     IServiceRegistryFacade,
@@ -28,6 +26,7 @@ from ..interfaces.i_unified_service_registry import (
 )
 from .service_registry_adapters import (
     DataServiceRegistryAdapter,
+    ServiceRegistrationError,
     StrategyRegistryAdapter,
     UIServiceRegistryAdapter,
 )

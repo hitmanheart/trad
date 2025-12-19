@@ -142,7 +142,8 @@ class ParameterConverter:
             return unified_config, migration_info
 
         except Exception as e:
-            error_msg = f"参数转换失败: {e!s}"
+            # 合约/测试口径：warnings 使用稳定英文前缀，便于上游统一识别与解析
+            error_msg = f"Parameter conversion failed: {e!s}"
             logger.error(error_msg, extra={"trace_id": trace_id})
             migration_info.warnings.append(error_msg)
 

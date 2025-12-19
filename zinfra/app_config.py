@@ -20,6 +20,7 @@ from zinfra.persistence import (
     data_service_coordinator as data_service_coordinator_adapter,
     data_service_registry,
 )
+from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
 logger = logging.getLogger(__name__)
 
@@ -102,8 +103,6 @@ class AppConfig:
 
     def _register_cache_managers(self, config: dict) -> None:
         """注册缓存管理器"""
-        from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
-
         cache_type = config.get("type", "default")
 
         # 创建缓存策略管理器
