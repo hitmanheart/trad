@@ -348,6 +348,9 @@ class TestBaseTrader:
         """Test error handling in initialization"""
 
         class FailingTrader(BaseTrader):
+            def _core_decision_logic(self, data, market_data=None, portfolio=None):
+                return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
+
             def _initialize_impl(self):
                 raise Exception("Initialization failed")
 
@@ -366,6 +369,9 @@ class TestBaseTrader:
         """Test error handling in shutdown"""
 
         class FailingShutdownTrader(BaseTrader):
+            def _core_decision_logic(self, data, market_data=None, portfolio=None):
+                return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
+
             def _shutdown_impl(self):
                 raise Exception("Shutdown failed")
 
@@ -383,6 +389,9 @@ class TestBaseTrader:
         """Test error handling in recovery"""
 
         class FailingRecoveryTrader(BaseTrader):
+            def _core_decision_logic(self, data, market_data=None, portfolio=None):
+                return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
+
             def _recover_impl(self):
                 raise Exception("Recovery failed")
 

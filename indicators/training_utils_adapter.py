@@ -291,7 +291,11 @@ class FeatureEngineering:
 
     @staticmethod
     def detect_anomalies(
-        data, columns: list[str] = None, method: str = "zscore", threshold: float = 3.0,
+        data,
+        columns: list[str] = None,
+        method: str = "zscore",
+        threshold: float = 3.0,
+        window: int | None = None,
     ):
         """异常检测（测试兼容方法）
 
@@ -309,7 +313,12 @@ class FeatureEngineering:
             # 处理 Series 输入
             if isinstance(data, pd.Series):
                 if method == "zscore":
-                    z_scores = np.abs((data - data.mean()) / data.std())
+                    if window is None:
+                        z_scores = np.abs((data - data.mean()) / (data.std() + 1e-12))
+                    else:
+                        rolling_mean = data.rolling(window=window, min_periods=1).mean()
+                        rolling_std = data.rolling(window=window, min_periods=1).std(ddof=0)
+                        z_scores = np.abs((data - rolling_mean) / (rolling_std + 1e-12))
                     anomalies = (z_scores > threshold).astype(int)
                 elif method == "iqr":
                     Q1 = data.quantile(0.25)
@@ -336,7 +345,13 @@ class FeatureEngineering:
                     continue
 
                 if method == "zscore":
-                    z_scores = np.abs((data[col] - data[col].mean()) / data[col].std())
+                    series = data[col]
+                    if window is None:
+                        z_scores = np.abs((series - series.mean()) / (series.std() + 1e-12))
+                    else:
+                        rolling_mean = series.rolling(window=window, min_periods=1).mean()
+                        rolling_std = series.rolling(window=window, min_periods=1).std(ddof=0)
+                        z_scores = np.abs((series - rolling_mean) / (rolling_std + 1e-12))
                     result_data[f"{col}_anomaly"] = z_scores > threshold
                 elif method == "iqr":
                     Q1 = data[col].quantile(0.25)

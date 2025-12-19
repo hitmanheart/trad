@@ -48,9 +48,10 @@ class TechnicalIndicators:
         try:
             # 构造DataFrame格式以适配indicators系统
             data = pd.DataFrame({"close": prices})
-            rsi_indicator = RSI()
-            result = rsi_indicator.calculate(data, period=period)
-            return result["rsi"]
+            rsi_indicator = RSI(period=period)
+            result = rsi_indicator.calculate(data)
+            key = f"rsi_{period}"
+            return result.get(key, result.get("rsi", pd.Series(dtype=float, index=prices.index)))
         except Exception as e:
             logger.error(f"计算RSI失败: {e}")
             return pd.Series(dtype=float, index=prices.index)
@@ -88,9 +89,18 @@ class TechnicalIndicators:
         try:
             # 构造DataFrame格式以适配indicators系统
             data = pd.DataFrame({"close": prices})
-            bb_indicator = BB()
-            result = bb_indicator.calculate(data, period=period, std_dev=std_dev)
-            return result["upper"], result["middle"], result["lower"]
+            num_std = int(std_dev)
+            bb_indicator = BB(window=period, num_std=num_std)
+            result = bb_indicator.calculate(data)
+            upper_key = f"bb_upper_{period}_{num_std}"
+            middle_key = f"bb_middle_{period}_{num_std}"
+            lower_key = f"bb_lower_{period}_{num_std}"
+            empty_series = pd.Series(dtype=float, index=prices.index)
+            return (
+                result.get(upper_key, empty_series),
+                result.get(middle_key, empty_series),
+                result.get(lower_key, empty_series),
+            )
         except Exception as e:
             logger.error(f"计算布林带失败: {e}")
             empty_series = pd.Series(dtype=float, index=prices.index)
@@ -145,6 +155,27 @@ class TechnicalIndicators:
             }
 
     @staticmethod
+    def calculate_realized_volatility(prices: pd.Series, window: int = 20) -> pd.Series:
+        """计算实现波动率（Realized Volatility）
+
+        兼容口径：返回与输入 index 对齐的 Series，用于训练特征工程；
+        这里采用 rolling std 的最小实现，避免引入新的业务口径假设。
+        """
+        try:
+            if prices is None or len(prices) == 0:
+                return pd.Series(dtype=float)
+
+            if window <= 1:
+                window = 2
+
+            returns = prices.pct_change().fillna(0.0)
+            realized_vol = returns.rolling(window=window, min_periods=1).std(ddof=0)
+            return realized_vol.fillna(0.0)
+        except Exception as e:
+            logger.error(f"计算实现波动率失败: {e}")
+            return pd.Series(dtype=float, index=getattr(prices, "index", None))
+
+    @staticmethod
     def calculate_sma(data: pd.Series, period: int = 20) -> pd.Series:
         """计算简单移动平均线"""
         try:
@@ -185,6 +216,43 @@ class TechnicalIndicators:
         except Exception as e:
             logger.error(f"计算ATR失败: {e}")
             return pd.Series(dtype=float, index=close.index)
+
+    @staticmethod
+    def calculate_williams_r(
+        high: pd.Series,
+        low: pd.Series,
+        close: pd.Series,
+        period: int = 14,
+    ) -> pd.Series:
+        """计算 Williams %R 指标（最小实现）"""
+        try:
+            highest_high = high.rolling(window=period, min_periods=1).max()
+            lowest_low = low.rolling(window=period, min_periods=1).min()
+            denom = (highest_high - lowest_low).replace(0, np.nan)
+            williams_r = -100.0 * (highest_high - close) / denom
+            return williams_r.fillna(0.0)
+        except Exception as e:
+            logger.error(f"计算Williams %R失败: {e}")
+            return pd.Series(dtype=float, index=close.index)
+
+    @staticmethod
+    def calculate_volume_stability(volume: pd.Series, window: int = 30) -> pd.Series:
+        """计算成交量稳定性（0~1，越大越稳定）"""
+        try:
+            if volume is None or len(volume) == 0:
+                return pd.Series(dtype=float)
+
+            if window <= 1:
+                window = 2
+
+            rolling_mean = volume.rolling(window=window, min_periods=1).mean()
+            rolling_std = volume.rolling(window=window, min_periods=1).std(ddof=0)
+            cv = rolling_std / (rolling_mean.abs() + 1e-12)
+            stability = 1.0 / (1.0 + cv)
+            return stability.clip(0.0, 1.0).fillna(0.0)
+        except Exception as e:
+            logger.error(f"计算成交量稳定性失败: {e}")
+            return pd.Series(dtype=float, index=getattr(volume, "index", None))
 
     @staticmethod
     def calculate_trend_strength(data: pd.Series, period: int = 14) -> pd.Series:
