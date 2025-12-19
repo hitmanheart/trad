@@ -48,6 +48,10 @@ class UnifiedConfigManagerV2(ConfigManager):
         """
         return self.get(f"system.{key}", default)
 
+    def get_config(self, key: str, default: Any = None) -> Any:
+        """Compatibility alias used by some services/tests."""
+        return self.get(key, default)
+
     def get_ui_config(self, key: str, default: Any = None) -> Any:
         """获取UI配置
 

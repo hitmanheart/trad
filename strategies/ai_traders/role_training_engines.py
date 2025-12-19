@@ -142,8 +142,10 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
         self.service_name = self.__class__.__name__
         logger.info(f"初始化趋势型训练引擎，配置: {config}")
 
-    def prepare_training_data(self, raw_data: pd.DataFrame, **kwargs) -> tuple[Any, Any]:
+    def prepare_training_data(self, raw_data: pd.DataFrame | None = None, **kwargs) -> tuple[Any, Any]:
         """准备趋势型训练数据（使用基类统一实现）"""
+        if raw_data is None:
+            raw_data = self._get_base_training_data(**kwargs)
         return self._prepare_role_training_data(
             raw_data,
             self._trend_feature_engineering,
@@ -531,8 +533,10 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
 
         logger.info(f"初始化机会主义训练引擎，配置: {config}")
 
-    def prepare_training_data(self, raw_data: pd.DataFrame, **kwargs) -> tuple[Any, Any]:
+    def prepare_training_data(self, raw_data: pd.DataFrame | None = None, **kwargs) -> tuple[Any, Any]:
         """准备机会主义训练数据（使用基类统一实现）"""
+        if raw_data is None:
+            raw_data = self._get_base_training_data(**kwargs)
         return self._prepare_role_training_data(
             raw_data,
             self._opportunistic_feature_engineering,
@@ -1257,8 +1261,10 @@ class StableTrainingEngine(UnifiedTrainingEngine):
         self.role_config = role_config or RoleSpecificConfig()
         logger.info(f"初始化稳健型训练引擎，配置: {config}")
 
-    def prepare_training_data(self, raw_data: pd.DataFrame, **kwargs) -> tuple[Any, Any]:
+    def prepare_training_data(self, raw_data: pd.DataFrame | None = None, **kwargs) -> tuple[Any, Any]:
         """准备稳健型训练数据（使用基类统一实现）"""
+        if raw_data is None:
+            raw_data = self._get_base_training_data(**kwargs)
         return self._prepare_role_training_data(
             raw_data,
             self._stable_feature_engineering,

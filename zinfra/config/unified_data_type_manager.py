@@ -571,16 +571,21 @@ class UnifiedDataTypeManager:
         info = self._core_types.get(data_type)
         return info.display_name if info else data_type.value
 
-    def normalize_type(self, input_type, trace_id: str | None = None) -> tuple[str, str]:
-        """标准化数据类型输入"""
+    def _normalize_to_datatype(self, input_type):
+        """将不同输入规范化为 DataType（兼容层）。
+
+        返回:
+            DataType 或 None
+
+        规则:
+            - DataType -> 原样返回
+            - str -> 映射/枚举名解析；未知字符串抛 ValueError（保持历史 fail-fast）
+            - 类名为 DataTypeEnum 的对象 -> 读取 .name 做映射；未知值返回 None
+            - 其它对象 -> None
+        """
         self._ensure_initialized()
         DataType = _get_data_type()
 
-        if trace_id is None:
-            audit_logger, generate_trace_id = _get_audit_logger()
-            trace_id = generate_trace_id()
-
-        # 字符串映射表
         string_mappings = {
             "fund": DataType.FUND_DATA,
             "index": DataType.INDEX_DAILY,
@@ -589,39 +594,70 @@ class UnifiedDataTypeManager:
             "policy": DataType.POLICY,
         }
 
-        # 大写字符串映射表
         upper_mappings = {
             "STOCK": DataType.STOCK,
             "FUND": DataType.FUND_DATA,
             "INDEX": DataType.INDEX_DAILY,
             "NEWS": DataType.NEWS,
-            "FINANCIAL": DataType.STOCK_FUNDAMENTAL,  # 预留财报数据映射
+            "FINANCIAL": DataType.STOCK_FUNDAMENTAL,
         }
 
-        # 处理不同输入类型
         if isinstance(input_type, DataType):
-            normalized_type = input_type
-        elif isinstance(input_type, str):
-            # 尝试字符串映射
-            normalized_type = string_mappings.get(input_type.lower())
-            if not normalized_type:
-                normalized_type = upper_mappings.get(input_type.upper())
-            if not normalized_type:
-                # 尝试直接转换为DataType
+            return input_type
+
+        if isinstance(input_type, str):
+            normalized = string_mappings.get(input_type.lower())
+            if normalized is None:
+                normalized = upper_mappings.get(input_type.upper())
+            if normalized is None:
                 try:
-                    normalized_type = DataType[input_type.upper()]
+                    normalized = DataType[input_type.upper()]
                 except KeyError as e:
                     raise ValueError(f"Unknown data type: {input_type}") from e
-        else:
-            raise ValueError(f"Invalid input type: {type(input_type)}")
+            return normalized
 
-        # 获取存储键和显示名称
+        class_name = getattr(getattr(input_type, "__class__", None), "__name__", None)
+        if class_name == "DataTypeEnum":
+            enum_name = getattr(input_type, "name", None)
+            if not isinstance(enum_name, str):
+                return None
+            return upper_mappings.get(enum_name.upper())
+
+        return None
+
+    def normalize_type(self, input_type, trace_id: str | None = None):
+        """标准化数据类型输入（兼容旧接口：返回 DataType 或 None）。"""
+        self._ensure_initialized()
+
+        if trace_id is None:
+            audit_logger, generate_trace_id = _get_audit_logger()
+            trace_id = generate_trace_id()
+
+        normalized_type = self._normalize_to_datatype(input_type)
+
+        if normalized_type is None:
+            try:
+                audit_logger, _ = _get_audit_logger()
+                audit_logger.log(
+                    stage="type_conversion",
+                    action="normalize_type",
+                    details={
+                        "input_type": str(input_type),
+                        "normalized_type": None,
+                        "storage_key": None,
+                        "display_name": None,
+                    },
+                    trace_id=trace_id,
+                )
+            except Exception:
+                pass
+            return None
+
         storage_key = self.get_storage_key(normalized_type)
         display_name = self.get_display_name(normalized_type)
 
-        # 记录类型转换审计日志
         try:
-            audit_logger, generate_trace_id = _get_audit_logger()
+            audit_logger, _ = _get_audit_logger()
             audit_logger.log(
                 stage="type_conversion",
                 action="normalize_type",
@@ -634,9 +670,10 @@ class UnifiedDataTypeManager:
                 trace_id=trace_id,
             )
         except Exception:
-            pass  # Prevent audit logging failures from affecting core functionality
+            pass
 
-        return storage_key, display_name
+        return normalized_type
+
 
     # ============================================================================
     # 统一字符串转换接口

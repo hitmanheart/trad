@@ -133,11 +133,11 @@ class TestImportPaths(unittest.TestCase):
         """Test import error handling"""
         # Test importing a non-existent module
         with self.assertRaises(ImportError):
-            pass
+            __import__("definitely_non_existent_module_for_test_12345")
 
         # Test importing from non-existent submodule
         with self.assertRaises((ImportError, ModuleNotFoundError)):
-            pass
+            __import__("zservices.definitely_non_existent_submodule_for_test_12345")
 
     def test_circular_import_detection(self):
         """Test circular import detection"""

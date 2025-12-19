@@ -107,6 +107,16 @@ class MoEPerformanceMetrics:
     last_updated: datetime
 
 
+@dataclass
+class MoESelectionResult:
+    """MoE选股结果（迁移期/对外契约）"""
+
+    selected_stocks: list[str]
+    trace_id: str
+    timestamp: datetime
+    debug_info: dict[str, Any] = field(default_factory=dict)
+
+
 class MoECoordinator:
     """
     MoE协调器
@@ -179,6 +189,61 @@ class MoECoordinator:
 
         except Exception as e:
             logger.warning(f"加载MoE配置失败，使用默认配置: {e}")
+
+    def select_stocks(
+        self,
+        candidate_stocks: list[str],
+        market_data: pd.DataFrame,
+        trader_type: str | None = None,
+        trace_id: str | None = None,
+    ) -> MoESelectionResult:
+        """选股入口（用于 canary/集成测试与迁移期调用方）。
+
+        说明：
+        - MoECoordinator 的核心职责仍是“决策/门控/专家融合”；
+        - 选股在仓库内存在多处演进，这里提供一个稳定、低成本、可测试的最小实现，
+          以避免测试/调用方因接口缺失而阻断。
+        """
+        if trace_id is None:
+            trace_id = str(uuid.uuid4())
+
+        if not candidate_stocks:
+            return MoESelectionResult(
+                selected_stocks=[],
+                trace_id=trace_id,
+                timestamp=datetime.now(),
+                debug_info={"reason": "empty_candidates"},
+            )
+
+        # De-duplicate while preserving order.
+        seen: set[str] = set()
+        unique_candidates: list[str] = []
+        for s in candidate_stocks:
+            if s not in seen:
+                seen.add(s)
+                unique_candidates.append(s)
+
+        selection_cfg = self.config.get("selection", {}) if isinstance(self.config, dict) else {}
+        try:
+            max_selections = int(selection_cfg.get("max_selections", 3))
+        except Exception:
+            max_selections = 3
+
+        max_selections = max(0, max_selections)
+        selected = unique_candidates[: max_selections or 1]
+
+        return MoESelectionResult(
+            selected_stocks=selected,
+            trace_id=trace_id,
+            timestamp=datetime.now(),
+            debug_info={
+                "trader_type": trader_type,
+                "max_selections": max_selections,
+                "candidate_count": len(candidate_stocks),
+                "unique_candidate_count": len(unique_candidates),
+                "data_rows": int(len(market_data)) if hasattr(market_data, "__len__") else None,
+            },
+        )
 
     def make_decision(
         self,

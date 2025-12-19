@@ -52,9 +52,14 @@ class HealthStatus(Enum):
 
 class ValidationLevel(Enum):
     """验证级别枚举 - 系统统一权威定义"""
-    STRICT = "strict"
+    BASIC = "basic"
     NORMAL = "normal"
-    LENIENT = "lenient"
+    COMPREHENSIVE = "comprehensive"
+    STRICT = "strict"
+    LOOSE = "loose"
+
+    # Backward compatibility (legacy naming)
+    LENIENT = "loose"
     DISABLED = "disabled"
 
 

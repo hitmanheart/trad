@@ -214,6 +214,38 @@ class FeatureEngineering:
             return data.copy()
 
     @staticmethod
+    def create_rolling_correlation(
+        data: Any,
+        col_x: Any | None = None,
+        col_y: Any | None = None,
+        window: int = 20,
+    ) -> pd.Series:
+        """创建滚动相关系数特征（用于训练域特征工程兼容）。"""
+        try:
+            # Calling convention A: (series_x, series_y, window=...)
+            if hasattr(data, "rolling") and col_x is not None and hasattr(col_x, "rolling"):
+                corr = data.rolling(window=window).corr(col_x)
+                return corr.fillna(0.0)
+
+            # Calling convention B: (dataframe, "col_x", "col_y", window=...)
+            if hasattr(data, "columns") and isinstance(col_x, str) and isinstance(col_y, str):
+                if col_x not in data.columns or col_y not in data.columns:
+                    logger.warning(f"列 {col_x} 或 {col_y} 不存在，无法计算滚动相关")
+                    return pd.Series([0.0] * len(data), index=data.index)
+                corr = data[col_x].rolling(window=window).corr(data[col_y])
+                return corr.fillna(0.0)
+
+            logger.warning("create_rolling_correlation received unsupported inputs")
+            if hasattr(data, "index") and hasattr(data, "__len__"):
+                return pd.Series([0.0] * len(data), index=data.index)
+            return pd.Series([0.0])
+        except Exception as e:
+            logger.error(f"创建滚动相关特征失败: {e}")
+            if hasattr(data, "index") and hasattr(data, "__len__"):
+                return pd.Series([0.0] * len(data), index=data.index)
+            return pd.Series([0.0])
+
+    @staticmethod
     def create_trend_features(data: pd.DataFrame, price_column: str = "close") -> pd.DataFrame:
         """创建趋势特征
 

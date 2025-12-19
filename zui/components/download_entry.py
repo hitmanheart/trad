@@ -53,29 +53,45 @@ class DownloadEntry:
     @staticmethod
     def initialize_progress_state(
         progress_key: str,
+        data_name: str = "",
+        initial_step: str = "初始化",
+        max_retries: int = 3,
     ) -> dict[str, Any]:
-        """初始化进度状态
+        """初始化进度状态（契约优先 + 兼容旧调用）。
 
         Args:
             progress_key: 进度键
+            data_name: 数据名称（用于UI展示与审计）
+            initial_step: 初始步骤文案
+            max_retries: 最大重试次数
 
         Returns:
-            dict: 初始化的进度状态
+            dict: 初始化的进度状态（同时写入 st.session_state）
 
         """
-        initial_state = {
-            "progress": 0,
+        now = time.time()
+
+        initial_state: dict[str, Any] = {
+            # 契约字段（tests/contracts/test_download_entry_contract.py）
             "status": "准备中",
-            "current_step": "初始化",
+            "progress": 0,
+            "current_step": initial_step,
             "downloaded": 0,
             "total": 0,
+            "data_name": data_name,
+            "started_at": now,
+            "retry_count": 0,
+            "max_retries": int(max_retries),
+            "errors": [],
+
+            # 兼容字段（旧页面/组件可能仍在使用）
             "start_time": None,
             "end_time": None,
             "error": None,
             "is_running": False,
             "thread": None,
             "trace_id": generate_trace_id(),
-            "last_update": time.time(),
+            "last_update": now,
             "download_speed": 0,
             "eta": None,
             "success_count": 0,
@@ -84,12 +100,27 @@ class DownloadEntry:
             "details": [],
         }
 
-        if progress_key not in st.session_state:
-            st.session_state[progress_key] = initial_state.copy()
+        state = st.session_state.get(progress_key)
+        if not isinstance(state, dict):
+            state = None
 
+        if state is None:
+            st.session_state[progress_key] = initial_state
+            return st.session_state[progress_key]
+
+        # 已存在：补齐缺失字段（不做静默降级，只做 fail-safe 的字段补齐）
+        for key, value in initial_state.items():
+            state.setdefault(key, value)
+
+        # 显式传入 data_name/initial_step 时，优先写入（保证调用方契约）
+        if data_name:
+            state["data_name"] = data_name
+        if initial_step:
+            state["current_step"] = initial_step
+
+        st.session_state[progress_key] = state
         return st.session_state[progress_key]
 
-    @staticmethod
     def start_background_download(
         task_name: str,
         download_func: Callable[[], Any],

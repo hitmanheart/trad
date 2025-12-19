@@ -32,6 +32,25 @@ from strategies.ai_traders.unified_training_engine import (
     UnifiedTrainingEngine,
 )
 
+@pytest.fixture
+def training_config() -> TrainingConfig:
+    return TrainingConfig(mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK, epochs=1, batch_size=4)
+
+
+@pytest.fixture
+def mock_data() -> pd.DataFrame:
+    dates = pd.date_range("2024-01-01", periods=50, freq="D")
+    return pd.DataFrame(
+        {
+            "open": np.linspace(100, 120, len(dates)),
+            "high": np.linspace(101, 121, len(dates)),
+            "low": np.linspace(99, 119, len(dates)),
+            "close": np.linspace(100, 120, len(dates)),
+            "volume": np.linspace(1000, 2000, len(dates)),
+        },
+        index=dates,
+    )
+
 
 class TestUnifiedTrainingEngineContract:
     """测试UnifiedTrainingEngine抽象基类契约"""

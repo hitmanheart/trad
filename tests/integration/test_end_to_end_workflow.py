@@ -34,7 +34,8 @@ class TestEndToEndWorkflow:
                 "volume": [1000, 1100, 1200],
             }
         )
-        mock_data_service.save_market_data("AAPL", test_data.to_dict("records"))
+        # Keep symbol consistent with the symbols used by the integration tests below.
+        mock_data_service.save_market_data("000001.SZ", test_data.to_dict("records"))
         return mock_data_service
 
     @pytest.fixture

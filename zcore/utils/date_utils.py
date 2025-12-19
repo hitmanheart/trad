@@ -200,9 +200,15 @@ class DateUtils:
         if not start_date or not end_date or start_date > end_date:
             return 0
 
-        total_days = (end_date - start_date).days + 1
-        # 简单估算: 去掉周末（约占2/7）
-        return int(total_days * 5 / 7)
+        start_day = start_date.date()
+        end_day = end_date.date()
+        total_days = (end_day - start_day).days + 1
+
+        trading_days = 0
+        for i in range(total_days):
+            if (start_day + timedelta(days=i)).weekday() < 5:
+                trading_days += 1
+        return trading_days
 
     @classmethod
     def get_current_date_str(cls, format_str: str = "%Y-%m-%d") -> str:

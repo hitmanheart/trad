@@ -19,6 +19,20 @@ class MetricsGrid:
         """Initialize metrics grid component"""
         self.config_manager = MetricsConfigManager()
 
+    def render_basic(
+        self,
+        metrics_data: dict[str, Any],
+        title: str | None = None,
+        num_columns: int = 4,
+    ) -> None:
+        """Render a simple key/value metrics dict (legacy-friendly)."""
+        if not metrics_data:
+            st.warning("No metrics data available")
+            return
+
+        items = [{"label": k, "value": v} for k, v in metrics_data.items()]
+        self.render(items, title=title, num_columns=num_columns)
+
     def render(
         self,
         metrics_data: list[dict[str, Any]],
@@ -49,8 +63,12 @@ class MetricsGrid:
         # Render each metric in its column
         for i, metric_data in enumerate(metrics_data):
             col_index = i % num_columns
-
-            with columns[col_index]:
+            col = columns[col_index]
+            # Some tests mock `st.columns` with plain Mock objects that are not context managers.
+            if hasattr(col, "__enter__") and hasattr(col, "__exit__"):
+                with col:
+                    self._render_single_metric(metric_data)
+            else:
                 self._render_single_metric(metric_data)
 
     def _render_single_metric(self, metric_data: dict[str, Any]) -> None:
@@ -84,49 +102,60 @@ class MetricsGrid:
             help=help_text
         )
 
-    def render_with_config(
-        self,
-        page_type: str,
-        section: str,
-        values: list[Any],
-        deltas: list[Any] | None = None,
-        title: str | None = None,
-        num_columns: int = 4
-    ) -> None:
-        """
-        Render metrics using configuration-driven approach
+    def render_with_config(self, *args: Any, **kwargs: Any) -> None:
+        """Render metrics using configuration-driven approach.
 
-        Args:
-            page_type: Page type identifier
-            section: Section identifier within the page
-            values: List of metric values
-            deltas: Optional list of delta values
-            title: Optional title for the metrics section
-            num_columns: Number of columns in the grid
+        Supports two calling conventions:
+        1) New signature:
+           `render_with_config(page_type, section, values, deltas=None, title=None, num_columns=4)`
+        2) Legacy tests:
+           `render_with_config(metrics_dict, config_manager, page_type)`
+           (falls back to simple rendering; config_manager/page_type are accepted but not required)
         """
+        # Legacy signature: (metrics_dict, config_manager, page_type)
+        if len(args) >= 1 and isinstance(args[0], dict):
+            metrics_dict = args[0]
+            title = kwargs.get("title")
+            num_columns = kwargs.get("num_columns", max(1, len(metrics_dict)))
+            self.render_basic(metrics_dict, title=title, num_columns=num_columns)
+            return
+
+        # New signature
+        page_type: str = args[0] if len(args) > 0 else kwargs["page_type"]
+        section: str | None = args[1] if len(args) > 1 else kwargs.get("section")
+        values: list[Any] = args[2] if len(args) > 2 else kwargs.get("values", [])
+        deltas: list[Any] | None = kwargs.get("deltas")
+        title: str | None = kwargs.get("title")
+        num_columns: int = int(kwargs.get("num_columns", 4))
+
+        if section is None:
+            st.error("section is required for configuration-driven rendering")
+            return
+
         configs = self.config_manager.get_metrics_config(page_type, section)
+        if not isinstance(configs, list):
+            st.error("Invalid metrics config")
+            return
 
         if len(values) != len(configs):
             st.error(f"Values count ({len(values)}) doesn't match config count ({len(configs)})")
             return
 
-        # Prepare metrics data from configuration
-        metrics_data = []
+        metrics_data: list[dict[str, Any]] = []
         for i, config in enumerate(configs):
             delta = deltas[i] if deltas and i < len(deltas) else None
+            metrics_data.append(
+                {
+                    "label": config.label,
+                    "value": values[i],
+                    "delta": delta,
+                    "help": config.help_text or config.help,
+                    "format_type": config.format_type,
+                    "unit": config.unit,
+                }
+            )
 
-            metric_data = {
-                'label': config.label,
-                'value': values[i],
-                'delta': delta,
-                'help': config.help,
-                'format_type': config.format_type,
-                'unit': config.unit
-            }
-            metrics_data.append(metric_data)
-
-        # Render the metrics
-        self.render(metrics_data, title, num_columns)
+        self.render(metrics_data, title=title, num_columns=num_columns)
 
     def render_comparison_grid(
         self,

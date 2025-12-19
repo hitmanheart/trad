@@ -30,6 +30,24 @@ class SymbolServiceError(Exception):
 class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
     """统一符号获取服务实现"""
 
+    def __init__(
+        self,
+        manager_name: str = "unified_symbol_service",
+        config: dict[str, Any] | None = None,
+        config_manager: Any | None = None,
+        auto_initialize: bool = True,
+        **kwargs: Any,
+    ) -> None:
+        # UnifiedManager requires `name`; keep this service instantiable in tests/E2E.
+        super().__init__(
+            manager_name,
+            config=config or {},
+            auto_initialize=auto_initialize,
+            **kwargs,
+        )
+        # Optional config manager used by StockPoolManagerFactory.
+        self.config_manager = config_manager
+
     def _initialize(self, **kwargs: Any) -> None:
         """初始化服务"""
         self._stock_pool_manager: StockPoolManager | None = None

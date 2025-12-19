@@ -242,3 +242,74 @@ class DataLoaderImpl(IDataManager):
                 self._logger.error(f"获取股票数据失败: {symbol}, 错误: {e}")
                 result[symbol] = None
         return result
+
+    # ---- IDataManager contract (validation / health) ----
+
+    def validate_data(self, data: Any, data_type: str = "stock") -> bool:
+        """验证数据完整性和有效性（向后兼容方法）"""
+        if self._validation_provider is not None:
+            try:
+                validator = getattr(self._validation_provider, "validate_data", None)
+                if callable(validator):
+                    return bool(validator(data, data_type=data_type))
+            except Exception as e:
+                self._logger.warning(f"验证服务执行失败: {e}")
+
+        # Minimal built-in validation (keeps production behavior non-blocking).
+        if pd is not None and isinstance(data, pd.DataFrame):
+            if data.empty:
+                return False
+            required_cols = {"open", "high", "low", "close", "volume"}
+            return required_cols.issubset(set(data.columns))
+        return data is not None
+
+    def get_validation_service(self):
+        """获取验证服务实例（若未注入则返回 None）"""
+        return self._validation_provider
+
+    def health_check(self) -> dict[str, Any]:
+        """健康检查"""
+        return {
+            "status": "ok",
+            "has_data_loader": self._data_loader is not None,
+            "has_cache_manager": self._cache_manager is not None,
+            "has_validation_provider": self._validation_provider is not None,
+        }
+
+    # ---- Convenience API expected by integration tests ----
+
+    def _fetch_from_source(
+        self,
+        symbol: str,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+        **_kwargs,
+    ):
+        """从注入的数据源获取数据（测试/集成用）"""
+        data_source = getattr(self, "_data_source", None)
+        if data_source is None:
+            raise RuntimeError("no data source injected")
+        getter = getattr(data_source, "get_market_data", None)
+        if not callable(getter):
+            raise RuntimeError("data source does not implement get_market_data")
+        records = getter(symbol, start_date=start_date, end_date=end_date)
+        if pd is None:
+            return records
+        return pd.DataFrame(records)
+
+    def load_stock_data(
+        self,
+        symbol: str,
+        start_date: datetime,
+        end_date: datetime,
+        frequency: str = "daily",
+        **kwargs,
+    ):
+        """Load stock data (compatibility wrapper for tests)."""
+        try:
+            if getattr(self, "_data_source", None) is not None:
+                return self._fetch_from_source(symbol, start_date=start_date, end_date=end_date, **kwargs)
+            return self.get_stock_data(symbol, start_date, end_date, frequency=frequency, **kwargs)
+        except Exception as e:
+            self._logger.warning(f"load_stock_data failed: {e}")
+            return None

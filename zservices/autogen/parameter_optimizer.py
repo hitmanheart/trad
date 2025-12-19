@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from config.unified_config_v2 import UnifiedConfigManagerV2
+from zinfra.config.unified_config_manager_v2 import UnifiedConfigManagerV2
 from zinfra.logging import get_logger
 from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework, RLEvaluationConfig
 

@@ -171,6 +171,13 @@ class UnifiedTrainingEngine(ABC):
             Union[pd.DataFrame, Tuple[DataLoader, DataLoader]]: 准备好的训练数据
         """
 
+    def _get_base_training_data(self, **_kwargs) -> pd.DataFrame:
+        """Hook for engines to pull their own base dataset.
+
+        Contract tests patch this method to provide deterministic data.
+        """
+        raise RuntimeError("raw_data is required unless _get_base_training_data is implemented")
+
     @abstractmethod
     def create_model(self, **kwargs) -> BaseAlgorithm | nn.Module:
         """构建模型实例。

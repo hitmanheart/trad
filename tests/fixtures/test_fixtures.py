@@ -289,6 +289,36 @@ class TestDataValidator:
     """Test data validator"""
 
     @staticmethod
+    def validate_test_data(data) -> bool:
+        """Validate test DataFrame/list data used in integration tests."""
+        try:
+            import pandas as pd  # type: ignore
+
+            if isinstance(data, pd.DataFrame):
+                if data.empty:
+                    return False
+                required_columns = ["open", "high", "low", "close", "volume"]
+                if any(col not in data.columns for col in required_columns):
+                    return False
+                if any(data[col].isna().all() for col in required_columns):
+                    return False
+
+                for _idx, row in data.iterrows():
+                    if row["high"] < row["open"] or row["high"] < row["close"]:
+                        return False
+                    if row["low"] > row["open"] or row["low"] > row["close"]:
+                        return False
+                    if row["volume"] < 0:
+                        return False
+                return True
+        except Exception:
+            pass
+
+        if isinstance(data, list):
+            return TestDataValidator.validate_market_data(data)
+        return data is not None
+
+    @staticmethod
     def validate_market_data(data: list[dict]) -> bool:
         """Validate market data format"""
         required_fields = ["symbol", "timestamp", "open", "high", "low", "close", "volume"]
