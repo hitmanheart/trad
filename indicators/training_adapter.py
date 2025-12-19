@@ -149,12 +149,42 @@ class TechnicalIndicators:
         """计算简单移动平均线"""
         try:
             df = pd.DataFrame({"close": data})
-            sma_indicator = SMA()
-            result = sma_indicator.calculate(df, period=period)
-            return result["sma"]
+            sma_indicator = SMA(period=period)
+            result = sma_indicator.calculate(df)
+            # SMA.calculate returns a column named `sma_{period}`
+            key = f"sma_{period}"
+            return result.get(key, result.get("sma", pd.Series(dtype=float, index=data.index)))
         except Exception as e:
             logger.error(f"计算SMA失败: {e}")
             return pd.Series(dtype=float, index=data.index)
+
+    @staticmethod
+    def calculate_true_range(high: pd.Series, low: pd.Series, close: pd.Series) -> pd.Series:
+        """计算真实波幅 (True Range)"""
+        try:
+            prev_close = close.shift(1)
+            tr1 = high - low
+            tr2 = (high - prev_close).abs()
+            tr3 = (low - prev_close).abs()
+            return pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+        except Exception as e:
+            logger.error(f"计算True Range失败: {e}")
+            return pd.Series(dtype=float, index=close.index)
+
+    @staticmethod
+    def calculate_atr(
+        high: pd.Series,
+        low: pd.Series,
+        close: pd.Series,
+        period: int = 14,
+    ) -> pd.Series:
+        """计算ATR (Average True Range) - minimal pandas implementation."""
+        try:
+            tr = TechnicalIndicators.calculate_true_range(high, low, close)
+            return tr.rolling(window=period, min_periods=1).mean()
+        except Exception as e:
+            logger.error(f"计算ATR失败: {e}")
+            return pd.Series(dtype=float, index=close.index)
 
     @staticmethod
     def calculate_trend_strength(data: pd.Series, period: int = 14) -> pd.Series:
@@ -402,17 +432,19 @@ class TechnicalIndicators:
             if periods is None:
                 # 单周期ROC
                 df = pd.DataFrame({"close": data})
-                roc_indicator = ROC()
-                result = roc_indicator.calculate(df, period=period)
-                return result["roc"]
+                roc_indicator = ROC(period=period)
+                result = roc_indicator.calculate(df)
+                key = f"roc_{period}"
+                return result.get(key, result.get("roc", pd.Series(dtype=float, index=data.index)))
             # 多周期ROC
             df = pd.DataFrame({"close": data})
-            roc_indicator = ROC()
             result = {}
 
             for p in periods:
-                roc_result = roc_indicator.calculate(df, period=p)
-                result[f"roc_{p}"] = roc_result["roc"]
+                roc_indicator = ROC(period=p)
+                roc_result = roc_indicator.calculate(df)
+                key = f"roc_{p}"
+                result[key] = roc_result.get(key, roc_result.get("roc", pd.Series(dtype=float, index=data.index)))
 
             return result
         except Exception as e:

@@ -120,7 +120,7 @@ class RoleSpecificConfig:
 
         # 验证风险容忍度范围
         if not 0 <= self.risk_tolerance <= 1:
-            raise ValueError(f"风险容忍度必须在0-1范围内，当前为{self.risk_tolerance}")
+            raise ValueError(f"Risk tolerance must be between 0 and 1 (风险容忍度必须在0-1范围内)，当前为{self.risk_tolerance}")
 
         # 设置评估指标权重默认值
         if self.evaluation_metrics_weights is None:

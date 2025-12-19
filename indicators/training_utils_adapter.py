@@ -639,6 +639,17 @@ class RiskMetrics:
             return 0.0
 
     @staticmethod
+    def calculate_historical_volatility(prices: pd.Series, window: int = 20) -> pd.Series:
+        """计算历史波动率（训练域兼容方法）"""
+        try:
+            returns = prices.pct_change()
+            vol = returns.rolling(window=window).std()
+            return vol.fillna(0.0)
+        except Exception as e:
+            logger.error(f"计算历史波动率失败: {e}")
+            return pd.Series(dtype=float, index=prices.index)
+
+    @staticmethod
     def calculate_volatility(returns: pd.Series, annualize: bool = True) -> float:
         """计算波动率"""
         try:
