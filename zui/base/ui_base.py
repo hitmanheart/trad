@@ -44,6 +44,12 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             metadata: 组件元数据（统一架构）
 
         """
+        # 兼容：部分测试/调用方会把 RenderContext 作为第一个参数传入（历史构造方式）
+        injected_context: RenderContext | None = None
+        if isinstance(metadata, RenderContext):
+            injected_context = metadata
+            metadata = None
+
         # 处理统一架构的metadata参数
         if metadata is not None:
             self._metadata = metadata
@@ -53,14 +59,27 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             effective_component_name = component_name or self.__class__.__name__
             self._metadata = None
 
-        super().__init__(effective_component_name, config_manager)
+        # UnifiedBaseManager(=UnifiedManager) 的契约是 (name, config, logger)，不接受 config_manager。
+        super().__init__(effective_component_name, config=None)
+        self._config_manager = config_manager
         self.component_name = effective_component_name
         self.web_performance_manager = get_web_performance_manager()
-        self.refresh_manager = self.web_performance_manager.get_refresh_manager()
+        try:
+            self.refresh_manager = self.web_performance_manager.get_refresh_manager()
+        except RuntimeError:
+            # 迁移期兼容：部分组件在构造期直接获取 refresh_manager，
+            # 但 WebPerformanceManager 可能尚未 initialize。
+            self.web_performance_manager.initialize()
+            self.refresh_manager = self.web_performance_manager.get_refresh_manager()
         self._last_render_time = None
         self._render_count = 0
         self._status = ComponentStatus.INACTIVE
         self._services: dict[str, Any] = {}
+
+        # 如果注入了 RenderContext，把 session_data 中的服务注入到组件（用于 e2e 测试与旧调用方）
+        if injected_context is not None and isinstance(injected_context.session_data, dict):
+            for service_name, service_instance in injected_context.session_data.items():
+                self.inject_service(service_name, service_instance)
 
         # 初始化组件状态
         self._init_component_state()

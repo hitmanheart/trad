@@ -6,6 +6,7 @@
 
 import logging
 from enum import Enum
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -368,19 +369,34 @@ class MarketEnvJudge:
 
         return affinity_matrix.get(trader_type, {}).get(environment, 0.5)
 
-    def get_trader_environment_score(self, trader_type: TraderType,
-                                   environment: MarketEnvironment) -> float:
+    def get_trader_environment_score(
+        self,
+        trader_type: TraderType,
+        data: Any,
+        window: int = 20,
+    ) -> float:
         """获取交易员类型在特定环境下的适应性评分
 
         Args:
             trader_type: 交易员类型
-            environment: 市场环境
+            data: 市场环境或用于识别环境的数据（DataFrame/契约对象等）
+            window: 识别窗口（当 data 为原始数据时使用）
 
         Returns:
             float: 适应性评分 (0.0-1.0)
 
         """
         try:
+            # 兼容：允许直接传 MarketEnvironment
+            if isinstance(data, MarketEnvironment):
+                environment = data
+            # 兼容：允许传入带 environment 字段的契约对象（如 MarketEnvJudgeOutputContract）
+            elif hasattr(data, "environment"):
+                environment = getattr(data, "environment")
+            else:
+                # 兜底：尝试从原始数据识别市场环境
+                environment = self.identify_market_environment(data, window=window)
+
             # 获取适应性评分
             score = self.get_trader_environment_affinity(trader_type, environment)
 

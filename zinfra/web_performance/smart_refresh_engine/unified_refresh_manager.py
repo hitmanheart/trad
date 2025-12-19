@@ -139,6 +139,7 @@ class UnifiedRefreshManager(IRefreshManager):
                 # Default condition
                 if refresh_condition is None:
                     refresh_condition = RefreshCondition(
+                        trigger=RefreshTrigger.MANUAL,
                         min_interval=self.global_refresh_interval,
                         max_interval=self.global_refresh_interval * 6,
                         condition_func=None,
@@ -228,7 +229,16 @@ class UnifiedRefreshManager(IRefreshManager):
             return decision.should_refresh
 
     def refresh_component(self, component_id: str, trigger: RefreshTrigger) -> bool:
-        """Schedule a refresh task for a component."""
+        """Schedule a refresh task for a component.
+
+        兼容：
+        - IRefreshManager.refresh_component(component_id, force=False)
+        - 旧调用 refresh_component(component_id, trigger)
+        """
+        # 兼容接口：如果第二参数传入的是 bool，则使用 MANUAL 触发器
+        if isinstance(trigger, bool):  # type: ignore[redundant-expr]
+            trigger = RefreshTrigger.MANUAL  # type: ignore[assignment]
+
         with self.components_lock:
             component = self.components.get(component_id)
             if not component or not component.is_active:
@@ -244,13 +254,81 @@ class UnifiedRefreshManager(IRefreshManager):
         self.logger.debug(f"Refresh scheduled: {component_id}, task_id={task_id}")
         return True
 
-    def refresh_all(self, trigger: RefreshTrigger) -> int:
-        """Schedule refresh for all active components."""
-        refreshed = 0
+    def refresh_all(self, trigger: RefreshTrigger = RefreshTrigger.MANUAL) -> dict[str, bool]:
+        """Refresh all active components."""
+        results: dict[str, bool] = {}
         with self.components_lock:
             active = [cid for cid, comp in self.components.items() if comp.is_active]
         for cid in active:
-            if self.refresh_component(cid, trigger):
-                refreshed += 1
-        self.logger.info(f"Refresh all: {refreshed}/{len(active)} components")
-        return refreshed
+            results[cid] = bool(self.refresh_component(cid, trigger))
+        self.logger.info(f"Refresh all: {sum(1 for ok in results.values() if ok)}/{len(active)} components")
+        return results
+
+    def set_global_refresh_interval(self, min_interval: float, max_interval: float) -> None:
+        """Set global refresh interval bounds."""
+        self.global_refresh_interval = float(min_interval)
+        with self.components_lock:
+            for comp in self.components.values():
+                comp.refresh_condition.min_interval = float(min_interval)
+                comp.refresh_condition.max_interval = float(max_interval)
+
+    def get_refresh_status(self, component_id: str | None = None) -> dict[str, Any]:
+        """Get refresh status for a component or all components."""
+        with self.components_lock:
+            if component_id is not None:
+                comp = self.components.get(component_id)
+                if not comp:
+                    return {"component_id": component_id, "exists": False}
+                return {
+                    "component_id": component_id,
+                    "exists": True,
+                    "is_active": comp.is_active,
+                    "last_refresh_time": comp.last_refresh_time.isoformat() if comp.last_refresh_time else None,
+                    "refresh_count": comp.refresh_count,
+                    "success_count": comp.success_count,
+                    "failure_count": comp.failure_count,
+                }
+
+            return {
+                "total_components": len(self.components),
+                "active_components": sum(1 for c in self.components.values() if c.is_active),
+                "is_paused": self.is_paused,
+            }
+
+    def pause_refresh(self, component_id: str | None = None) -> None:
+        """Pause refresh globally or for one component."""
+        if component_id is None:
+            self.is_paused = True
+            return
+        with self.components_lock:
+            comp = self.components.get(component_id)
+            if comp:
+                comp.is_active = False
+
+    def resume_refresh(self, component_id: str | None = None) -> None:
+        """Resume refresh globally or for one component."""
+        if component_id is None:
+            self.is_paused = False
+            return
+        with self.components_lock:
+            comp = self.components.get(component_id)
+            if comp:
+                comp.is_active = True
+
+    def clear_refresh_history(self, component_id: str | None = None) -> None:
+        """Clear refresh history for a component or all components."""
+        with self.components_lock:
+            targets = (
+                [self.components.get(component_id)]
+                if component_id is not None
+                else list(self.components.values())
+            )
+            for comp in targets:
+                if comp is None:
+                    continue
+                comp.last_refresh_time = None
+                comp.refresh_count = 0
+                comp.total_refresh_time = 0.0
+                comp.average_refresh_time = 0.0
+                comp.success_count = 0
+                comp.failure_count = 0

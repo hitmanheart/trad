@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""简单的下载进度监控"""
+"""
+文件路径：scripts/ops/monitor_simple.py
+文件名：monitor_simple.py
+主要职责：从 MongoDB 任务队列读取运行中任务，循环输出下载/任务进度信息（运维/排障用）。
+"""
 import sys
 import time
 import re

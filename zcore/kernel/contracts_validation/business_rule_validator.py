@@ -4,6 +4,7 @@
 """
 
 from collections.abc import Callable
+import re
 from typing import Any
 
 
@@ -42,12 +43,20 @@ class BusinessRuleValidator:
         for rule in rules:
             rule_type = rule.get("type")
 
+            # Backward/forward compatible rule names:
+            # - range_check (tests/contract configs) == range (legacy)
+            # - pattern_match (tests/contract configs)
+            # - custom_function (tests/contract configs) != custom (registered validator)
             if rule_type == "custom":
                 errors.extend(self._validate_custom_rule(data, rule))
             elif rule_type == "conditional":
                 errors.extend(self._validate_conditional_rule(data, rule))
-            elif rule_type == "range":
+            elif rule_type in {"range", "range_check"}:
                 errors.extend(self._validate_range_rule(data, rule))
+            elif rule_type == "pattern_match":
+                errors.extend(self._validate_pattern_match_rule(data, rule))
+            elif rule_type == "custom_function":
+                errors.extend(self._validate_custom_function_rule(data, rule))
             else:
                 errors.append(f"未知的业务规则类型: {rule_type}")
 
@@ -134,28 +143,69 @@ class BusinessRuleValidator:
         errors = []
 
         field = rule.get("field")
-        min_value = rule.get("min")
-        max_value = rule.get("max")
+        min_value = rule.get("min_value", rule.get("min"))
+        max_value = rule.get("max_value", rule.get("max"))
 
         if not field:
-            errors.append("范围规则缺少字段名")
+            errors.append("범위 검사 규칙에 field가 없습니다")
             return errors
 
         if field not in data:
-            errors.append(f"范围验证字段缺失: {field}")
+            errors.append(f"범위 검사 필드 누락: {field}")
             return errors
 
         value = data[field]
 
         try:
             if min_value is not None and value < min_value:
-                errors.append(f"字段 {field} 值 {value} 小于最小值 {min_value}")
+                errors.append(f"{field} 최소값 미만")
             if max_value is not None and value > max_value:
-                errors.append(f"字段 {field} 值 {value} 大于最大值 {max_value}")
+                errors.append(f"{field} 최대값 초과")
         except (TypeError, ValueError) as e:
-            errors.append(f"范围验证类型错误: {e}")
+            errors.append(f"범위 검사 타입 오류: {e}")
 
         return errors
+
+    def _validate_pattern_match_rule(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
+        """验证正则匹配规则（pattern_match）"""
+        errors: list[str] = []
+
+        field = rule.get("field")
+        pattern = rule.get("pattern")
+
+        if not field:
+            errors.append("패턴 매칭 규칙에 field가 없습니다")
+            return errors
+        if field not in data:
+            errors.append(f"패턴 매칭 필드 누락: {field}")
+            return errors
+        if not pattern:
+            errors.append("패턴 매칭 규칙에 pattern이 없습니다")
+            return errors
+
+        value = data[field]
+        if value is None:
+            errors.append(f"{field} 패턴 미일치")
+            return errors
+
+        try:
+            if re.match(pattern, str(value)) is None:
+                errors.append(f"{field} 패턴 미일치")
+        except re.error as e:
+            errors.append(f"패턴 컴파일 오류: {e}")
+
+        return errors
+
+    def _validate_custom_function_rule(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
+        """验证自定义函数规则（custom_function）
+
+        当前 contracts 内核只定义契约结构，不在这里执行任意字符串函数调用。
+        """
+        _ = data
+        function_name = rule.get("function")
+        if function_name:
+            return [f"사용자 정의 함수 검증 미구현: {function_name}"]
+        return ["사용자 정의 함수 검증 미구현"]
 
     def _evaluate_condition(self, data: dict[str, Any], condition: dict[str, Any]) -> bool:
         """评估条件表达式

@@ -606,6 +606,16 @@ class OptimizationStrategyManager:
             except Exception as e:
                 self.logger.warning(f"注册默认策略失败 {config.name}: {e}")
 
+    def initialize_default_strategies(self) -> None:
+        """初始化默认策略（对外兼容入口）。
+
+        说明：
+        - UnifiedOptimizationEngine.initialize 期望存在该方法；
+        - 实际实现为内部 `_init_default_strategies`。
+        """
+
+        self._init_default_strategies()
+
 
 # 全局实例
 _optimization_strategy_manager = None

@@ -861,7 +861,7 @@ engine.optimize_performance()
 ├── ui/                     # 用户界面 (Streamlit)
 ├── utils/                  # 通用工具函数
 ├── app.py                  # 项目统一入口 (Web/CLI)
-├── quant_cli.py            # 命令行接口
+├── scripts/cli/quant_cli.py            # 命令行接口
 ├── docker-compose.yml      # Docker Compose配置
 ├── requirements.txt        # 依赖包列表
 └── README.md               # 项目说明

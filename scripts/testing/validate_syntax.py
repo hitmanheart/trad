@@ -1,7 +1,12 @@
 #!/usr/bin/env python
-"""验证所有修改文件的语法"""
+"""
+文件路径：scripts/testing/validate_syntax.py
+文件名：validate_syntax.py
+主要职责：对一组关键文件做 Python 语法检查（不生成 .pyc，不污染工作区）。
 
-import py_compile
+说明：本脚本原位于项目根目录，已迁移到 scripts/testing 以减少根目录噪音。
+"""
+
 from pathlib import Path
 
 # 所有修改的文件
@@ -26,7 +31,6 @@ ALL_FILES = [
     "zinfra/base/unified_base_manager.py",
     "zinfra/persistence/unified_data_manager.py",
     "zcore/training/reward_mechanism.py",
-    "ADD_TO_STOCK_POOL_MANAGER.py",
 
     # 元数据管理器
     "trad_data/metadata/dragon_tiger_list_meta_manager.py",
@@ -44,15 +48,16 @@ ALL_FILES = [
 
 
 def validate_syntax(filepath: Path) -> tuple[bool, str]:
-    """验证文件语法
+    """验证文件语法（仅做语法编译，不落盘 .pyc）。
 
     Returns:
         (success, message)
     """
     try:
-        py_compile.compile(str(filepath), doraise=True)
+        source = filepath.read_text(encoding="utf-8")
+        compile(source, str(filepath), "exec")
         return True, "✅ PASS"
-    except py_compile.PyCompileError as e:
+    except SyntaxError as e:
         return False, f"❌ FAIL: {e}"
     except Exception as e:
         return False, f"❌ ERROR: {e}"
@@ -60,7 +65,7 @@ def validate_syntax(filepath: Path) -> tuple[bool, str]:
 
 def main():
     """主函数"""
-    project_root = Path("G:/gp/trad")
+    project_root = Path(__file__).resolve().parents[2]
 
     print("=== 开始语法验证 ===\n")
 
@@ -101,4 +106,4 @@ def main():
 
 
 if __name__ == "__main__":
-    exit(main())
+    raise SystemExit(main())

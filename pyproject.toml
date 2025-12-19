@@ -109,6 +109,10 @@ fail_under = 85
 show_missing = true
 skip_covered = false
 
+[tool.mutmut]
+paths_to_mutate = "trad_data/loader/loader_interface.py"
+runner = "pytest tests/unit/test_data_source_unified.py::TestDataSourceUnified::test_interface_consistency -q"
+
 [tool.importlinter]
 root_packages = ["zcore", "zinfra", "zservices", "zui", "share", "strategies", "config", "trad_data", "news"]
 include_external_packages = true

@@ -36,11 +36,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
                 def _initialize(self, **kwargs):
                     pass  # Empty implementation for testing
 
-            manager = TestManager()
+            manager = TestManager(name="test_manager")
             self.assertIsNotNone(manager)
 
             # Test initialization with config
-            manager = TestManager(config=self.mock_config)
+            manager = TestManager(name="test_manager", config=self.mock_config)
             self.assertIsNotNone(manager)
 
         except ImportError:
@@ -75,7 +75,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                 def get_registered_services(self):
                     return list(self.services.keys())
 
-            manager = TestManager()
+            manager = TestManager(name="test_manager")
             mock_service = Mock()
             manager.register_service("test_service", mock_service)
             self.assertIn("test_service", manager.get_registered_services())
@@ -131,7 +131,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                         for handler in self.event_handlers[event_name]:
                             handler(event_data)
 
-            manager = TestManager(config=self.mock_config)
+            manager = TestManager(name="test_manager", config=self.mock_config)
             self.assertEqual(manager.config, self.mock_config)
 
             # Test config update
@@ -173,7 +173,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                 def is_running(self):
                     return getattr(self, 'running', False)
 
-            manager = TestManager()
+            manager = TestManager(name="test_manager")
 
             # Test start
             result = manager.start()
@@ -249,7 +249,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                     self.logger = logger
                     self.config = config
 
-            manager = TestManager()
+            manager = TestManager(name="test_manager")
             manager.register_service("logger", self.mock_logger)
             manager.register_service("config", self.mock_config)
 
@@ -324,7 +324,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                 def get_event_handlers(self, event_name):
                     return self.event_handlers.get(event_name, [])
 
-            manager = TestManager()
+            manager = TestManager(name="test_manager")
 
             # Test event handler registration
             handler_called = []
@@ -401,7 +401,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
 
                     return status
 
-            manager = TestManager()
+            manager = TestManager(name="test_manager")
 
             # Test health check registration
             def db_health_check():
@@ -479,7 +479,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                 def list_acquired_resources(self):
                     return list(self.resources.keys())
 
-            manager = TestManager()
+            manager = TestManager(name="test_manager")
 
             # Test resource acquisition
             result = manager.acquire_resource("test_resource")
@@ -546,7 +546,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                 def get_access_count(self):
                     return self.access_count
 
-            manager = TestManager()
+            manager = TestManager(name="test_manager")
             manager.register_service("test_service", Mock())
 
             # Test concurrent access simulation

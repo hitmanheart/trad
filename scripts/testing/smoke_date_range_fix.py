@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""测试日期范围修复
-
-验证近3年日期限制是否正确应用到缺口分析和下载流程中。
+"""
+文件路径：scripts/testing/smoke_date_range_fix.py
+文件名：smoke_date_range_fix.py
+主要职责：手工冒烟验证“近3年日期范围限制”是否正确应用到缺口分析与下载流程。
 """
 import sys
 from datetime import datetime, timedelta

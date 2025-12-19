@@ -30,17 +30,21 @@ class ConfigValidator:
             'pattern': self._validate_pattern
         }
 
-    def validate(self, config: dict[str, Any], rules: dict[str, Any]) -> list[str]:
+    def validate(self, config: dict[str, Any], rules: dict[str, Any] | None = None) -> list[str]:
         """验证配置
 
         Args:
             config: 配置字典
-            rules: 验证规则
+            rules: 验证规则（可选；未提供时不执行规则校验，返回空错误列表）
 
         Returns:
             错误消息列表
         """
-        errors = []
+        if rules is None:
+            logger.warning("ConfigValidator.validate 未提供 rules，跳过规则校验")
+            return []
+
+        errors: list[str] = []
 
         for key, rule in rules.items():
             if key not in config:

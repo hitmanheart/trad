@@ -5,6 +5,19 @@ Test normal branches, exception branches and boundary inputs for each reward fun
 Ensure all reward functions work correctly in various situations.
 """
 
+import pytest
+
+# NOTE:
+# This module was written for an older RewardCalculationContext + reward function API
+# (e.g. context.returns/prices/volumes and config-driven constructors returning RewardResult).
+# The current SSOT reward system in `zcore.evaluation` uses:
+# - `RewardCalculationContext(trader_type, performance_metrics, historical_data, metadata)`
+# - reward functions with parameter-based constructors returning `float`
+#
+# To keep pytest.safe.ini unblocked while retaining coverage, these legacy tests are skipped
+# and replaced by `tests/unit/test_reward_functions_ssot.py`.
+pytest.skip("Legacy reward function tests; replaced by SSOT-aligned tests.", allow_module_level=True)
+
 import numpy as np
 
 from share.contracts.reward_function_contracts import (

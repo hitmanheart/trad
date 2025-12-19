@@ -25,6 +25,9 @@ class TestDoubleLayerArbitrator:
         self.mock_risk_manager = Mock()
         self.mock_rebalance_policy = Mock()
         self.mock_planner = Mock()
+        # Default mocks should be safe to call even when a test focuses on
+        # robustness/edge cases and does not configure explicit return values.
+        self.mock_strategy_selector.select_best_strategy.return_value = (None, {}, {})
 
         # Create temporary gating rules file
         self.temp_gating_rules = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False)

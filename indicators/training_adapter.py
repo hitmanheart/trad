@@ -182,7 +182,7 @@ class TechnicalIndicators:
         method: str = "hybrid",
         min_periods: int = None,
         outlier_threshold: float = 3.0,
-    ) -> pd.Series:
+    ) -> float:
         """计算趋势一致性指标
 
         趋势一致性衡量价格趋势在时间窗口内的稳定性和可靠性。
@@ -199,7 +199,7 @@ class TechnicalIndicators:
             outlier_threshold: 异常值检测阈值（标准差倍数）
 
         Returns:
-            pd.Series: 趋势一致性评分，范围[0, 1]
+            float: 趋势一致性评分（取最后一个有效窗口值），范围[0, 1]
                 - 0.0: 完全不一致（随机波动）
                 - 0.5: 中性（无明显趋势）
                 - 1.0: 完全一致（单调趋势）
@@ -213,7 +213,7 @@ class TechnicalIndicators:
         try:
             if data.empty or len(data) < 2:
                 logger.warning("数据不足，返回中性一致性值")
-                return pd.Series(0.5, index=data.index)
+                return 0.5
 
             # 参数验证和默认值设置
             if min_periods is None:
@@ -263,12 +263,18 @@ class TechnicalIndicators:
             # 处理NaN值：用中性值填充
             consistency = consistency.fillna(0.5)
 
-            return consistency
+            # 对外返回最后一个有效值（与测试/特征工程的“单值特征”口径一致）
+            try:
+                valid = consistency.dropna()
+                if len(valid) == 0:
+                    return 0.5
+                return float(valid.iloc[-1])
+            except Exception:
+                return 0.5
 
         except Exception as e:
             logger.error(f"计算趋势一致性失败: {e}")
-            # 返回中性值序列
-            return pd.Series(0.5, index=data.index)
+            return 0.5
 
     @staticmethod
     def _calculate_direction_consistency(

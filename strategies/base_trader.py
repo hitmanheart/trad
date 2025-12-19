@@ -213,17 +213,17 @@ class BaseTrader(ABC):
         """
         raise NotImplementedError("Subclasses must implement the _core_decision_logic method")
 
-    @abstractmethod
     def _pre_decision_hooks(self, data: Any) -> None:
-        """钩子方法：在核心决策之前执行"""
+        """钩子方法：在核心决策之前执行（默认空实现，子类可选重写）"""
+        return None
 
-    @abstractmethod
     def _post_decision_hooks(self, data: Any, decision: dict[str, Any]) -> None:
-        """钩子方法：在核心决策之后执行"""
+        """钩子方法：在核心决策之后执行（默认空实现，子类可选重写）"""
+        return None
 
-    @abstractmethod
     def _update_state(self, trade_decision: dict[str, Any]) -> None:
-        """钩子方法：更新内部状态"""
+        """钩子方法：更新内部状态（默认空实现，子类可选重写）"""
+        return None
 
     def _log_metrics(self, trade_decision: dict[str, Any]) -> None:
         """钩子方法：记录性能指标"""

@@ -14,6 +14,159 @@ from share.types import AuditLevel
 logger = logging.getLogger(__name__)
 
 
+def _compute_recent_3y_date_range(now: datetime) -> tuple[str, str]:
+    from datetime import timedelta
+
+    end_date = now
+    start_date = end_date - timedelta(days=3 * 365)
+    return start_date.strftime("%Y-%m-%d"), end_date.strftime("%Y-%m-%d")
+
+
+def _update_mongodb_task_status(
+    mongodb_task_id: str | None,
+    *,
+    status: str,
+    progress: int | None = None,
+    current_step: str | None = None,
+    error: str | None = None,
+) -> None:
+    if not mongodb_task_id:
+        return
+    try:
+        from zservices.jobs.task_queue_manager import get_task_queue_manager
+
+        task_manager = get_task_queue_manager()
+        payload: dict[str, Any] = {"task_id": mongodb_task_id, "status": status}
+        if progress is not None:
+            payload["progress"] = int(progress)
+        if current_step is not None:
+            payload["current_step"] = current_step
+        if error is not None:
+            payload["error"] = error
+        task_manager.update_task_status(**payload)
+    except Exception as exc:  # pragma: no cover - 观测兜底
+        logger.warning("更新MongoDB任务状态失败: %s", exc)
+
+
+def _normalize_metadata_type(data_type_str: str) -> str:
+    type_mapping = {
+        "stock": "stock",
+        "index_daily": "index_daily",
+        "fund_data": "fund_data",
+        "stock_technical": "stock_technical",
+        "dragon_tiger_list": "dragon_tiger_list",
+        "institutional_flow": "institutional_flow",
+        "stock_fundamental": "stock_fundamental",
+        "stock_basic": "stock_basic",
+        "share_capital": "share_capital",
+    }
+    return type_mapping.get(data_type_str, data_type_str)
+
+
+def _load_symbol_universe(trace_id: str) -> tuple[list[str], list[str]]:
+    from trad_data.stock_pool_factory import StockPoolManagerFactory
+    from zservices.data.unified_symbol_service import get_unified_symbol_service
+
+    factory = StockPoolManagerFactory.get_instance()
+    spm = factory.get_stock_pool_manager()
+    stock_pool = spm.get_stock_pool(lightweight=True)
+    stock_symbols = stock_pool["symbol"].tolist() if not stock_pool.empty else []
+
+    symbol_service = get_unified_symbol_service()
+    index_result = symbol_service.get_index_symbols()
+    index_symbols = index_result.symbols if index_result and index_result.symbols else []
+
+    logger.info(
+        "[%s] 开始多数据类型缺口分析 - 股票:%d只, 指数:%d个",
+        trace_id,
+        len(stock_symbols),
+        len(index_symbols),
+    )
+    return stock_symbols, index_symbols
+
+
+def _run_gap_analysis(
+    *,
+    stock_symbols: list[str],
+    index_symbols: list[str],
+    data_types: list[str] | None,
+    force_refresh: bool,
+    start_date_str: str,
+    end_date_str: str,
+    trace_id: str,
+) -> dict[str, Any]:
+    from zservices.data.data_operation_service import DataOperationService
+
+    data_operation_service = DataOperationService(manager_name="unified_job_service")
+    return data_operation_service.orchestrate_multi_type_data_download(
+        stock_symbols=stock_symbols,
+        index_symbols=index_symbols,
+        data_types=data_types,
+        enable_integrity_check=True,
+        use_cache=not force_refresh,
+        start_date=start_date_str,
+        end_date=end_date_str,
+    )
+
+
+def _refresh_metadata_for_downloaded_types(
+    *,
+    download_details: dict[str, Any],
+    trace_id: str,
+) -> None:
+    from trad_data.metadata.manager_factory import MetaManagerFactory
+
+    downloaded_types = [
+        dt for dt, details in download_details.items()
+        if not details.get("skipped") and details.get("completed", 0) > 0
+    ]
+    if not downloaded_types:
+        logger.info("[%s] 无成功下载的数据，跳过元数据刷新", trace_id)
+        return
+
+    logger.info("[%s] 需要刷新元数据的数据类型: %s", trace_id, ", ".join(downloaded_types))
+
+    for data_type_str in downloaded_types:
+        normalized_type = _normalize_metadata_type(data_type_str)
+        try:
+            manager = MetaManagerFactory.get_manager(normalized_type)
+            if manager is None:
+                logger.warning("[%s] 未找到 %s 的元数据管理器，跳过", trace_id, data_type_str)
+                continue
+
+            logger.info("[%s] 正在刷新 %s 元数据...", trace_id, data_type_str)
+            manager.refresh_cache()
+            manager.export_metadata()
+
+            audit_logger.log(
+                action=AuditAction.EXECUTE,
+                resource=f"metadata/{normalized_type}",
+                level=AuditLevel.INFO,
+                details={
+                    "event": "metadata_refreshed",
+                    "data_type": data_type_str,
+                    "trace_id": trace_id,
+                },
+            )
+            logger.info("[%s] ✅ %s 元数据已更新", trace_id, data_type_str)
+
+        except Exception as exc:
+            logger.error("[%s] 刷新 %s 元数据失败: %s", trace_id, data_type_str, exc, exc_info=True)
+            audit_logger.log(
+                action=AuditAction.EXECUTE,
+                resource=f"metadata/{data_type_str}",
+                level=AuditLevel.ERROR,
+                details={
+                    "event": "metadata_refresh_failed",
+                    "data_type": data_type_str,
+                    "error": str(exc),
+                    "trace_id": trace_id,
+                },
+            )
+
+    logger.info("[%s] 元数据刷新完成，共处理 %d 种数据类型", trace_id, len(downloaded_types))
+
+
 def execute_daily_data_update(
     data_types: list[str] | None = None,
     force_refresh: bool = False,
@@ -45,12 +198,7 @@ def execute_daily_data_update(
 
     start_time = datetime.now()
 
-    # ✅ 计算近3年日期范围（从今日往前推3年）
-    from datetime import timedelta
-    end_date = datetime.now()
-    start_date = end_date - timedelta(days=3*365)  # 3年
-    start_date_str = start_date.strftime("%Y-%m-%d")
-    end_date_str = end_date.strftime("%Y-%m-%d")
+    start_date_str, end_date_str = _compute_recent_3y_date_range(start_time)
 
     # 记录任务开始
     audit_logger.log(
@@ -66,38 +214,17 @@ def execute_daily_data_update(
     )
 
     try:
-        # 获取股票和指数列表
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
-        from zservices.data.unified_symbol_service import get_unified_symbol_service
-
-        factory = StockPoolManagerFactory.get_instance()
-        spm = factory.get_stock_pool_manager()
-        stock_pool = spm.get_stock_pool(lightweight=True)
-        stock_symbols = stock_pool["symbol"].tolist() if not stock_pool.empty else []
-
-        symbol_service = get_unified_symbol_service()
-        index_result = symbol_service.get_index_symbols()
-        index_symbols = index_result.symbols if index_result and index_result.symbols else []
-
-        logger.info(
-            f"[{trace_id}] 开始多数据类型缺口分析 - "
-            f"股票:{len(stock_symbols)}只, 指数:{len(index_symbols)}个"
-        )
+        stock_symbols, index_symbols = _load_symbol_universe(trace_id)
 
         # ========== 阶段1: 缺口分析（复用已有功能）==========
-        from zservices.data.data_operation_service import DataOperationService
-
-        data_operation_service = DataOperationService(manager_name="unified_job_service")
-
-        # 调用已有的多数据类型缺口分析（✅ 传递近3年日期范围）
-        analysis_result = data_operation_service.orchestrate_multi_type_data_download(
+        analysis_result = _run_gap_analysis(
             stock_symbols=stock_symbols,
             index_symbols=index_symbols,
             data_types=data_types,
-            enable_integrity_check=True,
-            use_cache=not force_refresh,
-            start_date=start_date_str,  # ✅ 添加开始日期
-            end_date=end_date_str,      # ✅ 添加结束日期
+            force_refresh=force_refresh,
+            start_date_str=start_date_str,
+            end_date_str=end_date_str,
+            trace_id=trace_id,
         )
 
         if not analysis_result.get("success"):
@@ -171,19 +298,13 @@ def execute_daily_data_update(
         for data_type_str, gap_result in analysis_result["analysis_results"].items():
             completed_data_types += 1
             # ✅ 更新MongoDB进度（数据类型切换）
-            if mongodb_task_id:
-                try:
-                    from zservices.jobs.task_queue_manager import get_task_queue_manager
-                    task_manager = get_task_queue_manager()
-                    progress = int((completed_data_types / total_data_types) * 100)
-                    task_manager.update_task_status(
-                        task_id=mongodb_task_id,
-                        status="running",
-                        progress=progress,
-                        current_step=f"正在处理 {data_type_str} ({completed_data_types}/{total_data_types})"
-                    )
-                except Exception as e:
-                    logger.warning(f"更新MongoDB进度失败: {e}")
+            progress = int((completed_data_types / max(1, total_data_types)) * 100)
+            _update_mongodb_task_status(
+                mongodb_task_id,
+                status="running",
+                progress=progress,
+                current_step=f"正在处理 {data_type_str} ({completed_data_types}/{total_data_types})",
+            )
 
             # 跳过错误或无缺口的数据类型
             if isinstance(gap_result, dict) and gap_result.get("error"):
@@ -244,104 +365,24 @@ def execute_daily_data_update(
 
         # ========== 阶段3: 刷新元数据 ==========
         logger.info(f"[{trace_id}] 开始刷新元数据（确保缺口分析准确性）")
-
         try:
-            from trad_data.metadata.manager_factory import MetaManagerFactory
-
-            # 收集已成功下载的数据类型
-            downloaded_types = [
-                dt for dt, details in download_details.items()
-                if not details.get("skipped") and details.get("completed", 0) > 0
-            ]
-
-            if downloaded_types:
-                logger.info(f"[{trace_id}] 需要刷新元数据的数据类型: {', '.join(downloaded_types)}")
-
-                for data_type_str in downloaded_types:
-                    try:
-                        # 归一化数据类型名称（映射到元数据管理器）
-                        type_mapping = {
-                            "stock": "stock",
-                            "index_daily": "index_daily",
-                            "fund_data": "fund_data",
-                            "stock_technical": "stock_technical",
-                            "dragon_tiger_list": "dragon_tiger_list",
-                            "institutional_flow": "institutional_flow",
-                            "stock_fundamental": "stock_fundamental",
-                            "stock_basic": "stock_basic",
-                            "share_capital": "share_capital",
-                        }
-                        normalized_type = type_mapping.get(data_type_str, data_type_str)
-
-                        # 获取元数据管理器
-                        manager = MetaManagerFactory.get_manager(normalized_type)
-                        if manager is None:
-                            logger.warning(f"[{trace_id}] 未找到 {data_type_str} 的元数据管理器，跳过")
-                            continue
-
-                        # 刷新元数据（强制重新扫描CSV文件，提取start_date/end_date）
-                        logger.info(f"[{trace_id}] 正在刷新 {data_type_str} 元数据...")
-                        manager.refresh_cache()
-
-                        # 导出到metadata.json文件
-                        manager.export_metadata()
-
-                        # 记录审计日志
-                        audit_logger.log(
-                            action=AuditAction.EXECUTE,
-                            resource=f"metadata/{normalized_type}",
-                            level=AuditLevel.INFO,
-                            details={
-                                "event": "metadata_refreshed",
-                                "data_type": data_type_str,
-                                "trace_id": trace_id,
-                            },
-                        )
-
-                        logger.info(f"[{trace_id}] ✅ {data_type_str} 元数据已更新")
-
-                    except Exception as e:
-                        logger.error(
-                            f"[{trace_id}] 刷新 {data_type_str} 元数据失败: {e}",
-                            exc_info=True
-                        )
-                        # 元数据刷新失败不应阻塞整个流程，继续处理其他类型
-                        audit_logger.log(
-                            action=AuditAction.EXECUTE,
-                            resource=f"metadata/{data_type_str}",
-                            level=AuditLevel.ERROR,
-                            details={
-                                "event": "metadata_refresh_failed",
-                                "data_type": data_type_str,
-                                "error": str(e),
-                                "trace_id": trace_id,
-                            },
-                        )
-
-                logger.info(f"[{trace_id}] 元数据刷新完成，共处理 {len(downloaded_types)} 种数据类型")
-            else:
-                logger.info(f"[{trace_id}] 无成功下载的数据，跳过元数据刷新")
-
-        except Exception as e:
-            logger.error(f"[{trace_id}] 元数据刷新过程失败: {e}", exc_info=True)
-            # 元数据刷新失败不应导致整个任务失败，记录日志即可
+            _refresh_metadata_for_downloaded_types(
+                download_details=download_details,
+                trace_id=trace_id,
+            )
+        except Exception as exc:
+            logger.error(f"[{trace_id}] 元数据刷新过程失败: {exc}", exc_info=True)
 
         # 计算总耗时
         duration = (datetime.now() - start_time).total_seconds() / 60.0
 
         # ✅ 更新MongoDB任务状态为完成
-        if mongodb_task_id:
-            try:
-                from zservices.jobs.task_queue_manager import get_task_queue_manager
-                task_manager = get_task_queue_manager()
-                task_manager.update_task_status(
-                    task_id=mongodb_task_id,
-                    status="completed",
-                    progress=100,
-                    current_step=f"下载完成 - 成功:{total_downloaded}, 失败:{total_failed}"
-                )
-            except Exception as e:
-                logger.warning(f"更新MongoDB任务状态失败: {e}")
+        _update_mongodb_task_status(
+            mongodb_task_id,
+            status="completed",
+            progress=100,
+            current_step=f"下载完成 - 成功:{total_downloaded}, 失败:{total_failed}",
+        )
 
         # 记录下载完成的审计日志
         audit_logger.log(
@@ -385,19 +426,12 @@ def execute_daily_data_update(
         logger.error(f"[{trace_id}] 数据更新任务失败: {e}", exc_info=True)
 
         # ✅ 更新MongoDB任务状态为失败
-        if mongodb_task_id:
-            try:
-                from zservices.jobs.task_queue_manager import get_task_queue_manager
-                task_manager = get_task_queue_manager()
-                task_manager.update_task_status(
-                    task_id=mongodb_task_id,
-                    status="failed",
-                    progress=0,
-                    error=str(e)
-                )
-                logger.info(f"✅ MongoDB任务状态已更新为failed")
-            except Exception as update_error:
-                logger.error(f"更新MongoDB任务失败状态失败: {update_error}")
+        _update_mongodb_task_status(
+            mongodb_task_id,
+            status="failed",
+            progress=0,
+            error=str(e),
+        )
 
         audit_logger.log(
             action=AuditAction.EXECUTE,

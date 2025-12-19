@@ -5,6 +5,7 @@
 """
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -13,6 +14,69 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 logger = logging.getLogger(__name__)
+
+class TechnicalIndicators:
+    """技术指标工具（training_utils 口径）
+
+    注意：
+    - 该类用于 `indicators.training_utils_adapter` 的测试/兼容口径；
+    - 与 `indicators.training_adapter.TechnicalIndicators`（特征工程口径）相互独立，避免一处变更影响另一处。
+    """
+
+    @staticmethod
+    def calculate_sma(prices: pd.Series, window: int = 20) -> pd.Series:
+        return prices.rolling(window=window).mean()
+
+    @staticmethod
+    def calculate_ema(prices: pd.Series, span: int = 20) -> pd.Series:
+        return prices.ewm(span=span).mean()
+
+    @staticmethod
+    def calculate_rsi(prices: pd.Series, window: int = 14) -> pd.Series:
+        delta = prices.diff()
+        gain = delta.where(delta > 0, 0.0)
+        loss = (-delta.where(delta < 0, 0.0)).fillna(0.0)
+        avg_gain = gain.rolling(window=window, min_periods=window).mean()
+        avg_loss = loss.rolling(window=window, min_periods=window).mean()
+        rs = avg_gain / (avg_loss + 1e-12)
+        rsi = 100.0 - (100.0 / (1.0 + rs))
+        return rsi
+
+    @staticmethod
+    def calculate_macd(
+        prices: pd.Series,
+        fast: int = 12,
+        slow: int = 26,
+        signal: int = 9,
+    ) -> tuple[pd.Series, pd.Series, pd.Series]:
+        ema_fast = prices.ewm(span=fast).mean()
+        ema_slow = prices.ewm(span=slow).mean()
+        macd = ema_fast - ema_slow
+        signal_line = macd.ewm(span=signal).mean()
+        histogram = macd - signal_line
+        return macd, signal_line, histogram
+
+    @staticmethod
+    def calculate_bollinger_bands(
+        prices: pd.Series, window: int = 20, num_std: float = 2.0
+    ) -> tuple[pd.Series, pd.Series, pd.Series]:
+        middle = prices.rolling(window=window).mean()
+        std = prices.rolling(window=window).std()
+        upper = middle + num_std * std
+        lower = middle - num_std * std
+        return upper, middle, lower
+
+    @staticmethod
+    def calculate_volatility(
+        prices: pd.Series, windows: list[int], method: str = "std"
+    ) -> dict[str, pd.Series]:
+        result: dict[str, pd.Series] = {}
+        for w in windows:
+            if method == "std":
+                result[f"volatility_{w}"] = prices.rolling(window=w).std()
+            else:
+                result[f"volatility_{w}"] = prices.rolling(window=w).std()
+        return result
 
 
 class FeatureEngineering:
@@ -719,10 +783,57 @@ class ModelUtils:
             return dict.fromkeys(feature_names, uniform_importance)
 
 
+@dataclass
+class TrainingConfig:
+    """Minimal training config for legacy training_utils compatibility."""
+
+    model_type: str
+    epochs: int = 100
+    batch_size: int = 32
+    learning_rate: float = 0.001
+    validation_split: float = 0.2
+
+    def validate(self) -> bool:
+        allowed_models = {"xgboost", "random_forest", "lightgbm", "linear", "mlp"}
+        if self.model_type not in allowed_models:
+            return False
+        if self.epochs <= 0:
+            return False
+        if self.batch_size <= 0:
+            return False
+        if self.learning_rate <= 0:
+            return False
+        if not (0.0 <= self.validation_split <= 1.0):
+            return False
+        return True
+
+
+@dataclass
+class TrainingMetrics:
+    accuracy: float
+    precision: float
+    recall: float
+    f1_score: float
+    mse: float
+
+
+@dataclass
+class TrainingResult:
+    success: bool
+    metrics: TrainingMetrics | None
+    model_path: str | None
+    training_time: float
+    error_message: str | None = None
+
+
 # 导出的公共接口
 __all__ = [
     "DataPreprocessing",
     "FeatureEngineering",
     "ModelUtils",
     "RiskMetrics",
+    "TechnicalIndicators",
+    "TrainingConfig",
+    "TrainingMetrics",
+    "TrainingResult",
 ]

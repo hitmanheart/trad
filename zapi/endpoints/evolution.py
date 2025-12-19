@@ -2,13 +2,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from zapi.adapters.mongo_persistence import MongoPersistenceAdapter, get_db_adapter
+from api.endpoints import get_db
+from zapi.adapters.mongo_persistence import MongoPersistenceAdapter
 from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 
 router = APIRouter(prefix="/api/v1", tags=["evolution"])
 
 # 创建依赖注入类型名
-DbDependency = Annotated[MongoPersistenceAdapter, Depends(get_db_adapter)]
+DbDependency = Annotated[MongoPersistenceAdapter, Depends(get_db)]
 
 
 @router.get("/", response_model=dict)

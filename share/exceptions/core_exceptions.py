@@ -27,11 +27,16 @@ class BaseError(Exception):
         error_code: str | None = None,
         context: dict[str, Any] | None = None,
         cause: Exception | None = None,
+        **metadata: Any,
     ):
         super().__init__(message)
         self.message = message
         self.error_code = error_code or self.__class__.__name__
         self.context = context or {}
+        if metadata:
+            # Backward/forward compatible: allow callers to attach structured metadata
+            # without forcing every subclass to model every possible field explicitly.
+            self.context.update(metadata)
         self.cause = cause
         self.timestamp = datetime.utcnow()
 

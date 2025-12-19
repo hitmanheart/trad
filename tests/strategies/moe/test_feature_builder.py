@@ -323,20 +323,21 @@ class TestFeatureBuilder:
         technical_features = pd.DataFrame()
 
         # RSI
-        technical_features['rsi_14'] = self._calculate_rsi(raw_data['close'], 14)
-        technical_features['rsi_28'] = self._calculate_rsi(raw_data['close'], 28)
+        technical_features['technical_rsi_14'] = self._calculate_rsi(raw_data['close'], 14)
+        technical_features['technical_rsi_28'] = self._calculate_rsi(raw_data['close'], 28)
 
         # MACD
-        technical_features['macd'] = self._calculate_macd(raw_data['close'])
+        technical_features['technical_macd'] = self._calculate_macd(raw_data['close'])
 
         # Bollinger Bands
         bb = self._calculate_bollinger_bands(raw_data['close'])
+        bb = bb.rename(columns={col: f"technical_{col}" for col in bb.columns})
         technical_features = pd.concat([technical_features, bb], axis=1)
 
         # Step 2: Extract market features
         market_features = pd.DataFrame()
-        market_features['volume_trend'] = raw_data['volume'].rolling(window=20).mean()
-        market_features['price_momentum'] = raw_data['close'].pct_change(10)
+        market_features['market_volume_trend'] = raw_data['volume'].rolling(window=20).mean()
+        market_features['market_price_momentum'] = raw_data['close'].pct_change(10)
 
         # Step 3: Combine all features
         all_features = pd.concat([technical_features, market_features], axis=1)

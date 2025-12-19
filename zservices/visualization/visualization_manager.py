@@ -1,19 +1,26 @@
-"""可视化管理器模块
+"""zservices/visualization/visualization_manager.py
 
-提供统一的可视化功能管理，包括服务管理、配置管理、组件协调等功能。
+可视化管理器（VisualizationManager）
+
+职责：
+- 作为可视化服务（VisualizationService）的管理入口，提供稳定的对外方法契约；
+- 负责管理器生命周期（基于 zinfra.base.unified_base_manager.BaseManager/UnifiedManager）；
+- 提供最小可用的状态聚合（service_status / component_status / performance_metrics）。
 """
 
 from __future__ import annotations
 
+import logging
+import time
 from typing import TYPE_CHECKING, Any
 
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.base.unified_base_manager import UnifiedManager
 
 if TYPE_CHECKING:
     from zinfra.base.unified_base_manager import ConfigManagerProtocol
 
 
-class VisualizationManager(UnifiedBaseManager):
+class VisualizationManager(UnifiedManager):
     """可视化管理器
 
     继承自UnifiedBaseManager，提供统一的可视化服务管理功能，包括：
@@ -27,6 +34,7 @@ class VisualizationManager(UnifiedBaseManager):
         self,
         config: dict[str, Any] | None = None,
         config_manager: ConfigManagerProtocol | None = None,
+        logger: logging.Logger | None = None,
         **kwargs: Any,
     ) -> None:
         """初始化可视化管理器
@@ -34,18 +42,35 @@ class VisualizationManager(UnifiedBaseManager):
         Args:
             config: 配置字典
             config_manager: 配置管理器实例
+            logger: 日志记录器（可选）
             **kwargs: 其他初始化参数
         """
-        super().__init__(config=config, config_manager=config_manager, **kwargs)
+        effective_config = self._resolve_effective_config(config=config, config_manager=config_manager)
+        super().__init__(name="visualization_manager", config=effective_config, logger=logger)
 
-        # 设置管理器名称
         self.manager_name = "visualization_manager"
-
-        # 初始化服务组件
+        # 兼容：部分旧测试/调用方使用 _manager_name 字段
+        self._manager_name = self.manager_name
+        self._config_manager = config_manager
         self._service_components: dict[str, Any] = {}
 
-        # 初始化配置
-        self._initialize_config()
+        self._visualization_service = None
+        self._component_status: dict[str, str] = {"visualization_service": "unknown"}
+        self._performance_metrics: dict[str, Any] = {
+            "last_update": time.time(),
+            "requests_count": 0,
+            "errors_count": 0,
+        }
+
+        # 兼容：避免把未知 kwargs 透传给基类（基类签名严格），但也不直接报错影响收集期。
+        if kwargs:
+            self._logger.debug(
+                "VisualizationManager.__init__ 忽略未使用参数",
+                extra={"ignored_keys": sorted(kwargs.keys())},
+            )
+
+        # 关键契约：构造后即处于 initialized 状态（测试/调用方依赖）。
+        self.initialize()
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置
@@ -73,40 +98,60 @@ class VisualizationManager(UnifiedBaseManager):
                 "failure_threshold": 3,
             },
             "cache_management": {
-                "enabled": True,
+                "auto_cleanup": True,
                 "cleanup_interval": 300,
                 "max_cache_size": 1000,
             },
         }
 
-    def _initialize(self) -> None:
-        """初始化管理器
+    def _resolve_effective_config(
+        self,
+        config: dict[str, Any] | None,
+        config_manager: ConfigManagerProtocol | None,
+    ) -> dict[str, Any]:
+        if config is not None:
+            return config
+        if config_manager is None:
+            return self._get_default_config()
 
-        执行管理器的初始化操作，包括：
-        - 服务组件的初始化
-        - 配置验证
-        - 性能监控设置
-        """
+        # 兼容：config_manager 可能来自 Mock 或不同实现；尽量按“最小契约”调用。
         try:
-            # 验证配置
-            if not self._validate_config():
-                self._logger.warning("配置验证失败，使用默认配置")
-                self._config = self._get_default_config()
-
-            # 初始化服务组件
-            self._initialize_service_components()
-
-            # 设置性能监控
-            self._setup_performance_monitoring()
-
-            # 设置健康检查
-            self._setup_health_check()
-
-            self._logger.info("可视化管理器初始化完成")
-
+            get_config = getattr(config_manager, "get_config", None)
+            if callable(get_config):
+                loaded = get_config("visualization_manager")
+                if isinstance(loaded, dict) and loaded:
+                    return loaded
         except Exception as e:
-            self._logger.error(f"可视化管理器初始化失败: {e}")
-            raise
+            # 禁止静默降级：记录可定位日志，但不阻断构造（测试/收集期需要）。
+            logging.getLogger("visualization_manager").warning(
+                "从 config_manager 加载 visualization_manager 配置失败，回退默认配置",
+                extra={"error": str(e)},
+            )
+
+        return self._get_default_config()
+
+    def _initialize_impl(self) -> None:
+        """BaseManager.initialize() 的具体实现（契约：不得抛出以避免收集期中断）"""
+        if not self._validate_config():
+            self._logger.warning("配置验证失败，使用默认配置")
+            self._config = self._get_default_config()
+
+        self._initialize_service_components()
+        self._setup_performance_monitoring()
+        self._setup_health_check()
+        self._initialize_visualization_service()
+        self._update_component_status()
+        self._update_performance_metrics()
+
+        self._logger.info("可视化管理器初始化完成")
+
+    def _start_impl(self) -> None:
+        # 当前实现不需要额外启动动作（保持最小语义）
+        return None
+
+    def _stop_impl(self) -> None:
+        # 当前实现不需要额外停止动作（保持最小语义）
+        return None
 
     def _validate_config(self) -> bool:
         """验证配置
@@ -119,7 +164,12 @@ class VisualizationManager(UnifiedBaseManager):
                 return False
 
             # 验证必需的配置项
-            required_keys = ["service_config", "performance_monitoring", "health_check"]
+            required_keys = [
+                "service_config",
+                "performance_monitoring",
+                "health_check",
+                "cache_management",
+            ]
             for key in required_keys:
                 if key not in self._config:
                     self._logger.warning(f"缺少必需的配置项: {key}")
@@ -139,11 +189,24 @@ class VisualizationManager(UnifiedBaseManager):
         - 数据处理器
         """
         try:
-            # 初始化可视化服务工厂
-            from .visualization_service_factory import VisualizationServiceFactory
+            # 兼容：仓库内存在多套 Factory 基类实现，visualization_service_factory 的实现
+            # 并不保证与 zinfra.base.factory_base 的契约一致；为避免初始化期直接失败，
+            # 这里使用最小可用的 shim，确保 get_service() 可工作。
+            from .visualization_service import VisualizationService
 
-            service_factory = VisualizationServiceFactory.get_instance()
-            self._service_components["service_factory"] = service_factory
+            class _ServiceFactoryShim:
+                def __init__(self, config_manager: ConfigManagerProtocol | None):
+                    self._config_manager = config_manager
+
+                def get_instance(self, service_type: str, **kwargs: Any) -> Any:
+                    if service_type in ("visualization_service", "VisualizationService"):
+                        return VisualizationService(
+                            config=kwargs.get("config"),
+                            config_manager=kwargs.get("config_manager", self._config_manager),
+                        )
+                    raise ValueError(f"不支持的服务类型: {service_type}")
+
+            self._service_components["service_factory"] = _ServiceFactoryShim(self._config_manager)
 
             self._logger.info("服务组件初始化完成")
 
@@ -180,6 +243,106 @@ class VisualizationManager(UnifiedBaseManager):
 
         except Exception as e:
             self._logger.error(f"健康检查设置失败: {e}")
+
+    def _initialize_visualization_service(self) -> None:
+        """初始化可视化服务（失败不抛出，避免收集期中断；通过状态/日志暴露）"""
+        try:
+            from .visualization_service import VisualizationService
+
+            self._visualization_service = VisualizationService(
+                config=self._config.get("service_config", {}),
+                config_manager=self._config_manager,  # 仅作为依赖显式传递，不塞给 BaseManager
+            )
+        except Exception as e:
+            self._visualization_service = None
+            self._logger.error(f"初始化可视化服务失败: {e}")
+
+    def get_visualization_service(self) -> Any | None:
+        """获取可视化服务实例（契约：服务不可用时返回 None）"""
+        return self._visualization_service
+
+    def render_evolution_chart(self, evolution_data: Any, chart_type: str = "line") -> Any | None:
+        """委托渲染进化图表"""
+        service = self.get_visualization_service()
+        if service is None:
+            return None
+        try:
+            return service.render_evolution_chart(evolution_data=evolution_data, chart_type=chart_type)
+        except TypeError:
+            # 兼容：部分实现使用 data 作为参数名
+            return service.render_evolution_chart(evolution_data, chart_type=chart_type)
+
+    def render_system_dashboard(self, system_metrics: Any) -> Any | None:
+        """委托渲染系统仪表盘"""
+        service = self.get_visualization_service()
+        if service is None:
+            return None
+        try:
+            return service.render_system_dashboard(system_metrics=system_metrics)
+        except TypeError:
+            return service.render_system_dashboard(system_metrics)
+
+    def export_chart(
+        self,
+        chart_data: Any,
+        file_path: str,
+        format: str = "png",
+    ) -> bool:
+        """委托导出图表（服务不可用时返回 False）"""
+        service = self.get_visualization_service()
+        if service is None:
+            return False
+        try:
+            return bool(service.export_chart(chart_data=chart_data, file_path=file_path, format=format))
+        except TypeError:
+            # 兼容：部分实现使用 (export_format, output_path)
+            return bool(service.export_chart(chart_data=chart_data, export_format=format, output_path=file_path))
+
+    def clear_cache(self) -> bool:
+        """委托清理缓存（服务不可用时返回 False）"""
+        service = self.get_visualization_service()
+        if service is None:
+            return False
+        return bool(service.clear_cache())
+
+    def get_service_status(self) -> dict[str, Any]:
+        """聚合管理器/服务/组件状态（禁止静默降级：服务缺失要显式标记）"""
+        service = self.get_visualization_service()
+        service_status = "not_available"
+        service_detail: Any = None
+        if service is not None:
+            service_status = "available"
+            get_status = getattr(service, "get_service_status", None)
+            if callable(get_status):
+                try:
+                    service_detail = get_status()
+                except Exception as e:
+                    self._logger.error(f"获取可视化服务状态失败: {e}")
+                    service_detail = {"error": str(e)}
+
+        return {
+            "manager_name": self.manager_name,
+            "service_status": service_status if service_detail is None else service_detail,
+            "component_status": self._component_status.copy(),
+            "performance_metrics": self._performance_metrics.copy(),
+        }
+
+    def _update_performance_metrics(self) -> None:
+        self._performance_metrics["last_update"] = time.time()
+
+    def _update_component_status(self) -> None:
+        service = self.get_visualization_service()
+        if service is None:
+            self._component_status["visualization_service"] = "not_available"
+            return
+
+        is_initialized_value = getattr(service, "is_initialized", False)
+        try:
+            initialized = bool(is_initialized_value() if callable(is_initialized_value) else is_initialized_value)
+        except Exception:
+            initialized = False
+
+        self._component_status["visualization_service"] = "running" if initialized else "not_available"
 
     def get_service(self, service_type: str, **kwargs: Any) -> Any:
         """获取可视化服务实例
@@ -268,7 +431,7 @@ class VisualizationManager(UnifiedBaseManager):
         try:
             status = {
                 "manager_name": self.manager_name,
-                "is_initialized": self._is_initialized,
+                "is_initialized": self.is_initialized,
                 "service_components_count": len(self._service_components),
                 "config_valid": self._validate_config(),
             }

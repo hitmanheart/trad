@@ -52,7 +52,7 @@ refresh_scheduler.py 都维护内部队列、并发限制、状态回调，却�
    4. 同理，为 zinfra/web_performance/.../optimization_scheduler.py 与
 refresh_scheduler.py 提供 BaseTaskScheduler 子类，实现对应任务处理函数，复用指标/并发逻辑。
    5. 在 zservices/data/* 依赖调度器的地方（OperationService、DownloadWebService）添加接口类型注解与构造注入，确保与抽象兼容。
-   6. 验证：本地运行关键调度脚本或单测，确保任务创建/回调行为与变更前一致。必要时添加 smoke test（例如 	test_daily_workflow.py）。
+   6. 验证：本地运行关键调度脚本或单测，确保任务创建/回调行为与变更前一致。必要时添加 smoke test（例如 	scripts/testing/smoke_daily_workflow.py）。
 
 3. **提炼数据加载/指标工具**
    1. 在 zinfra/persistence/data_utils.py 新增：

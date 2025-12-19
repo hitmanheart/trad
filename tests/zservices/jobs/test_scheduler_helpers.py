@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from zservices.jobs.data_update_scheduler.context_utils import dedup_keep_order
+from zservices.jobs.data_update_scheduler.snapshot_utils import get_runtime_dir
+from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
+    _normalize_trader_types,
+    _normalize_max_candidates_by_trader,
+    _resolve_top_k,
+)
+from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
+    _aggregate_orders,
+    _build_plan_inputs_default,
+    _resolve_trader_type_label,
+)
+
+
+def test_normalize_trader_types_defaults_to_stable() -> None:
+    normalized, primary = _normalize_trader_types({})
+    assert normalized == ["stable"]
+    assert primary == "stable"
+
+
+def test_normalize_trader_types_prefers_stable_as_primary() -> None:
+    normalized, primary = _normalize_trader_types({"trader_types": ["trend", "stable"]})
+    assert normalized == ["trend", "stable"]
+    assert primary == "stable"
+
+
+def test_resolve_top_k_explorer_default_is_60() -> None:
+    assert _resolve_top_k("explorer", max_by_trader={}, default_top_k=20) == 60
+
+
+def test_dedup_keep_order_is_stable() -> None:
+    assert dedup_keep_order(["a", "b", "a", "c", "b"]) == ["a", "b", "c"]
+
+
+def test_selection_extract_helpers_are_importable() -> None:
+    # Minimal smoke to ensure module-level helpers remain importable for downstream tests.
+    assert isinstance(SimpleNamespace(), SimpleNamespace)
+
+
+def test_get_runtime_dir_returns_runtime_data_path() -> None:
+    runtime_dir = get_runtime_dir("/tmp/trad/history")
+    assert runtime_dir.as_posix().endswith("runtime_data")
+
+
+def test_normalize_max_candidates_by_trader_defaults() -> None:
+    res = _normalize_max_candidates_by_trader({})
+    assert res["stable"] == 200
+    assert res["trend"] == 200
+    assert res["opportunistic"] == 200
+    assert res["explorer"] == 450
+
+
+def test_normalize_max_candidates_by_trader_respects_default_max() -> None:
+    res = _normalize_max_candidates_by_trader({"max_candidate_symbols": 600})
+    assert res["stable"] == 600
+    assert res["explorer"] == 600
+
+
+def test_resolve_trader_type_label_prefers_metadata() -> None:
+    assert _resolve_trader_type_label({"plan_metadata": {"trader_type": "stable"}}, path="x.json") == "stable"
+
+
+def test_resolve_trader_type_label_falls_back_to_filename() -> None:
+    assert _resolve_trader_type_label({"plan_metadata": {}}, path="/tmp/trading_plan_trend.json") == "trend"
+    assert _resolve_trader_type_label({}, path="/tmp/unknown.json") == "default"
+
+
+def test_build_plan_inputs_default_merges_by_trader() -> None:
+    plan_inputs = _build_plan_inputs_default(
+        as_of_date="2025-01-01",
+        selected_symbols=None,
+        selected_symbols_by_trader={"stable": ["A", "B"], "trend": ["B", "C"]},
+    )
+    assert plan_inputs is not None
+    assert plan_inputs["default"]["candidate_symbols"] == ["A", "B", "C"]
+
+
+def test_aggregate_orders_groups_by_trader_and_action() -> None:
+    class _ActionType:
+        value = "sell"
+
+    groups = _aggregate_orders(
+        [
+            ("stable", {"action": "buy", "value": 10}, 10.0),
+            ("stable", {"action_type": _ActionType(), "value": 3}, 3.0),
+            ("trend", {"action": "buy", "value": 7}, 7.0),
+        ]
+    )
+    assert groups[("stable", "buy")]["orders_count"] == 1
+    assert groups[("stable", "sell")]["orders_count"] == 1
+    assert groups[("trend", "buy")]["total_value"] == 7.0

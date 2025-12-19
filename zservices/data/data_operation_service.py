@@ -34,8 +34,7 @@ from zservices.utils.data_status_checker import DataStatusChecker
 
 if TYPE_CHECKING:
     from trad_data.loader.base_loader import BaseLoader as DataLoader
-
-    from zservices.governance.service_orchestrator import ServiceOrchestrator
+    ServiceOrchestrator = Any
 else:
     DataLoader = Any  # 运行时使用Any类型
     ServiceOrchestrator = Any  # 运行时使用Any类型
@@ -136,7 +135,9 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         """
         if not self.service_orchestrator:
             # 延迟导入避免循环依赖
-            from zservices.governance.service_orchestrator import ServiceOrchestrator
+            import importlib
+            orchestrator_mod = importlib.import_module("zservices.governance.service_orchestrator")
+            ServiceOrchestrator = getattr(orchestrator_mod, "ServiceOrchestrator")
             self.service_orchestrator = ServiceOrchestrator()
             self.logger.debug("服务编排器初始化完成")
 

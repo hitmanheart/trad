@@ -918,3 +918,27 @@ def get_config(key_path: str = None, default: Any = None) -> Any:
 def reload_config() -> None:
     """重新加载配置"""
     _unified_config_manager.reload_config()
+
+
+class LegacyConfigAdapter:
+    """Backward-compatible configuration adapter for migration period.
+
+    Keeps the legacy adapter pattern available while delegating to UnifiedConfigManagerV2.
+    """
+
+    def __init__(self, unified_manager: UnifiedConfigManagerV2 | None = None):
+        self.unified_manager = unified_manager or _unified_config_manager
+
+    def get_data_source_priority(self) -> dict[str, list[str]]:
+        return self.unified_manager.get_data_source_config().source_priority
+
+    def get_tushare_config(self) -> dict[str, Any]:
+        return self.unified_manager.get_data_source_config().tushare
+
+    def get_cache_config(self) -> dict[str, Any]:
+        return get_cache_config()
+
+
+# Global legacy adapter instance (kept for backward compatibility)
+legacy_adapter = LegacyConfigAdapter()
+

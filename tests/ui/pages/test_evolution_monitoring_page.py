@@ -15,7 +15,21 @@ class TestEvolutionMonitoringPageMetrics:
 
     def setup_method(self):
         """Setup test environment"""
+        # Avoid importing/initializing the full Streamlit runtime in unit tests.
+        # These tests validate metrics structure and delegation, not Streamlit behavior.
+        self._streamlit_patches = [
+            patch("zui.pages.evolution_monitoring_page.st.subheader"),
+            patch("zui.pages.evolution_monitoring_page.st.warning"),
+        ]
+        for patcher in self._streamlit_patches:
+            patcher.start()
+
         self.page = EvolutionMonitoringPage()
+
+    def teardown_method(self):
+        """Teardown test environment"""
+        for patcher in reversed(getattr(self, "_streamlit_patches", [])):
+            patcher.stop()
 
     @patch('zui.pages.evolution_monitoring_page.EvolutionMonitoringPage._render_metrics_grid')
     def test_render_overview_dashboard_metrics(self, mock_render_grid):

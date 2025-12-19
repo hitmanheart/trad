@@ -42,6 +42,42 @@ class IDataManager(ABC):
 
         """
 
+    def get_data(self, *args: Any, **kwargs: Any) -> Any | None:
+        """通用数据获取接口（迁移期兼容）
+
+        说明：
+        - 迁移/端到端测试会以 `get_data(...)` 作为统一入口进行 Mock；
+        - 该方法不设为 abstractmethod，以避免强制破坏现有 IDataManager 实现。
+
+        Returns:
+            任意数据结构，失败返回 None
+        """
+        raise NotImplementedError
+
+    def save_data(
+        self,
+        data_type: str,
+        symbol: str,
+        data: Any,
+        **kwargs: Any,
+    ) -> bool:
+        """通用数据保存接口（迁移期兼容）
+
+        说明：
+        - 迁移/集成测试会以 `save_data(...)` 作为统一入口进行 Mock；
+        - 该方法不设为 abstractmethod，以避免强制破坏现有 IDataManager 实现。
+
+        Args:
+            data_type: 数据类型（如 stock/index/fundamental 等）
+            symbol: 标的/代码
+            data: 待保存的数据
+            **kwargs: 其他保存参数
+
+        Returns:
+            保存成功返回 True，否则 False
+        """
+        raise NotImplementedError
+
     @abstractmethod
     def get_index_data(
         self,

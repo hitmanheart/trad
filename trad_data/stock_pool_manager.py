@@ -164,6 +164,10 @@ class StockPoolManager(UnifiedBaseManager):
         当天3次失败后自动使用历史数据
         :return: 股票基本信息DataFrame
         """
+        # 允许被“直接构造后调用”使用：确保初始化逻辑已执行，避免访问未初始化的重试/缓存字段。
+        if not getattr(self, "_initialized", False):
+            self.initialize()
+
         self.logger.info("🔍 [StockPoolManager] get_all_stocks() 被调用")
 
         # 检查是否应该直接使用历史数据（当天已达到最大重试次数）
@@ -377,6 +381,9 @@ class StockPoolManager(UnifiedBaseManager):
         用于新的下载逻辑，支持全量数据下载
         :return: 全量股票DataFrame
         """
+        if not getattr(self, "_initialized", False):
+            self.initialize()
+
         self.logger.info("获取全量A股股票数据")
         all_stocks = self.get_all_stocks()
         if all_stocks.empty:

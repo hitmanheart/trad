@@ -1,11 +1,408 @@
 from __future__ import annotations
 
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable
 from typing import TYPE_CHECKING
 
+from .context_utils import dedup_keep_order, find_completed_task_metadata
+from .snapshot_utils import get_runtime_dir, write_json
 from .state_store import DataUpdateTask
+from .task_defs import DataUpdateTaskType
 
 if TYPE_CHECKING:
     from .scheduler import DataUpdateScheduler
+
+
+def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
+    trader_types: list[str] | None = metadata.get("trader_types")
+    if trader_types:
+        normalized = [str(t).lower() for t in trader_types if str(t).strip()]
+    else:
+        normalized = [str(metadata.get("trader_type", "stable")).lower()]
+    primary = "stable" if "stable" in normalized else normalized[0]
+    return normalized, primary
+
+
+def _extract_ranked_symbols_from_completed_tasks(
+    completed_tasks: dict[Any, Any],
+    workflow_id: str,
+) -> list[str]:
+    candidate_symbols: list[str] = []
+    meta = find_completed_task_metadata(
+        completed_tasks,
+        workflow_id=workflow_id,
+        task_type=DataUpdateTaskType.FUNDAMENTAL_ANALYSIS,
+    )
+    if not meta:
+        return candidate_symbols
+
+    summary = meta.get("fundamental_summary", {}) or {}
+    ranked = summary.get("ranked_symbols") or []
+    for item in ranked:
+        sym = (item or {}).get("symbol")
+        if sym:
+            candidate_symbols.append(str(sym))
+    return candidate_symbols
+
+
+def _build_market_data_universe(
+    default_universe: list[str],
+    candidate_universe_by_trader: dict[str, list[str]] | None,
+    challenger_candidate_universe_by_trader: dict[str, list[str]] | None,
+) -> list[str]:
+    if not candidate_universe_by_trader:
+        return default_universe
+
+    ordered = ["stable", "trend", "opportunistic", "explorer"]
+    all_syms: list[str] = []
+    for key in ordered:
+        all_syms.extend(candidate_universe_by_trader.get(key) or [])
+    for key in sorted([x for x in candidate_universe_by_trader.keys() if x not in ordered]):
+        all_syms.extend(candidate_universe_by_trader.get(key) or [])
+
+    if challenger_candidate_universe_by_trader:
+        for key in ordered:
+            all_syms.extend(challenger_candidate_universe_by_trader.get(key) or [])
+        for key in sorted([x for x in challenger_candidate_universe_by_trader.keys() if x not in ordered]):
+            all_syms.extend(challenger_candidate_universe_by_trader.get(key) or [])
+
+    dedup = dedup_keep_order(all_syms)
+    return dedup or default_universe
+
+
+def _resolve_top_k(
+    trader_type: str,
+    max_by_trader: Any,
+    default_top_k: int,
+) -> int:
+    top_k = default_top_k
+    if isinstance(max_by_trader, dict) and trader_type in max_by_trader:
+        try:
+            top_k = int(max_by_trader[trader_type])
+        except Exception:  # pragma: no cover
+            top_k = default_top_k
+    if trader_type == "explorer" and (not isinstance(max_by_trader, dict) or trader_type not in max_by_trader):
+        top_k = 60
+    return max(0, top_k)
+
+
+@dataclass(frozen=True)
+class CandidateGenerationOutputs:
+    universe_by_trader: dict[str, list[str]] | None = None
+    result: dict[str, Any] | None = None
+    version_id: str | None = None
+
+    challenger_universe_by_trader: dict[str, list[str]] | None = None
+    challenger_result: dict[str, Any] | None = None
+    challenger_version_id: str | None = None
+
+
+def _normalize_max_candidates_by_trader(metadata: dict[str, Any]) -> dict[str, int]:
+    max_candidates_by_trader = metadata.get("max_candidates_by_trader")
+    if not isinstance(max_candidates_by_trader, dict):
+        max_candidates_by_trader = {}
+
+    default_max = int(metadata.get("max_candidate_symbols", 200) or 200)
+    normalized: dict[str, int] = {str(k).lower(): int(v) for k, v in max_candidates_by_trader.items()}
+    normalized.setdefault("stable", default_max)
+    normalized.setdefault("trend", default_max)
+    normalized.setdefault("opportunistic", default_max)
+    normalized.setdefault("explorer", max(default_max, 450))
+    return normalized
+
+
+def _persist_candidate_generation_snapshots(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    version_id: str | None,
+    candidate_generation_result: Any,
+    write_candidate_generation_snapshot: Any,
+) -> None:
+    root_snapshot_path = runtime_dir / "candidate_symbols_by_trader.json"
+    root_snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate_generation_snapshot(candidate_generation_result, str(root_snapshot_path))
+
+    history_dir = runtime_dir / "candidate_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    dated = history_dir / f"{as_of_date}_candidate_symbols_by_trader.json"
+    write_candidate_generation_snapshot(candidate_generation_result, str(dated))
+    if version_id:
+        versioned = history_dir / f"{as_of_date}_candidate_symbols_by_trader__{version_id}.json"
+        write_candidate_generation_snapshot(candidate_generation_result, str(versioned))
+
+
+def _persist_candidate_generation_shadow_snapshots(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    version_id: str,
+    challenger_result: Any,
+    write_candidate_generation_snapshot: Any,
+) -> None:
+    shadow_dir = runtime_dir / "candidate_shadow"
+    shadow_dir.mkdir(parents=True, exist_ok=True)
+    shadow_path = shadow_dir / "candidate_symbols_by_trader.json"
+    write_candidate_generation_snapshot(challenger_result, str(shadow_path))
+
+    history_dir = runtime_dir / "candidate_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    dated_shadow = history_dir / f"{as_of_date}_candidate_symbols_by_trader__shadow_{version_id}.json"
+    write_candidate_generation_snapshot(challenger_result, str(dated_shadow))
+
+
+def _try_run_candidate_generation(
+    *,
+    scheduler: Any,
+    task: DataUpdateTask,
+    trace_id: str,
+    logger: Any,
+    as_of_date: str,
+    universe: list[str],
+    normalized_trader_types: list[str],
+    generate_candidates_by_trader: Any,
+    write_candidate_generation_snapshot: Any,
+    get_candidate_generation_config_registry: Any,
+    load_effective_candidate_generation_config: Any,
+) -> CandidateGenerationOutputs:
+    try:
+        from trad_data.stock_pool_factory import StockPoolManagerFactory
+        from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+
+        factory = StockPoolManagerFactory.get_instance()
+        spm = factory.get_stock_pool_manager(config_manager=None)
+        if not spm.is_initialized:
+            spm.initialize()
+        stock_pool = spm.get_stock_pool()
+
+        env_tag = task.metadata.get("stock_selector_env_tag") or "global"
+        cg_registry = get_candidate_generation_config_registry(bootstrap=True)
+        cg_registry.ensure_bootstrap_defaults(env_tag=str(env_tag))
+        cg_cfg, cg_version_id = load_effective_candidate_generation_config({}, env_tag=str(env_tag))
+        version_id = str(cg_version_id) if cg_version_id else None
+        if cg_version_id:
+            cg_cfg = dict(cg_cfg)
+            cg_cfg["config_version_id"] = cg_version_id
+
+        max_candidates_by_trader = _normalize_max_candidates_by_trader(task.metadata)
+
+        cg_req = CandidateGenerationRequest(
+            as_of_date=as_of_date,
+            universe_symbols=universe,
+            trader_types=normalized_trader_types,
+            max_candidates_by_trader=max_candidates_by_trader,
+            market_env=None,
+            trace_id=trace_id,
+        )
+        cg_res = generate_candidates_by_trader(cg_req, stock_pool=stock_pool, config=cg_cfg)
+        universe_by_trader = cg_res.candidate_symbols_by_trader
+        result = cg_res.to_dict()
+
+        runtime_dir = get_runtime_dir(scheduler.config.history_dir)
+        if universe_by_trader:
+            _persist_candidate_generation_snapshots(
+                runtime_dir=runtime_dir,
+                as_of_date=as_of_date,
+                version_id=version_id,
+                candidate_generation_result=cg_res,
+                write_candidate_generation_snapshot=write_candidate_generation_snapshot,
+            )
+
+        challenger_universe_by_trader = None
+        challenger_result = None
+        challenger_version_id = None
+
+        challenger = cg_registry.get_challenger(str(env_tag))
+        if challenger and isinstance(challenger.get("config"), dict):
+            challenger_cfg = dict(challenger["config"])
+            challenger_version_id = str(challenger.get("version_id"))
+            challenger_cfg["config_version_id"] = challenger_version_id
+            challenger_req = CandidateGenerationRequest(
+                as_of_date=as_of_date,
+                universe_symbols=universe,
+                trader_types=normalized_trader_types,
+                max_candidates_by_trader=max_candidates_by_trader,
+                market_env=None,
+                trace_id=trace_id,
+            )
+            challenger_res = generate_candidates_by_trader(
+                challenger_req,
+                stock_pool=stock_pool,
+                config=challenger_cfg,
+            )
+            challenger_universe_by_trader = challenger_res.candidate_symbols_by_trader
+            challenger_result = challenger_res.to_dict()
+            if challenger_universe_by_trader and challenger_version_id:
+                _persist_candidate_generation_shadow_snapshots(
+                    runtime_dir=runtime_dir,
+                    as_of_date=as_of_date,
+                    version_id=challenger_version_id,
+                    challenger_result=challenger_res,
+                    write_candidate_generation_snapshot=write_candidate_generation_snapshot,
+                )
+
+        return CandidateGenerationOutputs(
+            universe_by_trader=universe_by_trader,
+            result=result,
+            version_id=version_id,
+            challenger_universe_by_trader=challenger_universe_by_trader,
+            challenger_result=challenger_result,
+            challenger_version_id=challenger_version_id,
+        )
+    except Exception as exc:  # pragma: no cover - 观测增强兜底
+        logger.warning(
+            "[%s] CandidateGeneration 失败，将回退到原有候选预收敛逻辑: %s",
+            trace_id,
+            exc,
+            exc_info=True,
+        )
+        return CandidateGenerationOutputs()
+
+
+def _run_selection_for_traders(
+    *,
+    normalized_trader_types: list[str],
+    primary_trader_type: str,
+    universe: list[str],
+    universe_source: str,
+    candidate_universe_by_trader: dict[str, list[str]] | None,
+    challenger_candidate_universe_by_trader: dict[str, list[str]] | None,
+    selector: Any,
+    build_stock_selection_request: Any,
+    run_stock_selection: Any,
+    as_of_date: str,
+    risk_profile: str,
+    trace_id: str,
+    market_data: Any,
+    max_by_trader: Any,
+    default_top_k: int,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    by_trader: dict[str, Any] = {}
+    shadow_by_trader: dict[str, Any] = {}
+
+    for tt in normalized_trader_types:
+        tt_universe = universe
+        tt_universe_source = universe_source
+        if candidate_universe_by_trader and candidate_universe_by_trader.get(tt):
+            tt_universe = candidate_universe_by_trader[tt]
+            tt_universe_source = "candidate_generation"
+        top_k = _resolve_top_k(tt, max_by_trader=max_by_trader, default_top_k=default_top_k)
+
+        request = build_stock_selection_request(
+            trader_type=tt,
+            as_of_date=as_of_date,
+            risk_profile=risk_profile,
+            market_context=None,
+            symbol_config=None,
+            universe=tt_universe,
+            trace_id=trace_id,
+        )
+        result = run_stock_selection(selector, request, market_data)
+
+        selected = result.selected_symbols[:top_k]
+        scores = result.scores[: len(selected)] if result.scores else []
+        by_trader[tt] = {
+            "trader_type": tt,
+            "universe_size": len(tt_universe),
+            "universe_source": tt_universe_source,
+            "selection_count": len(selected),
+            "selected_symbols": selected,
+            "scores": scores,
+            "used_moe": bool(result.used_moe),
+            "trace_id": result.trace_id,
+        }
+
+        if challenger_candidate_universe_by_trader and challenger_candidate_universe_by_trader.get(tt):
+            shadow_universe = challenger_candidate_universe_by_trader.get(tt) or []
+            shadow_req = build_stock_selection_request(
+                trader_type=tt,
+                as_of_date=as_of_date,
+                risk_profile=risk_profile,
+                market_context=None,
+                symbol_config=None,
+                universe=shadow_universe,
+                trace_id=trace_id,
+            )
+            shadow_res = run_stock_selection(selector, shadow_req, market_data)
+            shadow_selected = shadow_res.selected_symbols[:top_k]
+            shadow_scores = shadow_res.scores[: len(shadow_selected)] if shadow_res.scores else []
+            shadow_by_trader[tt] = {
+                "trader_type": tt,
+                "universe_size": len(shadow_universe),
+                "universe_source": "candidate_generation_shadow",
+                "selection_count": len(shadow_selected),
+                "selected_symbols": shadow_selected,
+                "scores": shadow_scores,
+                "used_moe": bool(shadow_res.used_moe),
+                "trace_id": shadow_res.trace_id,
+            }
+
+    primary = by_trader.get(primary_trader_type) or next(iter(by_trader.values()))
+    return by_trader, shadow_by_trader, primary
+
+
+def _persist_stock_selection_snapshots(
+    scheduler: Any,
+    *,
+    task: DataUpdateTask,
+    trace_id: str,
+    as_of_date: str,
+    universe_source: str,
+    candidate_generation_version_id: str | None,
+    selector_version_id: str | None,
+    selector: Any,
+    by_trader: dict[str, Any],
+    shadow_by_trader: dict[str, Any],
+    challenger_candidate_generation_version_id: str | None,
+) -> None:
+    report = selector.get_performance_report()
+    status_snapshot = {
+        "as_of_date": as_of_date,
+        "env_tag": task.metadata.get("stock_selector_env_tag") or "global",
+        "selector_version_id": selector_version_id,
+        "moe_enabled": bool(report.get("moe_enabled", False)),
+        "performance_stats": report.get("performance_stats", {}),
+    }
+
+    runtime_dir = get_runtime_dir(scheduler.config.history_dir)
+    write_json(runtime_dir / "stock_selector_status.json", status_snapshot)
+
+    selection_payload = {
+        "as_of_date": as_of_date,
+        "universe_source": universe_source,
+        "candidate_generation_version_id": candidate_generation_version_id,
+        "stock_selector_version_id": selector_version_id,
+        "stock_selection_by_trader": by_trader,
+        "trade_gate": task.metadata.get("trade_gate"),
+        "trace_id": trace_id,
+    }
+
+    snapshot_paths = scheduler._persist_stock_selection_snapshot(
+        runtime_dir=runtime_dir,
+        as_of_date=as_of_date,
+        payload=selection_payload,
+    )
+    task.metadata["stock_selection_snapshot_paths"] = snapshot_paths
+
+    if shadow_by_trader:
+        shadow_payload = {
+            "as_of_date": as_of_date,
+            "universe_source": "candidate_generation_shadow",
+            "candidate_generation_version_id": challenger_candidate_generation_version_id,
+            "stock_selector_version_id": selector_version_id,
+            "stock_selection_by_trader": shadow_by_trader,
+            "trace_id": trace_id,
+        }
+        shadow_path = (
+            runtime_dir
+            / "stock_selection_shadow_history"
+            / f"{as_of_date}_stock_selection_by_trader.json"
+        )
+        write_json(shadow_path, shadow_payload)
+
 
 def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> bool:
     """执行智能选股任务（每日工作流中唯一的生产选股调度入口）。
@@ -23,9 +420,6 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
     logger = scheduler.logger
     try:
         from datetime import datetime as _dt
-
-        import pandas as pd
-
         from config import get_config
         from strategies.stock_selector_moe import create_stock_selector
         from zinfra.persistence.unified_data_manager_factory import (
@@ -79,15 +473,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         as_of_date = task.metadata.get("as_of_date") or _dt.now().strftime("%Y-%m-%d")
         risk_profile = task.metadata.get("risk_profile", "neutral")
 
-        # 多 Trader 支持：若未提供 trader_types，则保持旧行为只跑单个 trader_type（默认 stable）
-        trader_types: list[str] | None = task.metadata.get("trader_types")
-        if trader_types:
-            normalized_trader_types = [str(t).lower() for t in trader_types if str(t).strip()]
-        else:
-            normalized_trader_types = [str(task.metadata.get("trader_type", "stable")).lower()]
-
-        # primary_trader_type：用于保持旧的 stock_selection 元数据结构与下游兼容
-        primary_trader_type = "stable" if "stable" in normalized_trader_types else normalized_trader_types[0]
+        normalized_trader_types, primary_trader_type = _normalize_trader_types(task.metadata)
 
         # 先构造一次“默认请求”以获取 SSOT universe（用于 fallback / 交集约束）
         base_request = build_stock_selection_request(
@@ -110,130 +496,38 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         universe = list(base_request.universe)
 
         # Layer-1：候选预收敛（Candidate Generation，按 trader_type 产出候选集合）
-        candidate_universe_by_trader: dict[str, list[str]] | None = None
-        candidate_generation_result: dict[str, Any] | None = None
-        candidate_generation_version_id: str | None = None
-        challenger_candidate_universe_by_trader: dict[str, list[str]] | None = None
-        challenger_candidate_generation_result: dict[str, Any] | None = None
-        challenger_candidate_generation_version_id: str | None = None
-        try:
-            from trad_data.stock_pool_factory import StockPoolManagerFactory
-            from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+        cg_outputs = _try_run_candidate_generation(
+            scheduler=scheduler,
+            task=task,
+            trace_id=trace_id,
+            logger=logger,
+            as_of_date=as_of_date,
+            universe=universe,
+            normalized_trader_types=normalized_trader_types,
+            generate_candidates_by_trader=generate_candidates_by_trader,
+            write_candidate_generation_snapshot=write_candidate_generation_snapshot,
+            get_candidate_generation_config_registry=get_candidate_generation_config_registry,
+            load_effective_candidate_generation_config=load_effective_candidate_generation_config,
+        )
+        candidate_universe_by_trader = cg_outputs.universe_by_trader
+        candidate_generation_result = cg_outputs.result
+        candidate_generation_version_id = cg_outputs.version_id
+        challenger_candidate_universe_by_trader = cg_outputs.challenger_universe_by_trader
+        challenger_candidate_generation_result = cg_outputs.challenger_result
+        challenger_candidate_generation_version_id = cg_outputs.challenger_version_id
 
-            factory = StockPoolManagerFactory.get_instance()
-            spm = factory.get_stock_pool_manager(config_manager=None)
-            if not spm.is_initialized:
-                spm.initialize()
-            stock_pool = spm.get_stock_pool()
-
-            env_tag = task.metadata.get("stock_selector_env_tag") or "global"
-            cg_registry = get_candidate_generation_config_registry(bootstrap=True)
-            cg_registry.ensure_bootstrap_defaults(env_tag=str(env_tag))
-            cg_cfg, cg_version_id = load_effective_candidate_generation_config({}, env_tag=str(env_tag))
-            if cg_version_id:
-                cg_cfg = dict(cg_cfg)
-                cg_cfg["config_version_id"] = cg_version_id
-                candidate_generation_version_id = str(cg_version_id)
-
-            max_candidates_by_trader = task.metadata.get("max_candidates_by_trader")
-            if not isinstance(max_candidates_by_trader, dict):
-                max_candidates_by_trader = {}
-            default_max = int(task.metadata.get("max_candidate_symbols", 200) or 200)
-            max_candidates_by_trader.setdefault("stable", default_max)
-            max_candidates_by_trader.setdefault("trend", default_max)
-            max_candidates_by_trader.setdefault("opportunistic", default_max)
-            max_candidates_by_trader.setdefault("explorer", max(default_max, 450))
-
-            cg_req = CandidateGenerationRequest(
-                as_of_date=as_of_date,
-                universe_symbols=universe,
-                trader_types=normalized_trader_types,
-                max_candidates_by_trader={str(k).lower(): int(v) for k, v in max_candidates_by_trader.items()},
-                market_env=None,
-                trace_id=trace_id,
-            )
-            cg_res = generate_candidates_by_trader(cg_req, stock_pool=stock_pool, config=cg_cfg)
-            candidate_universe_by_trader = cg_res.candidate_symbols_by_trader
-            candidate_generation_result = cg_res.to_dict()
-
-            if candidate_universe_by_trader:
-                universe_source = "candidate_generation"
-
-                runtime_dir = os.path.join(scheduler.config.history_dir, "..", "..", "runtime_data")
-                os.makedirs(runtime_dir, exist_ok=True)
-                cg_path = os.path.join(runtime_dir, "candidate_symbols_by_trader.json")
-                write_candidate_generation_snapshot(cg_res, cg_path)
-                history_dir = os.path.join(runtime_dir, "candidate_history")
-                os.makedirs(history_dir, exist_ok=True)
-                dated = os.path.join(history_dir, f"{as_of_date}_candidate_symbols_by_trader.json")
-                write_candidate_generation_snapshot(cg_res, dated)
-                if candidate_generation_version_id:
-                    versioned = os.path.join(
-                        history_dir,
-                        f"{as_of_date}_candidate_symbols_by_trader__{candidate_generation_version_id}.json",
-                    )
-                    write_candidate_generation_snapshot(cg_res, versioned)
-
-            # shadow challenger：生成 challenger 候选（不影响生产选股，只落盘对比）
-            challenger = cg_registry.get_challenger(str(env_tag))
-            if challenger and isinstance(challenger.get("config"), dict):
-                challenger_cfg = dict(challenger["config"])
-                challenger_candidate_generation_version_id = str(challenger.get("version_id"))
-                challenger_cfg["config_version_id"] = challenger_candidate_generation_version_id
-                challenger_req = CandidateGenerationRequest(
-                    as_of_date=as_of_date,
-                    universe_symbols=universe,
-                    trader_types=normalized_trader_types,
-                    max_candidates_by_trader={str(k).lower(): int(v) for k, v in max_candidates_by_trader.items()},
-                    market_env=None,
-                    trace_id=trace_id,
-                )
-                challenger_res = generate_candidates_by_trader(
-                    challenger_req,
-                    stock_pool=stock_pool,
-                    config=challenger_cfg,
-                )
-                challenger_candidate_universe_by_trader = challenger_res.candidate_symbols_by_trader
-                challenger_candidate_generation_result = challenger_res.to_dict()
-                if challenger_candidate_universe_by_trader:
-                    runtime_dir = os.path.join(scheduler.config.history_dir, "..", "..", "runtime_data")
-                    os.makedirs(runtime_dir, exist_ok=True)
-                    shadow_dir = os.path.join(runtime_dir, "candidate_shadow")
-                    os.makedirs(shadow_dir, exist_ok=True)
-                    shadow_path = os.path.join(shadow_dir, "candidate_symbols_by_trader.json")
-                    write_candidate_generation_snapshot(challenger_res, shadow_path)
-                    history_dir = os.path.join(runtime_dir, "candidate_history")
-                    os.makedirs(history_dir, exist_ok=True)
-                    dated_shadow = os.path.join(
-                        history_dir,
-                        f"{as_of_date}_candidate_symbols_by_trader__shadow_{challenger_candidate_generation_version_id}.json",
-                    )
-                    write_candidate_generation_snapshot(challenger_res, dated_shadow)
-        except Exception as exc:  # pragma: no cover - 观测增强兜底
-            logger.warning(
-                "[%s] CandidateGeneration 失败，将回退到原有候选预收敛逻辑: %s",
-                trace_id,
-                exc,
-                exc_info=True,
-            )
+        if candidate_universe_by_trader:
+            universe_source = "candidate_generation"
 
         # 候选预收敛（可选）：若同一 workflow 已执行 fundamental_analysis，则优先使用其 ranked_symbols
         workflow_id = task.metadata.get("workflow_id")
         candidate_symbols: list[str] = []
         if workflow_id:
             try:
-                for completed_task in scheduler.completed_tasks.values():
-                    if completed_task.task_type != DataUpdateTaskType.FUNDAMENTAL_ANALYSIS:
-                        continue
-                    if completed_task.metadata.get("workflow_id") != workflow_id:
-                        continue
-                    summary = completed_task.metadata.get("fundamental_summary", {}) or {}
-                    ranked = summary.get("ranked_symbols") or []
-                    for item in ranked:
-                        sym = item.get("symbol")
-                        if sym:
-                            candidate_symbols.append(str(sym))
-                    break
+                candidate_symbols = _extract_ranked_symbols_from_completed_tasks(
+                    scheduler.completed_tasks,
+                    str(workflow_id),
+                )
             except Exception as exc:  # pragma: no cover - 防御性兜底
                 logger.warning(
                     "[%s] 读取 fundamental_summary.ranked_symbols 失败，将回退到 SSOT universe: %s",
@@ -257,31 +551,11 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             universe = list(base_request.universe)
             universe_source = "ssot_fallback"
 
-        # market_data 加载 universe：若按 trader_type 生成候选，则使用其并集，避免重复加载
-        market_data_universe = universe
-        if candidate_universe_by_trader:
-            ordered = ["stable", "trend", "opportunistic", "explorer"]
-            all_syms: list[str] = []
-            for k in ordered:
-                all_syms.extend(candidate_universe_by_trader.get(k) or [])
-            for k in sorted([x for x in candidate_universe_by_trader.keys() if x not in ordered]):
-                all_syms.extend(candidate_universe_by_trader.get(k) or [])
-            if challenger_candidate_universe_by_trader:
-                for k in ordered:
-                    all_syms.extend(challenger_candidate_universe_by_trader.get(k) or [])
-                for k in sorted(
-                    [x for x in challenger_candidate_universe_by_trader.keys() if x not in ordered],
-                ):
-                    all_syms.extend(challenger_candidate_universe_by_trader.get(k) or [])
-            seen: set[str] = set()
-            dedup: list[str] = []
-            for s in all_syms:
-                if s in seen:
-                    continue
-                seen.add(s)
-                dedup.append(s)
-            if dedup:
-                market_data_universe = dedup
+        market_data_universe = _build_market_data_universe(
+            default_universe=universe,
+            candidate_universe_by_trader=candidate_universe_by_trader,
+            challenger_candidate_universe_by_trader=challenger_candidate_universe_by_trader,
+        )
 
         # 基于统一数据管理器 + universe 加载真实行情快照
         try:
@@ -300,80 +574,23 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         max_by_trader = task.metadata.get("max_selections_by_trader") or {}
         default_top_k = int(task.metadata.get("max_selections", 20) or 20)
 
-        by_trader: dict[str, Any] = {}
-        shadow_by_trader: dict[str, Any] = {}
-
-        for tt in normalized_trader_types:
-            tt_universe = universe
-            tt_universe_source = universe_source
-            if candidate_universe_by_trader and candidate_universe_by_trader.get(tt):
-                tt_universe = candidate_universe_by_trader[tt]
-                tt_universe_source = "candidate_generation"
-
-            top_k = default_top_k
-            if isinstance(max_by_trader, dict) and tt in max_by_trader:
-                try:
-                    top_k = int(max_by_trader[tt])
-                except Exception:  # pragma: no cover
-                    top_k = default_top_k
-            # explorer 默认更多：若未显式给配额，则按 60
-            if tt == "explorer" and (not isinstance(max_by_trader, dict) or tt not in max_by_trader):
-                top_k = 60
-
-            request = build_stock_selection_request(
-                trader_type=tt,
-                as_of_date=as_of_date,
-                risk_profile=risk_profile,
-                market_context=None,
-                symbol_config=None,
-                universe=tt_universe,
-                trace_id=trace_id,
-            )
-
-            result = run_stock_selection(selector, request, market_data)
-
-            selected = result.selected_symbols[: max(0, top_k)]
-            scores = result.scores[: len(selected)] if result.scores else []
-
-            by_trader[tt] = {
-                "trader_type": tt,
-                "universe_size": len(tt_universe),
-                "universe_source": tt_universe_source,
-                "selection_count": len(selected),
-                "selected_symbols": selected,
-                "scores": scores,
-                "used_moe": bool(result.used_moe),
-                "trace_id": result.trace_id,
-            }
-
-            # shadow：同一 selector、同一 market_data，但 universe 换成 challenger 候选集合
-            if challenger_candidate_universe_by_trader and challenger_candidate_universe_by_trader.get(tt):
-                shadow_universe = challenger_candidate_universe_by_trader.get(tt) or []
-                shadow_req = build_stock_selection_request(
-                    trader_type=tt,
-                    as_of_date=as_of_date,
-                    risk_profile=risk_profile,
-                    market_context=None,
-                    symbol_config=None,
-                    universe=shadow_universe,
-                    trace_id=trace_id,
-                )
-                shadow_res = run_stock_selection(selector, shadow_req, market_data)
-                shadow_top_k = top_k
-                shadow_selected = shadow_res.selected_symbols[: max(0, shadow_top_k)]
-                shadow_scores = shadow_res.scores[: len(shadow_selected)] if shadow_res.scores else []
-                shadow_by_trader[tt] = {
-                    "trader_type": tt,
-                    "universe_size": len(shadow_universe),
-                    "universe_source": "candidate_generation_shadow",
-                    "selection_count": len(shadow_selected),
-                    "selected_symbols": shadow_selected,
-                    "scores": shadow_scores,
-                    "used_moe": bool(shadow_res.used_moe),
-                    "trace_id": shadow_res.trace_id,
-                }
-
-        primary = by_trader.get(primary_trader_type) or next(iter(by_trader.values()))
+        by_trader, shadow_by_trader, primary = _run_selection_for_traders(
+            normalized_trader_types=normalized_trader_types,
+            primary_trader_type=primary_trader_type,
+            universe=universe,
+            universe_source=universe_source,
+            candidate_universe_by_trader=candidate_universe_by_trader,
+            challenger_candidate_universe_by_trader=challenger_candidate_universe_by_trader,
+            selector=selector,
+            build_stock_selection_request=build_stock_selection_request,
+            run_stock_selection=run_stock_selection,
+            as_of_date=as_of_date,
+            risk_profile=risk_profile,
+            trace_id=trace_id,
+            market_data=market_data,
+            max_by_trader=max_by_trader,
+            default_top_k=default_top_k,
+        )
 
         task.metadata["stock_selection"] = {
             "workflow_id": task.metadata.get("workflow_id"),
@@ -421,58 +638,19 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
 
         # 记录选股器性能统计的快照，供 System Introspection 消费
         try:
-            report = selector.get_performance_report()
-            status_snapshot = {
-                "as_of_date": as_of_date,
-                "env_tag": task.metadata.get("stock_selector_env_tag") or "global",
-                "selector_version_id": selector_version_id,
-                "moe_enabled": bool(report.get("moe_enabled", False)),
-                "performance_stats": report.get("performance_stats", {}),
-            }
-            runtime_dir = os.path.join(scheduler.config.history_dir, "..", "..", "runtime_data")
-            os.makedirs(runtime_dir, exist_ok=True)
-            status_path = os.path.join(runtime_dir, "stock_selector_status.json")
-            with open(status_path, "w", encoding="utf-8") as f:
-                json.dump(status_snapshot, f, ensure_ascii=False, indent=2)
-
-            selection_path = os.path.join(runtime_dir, "stock_selection_by_trader.json")
-            selection_payload = {
-                "as_of_date": as_of_date,
-                "universe_source": universe_source,
-                "candidate_generation_version_id": candidate_generation_version_id,
-                "stock_selector_version_id": selector_version_id,
-                "stock_selection_by_trader": by_trader,
-                "trade_gate": task.metadata.get("trade_gate"),
-                "trace_id": trace_id,
-            }
-
-            snapshot_paths = scheduler._persist_stock_selection_snapshot(
-                runtime_dir=Path(runtime_dir),
+            _persist_stock_selection_snapshots(
+                scheduler,
+                task=task,
+                trace_id=trace_id,
                 as_of_date=as_of_date,
-                payload=selection_payload,
+                universe_source=universe_source,
+                candidate_generation_version_id=candidate_generation_version_id,
+                selector_version_id=selector_version_id,
+                selector=selector,
+                by_trader=by_trader,
+                shadow_by_trader=shadow_by_trader,
+                challenger_candidate_generation_version_id=challenger_candidate_generation_version_id,
             )
-            task.metadata["stock_selection_snapshot_paths"] = snapshot_paths
-
-            # 选股事实沉淀（SP-07）：按日期落盘，供后续“未来收益/归因/门禁”回放与训练使用。
-            #
-            # 说明：
-            # - runtime_data/stock_selection_by_trader.json 是“最新快照”（会被覆盖）；
-            # - 此处额外写入按日期的历史文件，保证未来可计算 t+1/5/20 的收益反馈；
-            # - 不改变生产决策语义，仅增加可观测与可回溯能力。
-            if shadow_by_trader:
-                shadow_payload = {
-                    "as_of_date": as_of_date,
-                    "universe_source": "candidate_generation_shadow",
-                    "candidate_generation_version_id": challenger_candidate_generation_version_id,
-                    "stock_selector_version_id": selector_version_id,
-                    "stock_selection_by_trader": shadow_by_trader,
-                    "trace_id": trace_id,
-                }
-                shadow_runtime_dir = os.path.join(runtime_dir, "stock_selection_shadow_history")
-                os.makedirs(shadow_runtime_dir, exist_ok=True)
-                shadow_path = os.path.join(shadow_runtime_dir, f"{as_of_date}_stock_selection_by_trader.json")
-                with open(shadow_path, "w", encoding="utf-8") as f:
-                    json.dump(shadow_payload, f, ensure_ascii=False, indent=2)
         except Exception as exc:  # pragma: no cover - 观测增强兜底
             logger.warning(f"[{trace_id}] 写入 StockSelector 状态快照失败: {exc}", exc_info=True)
 

@@ -184,7 +184,7 @@ def _trigger_dependent_tasks(self, completed_task):
 - ✅ 任务类型枚举: 所有5个业务类型已定义
 - ✅ DAG依赖结构: 完整的6任务依赖链验证通过
 
-**运行命令**: `docker compose exec app python test_daily_workflow.py`
+**运行命令**: `docker compose exec app python scripts/testing/smoke_daily_workflow.py`
 
 #### 核心优势
 
@@ -223,6 +223,11 @@ def _trigger_dependent_tasks(self, completed_task):
 ```bash
 # 启动所有服务 (MongoDB, Redis, and the main application)
 docker compose up -d
+
+# 开发启动（热重载）
+开发调试推荐使用 Docker Compose 的 watch 模式：
+- docker compose up --watch
+
 
 # 查看实时日志
 docker compose logs -f app
@@ -1990,7 +1995,7 @@ Streamlit启动的Python环境与容器内交互式shell环境不同，导致Pyt
 
 1. **统一路径修复机制**：
    - 创建了 `import_fixer.py` 通用模块
-   - 所有入口文件（dashboard.py、quant_cli.py、app.py）都添加了路径修复
+   - 所有入口文件（dashboard.py、scripts/cli/quant_cli.py、app.py）都添加了路径修复
    - 使用 `pathlib.Path` 确保跨平台兼容性
 
 2. **多层路径修复策略**：
@@ -2380,7 +2385,7 @@ ________________________________________
 目标：将散落在各处的 `config.json` 和硬编码配置，统一收归 `ConfigManager` 管理，实现单点入口、强类型访问和环境隔离。
 工作项：
 1  	✅ `run_strategy.py` 严格模式下的本地 `config/config.json` 读取为统一配置入口。
-2  	✅ `quant_cli.py` 中 `load_service_config` 的本地读取为统一配置入口。
+2  	✅ `scripts/cli/quant_cli.py` 中 `load_service_config` 的本地读取为统一配置入口。
 3.  ✅ `run_tushare_explorer.py` 接入统一配置。
 4 .	✅ `data_provider.py` 接入统一配置。
 5 .	✅ `risk_manager.py` 接入统一配置，并移除旧的 `config` 字典传参。
@@ -2734,7 +2739,7 @@ AI训练周期理念:
         *   性能分析: 内置丰富的性能指标计算，如 Sharpe Ratio, Max Drawdown, Calmar Ratio 等，并支持与 `pyfolio` 集成生成可视化报告。
     *   验收标准: 新引擎能够复现至少一个历史策略的交易过程，且回测结果与旧引擎在核心指标上的一致性在预期误差范围内。
     *   实现状态: 已完成核心重构，将原有的向量化回测逻辑替换为事件驱动模型。修复了 `test_full_canary_workflow` 中的 `AssertionError`，确保了即使在没有交易信号的情况下，投资组合的历史状态也能被正确记录。所有相关测试已通过。
-    *   核心理念: 将 `quant_cli.py` 中的 `evaluate` 命令升级为标准化的六阶段自动化评估流水线，实现从参数动态调整到策略验证、归因的完整闭环。
+    *   核心理念: 将 `scripts/cli/quant_cli.py` 中的 `evaluate` 命令升级为标准化的六阶段自动化评估流水线，实现从参数动态调整到策略验证、归因的完整闭环。
     *   流水线阶段:
         *   阶段零：✅ 动态参数自适应调整
             *   目标: 根据当前市场环境，动态调整策略参数。
@@ -2760,7 +2765,7 @@ AI训练周期理念:
             *   目标: 对策略决策进行归因分析，评估其有效性。
             *   动作: 调用 `PerformanceAnalyzer`。
             *   通过标准: 成功生成归因报告。
-    *   验收标准: `quant_cli.py` 的 `evaluate` 命令能够自动按顺序执行上述流水线，并根据每阶段的结果决定是否进入下一阶段。
+    *   验收标准: `scripts/cli/quant_cli.py` 的 `evaluate` 命令能够自动按顺序执行上述流水线，并根据每阶段的结果决定是否进入下一阶段。
 
 ## 2.3 HPO -> 统一评估 -> 自动选择 -> 灰度上线主链路
 
@@ -4590,7 +4595,7 @@ python dashboard.py
 
 ### 1. 主入口与核心功能
 - app.py: 项目统一入口，支持Web/CLI双模式启动，默认启动Web界面
-- quant_cli.py: 功能完整的CLI工具（24.5KB），提供策略评估、回测、训练等命令行操作
+- scripts/cli/quant_cli.py: 功能完整的CLI工具（24.5KB），提供策略评估、回测、训练等命令行操作
 - dashboard.py: Streamlit Web界面实现文件（由app.py启动）
 - core/system_status.py: 系统状态管理，跟踪数据加载、回测、交易和模型训练状态
 

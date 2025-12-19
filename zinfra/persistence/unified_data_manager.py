@@ -1175,10 +1175,14 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
                 import json
 
                 with open(metadata_file, encoding="utf-8") as f:
-                    self.cache_metadata = json.load(f)
+                    loaded = json.load(f)
+
+                if isinstance(loaded, dict):
+                    self.cache_metadata.clear()
+                    self.cache_metadata.update(loaded)
         except Exception as e:
             self.logger.warning(f"加载缓存元数据失败 {e}")
-            self.cache_metadata = {}
+            self.cache_metadata.clear()
 
     def _save_cache_metadata(self) -> None:
         """保存缓存元数据"""
@@ -1187,7 +1191,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             import json
 
             with open(metadata_file, "w", encoding="utf-8") as f:
-                json.dump(self.cache_metadata, f, ensure_ascii=False, indent=2)
+                json.dump(self.cache_metadata.copy(), f, ensure_ascii=False, indent=2)
         except Exception as e:
             self.logger.warning(f"保存缓存元数据失败 {e}")
 
@@ -1593,7 +1597,9 @@ def get_unified_data_manager(
         IUnifiedDataManager实例
     """
     from share.interfaces.i_data_manager_factory import IDataManagerFactory
-    from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+    import importlib
+    factory_mod = importlib.import_module("zinfra.persistence.unified_data_manager_factory")
+    get_unified_data_manager_factory = getattr(factory_mod, "get_unified_data_manager_factory")
 
     factory: IDataManagerFactory = get_unified_data_manager_factory()
     return factory.get_instance(
@@ -1607,7 +1613,9 @@ def get_unified_data_manager(
 def reset_unified_data_manager():
     """重置全局实例（测试用）"""
     from share.interfaces.i_data_manager_factory import IDataManagerFactory
-    from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+    import importlib
+    factory_mod = importlib.import_module("zinfra.persistence.unified_data_manager_factory")
+    get_unified_data_manager_factory = getattr(factory_mod, "get_unified_data_manager_factory")
 
     factory: IDataManagerFactory = get_unified_data_manager_factory()
     factory.reset_factory()

@@ -20,6 +20,7 @@ from config.path_service import get_path_service
 from share.tasks.task_scheduler import BaseTaskScheduler
 from share.types import TaskStatus
 from zservices.data.market_data_loader import load_equity_market_snapshot
+from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .defaults import (
     DEFAULT_HISTORY_DIR,
     DEFAULT_HISTORY_RETENTION_DAYS,
@@ -1666,6 +1667,58 @@ class DataUpdateScheduler(BaseTaskScheduler):
             "cache_history": str(cache_history).replace("\\", "/"),
         }
 
+    @staticmethod
+    def _dedup_keep_order(items: list[str]) -> list[str]:
+        return dedup_keep_order(items)
+
+    def _resolve_stock_selection_for_downstream_tasks(
+        self,
+        task: DataUpdateTask,
+        *,
+        expected_task_type: DataUpdateTaskType,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """在 daily_workflow 场景下，从已完成任务中回填上游 metadata。"""
+        selection_meta = task.metadata.get("stock_selection", {}) or {}
+        selection_by_trader = task.metadata.get("stock_selection_by_trader") or {}
+
+        if selection_meta or selection_by_trader:
+            return selection_meta, selection_by_trader
+
+        workflow_id = task.metadata.get("workflow_id")
+        if not workflow_id:
+            return selection_meta, selection_by_trader
+
+        completed_meta = find_completed_task_metadata(
+            self.completed_tasks,
+            workflow_id=str(workflow_id),
+            task_type=expected_task_type,
+        )
+        if completed_meta:
+            selection_meta = completed_meta.get("stock_selection", {}) or {}
+            selection_by_trader = completed_meta.get("stock_selection_by_trader") or {}
+
+        return selection_meta, selection_by_trader
+
+    def _write_signal_files(
+        self,
+        df: Any,
+        *,
+        output_dir: str,
+        filename_base: str,
+        gov_grade: str | None,
+        gov_cap: float | None,
+    ) -> tuple[str, str | None]:
+        output_path = os.path.join(output_dir, f"{filename_base}.csv")
+        df.to_csv(output_path, index=False, encoding="utf-8")
+
+        governed_output_path: str | None = None
+        if gov_grade is not None and gov_cap is not None and "position_size" in df.columns:
+            governed_df = df.copy()
+            governed_df["position_size_governed"] = governed_df["position_size"] * gov_cap
+            governed_output_path = os.path.join(output_dir, f"{filename_base}_governed.csv")
+            governed_df.to_csv(governed_output_path, index=False, encoding="utf-8")
+        return output_path, governed_output_path
+
     def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行交易信号生成任务。
 
@@ -1682,33 +1735,10 @@ class DataUpdateScheduler(BaseTaskScheduler):
             logger.info(f"[{trace_id}] 开始交易信号生成任务...")
 
             as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
-
-            selection_meta = task.metadata.get("stock_selection", {}) or {}
-            selection_by_trader = task.metadata.get("stock_selection_by_trader") or {}
-
-            # daily_workflow 场景：下游任务不会自动继承上游 metadata，因此需要从已完成任务中读取选股结果。
-            if not selection_meta and not selection_by_trader:
-                workflow_id = task.metadata.get("workflow_id")
-                if workflow_id:
-                    for completed_task in self.completed_tasks.values():
-                        if getattr(completed_task, "task_type", None) != DataUpdateTaskType.STOCK_SELECTION:
-                            continue
-                        completed_meta = getattr(completed_task, "metadata", {}) or {}
-                        if completed_meta.get("workflow_id") != workflow_id:
-                            continue
-                        selection_meta = completed_meta.get("stock_selection", {}) or {}
-                        selection_by_trader = completed_meta.get("stock_selection_by_trader") or {}
-                        break
-
-            def _dedup_keep_order(items: list[str]) -> list[str]:
-                seen: set[str] = set()
-                result: list[str] = []
-                for item in items:
-                    if item in seen:
-                        continue
-                    seen.add(item)
-                    result.append(item)
-                return result
+            selection_meta, selection_by_trader = self._resolve_stock_selection_for_downstream_tasks(
+                task,
+                expected_task_type=DataUpdateTaskType.STOCK_SELECTION,
+            )
 
             # 优先使用多 Trader 的选股结果；否则回退到旧的单列表结构
             symbols_by_trader: dict[str, list[str]] = {}
@@ -1728,7 +1758,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 aggregated_symbols: list[str] = []
                 for tr_type in ordered_traders:
                     aggregated_symbols.extend(symbols_by_trader[tr_type])
-                selected_symbols = _dedup_keep_order(aggregated_symbols)
+                selected_symbols = self._dedup_keep_order(aggregated_symbols)
             else:
                 selected_symbols = selection_meta.get("selected_symbols") or []
 
@@ -1778,20 +1808,14 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 gov_grade = None
                 gov_cap = None
 
-            def _write_signal_files(df, filename_base: str) -> tuple[str, str | None]:
-                output_path = os.path.join(output_dir, f"{filename_base}.csv")
-                df.to_csv(output_path, index=False, encoding="utf-8")
-
-                governed_output_path: str | None = None
-                if gov_grade is not None and gov_cap is not None and "position_size" in df.columns:
-                    governed_df = df.copy()
-                    governed_df["position_size_governed"] = governed_df["position_size"] * gov_cap
-                    governed_output_path = os.path.join(output_dir, f"{filename_base}_governed.csv")
-                    governed_df.to_csv(governed_output_path, index=False, encoding="utf-8")
-                return output_path, governed_output_path
-
             # 1) 兼容旧路径：写入聚合信号文件（默认消费者继续读取该文件）
-            output_path, governed_output_path = _write_signal_files(signals_df, base_name)
+            output_path, governed_output_path = self._write_signal_files(
+                signals_df,
+                output_dir=output_dir,
+                filename_base=base_name,
+                gov_grade=gov_grade,
+                gov_cap=gov_cap,
+            )
 
             # 2) 新路径：按 Trader 拆分输出（让 explorer 也能进入生产信号链路）
             signal_by_trader: dict[str, Any] = {}
@@ -1802,7 +1826,13 @@ class DataUpdateScheduler(BaseTaskScheduler):
                     df = generator.generate_signals(symbols, analysis_date=as_of_date)
                     if df.empty:
                         continue
-                    per_path, per_governed = _write_signal_files(df, f"{base_name}_{tr_type}")
+                    per_path, per_governed = self._write_signal_files(
+                        df,
+                        output_dir=output_dir,
+                        filename_base=f"{base_name}_{tr_type}",
+                        gov_grade=gov_grade,
+                        gov_cap=gov_cap,
+                    )
                     per_meta = {
                         "generated": True,
                         "output_path": per_path,

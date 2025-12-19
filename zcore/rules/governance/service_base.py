@@ -11,6 +11,7 @@
 """
 
 import logging
+import os
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -26,6 +27,36 @@ from share.interfaces import AuditLevel, IAuditService
 from share.types import ServiceHealthStatus
 
 audit_service = get_global_registry().get_service(IAuditService)
+
+
+class _NullAuditService:
+    """测试/降级审计实现（仅用于避免在 pytest 环境下因审计组件缺失导致导入/初始化失败）"""
+
+    def generate_trace_id(self) -> str:
+        return "null-trace-id"
+
+    def log(self, stage: str, event: str, data: dict[str, Any], trace_id: str | None = None, level: Any = None) -> str:
+        return trace_id or self.generate_trace_id()
+
+    def log_exception(
+        self,
+        stage: str,
+        exception: Exception,
+        operation: str,
+        module: str,
+        trace_id: str | None = None,
+        additional_data: dict[str, Any] | None = None,
+    ) -> str:
+        return trace_id or self.generate_trace_id()
+
+
+# 兼容：在测试环境下允许使用 NullAuditService，避免“导入/初始化即失败”阻断契约/单测收集。
+if audit_service is None or not all(hasattr(audit_service, name) for name in ("generate_trace_id", "log", "log_exception")):
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        logging.getLogger(__name__).warning(
+            "IAuditService 不可用，pytest 环境下使用 _NullAuditService 以避免初始化失败"
+        )
+        audit_service = _NullAuditService()
 
 
 class ServiceGovernanceBase(ABC):

@@ -1,6 +1,8 @@
 #!/bin/bash
-# Docker环境导入修复验证脚本
-# 用法: docker-compose exec app bash verify_imports_in_docker.sh
+# 文件路径：scripts/testing/verify_imports_in_docker.sh
+# 文件名：verify_imports_in_docker.sh
+# 主要职责：在 Docker 容器内验证关键模块导入链与导入修复结果（可选运行契约测试）。
+# 用法: docker-compose exec app bash scripts/testing/verify_imports_in_docker.sh
 
 set -e  # 遇到错误立即退出
 

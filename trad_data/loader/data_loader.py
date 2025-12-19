@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any, Optional
 
 import pandas as pd
@@ -46,7 +47,14 @@ class DataLoader(BaseDataLoader):
             **kwargs: 其他初始化参数
 
         """
-        super().__init__(manager_name=manager_name, **kwargs)
+        # BaseDataLoader 契约：name/config/logger；兼容历史调用使用 manager_name 参数。
+        logger = kwargs.pop("logger", None)
+        config = kwargs.pop("config", None)
+        super().__init__(name=manager_name, config=config or {}, logger=logger)
+
+        # 兼容旧字段命名（部分模块/测试会读取 _manager_name/logger）
+        self._manager_name = manager_name
+        self.logger = self._logger
 
         # 设置默认数据源
         self._default_source = source or self.get_config_value("default_source")
@@ -56,6 +64,37 @@ class DataLoader(BaseDataLoader):
 
         # 延迟初始化统一数据管理器用于数据保存
         self._data_manager = None
+
+    def get_config_value(self, key: str, default: Any = None) -> Any:
+        """获取配置项（最小兼容实现）。
+
+        说明：
+        - 旧实现依赖统一配置系统；safe pytest 场景下只需要可实例化与可注入。
+        - 优先读取 BaseDataLoader 的 config，未命中返回 default。
+        """
+
+        try:
+            return self._config.get(key, default)
+        except Exception:
+            return default
+
+    def _init_data_sources(self) -> None:
+        """初始化数据源相关组件（迁移期占位）。"""
+
+        self.logger.debug("DataLoader._init_data_sources: no-op (migration shim)")
+
+    def _load_data(self, source: str | Path, **kwargs: Any) -> Any:
+        """实现 BaseDataLoader 抽象方法，使 DataLoader 可实例化。
+
+        约定：
+        - 将 `source` 视为 symbol（股票代码）或路径字符串；
+        - 通过现有 `_load_from_source` 路径加载数据。
+        """
+
+        symbol = str(source)
+        start_date = kwargs.pop("start_date", None)
+        end_date = kwargs.pop("end_date", None)
+        return self._load_from_source(symbol=symbol, start_date=start_date, end_date=end_date, **kwargs)
 
     def _validate_config_impl(self, config: dict[str, Any]) -> dict[str, Any]:
         """验证配置的具体实现"""

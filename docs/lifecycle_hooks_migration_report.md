@@ -171,7 +171,7 @@ method_pattern = r'    def {method}\(self\) -> None:\n        """.*?"""\n       
 **结果**: 11/11 成功更新
 
 #### 阶段 5: 语法验证与修复
-**验证工具**: `validate_syntax.py`
+**验证工具**: `scripts/testing/validate_syntax.py`
 **修复工具**: `fix_import_errors.py`
 
 **初始验证结果**:
@@ -268,7 +268,7 @@ method_pattern = r'    def {method}\(self\) -> None:\n        """.*?"""\n       
 **目标文件**: 11 个管理器类
 **成功率**: 100%
 
-### 4. validate_syntax.py
+### 4. scripts/testing/validate_syntax.py
 **功能**: 验证所有修改文件的 Python 语法
 **检查文件**: 27 个
 **最终结果**: 27/27 通过
@@ -304,7 +304,7 @@ first_import = re.search(r'^(from|import)\s+', content, re.MULTILINE)
 **解决方案**:
 1. 创建 `fix_import_errors.py` 修复脚本
 2. 策略: 删除所有错误插入的导入 → 在文件顶部正确位置重新插入
-3. 验证: 重新运行 `validate_syntax.py`
+3. 验证: 重新运行 `scripts/testing/validate_syntax.py`
 
 **修复结果**: ✅ 6/6 文件全部修复成功
 
@@ -333,7 +333,7 @@ first_import = re.search(r'^(from|import)\s+', content, re.MULTILINE)
 
 **执行命令**:
 ```bash
-python validate_syntax.py
+python scripts/testing/scripts/testing/validate_syntax.py
 ```
 
 **最终结果**:
@@ -537,7 +537,7 @@ class MyPage(LifecycleHooksMixin, BasePage):
 
 - **重复代码行数**: 25 文件 × 5 方法 × 平均 1 行 = 125 行
 - **删除代码行数**: 实际计数 (包括空行和注释)
-- **文件数量**: 基于 validate_syntax.py 的文件列表
+- **文件数量**: 基于 scripts/testing/validate_syntax.py 的文件列表
 - **成功率**: 基于各批处理脚本的输出日志
 
 ---

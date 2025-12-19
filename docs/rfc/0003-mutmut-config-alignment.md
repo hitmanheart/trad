@@ -8,7 +8,7 @@
 - pyproject.toml：[tool.mutmut]
   - paths_to_mutate = ["zui/components/progress_renderer.py"]
   - tests_dir = ["tests/contracts"]
-- setup.cfg：[mutmut]
+- （已完成）原 setup.cfg：[mutmut]（已移除）
   - paths_to_mutate = trad_data/loader/loader_interface.py
   - runner = pytest tests/unit/test_data_source_unified.py::TestDataSourceUnified::test_interface_consistency -q
 - CI（.github/workflows/ci.yml）：使用 mutmut run --paths-to-mutate . --tests-dir tests --runner "pytest -q"，容器内 mutmut 版本不支持该 CLI，导致 "No such option: --paths-to-mutate"。
@@ -29,7 +29,7 @@
   - 保持向后兼容，允许一键回滚到现有 CI 配置。
 
 实施步骤（容器内标准）：
-- 步骤 1：更新 pyproject.toml 的 [tool.mutmut] 为目标配置；移除或注释 setup.cfg 的 [mutmut]（随 RFC 合并执行）。
+- 步骤 1：（已完成）更新 pyproject.toml 的 [tool.mutmut] 为目标配置；移除 setup.cfg 的 [mutmut]（随 RFC 合并执行）。
 - 步骤 2：运行 smoke 并落盘审计：
   - docker compose exec app sh -lc "mutmut run --max-children 1 | tee test-results/mutmut_adapter_smoke_.out"
   - docker compose exec app sh -lc "mutmut results | tee test-results/mutmut_adapter_smoke_results_.out"
@@ -37,7 +37,7 @@
 
 风险与回滚：
 - 风险低：仅配置与 CI 调度变更，不改生产逻辑与接口；
-- 回滚路径：恢复 setup.cfg 的 [mutmut] 与 CI 中的原命令（含 --paths-to-mutate .），并忽略 [tool.mutmut] 的新增项；不影响现有测试套件。
+- 回滚路径：如需回滚，可恢复 setup.cfg 的 [mutmut]（或从 pyproject.toml 回退配置）与 CI 中的原命令（含 --paths-to-mutate .），并忽略 [tool.mutmut] 的新增项；不影响现有测试套件。
 
 验收标准：
 - 容器内 mutmut run 正常完成，无 CLI 选项报错；mutmut results 可生成摘要；

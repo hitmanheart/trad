@@ -13,7 +13,7 @@ from typing import Any, ClassVar
 import pandas as pd
 
 # 从统一的evaluation_contracts导入枚举
-from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType, MetricType
+from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType, MetricType
 
 # === MetricType to PerformanceMetrics field mapping ===
 # Enables grouping metrics by MetricType during generation, persistence, and visualization.

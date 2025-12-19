@@ -210,12 +210,12 @@ class UnifiedCacheEngine:
         self._backends: dict[str, dict[CacheLevel, CacheBackend]] = defaultdict(dict)
         self._lock = threading.RLock()
 
+        # 缓存配置（必须在初始化默认后端前就绪）
+        self._cache_configs: dict[str, CacheConfig] = {}
+
         # 初始化默认后端和UI缓存策略
         self._init_default_backends()
         self._init_ui_cache_strategies()
-
-        # 缓存配置
-        self._cache_configs: dict[str, CacheConfig] = {}
 
         # 后台任务控制
         self._background_tasks_enabled = False

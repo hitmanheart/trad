@@ -1,4 +1,43 @@
+from unittest.mock import patch
+
 import pytest
+
+
+class _FakeDownloadFacade:
+    """Test stub to avoid network/external dependencies in pytest.safe.ini."""
+
+    def download_stock_data(self, *args, **kwargs):
+        _ = args
+        dry_run = bool(kwargs.get("dry_run", False))
+        return {
+            "status": "completed",
+            "dry_run": dry_run,
+            "use_full_market": True,
+            "data_type": "stock",
+            "total_gaps": 0,
+        }
+
+    def download_fund_data(self, *args, **kwargs):
+        _ = args
+        dry_run = bool(kwargs.get("dry_run", False))
+        return {
+            "status": "completed",
+            "dry_run": dry_run,
+            "use_full_market": True,
+            "data_type": "fund",
+            "total_gaps": 0,
+        }
+
+    def download_index_data(self, *args, **kwargs):
+        _ = args
+        dry_run = bool(kwargs.get("dry_run", False))
+        return {
+            "status": "completed",
+            "dry_run": dry_run,
+            "use_full_market": True,
+            "data_type": "index",
+            "total_gaps": 0,
+        }
 
 
 def test_unified_download_dry_run_returns_expected_keys():
@@ -9,7 +48,8 @@ def test_unified_download_dry_run_returns_expected_keys():
     from zservices.data.data_operation_service import DataOperationService
 
     service = DataOperationService()
-    result = service.trigger_unified_download(dry_run=True)
+    with patch("zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()):
+        result = service.trigger_unified_download(dry_run=True)
 
     assert isinstance(result, dict)
     # 统一入口返回关键字段（dry-run 返回分析结果）
@@ -31,7 +71,8 @@ def test_unified_download_execute_gap_only_fields_present():
     from zservices.data.data_operation_service import DataOperationService
 
     service = DataOperationService()
-    result = service.trigger_unified_download(dry_run=False)
+    with patch("zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()):
+        result = service.trigger_unified_download(dry_run=False)
 
     assert isinstance(result, dict)
     # dry-run 必须包含下载结果

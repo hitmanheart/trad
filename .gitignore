@@ -110,6 +110,7 @@ evaluation_results/
 *.pdf
 /tmp/
 .tmp/
+.tmp_work/
 .temp/
 .cache/
 
@@ -414,3 +415,4 @@ trad_data/environment_partitions/
 !/readme2.md
 !/AGENT.md
 !/DESIGN.md
+!/fix-legacy-1.md

@@ -126,11 +126,17 @@ class AuditLogger:
 
     def log(
         self,
-        action: AuditAction,
-        resource: str,
+        action: AuditAction | None = None,
+        resource: str | None = None,
         user_id: str | None = None,
         level: AuditLevel = AuditLevel.INFO,
         details: dict[str, Any] | None = None,
+        *,
+        # 迁移期兼容：允许以 (stage, trace_id, data) 形式记录审计
+        stage: str | None = None,
+        event: str | None = None,
+        trace_id: str | None = None,
+        data: dict[str, Any] | None = None,
     ) -> None:
         """记录审计日志
 
@@ -142,6 +148,16 @@ class AuditLogger:
             details: 详细信息，默认为None
         """
         try:
+            if stage is not None:
+                action = action or AuditAction.EXECUTE
+                resource = resource or stage
+                merged_details = dict(details or {})
+                merged_details.update({"trace_id": trace_id, "event": event, "data": data})
+                details = merged_details
+
+            if action is None or resource is None:
+                raise ValueError("action/resource are required")
+
             record = AuditRecord(action, resource, user_id, level, details)
 
             # 添加到内存记录

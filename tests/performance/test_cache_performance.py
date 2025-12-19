@@ -2,6 +2,7 @@ import statistics
 import time
 from unittest.mock import Mock, patch
 
+import pandas as pd
 import pytest
 
 from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
@@ -52,19 +53,16 @@ class TestCachePerformance:
 
     def test_unified_data_manager_cache_performance(self):
         """Test unified data manager cache performance"""
-        with patch("core.data.unified_data_manager.ServiceLocator") as mock_locator:
-            mock_service_locator = Mock()
-            mock_locator.return_value = mock_service_locator
+        # UnifiedDataManager no longer depends on legacy `core.data.unified_data_manager.ServiceLocator`.
+        # For performance tests, we isolate the hot path by stubbing the underlying load method.
+        manager = UnifiedDataManager(
+            base_path="/tmp/udm_data_perf",
+            cache_dir="/tmp/udm_cache_perf",
+            data_loader=Mock(),
+        )
 
-            # Mock cache service
-            mock_cache_service = Mock()
-            mock_cache_service.get.return_value = {"data": "cached_data"}
-            mock_cache_service.exists.return_value = True
-            mock_service_locator.get_service.return_value = mock_cache_service
-
-            manager = UnifiedDataManager()
-
-            # Test data retrieval performance (cache hit)
+        cached_df = pd.DataFrame({"price": [1.0, 2.0, 3.0]})
+        with patch.object(manager, "load_stock_data", return_value=cached_df):
             operations = 500
             start_time = time.perf_counter()
 
@@ -73,11 +71,11 @@ class TestCachePerformance:
 
             cached_duration = time.perf_counter() - start_time
 
-            # Performance assertions
-            assert cached_duration < 2.0, f"Cached data retrieval took too long: {cached_duration:.3f}s"
+        # Performance assertions
+        assert cached_duration < 2.0, f"Cached data retrieval took too long: {cached_duration:.3f}s"
 
-            # Record performance metrics
-            self.performance_metrics["data_manager_cached_ops_per_sec"] = operations / cached_duration
+        # Record performance metrics
+        self.performance_metrics["data_manager_cached_ops_per_sec"] = operations / cached_duration
 
     def test_cache_hit_rate_performance(self):
         """Test cache hit rate performance"""

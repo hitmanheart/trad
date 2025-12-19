@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""测试MongoDB连接和任务创建"""
+"""
+文件路径：scripts/testing/smoke_mongodb_connection.py
+文件名：smoke_mongodb_connection.py
+主要职责：手工冒烟验证 MongoDB 连接、任务创建与任务查询流程。
+"""
 
 import sys
 sys.path.insert(0, "/app")

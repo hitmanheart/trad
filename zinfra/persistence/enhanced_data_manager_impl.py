@@ -47,12 +47,16 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             **kwargs: 其他初始化参数
 
         """
-        super().__init__(
-            "enhanced_data_manager",
-            config=config_manager.get_config("enhanced_data_manager", {})
-            if config_manager else None,
-            config_manager=config_manager,
+        config = (
+            config_manager.get_config("enhanced_data_manager", {})
+            if config_manager
+            else None
         )
+        super().__init__("enhanced_data_manager", config=config)
+
+        # 迁移期兼容：保留 config_manager 引用，但不向基类透传未知参数
+        self._config_manager = config_manager
+        self.manager_name = self.name
 
         # 使用现有实例或通过DI容器获取新实例
         if enhanced_manager is not None:
@@ -551,13 +555,42 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     def get_data(
         self,
         symbol: str,
-        start_date: str,
-        end_date: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
         data_type: str = "stock",
-        fields: list[str] = None,
+        fields: list[str] | None = None,
     ) -> pd.DataFrame:
-        """通用数据获取方法"""
+        """通用数据获取方法（兼容：date range / frequency）"""
         try:
+            # 兼容调用：get_data(symbol, "daily") / get_data(symbol, "1min")
+            if end_date is None and start_date in {
+                "daily",
+                "1min",
+                "5min",
+                "15min",
+                "30min",
+                "60min",
+            }:
+                if pd is None:
+                    raise RuntimeError("pandas 未安装，无法读取落盘数据")
+
+                import os
+
+                # 优先读取 store_data/save_data 落盘的文件（parquet 优先，csv 兜底）
+                base_path = getattr(self._enhanced_manager, "base_path", None)
+                if base_path:
+                    parquet_path = os.path.join(base_path, data_type, f"{symbol}.parquet")
+                    csv_path = os.path.join(base_path, data_type, f"{symbol}.csv")
+                    if os.path.exists(parquet_path):
+                        return pd.read_parquet(parquet_path)
+                    if os.path.exists(csv_path):
+                        return pd.read_csv(csv_path)
+
+                # 回退：走底层兼容接口（可能触发外部数据源）
+                if hasattr(self._enhanced_manager, "get_data"):
+                    return self._enhanced_manager.get_data(symbol) or pd.DataFrame()
+                return pd.DataFrame()
+
             if data_type == "stock":
                 return self.get_stock_data(symbol, start_date, end_date, fields)
             if data_type == "index":
@@ -580,11 +613,51 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
             return pd.DataFrame()
 
+    def store_data(
+        self,
+        symbol: str,
+        data: pd.DataFrame,
+        frequency: str = "daily",
+        data_type: str = "stock",
+        **kwargs: Any,
+    ) -> bool:
+        """数据落盘保存（迁移期兼容）"""
+
+        try:
+            if not hasattr(self._enhanced_manager, "save_data"):
+                return False
+            return bool(
+                self._enhanced_manager.save_data(
+                    data=data,
+                    symbol=symbol,
+                    data_type=data_type,
+                    **kwargs,
+                ),
+            )
+        except Exception as e:
+            self.logger.error(
+                f"保存数据失败: {e}",
+                extra={
+                    "trace_id": self._generate_trace_id(),
+                    "symbol": symbol,
+                    "data_type": data_type,
+                    "frequency": frequency,
+                    "error": str(e),
+                },
+            )
+            return False
+
     def save_data(self, symbol: str, data: pd.DataFrame, data_type: str = "stock") -> bool:
         """保存数据"""
         try:
             if hasattr(self._enhanced_manager, "save_data"):
-                return self._enhanced_manager.save_data(symbol, data, data_type)
+                return bool(
+                    self._enhanced_manager.save_data(
+                        data=data,
+                        symbol=symbol,
+                        data_type=data_type,
+                    ),
+                )
             return False
         except Exception as e:
             self.logger.error(

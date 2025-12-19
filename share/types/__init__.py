@@ -86,6 +86,14 @@ from .system_types import ServiceHealthStatus, ServiceScope
 
 # 交易操作类型
 from .trading_types import TradingActionType
+# Backward-compatible business enums re-exported at top-level
+from .business.data_types import (
+    DataFrequency,
+    IntegrityLevel,
+    IntegrityStatus,
+    MarketType,
+)
+
 
 # 兼容性导入（过渡期使用）
 # ServiceHealthStatus 已废弃，请直接使用 HealthStatus
@@ -127,6 +135,10 @@ __all__ = [
     "DataFormat",
     "DataSource",
     "CacheStrategy",
+    "DataFrequency",
+    "MarketType",
+    "IntegrityLevel",
+    "IntegrityStatus",
     # 验证相关
     "ValidationSeverity",
     "ValidationIssue",

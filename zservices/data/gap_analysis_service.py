@@ -16,6 +16,7 @@ GapAnalysisService - 数据缺口分析服务
 - Gate: 下载门控
 - CacheManager: 缓存管理
 """
+import logging
 import functools
 import hashlib
 from dataclasses import asdict, dataclass, field
@@ -45,6 +46,18 @@ from zservices.data.data_baseline_service import (
     DataType as BaselineDataType,
     get_data_baseline_service,
 )
+
+_module_logger = logging.getLogger(__name__)
+
+
+class _AuditLogger:
+    """最小审计日志器（测试可 monkeypatch audit_logger.log）。"""
+
+    def log(self, *args, **kwargs) -> None:  # noqa: ANN001
+        _module_logger.info("audit_log", extra={"args": args, "kwargs": kwargs})
+
+
+audit_logger = _AuditLogger()
 
 
 DEFAULT_GATE_THRESHOLDS: dict[str, int] = {
@@ -176,6 +189,15 @@ class GapAnalysisService(UnifiedBaseManager):
 
         # ✅ 延迟初始化 - 在start()时自动初始化
         # self.initialize() 不在这里调用，避免config_manager等未就绪
+
+    @property
+    def logger(self):
+        """兼容测试：允许替换 logger（BaseManager.logger 默认只读）。"""
+        return self._logger
+
+    @logger.setter
+    def logger(self, value) -> None:
+        self._logger = value
 
     def _initialize_impl(self, **kwargs) -> None:
         """初始化GapAnalysisService"""

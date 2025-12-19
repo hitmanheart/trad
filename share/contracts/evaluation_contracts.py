@@ -15,77 +15,14 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
 from typing import Any
 
 import pandas as pd
 
+from .evaluation_enums import EvaluatorType, EvaluationMode, MetricType
+
 # 移除TYPE_CHECKING导入以避免循环依赖
 # PerformanceMetrics将在需要时延迟导入
-
-
-class EvaluatorType(Enum):
-    """评估器类型枚举"""
-
-    SSOT = "ssot_evaluator"
-    BACKTEST = "backtest_engine"
-    AUTOGEN = "autogen_evaluator"
-    UNIFIED = "unified_evaluator"  # 统一评估器
-    RL_UNIFIED = "rl_unified_evaluator"  # RL统一评估器
-    SUPERVISED_UNIFIED = "supervised_unified_evaluator"  # 监督学习统一评估器
-
-
-class EvaluationMode(Enum):
-    """评估模式枚举 - 完整统一版本（整合111目录标准）
-
-    包含所有评估模式，支持监督学习、强化学习和量化策略的全生命周期评估。
-    设计参考111目录的成熟实现，确保功能完整性和向后兼容性。
-    """
-
-    # 基础评估模式（监督学习标准）
-    TRAINING = "training"  # 训练期评估 - 用于模型训练过程中的性能评估
-    VALIDATION = "validation"  # 验证期评估 - 用于模型验证和超参数调优
-    TESTING = "testing"  # 测试期评估 - 用于最终模型性能测试
-    PRODUCTION = "production"  # 生产环境评估 - 用于实时交易环境的性能监控
-
-    # 强化学习评估模式（111目录标准）
-    BACKTEST = "backtest"  # 回测评估 - 基于历史数据的策略回测
-    FORWARD_TEST = "forward_test"  # 前向测试 - 基于未来数据的策略验证
-    CROSS_VALIDATION = "cross_validation"  # 交叉验证 - K折交叉验证评估
-    MONTE_CARLO = "monte_carlo"  # 蒙特卡洛模拟 - 随机模拟评估
-
-    # 扩展评估模式（111目录高级功能）
-    LIVE_TRADING = "live_trading"  # 实盘交易评估 - 真实市场环境评估
-    PAPER_TRADING = "paper_trading"  # 模拟交易评估 - 模拟交易环境评估
-    WALK_FORWARD = "walk_forward"  # 滚动窗口评估 - 时间序列滚动验证
-    BOOTSTRAP = "bootstrap"  # 自助法评估 - 统计重采样评估
-
-
-class MetricType(Enum):
-    """指标类型枚举（整合111目录标准）
-
-    定义性能指标的分类体系，支持多维度的策略评估。
-    设计参考111目录的成熟分类，确保指标体系的完整性和科学性。
-    """
-
-    # 核心指标类型（111目录标准）
-    RETURN = "return"  # 收益指标 - 总收益、年化收益、超额收益等
-    RISK = "risk"  # 风险指标 - 波动率、最大回撤、VaR等
-    EFFICIENCY = "efficiency"  # 效率指标 - 夏普比率、信息比率、卡尔马比率等
-    STABILITY = "stability"  # 稳定性指标 - 胜率、盈亏比、连续亏损等
-    BEHAVIORAL = "behavioral"  # 行为指标 - 交易频率、持仓时间、换手率等
-
-    # 扩展指标类型（111目录高级功能）
-    DRAWDOWN = "drawdown"  # 回撤指标 - 最大回撤、平均回撤、回撤恢复时间等
-    CORRELATION = "correlation"  # 相关性指标 - 与基准相关性、Beta系数等
-    TIMING = "timing"  # 择时指标 - 择时能力、市场时机把握等
-    DIVERSIFICATION = "diversification"  # 分散化指标 - 持仓分散度、行业分布等
-    LIQUIDITY = "liquidity"  # 流动性指标 - 成交量、流动性风险等
-
-    # 综合指标类型
-    OVERALL = "overall"  # 综合指标 - 整体适应度、综合评分等
-
-
 @dataclass
 class NoveltyMetrics:
     """新颖性指标"""

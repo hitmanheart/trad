@@ -213,6 +213,22 @@ class ServiceUnavailableError(BaseException):
         super().__init__(message, "SERVICE_UNAVAILABLE", details, "ERROR")
 
 
+class ServiceRegistrationError(BaseException):
+    """Service registration error.
+
+    Raised when registering/unregistering a service fails.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        service_name: str | None = None,
+        details: Any | None = None,
+    ):
+        merged_details = {"service_name": service_name, "details": details}
+        super().__init__(message, "SERVICE_REGISTRATION_ERROR", merged_details, "ERROR")
+
+
 class TimeoutError(BaseException):
     """超时异常
 

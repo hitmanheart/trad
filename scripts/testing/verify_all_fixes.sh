@@ -1,4 +1,10 @@
 #!/bin/bash
+# 文件路径：scripts/testing/verify_all_fixes.sh
+# 文件名：verify_all_fixes.sh
+# 主要职责：在 Docker/本地快速检查历史修复项是否回归（导入残留、MRO 冲突、容器健康、最近日志错误）。
+# 用法（宿主机）：bash scripts/testing/verify_all_fixes.sh
+# 备注：包含 docker-compose/docker compose 检查；如在容器内运行，将自动跳过第 4/5 步。
+
 
 echo "=========================================="
 echo "全面验证修复结果"
@@ -34,22 +40,36 @@ fi
 
 # 4. 检查 Docker 容器状态
 echo "4. 检查 Docker 容器状态..."
-status=$(docker-compose ps app --format "{{.Status}}" 2>/dev/null)
-if echo "$status" | grep -q "healthy"; then
-    echo "   ✅ 容器状态: healthy"
+DC=""
+if command -v docker-compose >/dev/null 2>&1; then
+    DC="docker-compose"
+elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    DC="docker compose"
+fi
+
+if [ -z "$DC" ]; then
+    echo "   ⚠️  未检测到 docker-compose/docker compose，跳过"
 else
-    echo "   ⚠️  容器状态: $status"
+    status=$($DC ps app 2>/dev/null | tr -d "\r" | tail -n +2 | head -n 1)
+    if echo "$status" | grep -qi "healthy"; then
+        echo "   ✅ 容器状态: healthy"
+    else
+        echo "   ⚠️  容器状态: $status"
+    fi
 fi
 
 # 5. 检查应用日志错误
 echo "5. 检查应用日志..."
-errors=$(docker-compose logs app --tail 100 2>/dev/null | grep -E "(Error|Traceback|ModuleNotFoundError|ImportError|MRO)" | wc -l)
-if [ "$errors" -eq 0 ]; then
-    echo "   ✅ 无错误日志"
+if [ -z "$DC" ]; then
+    echo "   ⚠️  未检测到 docker-compose/docker compose，跳过"
 else
-    echo "   ⚠️  发现 $errors 条错误日志"
+    errors=$($DC logs app --tail 100 2>/dev/null | grep -E "(Error|Traceback|ModuleNotFoundError|ImportError|MRO)" | wc -l)
+    if [ "$errors" -eq "0" ]; then
+        echo "   ✅ 无错误日志"
+    else
+        echo "   ⚠️  发现 $errors 条错误日志"
+    fi
 fi
-
 echo ""
 echo "=========================================="
 echo "验证完成！"

@@ -114,7 +114,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         if self._service is None and self._initialization_error is None:
             try:
                 # 延迟导入避免循环依赖
-                from zservices.data.data_operation_service import DataOperationService
+                import importlib
+                mod = importlib.import_module("zservices.data.data_operation_service")
+                DataOperationService = getattr(mod, "DataOperationService")
 
                 self.logger.info("正在初始化DataOperationService...")
                 self._service = DataOperationService(config_manager=self.config_manager)

@@ -7,12 +7,28 @@ including registration, dependency management, and handler retrieval.
 """
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
 from zservices.data.data_download_service_impl import DataHandler, DataType
 from zservices.data.data_type_specific_handler import DataTypeConfig
+
+
+@dataclass
+class _BuiltinRegistryConfig:
+    """最小可注册配置（用于全局 registry 的默认注册与测试契约）。"""
+
+    data_type: DataType
+    display_name: str
+
+    def get_handler(self) -> DataHandler:
+        if self.data_type == DataType.DRAGON_TIGER_LIST:
+            from zservices.data.handlers.dragon_tiger_handler import DragonTigerListHandler
+
+            return DragonTigerListHandler()
+        raise ValueError(f"No builtin handler for data type: {self.data_type.value}")
 
 
 class DataTypeRegistry:
@@ -319,6 +335,18 @@ class DataTypeRegistry:
 
 # Global registry instance
 _global_registry = DataTypeRegistry()
+
+# 默认注册（用于数据流验证测试与最小可用闭环）
+try:
+    _global_registry.register(
+        _BuiltinRegistryConfig(
+            data_type=DataType.DRAGON_TIGER_LIST,
+            display_name="龙虎榜数据",
+        )
+    )
+except Exception:
+    # 注册失败不应在导入期中断（由测试/健康检查暴露具体问题）
+    pass
 
 
 def get_global_registry() -> DataTypeRegistry:
