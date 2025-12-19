@@ -523,31 +523,45 @@ class TechnicalIndicators:
 
     @staticmethod
     def calculate_support_resistance_strength(
-        data: pd.Series, window: int = 20, threshold: float = 0.02,
+        *args: pd.Series, window: int = 20, threshold: float = 0.02,
     ) -> dict[str, pd.Series]:
-        """计算支撑阻力强度"""
+        """计算支撑阻力强度
+
+        兼容两种调用形态：
+        - (close, window=...)：仅基于收盘价的近似口径
+        - (high, low, close, window=...)：基于 OHLC 的口径（role_training_engines 使用）
+        """
         try:
-            # 计算局部高点和低点
-            rolling_max = data.rolling(window=window, center=True).max()
-            rolling_min = data.rolling(window=window, center=True).min()
+            _ = threshold  # 兼容保留：当前最小实现不使用阈值
 
-            # 支撑强度：当前价格接近局部低点的程度
-            support_strength = 1 - ((data - rolling_min) / (rolling_max - rolling_min))
-            support_strength = support_strength.clip(0, 1)
+            if len(args) == 1:
+                prices = args[0]
+                rolling_max = prices.rolling(window=window, center=True).max()
+                rolling_min = prices.rolling(window=window, center=True).min()
+                denom = (rolling_max - rolling_min) + 1e-12
+                support_strength = 1 - ((prices - rolling_min) / denom)
+                resistance_strength = (prices - rolling_min) / denom
+                index = prices.index
+            elif len(args) == 3:
+                high, low, close = args
+                rolling_high = high.rolling(window=window, center=True).max()
+                rolling_low = low.rolling(window=window, center=True).min()
+                denom = (rolling_high - rolling_low) + 1e-12
+                support_strength = 1 - ((close - rolling_low) / denom)
+                resistance_strength = (close - rolling_low) / denom
+                index = close.index
+            else:
+                raise ValueError("calculate_support_resistance_strength expects 1 or 3 series args")
 
-            # 阻力强度：当前价格接近局部高点的程度
-            resistance_strength = (data - rolling_min) / (rolling_max - rolling_min)
-            resistance_strength = resistance_strength.clip(0, 1)
-
-            return {
-                "support_strength": support_strength.fillna(0.5),
-                "resistance_strength": resistance_strength.fillna(0.5),
-            }
+            support_strength = support_strength.clip(0, 1).reindex(index).fillna(0.5)
+            resistance_strength = resistance_strength.clip(0, 1).reindex(index).fillna(0.5)
+            return {"support_strength": support_strength, "resistance_strength": resistance_strength}
         except Exception as e:
             logger.error(f"计算支撑阻力强度失败: {e}")
+            fallback_index = args[0].index if args else None
             return {
-                "support_strength": pd.Series(0.5, index=data.index),
-                "resistance_strength": pd.Series(0.5, index=data.index),
+                "support_strength": pd.Series(0.5, index=fallback_index),
+                "resistance_strength": pd.Series(0.5, index=fallback_index),
             }
 
 

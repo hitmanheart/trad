@@ -37,6 +37,9 @@ class TaskStatus(Enum):
     CANCELLED = "cancelled"
     SKIPPED = "skipped"  # 跳过执行
 
+    def __str__(self) -> str:
+        return str(self.value)
+
 
 class HealthStatus(Enum):
     """健康状态枚举 - 系统统一权威定义
@@ -48,6 +51,9 @@ class HealthStatus(Enum):
     DEGRADED = "degraded"
     UNHEALTHY = "unhealthy"
     UNKNOWN = "unknown"
+
+    def __str__(self) -> str:
+        return str(self.value)
 
 
 class ValidationLevel(Enum):

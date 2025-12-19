@@ -8,7 +8,7 @@ gap analysis, and lifecycle management capabilities.
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from enum import Enum
 from typing import Any
 
@@ -73,7 +73,7 @@ class LifecycleInfo:
         while current_date <= end_date:
             if self.is_active_on_date(current_date):
                 active_days += 1
-            current_date = date(current_date.year, current_date.month, current_date.day + 1)
+            current_date += timedelta(days=1)
 
         return active_days
 

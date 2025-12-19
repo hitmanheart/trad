@@ -103,6 +103,54 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         # 尝试加载已有模型
         self._try_load_existing_model()
 
+    # =========================================================================
+    # 兼容接口（供旧分区器/测试使用）
+    # =========================================================================
+
+    def partition_data_by_environment(self, data: pd.DataFrame) -> dict[ShareMarketEnvironment, pd.DataFrame]:
+        """按环境对数据进行粗粒度分区（迁移期兼容层）。
+
+        说明：
+            - 该接口用于兼容旧版 EnvironmentDataPartitioner 与相关单测。
+            - 当前实现采用轻量级规则分区；若无法判断则回退为单一 NEUTRAL 分区。
+        """
+        if data is None or not isinstance(data, pd.DataFrame) or data.empty:
+            raise ValueError("partition_data_by_environment: data must be a non-empty DataFrame")
+
+        if "close" not in data.columns:
+            return {ShareMarketEnvironment.NEUTRAL: data}
+
+        returns = data["close"].pct_change()
+        bull_mask = returns >= 0
+        bear_mask = returns < 0
+
+        partitions: dict[ShareMarketEnvironment, pd.DataFrame] = {}
+        bull_df = data.loc[bull_mask].copy()
+        bear_df = data.loc[bear_mask].copy()
+
+        if not bull_df.empty:
+            partitions[ShareMarketEnvironment.BULL_MARKET] = bull_df
+        if not bear_df.empty:
+            partitions[ShareMarketEnvironment.BEAR_MARKET] = bear_df
+
+        if not partitions:
+            partitions[ShareMarketEnvironment.NEUTRAL] = data
+
+        return partitions
+
+    def validate_environment_partition(self, partitions: dict[ShareMarketEnvironment, pd.DataFrame]) -> bool:
+        """验证环境分区结果（迁移期兼容层）。"""
+        if not isinstance(partitions, dict) or not partitions:
+            return False
+        total = 0
+        for env, df in partitions.items():
+            if not isinstance(env, ShareMarketEnvironment):
+                return False
+            if not isinstance(df, pd.DataFrame):
+                return False
+            total += len(df)
+        return total > 0
+
     def judge_market_state(
         self,
         index_data: pd.DataFrame,

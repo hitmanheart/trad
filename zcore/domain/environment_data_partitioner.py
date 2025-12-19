@@ -22,6 +22,15 @@ from share.types.market_environment_types import MarketEnvironment
 # from zservices.market_env.market_env_factory import MarketEnvJudge
 
 
+def get_unified_data_manager_factory():
+    """兼容入口：供测试/调用方 patch 与注入统一数据工厂。"""
+    from zinfra.persistence.unified_data_manager_factory import (
+        get_unified_data_manager_factory as _get_unified_data_manager_factory,
+    )
+
+    return _get_unified_data_manager_factory()
+
+
 class EnvironmentDataPartitioner:
     """环境数据分区器
 
@@ -148,7 +157,7 @@ class EnvironmentDataPartitioner:
         except Exception as e:
             self.logger.error(f"创建环境分区失败: {e}")
             # 返回原始数据作为单一分区
-            return {MarketEnvironment.SIDEWAYS_MARKET: data}
+            return {MarketEnvironment.NEUTRAL: data}
 
     def persist_environment_partitions(
         self, partitions: dict[MarketEnvironment, pd.DataFrame], trader_type: TraderType

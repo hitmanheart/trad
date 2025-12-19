@@ -356,6 +356,97 @@ class GapAnalysisService(UnifiedBaseManager):
                 f"以下数据类型的元数据预加载失败: {', '.join(failed_types)}"
             )
 
+    def _convert_accurate_coverage_to_legacy_format(self, accurate_coverage: Any) -> dict[str, Any]:
+        """将“准确覆盖率对象”转换为旧版 dict 结构（用于兼容历史调用与测试）
+
+        关键约束：
+        - covered_ranges 中使用合约字段名 `start`/`end`（而不是 start_date/end_date）。
+        - 仅做字段映射/归一化，不引入新的业务口径。
+        """
+        ranges = getattr(accurate_coverage, "covered_ranges", None)
+        if not isinstance(ranges, (list, tuple)):
+            ranges = getattr(accurate_coverage, "coverage_ranges", None)
+        if not isinstance(ranges, (list, tuple)):
+            ranges = []
+
+        covered_ranges: list[dict[str, Any]] = []
+        for r in ranges:
+            # 支持多种形态：contract(CoverageRange.date_range) / legacy(start_date/end_date) / dict
+            if hasattr(r, "date_range"):
+                dr = getattr(r, "date_range")
+                start = getattr(dr, "start", None)
+                end = getattr(dr, "end", None)
+            elif isinstance(r, dict):
+                start = r.get("start") or r.get("start_date")
+                end = r.get("end") or r.get("end_date")
+            else:
+                start = getattr(r, "start", None) or getattr(r, "start_date", None)
+                end = getattr(r, "end", None) or getattr(r, "end_date", None)
+
+            if start is None or end is None:
+                continue
+
+            covered_ranges.append(
+                {
+                    "start": start,
+                    "end": end,
+                    # 以下字段不属于合约 DateRange，但保留为兼容辅助信息（可选）
+                    "trading_days": getattr(r, "trading_days", 0),
+                    "file_count": getattr(r, "file_count", 0),
+                    "total_size_bytes": getattr(r, "total_size_bytes", 0),
+                    "record_count": getattr(r, "record_count", 0),
+                }
+            )
+
+        analysis_period = getattr(accurate_coverage, "analysis_period", None)
+        period_start = getattr(analysis_period, "start_date", None) if analysis_period else None
+        period_end = getattr(analysis_period, "end_date", None) if analysis_period else None
+
+        quality_metrics = getattr(accurate_coverage, "quality_metrics", None)
+        overall_score = getattr(quality_metrics, "overall_score", None) if quality_metrics else None
+
+        return {
+            "symbol": getattr(accurate_coverage, "symbol", None),
+            "data_type": getattr(accurate_coverage, "data_type", None),
+            "covered_ranges": covered_ranges,
+            "total_files": getattr(accurate_coverage, "total_files", 0),
+            "total_size_bytes": getattr(accurate_coverage, "total_size_bytes", 0),
+            "total_records": getattr(accurate_coverage, "total_records", 0),
+            "coverage_ratio": getattr(accurate_coverage, "coverage_ratio", 0.0),
+            "analysis_period": {"start_date": period_start, "end_date": period_end},
+            "quality_metrics": {"overall_score": overall_score},
+            "business_ready": getattr(accurate_coverage, "business_ready", None),
+            "last_updated": getattr(accurate_coverage, "last_updated", None),
+        }
+
+    def _parse_actual_coverage_dates(
+        self,
+        coverage_result: dict[str, Any],
+        baseline_active_days: list[str],
+    ) -> set[str]:
+        """从覆盖结果中解析“实际覆盖到的交易日集合”（YYYY-MM-DD 字符串）
+
+        规则：
+        - 仅在 baseline_active_days（交易日基线）集合内取交集；
+        - covered_ranges 使用合约字段名 `start`/`end`（兼容旧 start_date/end_date 输入）。
+        """
+        ranges = coverage_result.get("covered_ranges") or coverage_result.get("coverage_ranges") or []
+        baseline_set = set(baseline_active_days)
+        covered: set[str] = set()
+
+        for r in ranges:
+            start = r.get("start") or r.get("start_date")
+            end = r.get("end") or r.get("end_date")
+            if not start or not end:
+                continue
+
+            # YYYY-MM-DD 字符串可按字典序比较
+            for day in baseline_active_days:
+                if start <= day <= end and day in baseline_set:
+                    covered.add(day)
+
+        return covered
+
     def analyze_gaps(
         self,
         symbols: list[str] | None = None,

@@ -665,6 +665,64 @@ class RiskMetrics:
             return pd.Series(dtype=float, index=prices.index)
 
     @staticmethod
+    def calculate_downside_risk(returns: pd.Series, window: int = 60, mar: float = 0.0) -> pd.Series:
+        """计算滚动下行风险（Downside Risk）"""
+        try:
+            downside = returns.where(returns < mar, 0.0)
+            risk = downside.rolling(window=window, min_periods=1).std(ddof=0)
+            return risk.fillna(0.0)
+        except Exception as e:
+            logger.error(f"计算下行风险失败: {e}")
+            return pd.Series(dtype=float, index=returns.index)
+
+    @staticmethod
+    def calculate_rolling_sharpe_ratio(
+        returns: pd.Series,
+        window: int = 60,
+        risk_free_rate: float = 0.0,
+    ) -> pd.Series:
+        """计算滚动夏普比率"""
+        try:
+            excess = returns - risk_free_rate
+            mean = excess.rolling(window=window, min_periods=1).mean()
+            std = excess.rolling(window=window, min_periods=1).std(ddof=0)
+            sharpe = mean / (std + 1e-12)
+            return sharpe.fillna(0.0)
+        except Exception as e:
+            logger.error(f"计算滚动夏普比率失败: {e}")
+            return pd.Series(dtype=float, index=returns.index)
+
+    @staticmethod
+    def calculate_rolling_max_drawdown(prices: pd.Series, window: int = 60) -> pd.Series:
+        """计算滚动最大回撤（返回正值幅度）"""
+        try:
+            rolling_max = prices.rolling(window=window, min_periods=1).max()
+            drawdown = (prices - rolling_max) / (rolling_max.replace(0, np.nan))
+            max_drawdown = -drawdown.rolling(window=window, min_periods=1).min()
+            return max_drawdown.fillna(0.0)
+        except Exception as e:
+            logger.error(f"计算滚动最大回撤失败: {e}")
+            return pd.Series(dtype=float, index=prices.index)
+
+    @staticmethod
+    def calculate_information_ratio(
+        returns: pd.Series,
+        benchmark_returns: pd.Series,
+        window: int = 60,
+    ) -> pd.Series:
+        """计算滚动信息比率（Information Ratio）"""
+        try:
+            aligned = returns.align(benchmark_returns, join="inner")
+            active = aligned[0] - aligned[1]
+            mean = active.rolling(window=window, min_periods=1).mean()
+            std = active.rolling(window=window, min_periods=1).std(ddof=0)
+            ir = mean / (std + 1e-12)
+            return ir.reindex(returns.index).fillna(0.0)
+        except Exception as e:
+            logger.error(f"计算信息比率失败: {e}")
+            return pd.Series(dtype=float, index=returns.index)
+
+    @staticmethod
     def calculate_volatility(returns: pd.Series, annualize: bool = True) -> float:
         """计算波动率"""
         try:
