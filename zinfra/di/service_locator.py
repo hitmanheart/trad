@@ -6,6 +6,7 @@ from typing import TypeVar
 
 # 导入正确的容器类
 from .dependency_injection_container import Container
+from .dependency_injection_container import get_container
 
 T = TypeVar("T")
 
@@ -131,9 +132,6 @@ def get_service_locator() -> ServiceLocator:
     """
     global _global_locator
     if _global_locator is None:
-        # 使用正确的容器导入路径
-        from .dependency_injection_container import get_container
-
         container = get_container()
         _global_locator = ServiceLocator(container)
     return _global_locator

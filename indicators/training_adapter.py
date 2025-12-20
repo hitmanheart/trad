@@ -361,12 +361,36 @@ class TechnicalIndicators:
             # 处理NaN值：用中性值填充
             consistency = consistency.fillna(0.5)
 
-            # 对外返回最后一个有效值（与测试/特征工程的“单值特征”口径一致）
+            # 对外返回全窗口平均一致性，并叠加“方向稳定性”惩罚：
+            # - 单调趋势：窗口净变化方向高度一致 -> stability≈1
+            # - 振荡序列：窗口净变化方向正负交替 -> stability≈0.5，从而降低最终一致性
             try:
                 valid = consistency.dropna()
                 if len(valid) == 0:
                     return 0.5
-                return float(valid.iloc[-1])
+
+                mean_consistency = float(valid.mean())
+
+                # 方向稳定性：统计窗口净变化方向（上/下）的主导比例
+                def _net_change_sign(window_data: pd.Series) -> float:
+                    if len(window_data) < min_periods:
+                        return np.nan
+                    delta = float(window_data.iloc[-1] - window_data.iloc[0])
+                    if not np.isfinite(delta) or abs(delta) < 1e-12:
+                        return 0.0
+                    return 1.0 if delta > 0 else -1.0
+
+                signs = cleaned_data.rolling(window=window, min_periods=min_periods).apply(
+                    _net_change_sign,
+                    raw=False,
+                )
+                valid_signs = signs.dropna()
+                pos = int((valid_signs > 0).sum())
+                neg = int((valid_signs < 0).sum())
+                total = pos + neg
+                stability = (max(pos, neg) / total) if total > 0 else 0.5
+
+                return float(np.clip(mean_consistency * stability, 0.0, 1.0))
             except Exception:
                 return 0.5
 

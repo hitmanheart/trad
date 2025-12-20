@@ -49,7 +49,7 @@ class DataIntegrityService:
         if self.gap_analysis_service is None:
             try:
                 # 使用服务定位器获取GapAnalysisService，避免直接依赖
-                from zinfra.di.service_locator import get_container
+                from zinfra.di import get_container
 
                 container = get_container()
                 self.gap_analysis_service = container.resolve("IGapAnalysisService")

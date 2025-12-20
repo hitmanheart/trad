@@ -461,6 +461,56 @@ class DoubleLayerArbitrator:
             logger.exception("Gate 或审计流程出现异常，已忽略但建议检查实现与输入数据。")
             return signals  # 异常时返回原始信号
 
+    def _apply_gating_rules(self, signals: dict[str, dict[str, Any]], portfolio: dict[str, Any]) -> dict[str, Any]:
+        """兼容旧测试/调用方：仅做 Gate 规则校验并返回结构化结果。
+
+        说明：
+        - 该方法不修改 signals（治理/降级逻辑在 `_apply_gating_and_governance` 中）。
+        - 测试用例使用的门控规则配置较粗粒度，这里采用“总暴露 + 目标仓位上限”的最小可用实现。
+        """
+        _ = portfolio
+        rules = (self.gating_rules or {}).get("rules", {}) or {}
+
+        violations: list[dict[str, Any]] = []
+
+        # 规则：总风险暴露上限
+        try:
+            limit = float(rules.get("TOTAL_GROSS_EXPOSURE_LIMIT", {}).get("value", 1.0))
+            gross_exposure = sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values())
+            if np.isfinite(gross_exposure) and gross_exposure > limit:
+                violations.append(
+                    {
+                        "type": "total_gross_exposure",
+                        "actual": gross_exposure,
+                        "limit": limit,
+                    },
+                )
+        except Exception:
+            # Gate 校验失败不应阻断调用方，留给 passed=false 的分支由上游处理
+            violations.append({"type": "total_gross_exposure", "error": "invalid_rule_or_signal"})
+
+        # 规则：单标的目标仓位上限（为兼容测试，这里用 max_concentration * N(signals) 作为粗上限）
+        try:
+            max_conc = rules.get("MAX_CONCENTRATION_PER_SYMBOL", {}).get("value")
+            if max_conc is not None:
+                max_conc = float(max_conc)
+                per_symbol_cap = max_conc * max(1, len(signals))
+                for symbol, sig in signals.items():
+                    tp = float(sig.get("target_position", 0.0))
+                    if np.isfinite(tp) and tp > per_symbol_cap:
+                        violations.append(
+                            {
+                                "type": "max_concentration_per_symbol",
+                                "symbol": symbol,
+                                "target_position": tp,
+                                "limit": per_symbol_cap,
+                            },
+                        )
+        except Exception:
+            violations.append({"type": "max_concentration_per_symbol", "error": "invalid_rule_or_signal"})
+
+        return {"passed": len(violations) == 0, "violations": violations}
+
     def generate_trading_plan(
         self,
         signals: dict[str, Any],

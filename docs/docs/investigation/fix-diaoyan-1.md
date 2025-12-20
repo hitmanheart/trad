@@ -205,6 +205,12 @@
 - **影响范围**
   - 业务/运维可能以为改了 `config/*.json` 就能改变调度行为，但实际上调度器并不读它们 → 口径分裂与脑裂高风险。
 
+- **最新调研结论（用于后续“安全删除”决策）**
+  - 已在仓库 `*.py` 范围内检索关键文件名：
+    - `config/daily_workflow_config.json`：未发现任何代码读取/引用（grep 无命中）
+    - `config/data_update_schedule.json`：未发现任何代码读取/引用（grep 无命中）
+  - 说明：这意味着它们**大概率**是遗留/规划文件；但若要删除，仍需按“安全删除流程”补齐非 Python（如 shell/文档/外部工具）引用闭环，避免误删导致回归。
+
 ### 5.7 自动计划任务与工作流清单（已证据化，供“无遗漏确认”）
 
 - **周期触发的统一入口**
@@ -214,7 +220,7 @@
 
 - **周期 job 清单（来自 `DEFAULT_SCHEDULE_CONFIG`，并已在日志中确认加载）**
   - `stock_price_update`（工作日 16:00）：股票价格更新
-  - `daily_workflow`（工作日 17:30）：每日 DAG（数据采集→股票池→基本面→对手盘→选股→信号→计划导出）
+  - `daily_workflow`（工作日 17:30）：每日 DAG（数据采集→股票池→基本面→(对手盘验证 ⟂ 智能选股)→信号→计划导出）
   - `daily_basic_update`（工作日 18:00）：日线基础数据更新
   - `news_data_update`（每 6 小时）：新闻数据更新
   - `weekly_redownload`（周六 03:00）：周度重下/补全
@@ -224,7 +230,10 @@
   - `moe_canary_governance`（每 6 小时）：MoE Canary 治理评估（必要时回滚）
 
 - **额外的 APScheduler（需纳入“无遗漏确认”）**
-  - `zservices/jobs/optimization_scheduler.py` 也是 APScheduler（Web 日志出现“优化调度器初始化完成”），其触发项需要在后续方案中统一口径（避免双调度系统长期漂移）。
+  - `zservices/jobs/optimization_scheduler.py` 也是 APScheduler（Web 日志出现“优化调度器初始化完成”），其内置周期任务包括：
+    - 每天 02:00 清理已完成优化任务（历史维护）
+    - 每 30 秒处理优化任务队列（轮询）
+  - 这属于“第二套常驻调度系统”，需要在收敛方案中明确是否允许其在 Web 容器内常驻，避免与 `trad-scheduler-1` 的职责长期漂移。
 
 - **当前健康状态（从 scheduler 日志抽样确认）**
   - `stock_price_update`：反复失败（`DataOperationServiceAdapter` 抽象类无法实例化，缺 `_perform_shutdown`）
@@ -300,6 +309,10 @@
   - `docker compose exec app sh -lc "sed -n '630,770p' zservices/jobs/data_update_scheduler/scheduler.py"`
 - 判定：
   - 若 `depends_on` 与日志不一致：记录为 P0，修日志/文档/测试之一以闭环。
+  - 以代码为准的关键语义：
+    - `OPPONENT_ANALYSIS` 与 `STOCK_SELECTION` 都依赖 `FUNDAMENTAL_ANALYSIS`，因此是**并行**触发；
+    - 选股不应被对手盘验证失败阻断（代码注释明确），主线应继续产出信号与计划；
+    - 当前日志仍打印“选股依赖对手盘”，属于错误口径，需要修正以防误判。
 
 ### Step C：核对 README 与 GapAnalysis 实现对齐（P0）
 
