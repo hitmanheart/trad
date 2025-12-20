@@ -32,6 +32,10 @@ class IServiceRegistry(ABC, Generic[T]):
         """列出已注册的服务名（迁移期兼容）"""
         raise NotImplementedError
 
+    def get_service_info(self, service_name: str) -> dict[str, Any]:
+        """Return structured service metadata for migration/contract tests."""
+        raise NotImplementedError
+
     # Compatibility helpers (non-abstract):
     # Some migration/integration tests expect basic lifecycle helpers on the registry.
     # Implementations may override these with real lifecycle control.
