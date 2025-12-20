@@ -398,10 +398,11 @@ EVALUATOR_MODE_COMPATIBILITY = {
     "SSOTEvaluator": {
         "supported_modes": [
             EvaluationMode.TRAINING,
+            EvaluationMode.VALIDATION,
             EvaluationMode.TESTING,
         ],
         "default_mode": EvaluationMode.TRAINING,
-        "notes": "SSOT评估器，支持基础训练和测试模式",
+        "notes": "SSOT评估器，支持训练/验证/测试模式（用于决策-绩效关联分析）",
     },
 
     "BacktestEngine": {

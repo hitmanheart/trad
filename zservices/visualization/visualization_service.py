@@ -10,6 +10,7 @@
 5. 导出和缓存功能
 """
 
+import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from zcore.rules.governance.service_base import ServiceGovernanceBase
@@ -67,6 +68,8 @@ class VisualizationService(ServiceGovernanceBase):
         # 初始化配置
         self._initialize_config()
         self._apply_theme(self._config.get("theme", {}))
+        # 单测/契约口径：构造完成视为已初始化（避免依赖外部 initialize() 调用）
+        self._initialized = True
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置

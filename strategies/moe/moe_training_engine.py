@@ -8,6 +8,7 @@
 
 import json
 import logging
+import copy
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -163,7 +164,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         if config is None:
             raise TypeError("config 不能为空（MoETrainingEngine 需要训练配置）")
 
-        self.config = config
+        self.config = copy.deepcopy(config)
         self.moe_config = moe_config
         self.trader_id = trader_id
 

@@ -27,6 +27,24 @@ from strategies.moe.moe_training_engine import (
 )
 
 
+@pytest.fixture
+def sample_config():
+    """创建示例配置（模块级，供多个测试类复用）"""
+    return MoETrainingConfig(
+        epochs=2,
+        batch_size=32,
+        learning_rate=0.001,
+        num_experts=4,
+        expert_capacity=16,
+        load_balancing_weight=0.01,
+        gating_hidden_dims=[64, 32],
+        expert_hidden_dims=[128, 64],
+        early_stopping_patience=5,
+        save_best_model=True,
+        audit_config={"stage": "moe_training_integration_test", "trace_id": "test_trace_123"},
+    )
+
+
 class TestMoETrainingIntegration:
     """MoE训练引擎集成测试"""
 

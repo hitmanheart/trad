@@ -2,6 +2,7 @@ import json
 import logging
 import os
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
@@ -242,10 +243,13 @@ class DoubleLayerArbitrator:
         self,
         market_data: pd.DataFrame,
         portfolio: dict[str, Any],
-        trace_id: str,
+        trace_id: str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """生成交易信号，考虑当前持股和现金数。"""
         logger.info("开始生成交易信号")
+
+        if not trace_id:
+            trace_id = f"double-layer-arbitration:{uuid4().hex}"
 
         try:
             # 策略选择与风险验证
@@ -461,9 +465,12 @@ class DoubleLayerArbitrator:
         self,
         signals: dict[str, Any],
         portfolio: dict[str, Any],
-        trace_id: str,
+        trace_id: str | None = None,
     ) -> dict:
         """基于最终信号生成交易计划"""
+        if not trace_id:
+            trace_id = f"double-layer-arbitration:{uuid4().hex}"
+
         if not signals:
             logger.info("无有效交易信号，不生成交易计划。")
             return {}
