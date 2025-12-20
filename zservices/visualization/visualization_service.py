@@ -541,25 +541,30 @@ class VisualizationService(ServiceGovernanceBase):
         self,
         chart_data: Any,
         export_format: str = "png",
-        output_path: str | None = None
+        file_path: str | None = None,
+        output_path: str | None = None,
     ) -> bool:
         """导出图表
 
         Args:
             chart_data: 图表数据
             export_format: 导出格式
-            output_path: 输出路径
+            file_path: 输出路径（推荐）
+            output_path: 输出路径（兼容旧参数名）
 
         Returns:
             导出是否成功
         """
         try:
-            if chart_data is None or output_path is None:
+            if file_path is None:
+                file_path = output_path
+
+            if chart_data is None or file_path is None:
                 return False
             write_image = getattr(chart_data, "write_image", None)
             if not callable(write_image):
                 return False
-            write_image(output_path)
+            write_image(file_path)
             self._export_count += 1
             logger.info(f"图表导出成功: {export_format}")
             return True
