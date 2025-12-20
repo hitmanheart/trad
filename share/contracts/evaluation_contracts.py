@@ -94,16 +94,12 @@ class EvaluationResult:
     # 综合评分组件（保留用于向后兼容）
     fitness_components: dict[str, float] = field(default_factory=dict)
 
+    # 兼容字段：部分调用方/测试会直接传入 overall_fitness
+    overall_fitness: float = 0.0
+
     # 历史数据
     portfolio_history: list[dict[str, Any]] = field(default_factory=list)
     trade_history: list[dict[str, Any]] = field(default_factory=list)
-
-    @property
-    def overall_fitness(self) -> float:
-        """获取整体适应度，优先从PerformanceMetrics获取，保持向后兼容性"""
-        if self.performance_metrics and hasattr(self.performance_metrics, "overall_fitness"):
-            return self.performance_metrics.overall_fitness
-        return 0.0
 
     # 时间信息
     evaluation_start_time: datetime | None = None
@@ -122,6 +118,13 @@ class EvaluationResult:
             self.metadata = {}
         if not self.debug_info:
             self.debug_info = {}
+
+        # 兼容：如果未显式提供 overall_fitness，但 performance_metrics 携带该字段，则同步
+        try:
+            if (self.overall_fitness == 0.0) and self.performance_metrics and hasattr(self.performance_metrics, "overall_fitness"):
+                self.overall_fitness = float(getattr(self.performance_metrics, "overall_fitness"))
+        except Exception:
+            pass
 
         # 如果performance_metrics为None，创建默认实例
         if self.performance_metrics is None:

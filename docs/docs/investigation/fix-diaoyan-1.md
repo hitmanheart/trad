@@ -113,16 +113,22 @@
   - 运行态 PID1 命令行：
     - 命令：`docker exec trad-scheduler-1 sh -lc "tr '\\0' ' ' < /proc/1/cmdline"`
     - 预期输出：`python scripts/start_data_update_scheduler.py`
+  - scheduler 容器确实来自 Compose 项目（不是手工 `docker run`）：
+    - 证据：`docker inspect trad-scheduler-1` 标签中存在 `com.docker.compose.service=scheduler`，且 `restart=unless-stopped`
   - 入口脚本在容器内不存在：
     - 命令：`docker exec trad-scheduler-1 sh -lc "ls -la /app/scripts/start_data_update_scheduler.py || true"`
     - 预期输出：`No such file or directory`
   - 入口脚本在代码库（app 容器挂载）也不存在：
     - 命令：`docker compose exec app sh -lc "ls -la scripts/start_data_update_scheduler.py || true"`
     - 预期输出：`No such file or directory`
+  - `docker compose config` 的最终渲染结果中已不包含 `scheduler` 服务（说明“当前仓库的 compose 定义”无法复现现有 scheduler 容器）：
+    - 命令：`docker compose config --no-interpolate`
+    - 现象：输出仅包含 `app/api/mongo/redis`，无 `scheduler`
 
 - **影响范围**
   - 任何重启/重建 `trad-scheduler-1` 都会失败（不可恢复风险）。
-  - `docker-compose.yml` 不定义 scheduler 服务，导致“标准启动脚本（prod_start/dev_start）”无法复现生产运行态。
+  - “当前仓库的 compose 定义”无法复现 scheduler 运行态：一旦误删容器/换机/迁移，将丢失所有周期任务与工作流。
+  - 同时存在“Web-App 内尝试启动 scheduler 的代码路径”，但实际失败（见 5.3），会进一步制造理解混乱。
 
 - **停止条件（必须先闭环）**
   - 在确认“调度器应当如何启动（官方入口/替代入口/是否弃用）”前，禁止写新调度器或在 UI/脚本层另起一套定时任务。
@@ -139,7 +145,18 @@
   - 运维/排障会被误导：认为选股被对手盘阻断，实际不是。
   - 文档与真实行为错位会触发“按错口径修复/回归”的脑裂链路。
 
-### 5.3 TradeGate：事实进入快照，但“稳定 SSOT 契约”需明确（P1）
+### 5.3 Web-App 内“启动调度器”的实现已失效（P0/P1：现状混乱）
+
+- **证据**
+  - Web 入口：`dashboard.py` 在后台线程中尝试调用 `DataUpdateScheduler.start_scheduler()`。
+  - 但 `DataUpdateScheduler` 实现中不存在 `start_scheduler` 方法；Web 容器日志里出现真实异常：
+    - `AttributeError: 'DataUpdateScheduler' object has no attribute 'start_scheduler'`
+  - 结论：Web-App 并未真正承担“后台周期任务”的启动职责；目前周期任务靠独立 scheduler 容器常驻运行。
+
+- **影响范围**
+  - 容易让人误以为“打开 Web 就会启动后台任务”，实际不会（或失败）；排障口径与职责边界不清晰。
+
+### 5.4 TradeGate：事实进入快照，但“稳定 SSOT 契约”需明确（P1）
 
 - **证据**
   - Gate 最小实现：`zservices/trading/trade_gate_service.py`
@@ -154,7 +171,7 @@
   - Gate 的“SSOT 最小字段集”是否仅依赖选股快照即可，还是需要单独产物（便于审计/回放/对照）。
   - Gate 是否需要接入 DI 容器（当前在 `scheduler_stock_selection.py` 里直接 `TradeGateService()`）。
 
-### 5.4 GapAnalysis：README 声称的方法在实现中不存在（P0 文档错位）
+### 5.5 GapAnalysis：README 声称的方法在实现中不存在（P0 文档错位）
 
 - **证据**
   - `README.md` / `readme2.md` 引用：`GapAnalysisService._check_metadata_integrity`
@@ -175,6 +192,45 @@
 
 - **影响范围**
   - CI 可能在主分支上已失效或与本仓库版本不同步；本地/CI 的“契约门禁”口径不一致会导致回归与发布不可控。
+
+### 5.6 计划任务体系“实际 SSOT”与 `config/*.json` 存在错位（P0/P1：易脑裂）
+
+- **证据**
+  - `DataUpdateScheduler` 的 cron 来源为代码内 `DEFAULT_SCHEDULE_CONFIG`（`zservices/jobs/data_update_scheduler/defaults.py`），并在 scheduler 容器日志中确认实际加载。
+  - 仓库中存在：
+    - `config/daily_workflow_config.json`
+    - `config/data_update_schedule.json`
+    - 但在 `*.py` 范围内未发现它们被消费（grep 无命中），即它们更像“遗留/未来规划配置”。
+
+- **影响范围**
+  - 业务/运维可能以为改了 `config/*.json` 就能改变调度行为，但实际上调度器并不读它们 → 口径分裂与脑裂高风险。
+
+### 5.7 自动计划任务与工作流清单（已证据化，供“无遗漏确认”）
+
+- **周期触发的统一入口**
+  - 容器：`trad-scheduler-1`
+  - 模块：`zservices/jobs/data_update_scheduler/scheduler.py`
+  - 机制：APScheduler cron → `DataUpdateScheduler._create_scheduled_task(job_id)`
+
+- **周期 job 清单（来自 `DEFAULT_SCHEDULE_CONFIG`，并已在日志中确认加载）**
+  - `stock_price_update`（工作日 16:00）：股票价格更新
+  - `daily_workflow`（工作日 17:30）：每日 DAG（数据采集→股票池→基本面→对手盘→选股→信号→计划导出）
+  - `daily_basic_update`（工作日 18:00）：日线基础数据更新
+  - `news_data_update`（每 6 小时）：新闻数据更新
+  - `weekly_redownload`（周六 03:00）：周度重下/补全
+  - `monthly_trading_calendar_update`（每月 1 日 05:00）：交易日历刷新
+  - `training_schedule_runner`（每天 04:00）：读取 `config/training_schedule.json` 并创建训练任务（当前仓库缺失该文件，意味着此 job 可能“空跑”）
+  - `candidate_generation_governance`（周六 06:00）：候选集治理评估/晋升
+  - `moe_canary_governance`（每 6 小时）：MoE Canary 治理评估（必要时回滚）
+
+- **额外的 APScheduler（需纳入“无遗漏确认”）**
+  - `zservices/jobs/optimization_scheduler.py` 也是 APScheduler（Web 日志出现“优化调度器初始化完成”），其触发项需要在后续方案中统一口径（避免双调度系统长期漂移）。
+
+- **当前健康状态（从 scheduler 日志抽样确认）**
+  - `stock_price_update`：反复失败（`DataOperationServiceAdapter` 抽象类无法实例化，缺 `_perform_shutdown`）
+  - `news_data_update`：反复失败（同上）
+  - `moe_canary_governance`：反复失败（缺少模块 `zservices.governance.moe_canary_release_service`）
+  - `daily_workflow`：能触发并创建 DAG 起点任务（但其起点为 `STOCK_PRICE`，若数据采集失败则后续链路大概率无法推进，需要以“产物/任务历史”进一步核验是否跑完）
 
 ---
 

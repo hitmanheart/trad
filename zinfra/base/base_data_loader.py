@@ -18,21 +18,45 @@ class BaseDataLoader(ABC):
     """
 
     def __init__(
-        self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
+        self,
+        *args: Any,
+        config: dict[str, Any] | None = None,
+        name: str | None = None,
+        logger: logging.Logger | None = None,
+        **_kwargs: Any,
     ):
-        """初始化基础数据加载器
+        """初始化基础数据加载器（兼容不同历史签名）。
 
-        Args:
-            name: 加载器名称
-            config: 配置字典，默认为None
-            logger: 日志记录器，默认为None
+        兼容：
+        - `BaseDataLoader(name, config)`（旧）
+        - `BaseDataLoader(config)` / `BaseDataLoader(config=...)`（工厂/单测）
+        - `BaseDataLoader(name=..., config=...)`（显式关键字）
         """
-        self._name = name
-        self._config = config or {}
-        self._logger = logger or logging.getLogger(name)
-        self._data = None
+        positional_name: str | None = None
+        positional_config: dict[str, Any] | None = None
+
+        if len(args) == 1:
+            if isinstance(args[0], str) and config is None and name is None:
+                positional_name = args[0]
+            elif isinstance(args[0], dict) and config is None:
+                positional_config = args[0]
+        elif len(args) == 2:
+            if isinstance(args[0], str) and isinstance(args[1], dict) and config is None and name is None:
+                positional_name = args[0]
+                positional_config = args[1]
+        elif len(args) > 2:
+            raise TypeError("BaseDataLoader accepts at most 2 positional arguments")
+
+        resolved_name = name or positional_name or self.__class__.__name__
+        resolved_config = config if isinstance(config, dict) else positional_config
+
+        self._name = resolved_name
+        self._config: dict[str, Any] = dict(resolved_config) if isinstance(resolved_config, dict) else {}
+        self._logger = logger or logging.getLogger(self._name)
+        self._data: Any = None
         self._loaded = False
-        self._source = None
+        self._source: str | None = None
+        self.is_initialized = False
 
     @property
     def name(self) -> str:
@@ -166,22 +190,82 @@ class BaseDataLoader(ABC):
             config: 新的配置字典
         """
         self._config.update(config)
+        try:
+            self._on_config_updated(config_updates=config)
+        except Exception:
+            pass
         self._logger.info(f"更新数据加载器 {self._name} 的配置")
 
-    @abstractmethod
     def _load_data(self, source: str | Path, **kwargs) -> Any:
-        """加载数据的抽象方法
+        """旧接口：从 source 加载数据（子类可覆盖）。
 
-        子类应该重写此方法来实现具体的数据加载逻辑。
-
-        Args:
-            source: 数据源路径或标识符
-            **kwargs: 额外的加载参数
-
-        Returns:
-            Any: 加载的数据
+        默认实现会尝试映射到 `_load_from_source(...)`，以便新/旧实现都可被工厂创建。
         """
-        pass
+        symbol = str(source)
+        return self._load_from_source(symbol=symbol, **kwargs)
+
+    def load_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """新接口：按 symbol/日期范围加载数据（单测/工厂期望）。"""
+        if not self.is_initialized:
+            self.initialize()
+        return self._load_from_source(
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
+            **kwargs,
+        )
+
+    def _load_from_source(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """新接口实现点（子类可覆盖）。"""
+        raise NotImplementedError("BaseDataLoader._load_from_source is not implemented")
+
+    def initialize(self, **kwargs: Any) -> None:
+        """初始化加载器（可多次调用，幂等）。"""
+        if self.is_initialized:
+            return
+        try:
+            self._validate_config_impl()
+            self._initialize(**kwargs)
+            self.is_initialized = True
+        except Exception as e:
+            raise DataLoaderError(f"初始化失败: {e}") from e
+
+    def health_check(self) -> dict[str, Any]:
+        """健康检查入口（单测期望）。"""
+        try:
+            result = self._perform_health_check()
+            return result if isinstance(result, dict) else {"status": "unknown"}
+        except Exception as e:
+            return {"status": "error", "error": str(e)}
+
+    # Hooks expected by tests/derived loaders (optional overrides)
+    def _get_default_config(self) -> dict[str, Any]:
+        return {}
+
+    def _initialize(self, **_kwargs: Any) -> None:
+        return None
+
+    def _validate_config_impl(self) -> None:
+        return None
+
+    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+        _ = config_updates
+        return None
+
+    def _perform_health_check(self) -> dict[str, Any]:
+        return {"status": "ok"}
 
     def _validate_source(self, source: str | Path) -> None:
         """验证数据源
