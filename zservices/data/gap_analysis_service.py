@@ -38,9 +38,7 @@ from share.exceptions import (
 from zinfra.base.audit import generate_trace_id
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
-from zinfra.web_performance.unified_cache_engine.cache_strategy_manager import (
-    get_cache_strategy_manager,
-)
+from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 from zservices.data.data_baseline_service import (
     DataBaseline,
     DataType as BaselineDataType,
@@ -244,7 +242,8 @@ class GapAnalysisService(UnifiedBaseManager):
 
             # 缓存管理器
             try:
-                self.cache_manager = get_cache_strategy_manager().get_cache_manager("gap_analysis")
+                cache_strategy_manager = get_cache_strategy_manager()
+                self.cache_manager = cache_strategy_manager.get_cache_manager("data")
                 self.logger.info("✅ CacheManager初始化成功")
             except Exception as e:
                 self.logger.warning(f"CacheManager初始化失败: {e}，缓存功能将不可用")
@@ -769,6 +768,86 @@ class GapAnalysisService(UnifiedBaseManager):
             self.cache_manager.set(cache_key, cache_data, ttl=3600)
         except Exception as e:
             self.logger.warning(f"缓存写入失败: {e}", extra={"trace_id": trace_id})
+
+    def _generate_metadata_integrity_cache_key(
+        self,
+        symbols: list[str],
+        data_type: GapDataType,
+    ) -> str:
+        symbols_hash = hashlib.md5("|".join(sorted(symbols)).encode()).hexdigest()[:10]
+        return f"gap_analysis:metadata_integrity:data_type:{data_type.value}|symbols_hash:{symbols_hash}"
+
+    def _check_metadata_integrity(
+        self,
+        symbols: list[str],
+        data_type: GapDataType,
+        trace_id: str | None = None,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        """检查元数据是否可用/可覆盖，并对结果做缓存。
+
+        说明：
+        - 本方法是给缺口分析前的“快速健康度检查”使用，避免因为元数据不可用导致误报缺口。
+        - 缓存键不包含 trace_id/force_refresh，确保“先刷新、后命中缓存”的语义成立。
+        """
+        if trace_id is None:
+            trace_id = generate_trace_id()
+
+        if not symbols:
+            return {"status": "unknown", "cache_used": False, "reason": "empty_symbols"}
+
+        cache_key = self._generate_metadata_integrity_cache_key(symbols, data_type)
+
+        if not force_refresh and getattr(self, "cache_manager", None) is not None:
+            try:
+                cached = self.cache_manager.get(cache_key)
+                if isinstance(cached, dict):
+                    cached = {**cached, "cache_used": True}
+                    return cached
+            except Exception as e:
+                self.logger.warning(f"元数据完整性缓存读取失败: {e}", extra={"trace_id": trace_id})
+
+        # 计算/刷新元数据
+        try:
+            meta_manager = self.meta_factory.get_manager(data_type.value)
+            if not meta_manager:
+                result = {
+                    "status": "unknown",
+                    "cache_used": False,
+                    "reason": f"meta_manager_not_found:{data_type.value}",
+                }
+            else:
+                metadata = meta_manager.get_metadata(force_refresh=force_refresh)
+                symbol_index = (metadata or {}).get("symbol_index", {}) or {}
+                missing_symbols = [s for s in symbols if s not in symbol_index]
+
+                if not metadata or (metadata.get("file_count", 0) == 0 and not symbol_index):
+                    status = "unknown"
+                elif missing_symbols:
+                    status = "warning"
+                else:
+                    status = "healthy"
+
+                result = {
+                    "status": status,
+                    "cache_used": False,
+                    "data_type": data_type.value,
+                    "file_count": int((metadata or {}).get("file_count", 0) or 0),
+                    "missing_symbols": missing_symbols,
+                    "missing_symbols_count": len(missing_symbols),
+                }
+        except Exception as e:
+            self.logger.warning(f"元数据完整性检查失败: {e}", extra={"trace_id": trace_id})
+            result = {"status": "unknown", "cache_used": False, "reason": "exception"}
+
+        if getattr(self, "cache_manager", None) is not None:
+            try:
+                # 允许短 TTL，避免长期绑定过时元数据状态
+                self.cache_manager.set(cache_key, result, ttl=600)
+            except Exception as e:
+                self.logger.warning(f"元数据完整性缓存写入失败: {e}", extra={"trace_id": trace_id})
+
+        return result
 
     def _generate_cache_key(
         self,
