@@ -72,7 +72,7 @@ class TestSSOTAdapterIntegration:
         assert 0 <= reward <= 10, f"Reward value out of expected range: {reward}"
         assert isinstance(reward, (int, float)), f"Reward value type error: {type(reward)}"
 
-    @patch('core.evaluation.ssot_evaluator.SSOTEvaluator')
+    @patch('zcore.evaluation.ssot_evaluator.SSOTEvaluator')
     def test_ssot_evaluation_integration(self, mock_ssot_evaluator):
         """Test integration with SSOTEvaluator"""
         # Setup mock

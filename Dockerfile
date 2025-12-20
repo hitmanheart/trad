@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Download and install TA-Lib from a reliable source
-COPY ta-lib-0.4.0-src.tar.gz .
+RUN wget -O ta-lib-0.4.0-src.tar.gz https://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz
 RUN tar -xzf ta-lib-0.4.0-src.tar.gz && \
     cd ta-lib/ && \
     ./configure --prefix=/usr && \
@@ -72,9 +72,9 @@ COPY --from=builder /usr/lib/libta_lib* /usr/lib/
 RUN mkdir -p /usr/include/ta-lib/
 COPY --from=builder /usr/include/ta-lib/* /usr/include/ta-lib/
 
-# Copy pre-downloaded NLTK data
-RUN mkdir -p /usr/local/share/nltk_data/sentiment
-COPY vader_lexicon.zip /usr/local/share/nltk_data/sentiment/
+# Download required NLTK data (vader_lexicon) at build time
+RUN mkdir -p /usr/local/share/nltk_data && \
+    python -c "import nltk; nltk.download('vader_lexicon', download_dir='/usr/local/share/nltk_data')"
 
 # Copy project code
 COPY . .

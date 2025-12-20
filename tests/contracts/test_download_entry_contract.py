@@ -125,8 +125,8 @@ class TestDownloadEntryContract(BaseTestCase):
         # 审计日志会在实际执行下载任务时被调用
 
     @patch('threading.Thread')
-    @patch('core.audit.audit_logger.log')
-    @patch('core.audit.generate_trace_id')
+    @patch('zinfra.base.audit.audit_logger.log')
+    @patch('zinfra.base.audit.generate_trace_id')
     def test_start_threaded_download_contract_compliance(
         self, mock_trace_id, mock_audit_log, mock_thread
     ):

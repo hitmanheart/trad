@@ -9,7 +9,6 @@ min_modified_files = 15
 
 # Core directories; only trigger full check when edits exceed the threshold below
 core_directories = [
-    "core/",
     "zinfra/",
     "trad_data/",
     "zapi/",

@@ -14,7 +14,7 @@
         "news/ml/model_trainer.py",
         "strategies/training_manager.py",
         "strategies/risk/optimizer.py",
-        "core/utils/random_utils.py"
+        "zcore/utils/random_utils.py"
       ],
       "compatibility_notes": "当前版本功能正常，但与覆盖率工具存在冲突",
       "upgrade_priority": 3

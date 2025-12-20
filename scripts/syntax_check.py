@@ -51,7 +51,7 @@ class SmartSyntaxChecker:
         return {
             "triggers": {
                 "min_modified_files": 8,
-                "core_directories": ["core/", "zinfra/", "config/", "services/"],
+                "core_directories": ["zinfra/", "config/", "services/"],
                 "core_directory_full_threshold": 1,
                 "critical_files": ["requirements.txt", "pyproject.toml", "app.py"],
             },

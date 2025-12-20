@@ -59,7 +59,7 @@ ignore = ["F821"]                   # 忽略类型注解中的前向引用
 
 [tool.ruff.lint.isort]
 # import 排序策略
-known-first-party = ["core", "quant", "app", "services"]
+known-first-party = ["quant", "app", "services"]
 combine-as-imports = true
 
 [tool.black]

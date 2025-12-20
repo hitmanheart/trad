@@ -16,7 +16,7 @@ class IndicatorSpace:
     """定义一个技术指标的搜索空间，包括其类路径和参数。"""
 
     name: str
-    indicator_class: str  # 指标的完整类路径，例如 'core.indicators.sma.SMACrossover'
+    indicator_class: str  # 指标的完整类路径，例如 'zcore.indicators.sma.SMACrossover'
     parameters: list[ParameterSpace] = field(default_factory=list)
 
 

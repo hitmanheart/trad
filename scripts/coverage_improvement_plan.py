@@ -99,7 +99,6 @@ class CoverageAnalyzer:
 
         # 关键业务模块定义
         critical_modules = {
-            "core/": {"priority": "high", "impact": "critical"},
             "strategies/": {"priority": "high", "impact": "critical"},
             "services/": {"priority": "high", "impact": "important"},
             "api/": {"priority": "medium", "impact": "important"},

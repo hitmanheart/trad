@@ -61,10 +61,10 @@ def test_import_paths():
 
         # Check import statements in some key files
         test_files = [
-            "core/services/stock_basic_info_service.py",
-            "core/services/gap_analysis_service.py",
+            "zservices/services/stock_basic_info_service.py",
+            "zservices/data/gap_analysis_service.py",
             "services/unified_data_status_service.py",
-            "core/data/data_service_adapter.py",
+            "zinfra/persistence/data_service_adapter.py",
         ]
 
         for file_path in test_files:

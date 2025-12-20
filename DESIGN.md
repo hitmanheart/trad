@@ -95,6 +95,7 @@ Exception (migration shim modules)
 DESIGN.md ＞ 用户当前指令 ＞ AI 默认判断。
 
 发现冲突，必须暂停并标注。
+执行规程参考：`Agents.md`（工作流/反脑裂/容器命令等细则）。
 
 
 

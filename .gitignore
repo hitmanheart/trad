@@ -5,6 +5,9 @@
 # ---------------------------
 # Python Related
 # ---------------------------
+# 生成目录（禁止入库）
+core/
+
 # Byte-compiled / optimized files
 __pycache__/
 **/__pycache__/
@@ -406,13 +409,14 @@ trad_data/environment_partitions/
 .pytest_tmp/
 # ---------------------------
 # Root markdown policy
-#   - Track only: README.md, readme2.md, AGENT.md, DESIGN.md
+#   - Track only: README.md, readme2.md, Agents.md, DESIGN.md
 #   - Ignore all other root-level *.md
 # ---------------------------
 /*.md
 !/README.md
 !/readme.md
 !/readme2.md
-!/AGENT.md
+!/Agents.md
 !/DESIGN.md
 !/fix-legacy-1.md
+!/fix-diaoyan-1.md

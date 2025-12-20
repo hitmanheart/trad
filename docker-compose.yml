@@ -64,6 +64,32 @@ services:
         - action: rebuild
           path: Dockerfile
 
+  scheduler:
+    build: .
+    command: ['python', 'scripts/start_data_update_scheduler.py']
+    volumes:
+      - .:/app
+      - ./docker_data:/app/docker_data
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - PYTHONIOENCODING=utf-8
+      - LANG=zh_CN.UTF-8
+      - LC_ALL=zh_CN.UTF-8
+      - NVIDIA_VISIBLE_DEVICES=all
+    working_dir: /app
+    networks:
+      - trad-net
+    restart: unless-stopped
+
   api:
     build: .
     container_name: trad-api

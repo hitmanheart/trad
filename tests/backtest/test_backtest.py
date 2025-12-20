@@ -18,24 +18,24 @@ def test_backtest_imports():
         raise AssertionError(f"回测功能导入失败: {e}") from e
 
 
-def test_core_data_interfaces():
-    """测试core.data.interfaces问题"""
+def test_zinfra_interfaces_dir():
+    """测试 zinfra.interfaces 目录存在性"""
     try:
-        print("✅ core.data 包存在")
+        print("✅ zinfra.interfaces 目录检查")
 
         # 检查interfaces目录
         import os
 
-        interfaces_path = os.path.join("core", "data", "interfaces")
+        interfaces_path = os.path.join("zinfra", "interfaces")
         if os.path.exists(interfaces_path):
-            print("✅ core.data.interfaces 目录存在")
+            print("✅ zinfra.interfaces 目录存在")
         else:
-            print("❌ core.data.interfaces 目录不存在")
+            print("❌ zinfra.interfaces 目录不存在")
 
         assert True  # 测试完成
     except Exception as e:
         print(f"❌ core.data 测试失败: {e}")
-        raise AssertionError(f"core.data 测试失败: {e}") from e
+        raise AssertionError(f"zinfra.interfaces 测试失败: {e}") from e
 
 
 if __name__ == "__main__":

@@ -19,20 +19,20 @@ def test_backtest_imports():
             raise AssertionError("回测引擎文件不存在")
 
         # 检查核心模块
-        core_path = os.path.join("core", "data")
+        core_path = os.path.join("zservices", "data")
         if os.path.exists(core_path):
-            print("✓ core.data 目录存在")
+            print("✓ zservices.data 目录存在")
         else:
             print("✗ core.data 目录不存在")
-            raise AssertionError("core.data 目录不存在")
+            raise AssertionError("zservices.data 目录不存在")
 
         # 检查services目录
-        services_path = os.path.join("core", "services")
+        services_path = os.path.join("zservices", "services")
         if os.path.exists(services_path):
-            print("✓ core.services 目录存在")
+            print("✓ zservices.services 目录存在")
         else:
             print("✗ core.services 目录不存在")
-            raise AssertionError("core.services 目录不存在")
+            raise AssertionError("zservices.services 目录不存在")
 
         print("\n回测功能基础结构正常")
         assert True  # 测试通过
@@ -51,7 +51,7 @@ def test_import_fixes():
         test_files = [
             "ui/pages/data_management_page.py",
             "services/unified_data_downloader.py",
-            "core/data/data_service_adapter.py",
+            "zinfra/persistence/data_service_adapter.py",
         ]
 
         for file_path in test_files:
@@ -82,8 +82,8 @@ def test_syntax_check():
 
         test_files = [
             "tests/ui/test_data_management_page.py",
-            "core/data/data_service_adapter.py",
-            "core/services/stock_basic_info_service.py",
+            "zinfra/persistence/data_service_adapter.py",
+            "zservices/services/stock_basic_info_service.py",
         ]
 
         for file_path in test_files:

@@ -542,3 +542,18 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         except Exception as e:
             self.logger.error(f"关闭服务时出错 {e}")
             self.audit_exception(exception=e, operation="service_shutdown")
+
+    def _perform_shutdown(self):
+        """执行具体的关闭逻辑（治理框架要求的抽象方法）。"""
+        try:
+            if self._service is not None:
+                # DataOperationService 当前不提供显式 stop/shutdown API；
+                # 这里仅释放引用，避免再次复用旧实例。
+                self._service = None
+            self.audit_operation(
+                operation='service_shutdown',
+                data={'shutdown_time': datetime.now().isoformat(), 'final_metrics': self._metrics.copy()},
+            )
+        except Exception as e:
+            self.logger.error(f'关闭服务时出错: {e}')
+            self.audit_exception(exception=e, operation='service_shutdown')
