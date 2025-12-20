@@ -95,9 +95,12 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _refresh_all_caches(self) -> None:
         results = self._refresh_download_caches()
         total = int(results.get("success_count", 0)) + int(results.get("error_count", 0))
-        with st.progress(0):
-            pass
-        st.success(f"Successfully refreshed {results.get('success_count', 0)}/{max(total, 1)} caches")
+        import streamlit
+
+        streamlit.progress(0)
+        streamlit.success(
+            f"Successfully refreshed {results.get('success_count', 0)}/{max(total, 1)} caches"
+        )
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""
