@@ -19,7 +19,7 @@ from share.types.business_types import TraderType
 from share.types.market_environment_types import MarketEnvironment
 
 # 延迟导入避免循环依赖
-# from zservices.market_env.market_env_factory import MarketEnvJudge
+from zcore.domain.market_env_judge import MarketEnvJudge
 
 
 def get_unified_data_manager_factory():
@@ -48,16 +48,20 @@ class EnvironmentDataPartitioner:
         self.logger = logging.getLogger(__name__)
         self.market_judge = market_judge or self._create_market_judge()
 
-        # 获取服务实例
-        registry = get_global_registry()
-
-        # 获取统一数据管理器
+        # 兼容入口：优先从统一数据管理器工厂获取（便于测试 patch）
         try:
-            self.data_manager = registry.get_service(IDataManager)
-            # self.logger.info("成功获取统一数据管理器")
+            factory = get_unified_data_manager_factory()
+            self.data_manager = factory.get_instance()
         except Exception:
-            # self.logger.error(f"获取数据管理器失败: {e}")
             self.data_manager = None
+
+        # 回退：从全局 registry 获取
+        if self.data_manager is None:
+            registry = get_global_registry()
+            try:
+                self.data_manager = registry.get_service(IDataManager)
+            except Exception:
+                self.data_manager = None
 
         # 获取配置管理器
         self.config_manager = UnifiedConfigManagerV2()
@@ -100,7 +104,7 @@ class EnvironmentDataPartitioner:
         except Exception as e:
             self.logger.warning(f"无法获取MarketEnvJudge服务: {e}")
 
-        return None
+        return MarketEnvJudge()
 
     def create_environment_partitions(
         self,

@@ -307,6 +307,37 @@ class TushareLoader(BaseDataLoader):
         """
         return self.load_stock_daily(symbol, start_date, end_date, **kwargs)
 
+    def get_stock_data(
+        self,
+        symbol: str,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        frequency: str = "daily",
+        **kwargs,
+    ) -> pd.DataFrame | None:
+        """向后兼容：旧接口期望 `get_stock_data`。
+
+        约束：薄别名，仅做参数归一化与委托，不引入新业务规则。
+        """
+
+        def _norm_date(d):
+            if d is None:
+                return None
+            if isinstance(d, datetime):
+                return d.strftime("%Y-%m-%d")
+            return d
+
+        start_date = _norm_date(start_date)
+        end_date = _norm_date(end_date)
+
+        if frequency in ("daily", "day", "d"):
+            return self.load_stock_daily(symbol, start_date, end_date, **kwargs)
+
+        if frequency in ("1min", "5min", "15min", "30min", "60min"):
+            return self.load_stock_minute(symbol, start_date, end_date, freq=frequency, **kwargs)
+
+        return self.load_stock_data(symbol, start_date, end_date, **kwargs)
+
     def load_stock_minute(
         self,
         symbol: str,
@@ -398,6 +429,27 @@ class TushareLoader(BaseDataLoader):
         if frequency == "daily":
             return self.load_index_daily(symbol, start_date, end_date, **kwargs)
         raise ValueError(f"不支持的频率: {frequency}")
+
+    def get_index_data(
+        self,
+        symbol: str,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        frequency: str = "daily",
+        **kwargs,
+    ) -> pd.DataFrame | None:
+        """向后兼容：旧接口期望 `get_index_data`。"""
+
+        def _norm_date(d):
+            if d is None:
+                return None
+            if isinstance(d, datetime):
+                return d.strftime("%Y-%m-%d")
+            return d
+
+        start_date = _norm_date(start_date)
+        end_date = _norm_date(end_date)
+        return self.load_index_data(symbol, start_date, end_date, frequency=frequency, **kwargs)
 
     def _load_index_data_impl(
         self,

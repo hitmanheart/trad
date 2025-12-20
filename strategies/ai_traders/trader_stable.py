@@ -335,7 +335,7 @@ class TradingEnv(gym.Env):
     def _fit_scaler(self, data: pd.DataFrame):
         """拟合特征标准化器（包含技术指标和基本面特征）"""
         # 获取技术指标特征
-        technical_features = data[self.technical_features]
+        technical_features = data[self.technical_features].replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
         # 如果启用基本面分析，需要构建包含基本面特征的完整特征矩阵
         if (
@@ -397,6 +397,9 @@ class TradingEnv(gym.Env):
             # Truncate if too long
             state = state[:len(self.feature_names)]
 
+        # 强化学习对 NaN/inf 极其敏感：确保输入到 scaler 的 state 全部是有限数值
+        state = np.nan_to_num(state, nan=0.0, posinf=0.0, neginf=0.0)
+
         # Standardize the state
         try:
             standardized_state = self.scaler.transform([state])
@@ -445,13 +448,13 @@ class TradingEnv(gym.Env):
                 self.balance -= shares_to_buy * current_price
                 self.shares_held += shares_to_buy
                 self.purchase_dates.append((current_date, shares_to_buy))
-                logger.info(
+                logger.debug(
                     f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, "
                     f"余额: {self.balance:.2f}, 日期: {current_date}, "
                     f"板块加成: {sector_boost:.2f}",
                 )
             else:
-                logger.info("风险控制: 超过最大仓位限制，无法买入")
+                logger.debug("风险控制: 超过最大仓位限制，无法买入")
                 reward -= 0.1  # Penalty for trying to exceed limits
 
         elif action == 2 and self.shares_held > 0:  # Sell
@@ -472,17 +475,17 @@ class TradingEnv(gym.Env):
                     1 + self.risk_params.get("take_profit_threshold", 0.1)
                 ):
                     self.balance += self.shares_held * current_price
-                    logger.info(
+                    logger.debug(
                         f"卖出: {self.shares_held:.2f}股, 价格: {current_price:.2f}, "
                         f"余额: {self.balance:.2f}, 日期: {current_date}",
                     )
                     self.shares_held = 0
                     self.purchase_dates = []
                 else:
-                    logger.info("风险控制: 未达到止损或止盈条件")
+                    logger.debug("风险控制: 未达到止损或止盈条件")
                     reward -= 0.1
             else:
-                logger.info(
+                logger.debug(
                     f"T+1规则限制: 无法卖出，最早买入日期: {earliest_purchase_date}, "
                     f"当前日期: {current_date}",
                 )

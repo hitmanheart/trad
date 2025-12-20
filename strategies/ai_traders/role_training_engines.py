@@ -15,6 +15,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import torch
 from torch import nn, optim
@@ -695,6 +696,8 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
 
         # 6. 数据预处理 - 使用共享工具函数
         data = DataPreprocessing.handle_missing_values(data, method="forward_fill")
+        # 强化学习训练对 NaN/inf 极其敏感：这里做一次最终清洗，避免数值不稳定。
+        data = data.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
         logger.info(f"机会主义特征工程完成，特征维度: {data.shape[1]}")
         return data
@@ -735,12 +738,17 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
                 return self._execute_mock_rl_training(config, **kwargs)
 
             # 3. 创建或获取环境
-            env = kwargs.get("env") or self._create_rl_environment(training_data, **kwargs)
+            # 兼容：上层可能同时以 positional 方式传入 training_data，且 kwargs 中也包含 data。
+            # 这里移除 kwargs['data']，避免对 _create_rl_environment 重复传参。
+            kwargs_for_env = dict(kwargs)
+            kwargs_for_env.pop("data", None)
+            env = kwargs.get("env") or self._create_rl_environment(training_data, **kwargs_for_env)
             if env is None:
                 raise ValueError("无法创建强化学习环境")
 
             # 4. 选择算法并创建模型
-            algorithm = rl_params.get("algorithm", config.algorithm.value)
+            # TrainingConfig 本身不强制包含 algorithm 字段，算法通常来自 custom_params。
+            algorithm = rl_params.get("algorithm") or config.custom_params.get("algorithm") or "PPO"
             if algorithm.upper() == "PPO":
                 model = PPO(
                     policy="MlpPolicy",
@@ -754,7 +762,8 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
                     clip_range=rl_params.get("clip_range", 0.2),
                     ent_coef=rl_params.get("ent_coef", 0.01),  # 机会主义策略适度探索
                     verbose=0,
-                    seed=config.seed,
+                    device=config.device,
+                    seed=config.random_seed,
                 )
             elif algorithm.upper() == "SAC":
                 model = SAC(
@@ -768,7 +777,8 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
                     train_freq=rl_params.get("train_freq", 1),
                     gradient_steps=rl_params.get("gradient_steps", 1),
                     verbose=0,
-                    seed=config.seed,
+                    device=config.device,
+                    seed=config.random_seed,
                 )
             else:
                 raise ValueError(f"不支持的强化学习算法: {algorithm}")
@@ -880,17 +890,21 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
             },
         )
 
-        # 基础参数
+        # 基础参数（优先读取 TrainingConfig.custom_params，其次读取 TrainingConfig 字段）
+        custom_params = config.custom_params or {}
+        algorithm = str(custom_params.get("algorithm", "ppo")).lower()
+        algo_params = (custom_params.get("train_params") or {}).get(algorithm, {}) or {}
+
         rl_params = {
-            "algorithm": "ppo",  # 默认算法
-            "total_timesteps": getattr(config, "total_timesteps", 100000),
-            "learning_rate": config.learning_rate,
-            "n_steps": getattr(config, "n_steps", 2048),
-            "batch_size": getattr(config, "batch_size", 64),
-            "gamma": getattr(config, "gamma", 0.99),
-            "gae_lambda": getattr(config, "gae_lambda", 0.95),
-            "clip_range": getattr(config, "clip_range", 0.2),
-            "ent_coef": getattr(config, "ent_coef", 0.0),
+            "algorithm": algorithm,
+            "total_timesteps": int(custom_params.get("total_timesteps", 100000)),
+            "learning_rate": algo_params.get("learning_rate", config.learning_rate),
+            "n_steps": algo_params.get("n_steps", getattr(config, "n_steps", 2048)),
+            "batch_size": algo_params.get("batch_size", config.batch_size),
+            "gamma": algo_params.get("gamma", getattr(config, "gamma", 0.99)),
+            "gae_lambda": algo_params.get("gae_lambda", getattr(config, "gae_lambda", 0.95)),
+            "clip_range": algo_params.get("clip_range", getattr(config, "clip_range", 0.2)),
+            "ent_coef": algo_params.get("ent_coef", getattr(config, "ent_coef", 0.0)),
             "vf_coef": getattr(config, "vf_coef", 0.5),
             "max_grad_norm": getattr(config, "max_grad_norm", 0.5),
         }

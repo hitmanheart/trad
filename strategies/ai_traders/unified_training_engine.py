@@ -137,6 +137,8 @@ class UnifiedTrainingEngine(ABC):
 
         self.config = config
         self.trader_id = trader_id or self.__class__.__name__
+        if not hasattr(self, "service_name"):
+            self.service_name = self.__class__.__name__
         self.model: BaseAlgorithm | nn.Module | None = None
         self.environment = None
         self.is_trained = False
@@ -171,12 +173,26 @@ class UnifiedTrainingEngine(ABC):
             Union[pd.DataFrame, Tuple[DataLoader, DataLoader]]: 准备好的训练数据
         """
 
-    def _get_base_training_data(self, **_kwargs) -> pd.DataFrame:
+    def _get_base_training_data(self, **kwargs) -> pd.DataFrame:
         """Hook for engines to pull their own base dataset.
 
         Contract tests patch this method to provide deterministic data.
+
+        Legacy callers often pass `data=...` (e.g. Trader.train(data=...)).
+        For backward compatibility, this default implementation accepts either:
+        - `raw_data`: canonical name for training engines
+        - `data`: legacy alias used by some traders/tests
         """
-        raise RuntimeError("raw_data is required unless _get_base_training_data is implemented")
+        raw_data = kwargs.get("raw_data")
+        if raw_data is None:
+            raw_data = kwargs.get("data")
+
+        if raw_data is None:
+            raise RuntimeError(
+                "raw_data (or data) is required unless _get_base_training_data is implemented",
+            )
+
+        return raw_data
 
     @abstractmethod
     def create_model(self, **kwargs) -> BaseAlgorithm | nn.Module:
@@ -310,7 +326,10 @@ class UnifiedTrainingEngine(ABC):
                 self.model = self.create_model(**kwargs)
 
             # 执行强化学习训练
-            return self._execute_rl_training(**kwargs)
+            #
+            # 兼容：部分角色引擎覆盖 _execute_rl_training(config, **kwargs) 并在 kwargs
+            # 中读取训练数据（key 为 data）。这里统一补齐 config/data，避免签名不匹配。
+            return self._execute_rl_training(config=self.config, data=data, **kwargs)
 
         except Exception as e:
             error_msg = f"强化学习训练失败: {e!s}"
@@ -749,7 +768,7 @@ class UnifiedTrainingEngine(ABC):
         raw_data: pd.DataFrame,
         feature_engineering_fn: Any,
         role_label: str,
-    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    ) -> pd.DataFrame | tuple[pd.DataFrame, pd.DataFrame]:
         """准备角色训练数据（统一实现）
 
         Args:
@@ -758,11 +777,16 @@ class UnifiedTrainingEngine(ABC):
             role_label: 角色标签
 
         Returns:
-            Tuple[pd.DataFrame, pd.DataFrame]: (训练数据, 验证数据)
+            - 强化学习模式：返回处理后的 DataFrame（用于构建环境）
+            - 监督学习模式：返回 (训练数据, 验证数据)
         """
         logger.info(f"开始准备{role_label}训练数据")
 
         processed_data = feature_engineering_fn(raw_data)
+
+        if self.config.mode == TrainingMode.REINFORCEMENT_LEARNING:
+            logger.info(f"训练数据准备完成（RL），样本数: {len(processed_data)}")
+            return processed_data
 
         train_size = int(len(processed_data) * (1 - self.config.validation_split))
         train_data = processed_data[:train_size]

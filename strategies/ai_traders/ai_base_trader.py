@@ -616,6 +616,21 @@ class BaseEnvTrader(IExpertModel):
 
     # ==================== 现有方法保持不变 ====================
 
+    def auto_save_after_training(self, metadata: dict[str, Any] | None = None) -> None:
+        """训练后自动保存（best-effort）。
+
+        约束：不允许因为“缺少持久化依赖”而中断训练闭环；若未注入
+        `IModelArtifactStore` 则直接跳过并记录日志。
+        """
+        if self._artifact_store is None:
+            logger.info(f"交易器 {self.trader_id} 未注入 IModelArtifactStore，跳过训练后自动保存")
+            return
+
+        try:
+            self.save_model(metadata=metadata or {})
+        except Exception as e:
+            logger.warning(f"交易器 {self.trader_id} 训练后自动保存失败: {e!s}")
+
     def save_model(
         self, model_id: str | None = None, metadata: dict[str, Any] | None = None,
     ) -> str:

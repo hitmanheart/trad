@@ -45,6 +45,32 @@ class OpportunisticTrader(BaseEnvTrader):
             # 构建训练配置
             training_config = self._build_training_config_from_legacy(config)
             self.training_engine = OpportunisticTrainingEngine(config=training_config)
+
+            # 注入 RL 环境工厂：训练引擎仅依赖 callable（不跨层依赖实现层）
+            def _rl_env_factory(env_config):
+                env_params = {}
+                custom_params = getattr(env_config, "custom_params", None)
+                if isinstance(custom_params, dict):
+                    env_params = custom_params.get("environment", {}) or {}
+
+                window_size = int(env_params.get("window_size", getattr(env_config, "lookback_window", 30)))
+                initial_balance = float(env_params.get("initial_balance", getattr(env_config, "initial_capital", 100000)))
+
+                trader_id = self.trader_id
+                if isinstance(custom_params, dict):
+                    trader_id = custom_params.get("trader_id", self.trader_id)
+
+                enable_fundamental = bool(env_params.get("enable_fundamental", False))
+
+                return TradingEnv(
+                    data=getattr(env_config, "market_data"),
+                    window_size=window_size,
+                    initial_balance=initial_balance,
+                    trader_id=trader_id,
+                    enable_fundamental=enable_fundamental,
+                )
+
+            self.training_engine.set_rl_environment_factory(_rl_env_factory)
             logger.info(f"成功集成OpportunisticTrainingEngine到交易员 {self.trader_id}")
         except ImportError as e:
             logger.warning(f"无法导入OpportunisticTrainingEngine，将使用传统训练方式: {e}")
@@ -115,26 +141,29 @@ class OpportunisticTrader(BaseEnvTrader):
 
         """
         self.data = data
-        series_codes = self.config.get("trading_scope", {}).get("series_codes")
-        if not series_codes:
-            raise ValueError("配置文件中未定义 'series_codes'。")
+        trading_scope = self.config.get("trading_scope", {}) or {}
+        series_codes = trading_scope.get("series_codes") or trading_scope.get("symbols")
 
-        required_cols = []
-        for code in series_codes:
-            required_cols.extend(
-                [
-                    f"{code}_open",
-                    f"{code}_high",
-                    f"{code}_low",
-                    f"{code}_close",
-                    f"{code}_volume",
-                ],
-            )
+        # 兼容：
+        # - 旧格式可能提供带前缀列（如 000001_open）；此时做严格校验；
+        # - 新/测试数据可能是标准 OHLCV 列（open/high/low/close/volume）；此时不强制 series_codes。
+        if series_codes and any(f"{code}_close" in data.columns for code in series_codes):
+            required_cols = []
+            for code in series_codes:
+                required_cols.extend(
+                    [
+                        f"{code}_open",
+                        f"{code}_high",
+                        f"{code}_low",
+                        f"{code}_close",
+                        f"{code}_volume",
+                    ],
+                )
 
-        missing_cols = [col for col in required_cols if col not in data.columns]
-        if missing_cols:
-            logger.error(f"数据中缺少以下必要的列: {missing_cols}")
-            raise ValueError("无法创建环境，因为缺少必要的数据列。")
+            missing_cols = [col for col in required_cols if col not in data.columns]
+            if missing_cols:
+                logger.error(f"数据中缺少以下必要的列: {missing_cols}")
+                raise ValueError("无法创建环境，因为缺少必要的数据列。")
 
         env_config = self.config.get("environment", {}).get("params", {})
 
@@ -257,14 +286,10 @@ class OpportunisticTrader(BaseEnvTrader):
                 # 使用新训练引擎进行训练
                 training_config = self._build_training_config_from_legacy(self.config)
 
-                # 准备训练数据
-                train_data, val_data = self.training_engine.prepare_training_data(data)
-
-                # 执行训练
+                # 执行训练（训练引擎内部会按模式准备数据）
                 result = self.training_engine.train(
-                    train_data=train_data,
-                    val_data=val_data,
-                    **training_config.custom_params,
+                    raw_data=data,
+                    custom_params=training_config.custom_params,
                 )
 
                 if result.success:

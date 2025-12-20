@@ -186,7 +186,17 @@ class AppConfig:
     def _validate_dependencies(self) -> None:
         """验证依赖关系"""
         try:
-            # 基本的依赖验证
+            # 优先使用容器自带的依赖验证（测试也依赖该行为）
+            validate_dependencies = getattr(self._container, "validate_dependencies", None)
+            if callable(validate_dependencies):
+                missing = validate_dependencies()
+                if missing:
+                    logger.warning(f"缺少以下服务: {missing}")
+                    raise RuntimeError(f"Missing required services: {missing}")
+                logger.debug("依赖关系验证通过")
+                return
+
+            # 回退：当容器缺少 validate_dependencies 时，做最小 fail-fast 校验
             required_services = [
                 "IConfigManager",
                 "ICacheManager",
@@ -194,7 +204,7 @@ class AppConfig:
                 "IIndicatorCalculator",
             ]
 
-            missing_services = []
+            missing_services: list[str] = []
             for service in required_services:
                 try:
                     self._container.resolve(service)
@@ -203,8 +213,9 @@ class AppConfig:
 
             if missing_services:
                 logger.warning(f"缺少以下服务: {missing_services}")
-            else:
-                logger.debug("依赖关系验证通过")
+                raise RuntimeError(f"Missing required services: {missing_services}")
+
+            logger.debug("依赖关系验证通过")
 
         except Exception as e:
             logger.error(f"依赖验证失败: {e}")

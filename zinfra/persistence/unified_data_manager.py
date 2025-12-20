@@ -22,6 +22,51 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 _unified_data_manager_instance = None
 
 
+class StockDataLoader:
+    """兼容性加载器（测试 patch 点）：统一股票数据加载入口。
+
+    约束：薄封装，仅做委托，禁止引入新业务规则。
+    """
+
+    def __init__(self, data_loader):
+        self._data_loader = data_loader
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        return self._data_loader.load_stock_data(symbol=symbol, start_date=start_date, end_date=end_date)
+
+
+class IndexDataLoader:
+    """兼容性加载器（测试 patch 点）：统一指数数据加载入口。"""
+
+    def __init__(self, data_loader):
+        self._data_loader = data_loader
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        return self._data_loader.load_index_data(symbol=symbol, start_date=start_date, end_date=end_date)
+
+
+class FundDataLoader:
+    """兼容性加载器（测试 patch 点）：向后兼容的资金数据 DataFrame 入口。
+
+    说明：系统内部更推荐通过 `get_fund_data()` 获取分类型字典；该类仅用于
+    支撑 legacy 测试/调用方期望的 “load_data -> DataFrame” 模式。
+    """
+
+    def __init__(self, manager: "UnifiedDataManager"):
+        self._manager = manager
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        fund_data = self._manager.get_fund_data(symbol=symbol, start_date=start_date, end_date=end_date)
+        if not fund_data:
+            return pd.DataFrame()
+
+        for value in fund_data.values():
+            if isinstance(value, pd.DataFrame) and not value.empty:
+                return value
+
+        return pd.DataFrame()
+
+
 class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
     """统一数据管理器
     整合所有数据类型的统一管理, 包括:
@@ -404,12 +449,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         """
         try:
-            # 直接使用数据加载器加载数据
-            data = self.data_loader.load_stock_data(
-                symbol=symbol,
-                start_date=start_date,
-                end_date=end_date,
-            )
+            loader = StockDataLoader(self.data_loader)
+            data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
 
             if data is None or data.empty:
                 self.logger.warning(f"股票数据为空, 跳过保存: {symbol}")
@@ -435,7 +476,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             return data
 
         except Exception as e:
-            print(f"加载股票数据失败 {symbol}: {e}")
+            self.logger.error(f"加载股票数据失败 {symbol}: {e}")
             return None
 
     def get_data(
@@ -579,48 +620,23 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        data_types: list[str] | None = None,
-        use_cache: bool = True,
-        force_refresh: bool = False,
-        **kwargs,
-    ) -> dict[str, pd.DataFrame] | None:
-        """加载资金数据（统一接口风格）
+    ) -> pd.DataFrame | None:
+        """加载资金数据（向后兼容：返回 DataFrame）
         Args:
             symbol: 股票代码
             start_date: 开始日期
             end_date: 结束日期
-            data_types: 要加载的数据类型列表
-            use_cache: 是否使用缓存
-            force_refresh: 是否强制刷新
-            **kwargs: 其他参数
 
         Returns:
-            资金数据字典, 键为数据类型, 值为对应的DataFrame
+            资金数据 DataFrame，失败时返回 None
 
         """
         try:
-            # 调用get_fund_data方法获取数据
-            fund_data = self.get_fund_data(
-                symbol=symbol,
-                start_date=start_date,
-                end_date=end_date,
-                use_cache=use_cache,
-                force_refresh=force_refresh,
-                **kwargs,
-            )
-
-            if fund_data is None:
+            loader = FundDataLoader(self)
+            data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            if data is None or data.empty:
                 return None
-
-            # 如果指定了数据类型，则过滤结果
-            if data_types is not None:
-                filtered_data = {}
-                for data_type in data_types:
-                    if data_type in fund_data:
-                        filtered_data[data_type] = fund_data[data_type]
-                return filtered_data if filtered_data else None
-
-            return fund_data
+            return data
 
         except Exception as e:
             self.logger.error(f"加载资金数据失败 {symbol}: {e}")
@@ -819,15 +835,18 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         # 目前使用串行处理, 未来可以考虑并行处理
         for symbol in symbols:
             try:
-                fund_data = self.load_fund_data(
+                fund_data = self.get_fund_data(
                     symbol=symbol,
                     start_date=start_date,
                     end_date=end_date,
-                    data_types=data_types,
                     use_cache=use_cache,
                     force_refresh=force_refresh,
                     **kwargs,
                 )
+
+                if fund_data is not None and data_types is not None:
+                    filtered = {k: v for k, v in fund_data.items() if k in data_types}
+                    fund_data = filtered or None
                 results[symbol] = fund_data
 
             except Exception as e:
@@ -862,12 +881,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         """
         try:
-            # 直接使用数据加载器加载数据
-            data = self.data_loader.load_index_data(
-                symbol=symbol,
-                start_date=start_date,
-                end_date=end_date,
-            )
+            loader = IndexDataLoader(self.data_loader)
+            data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
 
             if data is None or data.empty:
                 self.logger.warning(f"指数数据为空, 跳过保存: {symbol}")
