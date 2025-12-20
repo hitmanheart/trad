@@ -50,6 +50,14 @@ class MoEMode(Enum):
     ADAPTIVE = "adaptive"  # 自适应模式
 
 
+class AggregationStrategy(Enum):
+    """选股结果聚合策略（契约字段）。"""
+
+    WEIGHTED_AVERAGE = "weighted_average"
+    MAX_CONFIDENCE = "max_confidence"
+    MAJORITY_VOTE = "majority_vote"
+
+
 @dataclass
 class MoEDecision:
     """MoE决策结果"""
@@ -131,6 +139,7 @@ class MoECoordinator:
         gating_network: GatingNetwork | None = None,
         experts: dict[str, BaseExpert] | None = None,
         enable_audit: bool = True,
+        config_manager: Any | None = None,
     ):
         """
         初始化MoE协调器
@@ -144,8 +153,18 @@ class MoECoordinator:
         self.config = config or {}
         self.enable_audit = enable_audit
 
+        self.config_manager = config_manager
+
         # 加载MoE配置
         self._load_moe_config()
+
+        # 选择聚合策略（用于契约测试与配置管理）
+        try:
+            selection_cfg = self.config.get("selection", {}) if isinstance(self.config, dict) else {}
+            agg = selection_cfg.get("aggregation_strategy", "weighted_average")
+            self.aggregation_strategy = AggregationStrategy(str(agg))
+        except Exception:
+            self.aggregation_strategy = AggregationStrategy.WEIGHTED_AVERAGE
 
         # 初始化组件
         self.gating_network = gating_network or create_gating_network(self.config.get("gating", {}))
@@ -877,6 +896,7 @@ class MoECoordinator:
 
 
 def create_moe_coordinator(config: dict[str, Any] | None = None) -> MoECoordinator:
+    config_manager = None
     """
     创建MoE协调器的工厂函数
 
@@ -899,7 +919,7 @@ def create_moe_coordinator(config: dict[str, Any] | None = None) -> MoECoordinat
         except Exception:
             config = None
 
-    return MoECoordinator(config)
+    return MoECoordinator(config, config_manager=config_manager)
 
 
 # 便捷函数

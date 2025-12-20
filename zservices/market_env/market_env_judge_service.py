@@ -158,7 +158,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         macro_data: pd.DataFrame | None = None,
         industry_data: pd.DataFrame | None = None,
         timestamp: datetime | None = None,
-    ) -> MarketEnvironmentScore:
+    ) -> MarketEnvJudgeOutputContract:
         """判断市场状态，支持多维度数据融合分析
 
         Args:
@@ -207,32 +207,67 @@ class MarketEnvJudgeService(IMarketEnvJudge):
                     prediction_result = self._fallback_prediction(features)
 
             # 3. 构建输出契约
-            _ = (time.time() - start_time) * 1000  # 转换为毫秒
+            processing_time_ms = (time.time() - start_time) * 1000.0
+            probability_distribution = self._normalize_probability_distribution(
+                prediction_result.get("probability_distribution"),
+                preferred_env=prediction_result.get("environment"),
+            )
 
-            # 转换为MarketEnvironmentScore类型以符合接口
-            return MarketEnvironmentScore(
+            return MarketEnvJudgeOutputContract(
                 environment=prediction_result["environment"],
-                confidence=prediction_result["confidence"],
-                probability_distribution=prediction_result["probability_distribution"],
+                confidence=float(prediction_result["confidence"]),
+                probability_distribution=probability_distribution,
                 volatility_state=prediction_result["volatility_state"],
                 trend_direction=prediction_result["trend_direction"],
-                trend_strength=prediction_result["trend_strength"],
+                trend_strength=float(prediction_result["trend_strength"]),
                 timestamp=timestamp or datetime.now(),
+                processing_time_ms=float(processing_time_ms),
+                model_version=getattr(self.config, "model_version", None),
             )
 
         except Exception as e:
             logger.error(f"市场状态判断失败: {e}")
             # 返回默认结果
             default_result = self._get_default_output(timestamp or datetime.now())
-            return MarketEnvironmentScore(
+            return MarketEnvJudgeOutputContract(
                 environment=default_result["environment"],
-                confidence=default_result["confidence"],
+                confidence=float(default_result["confidence"]),
                 probability_distribution=default_result["probability_distribution"],
                 volatility_state=default_result["volatility_state"],
                 trend_direction=default_result["trend_direction"],
-                trend_strength=default_result["trend_strength"],
+                trend_strength=float(default_result["trend_strength"]),
                 timestamp=timestamp or datetime.now(),
+                processing_time_ms=float((time.time() - start_time) * 1000.0),
+                model_version=getattr(self.config, "model_version", None),
             )
+
+    def _normalize_probability_distribution(
+        self,
+        probability_distribution: dict[Any, Any] | None,
+        preferred_env: ShareMarketEnvironment | None = None,
+    ) -> dict[ShareMarketEnvironment, float]:
+        """归一化概率分布为合法契约口径（和值=1，非负）。"""
+        normalized: dict[ShareMarketEnvironment, float] = {env: 0.0 for env in ShareMarketEnvironment}
+
+        if isinstance(probability_distribution, dict):
+            for env, value in probability_distribution.items():
+                if env in normalized:
+                    try:
+                        normalized[env] = max(0.0, float(value))
+                    except Exception:
+                        normalized[env] = 0.0
+
+        total = float(sum(normalized.values()))
+        if total <= 0.0 or not np.isfinite(total):
+            # 完全不可用时：给 preferred_env/NEUTRAL 100% 概率
+            fallback_env = preferred_env if preferred_env in normalized else ShareMarketEnvironment.NEUTRAL
+            normalized = {env: 0.0 for env in ShareMarketEnvironment}
+            normalized[fallback_env] = 1.0
+            return normalized
+
+        for env in list(normalized.keys()):
+            normalized[env] = float(normalized[env] / total)
+        return normalized
 
     def get_trader_environment_score(
         self,
@@ -855,8 +890,10 @@ class MarketEnvJudgeService(IMarketEnvJudge):
             environment = ShareMarketEnvironment.HIGH_VOLATILITY
 
         # 构建概率分布
-        probability_distribution = {env: 0.2 for env in ShareMarketEnvironment}
-        probability_distribution[environment] = 0.6
+        probability_distribution = self._normalize_probability_distribution(
+            {environment: 1.0},
+            preferred_env=environment,
+        )
 
         return {
             "environment": environment,
@@ -1058,10 +1095,12 @@ class MarketEnvJudgeService(IMarketEnvJudge):
 
     def _get_default_output(self, timestamp: datetime) -> dict[str, Any]:
         """获取默认输出"""
+        neutral_env = ShareMarketEnvironment.NEUTRAL
+        probability_distribution = self._normalize_probability_distribution({neutral_env: 1.0}, preferred_env=neutral_env)
         return {
-            "environment": ShareMarketEnvironment.NEUTRAL,
+            "environment": neutral_env,
             "confidence": 0.5,
-            "probability_distribution": {env: 0.2 for env in ShareMarketEnvironment},
+            "probability_distribution": probability_distribution,
             "volatility_state": VolatilityState.MEDIUM,
             "trend_direction": TrendDirection.SIDEWAYS,
             "trend_strength": 0.0,

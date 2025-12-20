@@ -46,6 +46,7 @@ class ServiceBootstrap:
             "IConfigManager",
             lambda: _unified_config_manager,
             scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 数据类型配置管理器（如果存在）
@@ -56,6 +57,7 @@ class ServiceBootstrap:
                 "IDataTypeConfigManager",
                 DataTypeConfigManager,
                 scope=LifecycleScope.SINGLETON,
+                allow_override=True,
             )
         except ImportError:
             pass
@@ -83,6 +85,7 @@ class ServiceBootstrap:
                 "ICacheManager",
                 lambda: UnifiedCacheManager(default_strategy),
                 scope=LifecycleScope.SINGLETON,
+                allow_override=True,
             )
         except ImportError:
             pass
@@ -162,6 +165,7 @@ class ServiceBootstrap:
             "IDataStatusChecker",
             create_data_status_checker,
             scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
         # 回测服务（延迟导入，但不直接依赖zservices）
@@ -173,6 +177,7 @@ class ServiceBootstrap:
             "IBacktestService",
             create_backtest_service,
             scope=LifecycleScope.SINGLETON,
+            allow_override=True,
         )
 
     def _register_business_services(self) -> None:
