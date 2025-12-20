@@ -50,7 +50,7 @@ class TribeManager(UnifiedBaseManager):
         ] = defaultdict(dict)
         self._cache_timestamp: datetime | None = None
 
-        self.logger.info(f"部落管理器初始化完成: {self._manager_name}")
+        self.logger.info(f"部落管理器初始化完成: {self._name}")
 
     def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
         """配置更新回调
