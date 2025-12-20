@@ -2,65 +2,76 @@
 
 ## 结论小结
 
-- 结论：仓库存在大量 `legacy/adapter/compat/兼容/废弃/deprecate` 相关实现；其中一部分是“迁移期必要兼容层”（应保留但收敛到统一出口），另一部分是“技术债/破损导入面/契约漂移”（应分阶段清理或收敛）。
-- 本轮策略：不跨层重构、优先最小可验证闭环；先稳定“导入面/导出面/签名契约”，再做 Phase 化治理与清理。
-- 已达成：`pytest -c pytest.safe.ini` 已稳定进入执行阶段（无收集期 ImportError/ModuleNotFoundError/IndentationError），并持续按 `--maxfail=1` 推进修复。
-- 高收益低风险优先级（推荐）：`share.types`/`share.interfaces` 统一导出面 + 关键 manager 初始化签名对齐 + 迁移期 shim（只做“旧名->新名”，不吞异常）。
-- 风险提示：兼容层分散会造成“看似能跑、实际不一致”的隐性债务；必须用 Import Linter + 契约测试把边界固化，避免继续扩散。
+- 结论：仓库存在大量 `legacy/adapter/compat/兼容/废弃/deprecate` 相关实现；其中一部分是迁移期必要兼容层（必须保留，但要收敛到少量统一出口），另一部分是遗留技术债（重复实现/破损导入面/契约漂移/生成物污染）。
+- 当前状态：`pytest -c pytest.safe.ini` 已稳定进入执行阶段（无收集期 `ImportError/ModuleNotFoundError/IndentationError`），并持续按 `--maxfail=1` 推进真实失败点。
+- 治理主轴：坚持 DESIGN.md 的“不跨层重构”原则，本轮只做 fail-fast 的兼容 shim/导出面收敛/签名契约对齐；长期用 Import Linter + 契约测试固化边界，逐步删除孤岛与重复实现。
+- 高收益低风险优先项（推荐）：（1）统一导出面（`share/types/__init__.py`、`share/interfaces/__init__.py`）；（2）集中 compat shim（如 `api/endpoints.py`、`zservices/services/*` 的旧路径别名）；（3）关键 patch 入口导出（例如 `zinfra.app_config.CacheStrategyManager`、`zinfra.di.service_locator.get_container`）。
+- 风险提示（必须显式管理）：兼容层分散会导致“看似能跑、实际口径不一致”的隐性债务；所有 shim 必须做到“旧名 -> 新名”的薄转发，禁止吞异常/返回 None 伪装成功。
 
 ## Step 4（Anti-Split）检索关键词与关键命中摘要
 
 - 检索关键词（≤10）：`legacy` / `adapter` / `compat` / `compatibility` / `deprecated` / `deprecate` / `兼容` / `废弃` / `shim` / `re-export`
 - 关键命中摘要（≤10）：
-  - `config/unified_config_v2.py`：配置迁移兼容（LegacyConfigAdapter/legacy_adapter）。
-  - `share/types/__init__.py`：类型聚合导出（DataFrequency/MarketType/IntegrityLevel/IntegrityStatus）。
-  - `share/interfaces/__init__.py`：接口聚合导出（统一出口 + 兼容 re-export）。
-  - `zinfra/persistence/unified_data_manager.py`：缓存元数据兼容（避免覆盖 adapter 类型）。
-  - `zservices/visualization/visualization_manager.py`：管理器签名对齐（不向 `UnifiedManager` 透传 `config_manager`）。
-  - `zinfra/base/audit.py`：审计日志 `log(...)` 兼容调用方关键字参数（stage/trace_id/data）。
-  - `api/endpoints.py`：旧 patch 路径兼容（`api.endpoints.get_db_adapter` -> 间接依赖注入）。
-  - `trad_data/loader/data_loader.py`：基类契约缺口（抽象方法/构造参数）导致“可实例化失败”的遗留点。
-  - `zinfra/web_performance/*`：契约漂移（refresh/cache/optimizer 初始化链路缺口）导致 UI 组件构造期失败。
+  - `config/unified_config_v2.py`：LegacyConfigAdapter/legacy_adapter（配置迁移兼容入口）。
+  - `share/types/__init__.py`：类型统一导出面（DataFrequency/MarketType/IntegrityLevel/IntegrityStatus）。
+  - `share/interfaces/__init__.py`：接口统一导出面（统一出口 + 兼容 re-export）。
+  - `zinfra/app_config.py`：对外暴露 `CacheStrategyManager` 供 patch/测试使用（避免局部导入导致 patch 失效）。
+  - `zinfra/di/service_locator.py`：对外暴露 `get_container` 供 patch/调用方使用（避免 ImportError）。
+  - `zservices/services/data_type_specific_handler.py`：旧导入面薄转发到新实现（migration shim）。
+  - `zservices/services/gap_analysis_service.py`：旧模块路径别名，保证 monkeypatch 作用到真实实现模块。
+  - `strategies/strategy_evaluator_selector.py`：契约面补齐（StrategySelector 无参可用 + 分析方法），依赖缺失时 fail-fast。
+  - `zinfra/persistence/unified_data_manager.py`：缓存元数据契约修复（避免 adapter 被 dict 覆盖）。
+  - `trad_data/sources/tushare/tushare_loader_stock.py`：双签名兼容 wrapper（旧位置参数 vs 新关键字调用）。
 
 ## 兼容层分类结论（保留 vs 技术债）
 
-- 迁移期必要兼容层（保留，但必须收敛到统一出口）
-  - `config/unified_config_v2.py`：旧配置接口兼容入口（推荐唯一入口）。
-  - `share/interfaces/__init__.py`、`share/types/__init__.py`：稳定导出面（推荐唯一入口）。
-  - `zinfra/base/audit.py`：审计日志调用签名兼容（必须 fail-fast，不吞关键异常）。
-  - `api/endpoints.py`：API 旧 patch/import 路径兼容（仅测试/迁移期使用，需标注窗口）。
+- 迁移期必要兼容层（保留，但必须收敛到统一出口/薄转发）
+  - 导出面（SSOT）：`share/types/__init__.py`、`share/interfaces/__init__.py`。
+  - 配置兼容：`config/unified_config_v2.py`、`config/unified_config.py` 的 LegacyConfigAdapter。
+  - DI/patch 入口：`zinfra/app_config.py:CacheStrategyManager`、`zinfra/di/service_locator.py:get_container`。
+  - 旧模块路径别名：`zservices/services/gap_analysis_service.py`、`zservices/services/data_type_specific_handler.py`、`api/endpoints.py`。
+  - 旧调用签名/参数兼容：例如 `trad_data/sources/tushare/tushare_loader_stock.py:load_stock_daily_impl` wrapper。
 
-- 遗留技术债/破损导入面（应治理）
-  - “签名漂移”：子类向 `UnifiedManager` 透传未知参数（如 `config_manager`）导致运行期 TypeError（已在若干处修复，但需系统性治理）。
-  - “抽象类可实例化失败”：实现类缺抽象方法/接口方法（如 refresh/cache/optimizer 组件链路）导致构造期崩溃（已做最小补齐，但需补完整契约与测试）。
-  - “落盘路径/格式不一致”：保存为 parquet，但读取路径默认指向 csv（需要统一 SSOT：格式/路径/扩展名）。
+- 遗留技术债/破损导入面（应分阶段治理）
+  - 重复实现：同名/同域模块在不同目录并存（如旧 `zservices.services.*` vs 新 `zservices.data.*`）。
+  - 契约漂移：基类/管理器签名与子类调用不一致（典型表现为 `unexpected keyword argument`）。
+  - Patch 入口缺失：测试/调用方 patch 的符号未暴露在模块级，导致 patch 无效（已在部分模块修复）。
+  - 生成物污染：`htmlcov/`、`temp/htmlcov/` 等属于测试/覆盖率产物，应确保不进入 git 追踪并避免被误当作“适配器实现”。
 
-## Phase 0-3 治理方案（长期统一、干净）
+## 分阶段治理方案（Phase 0/1/2/3）
 
-- Phase 0（本轮/立即收益：稳定导出面与契约）
-  - 目标：safe pytest 不在收集期崩溃，关键链路能进入执行期逐个失败点推进。
-  - 手段：补齐聚合导出面、签名对齐、抽象方法补齐（仅最小实现）、兼容 shim（不吞异常）。
+- Phase 0（本轮：稳定闭环）
+  - 目标：safe pytest 无收集期错误；执行期可持续推进；导入/导出/签名契约稳定。
+  - 手段：只做最小 shim、补齐 patch 入口、对齐签名；禁止“吞异常+返回 None”静默降级。
 
-- Phase 1（收敛兼容边界：从“散落”变为“可治理”）
-  - 目标：建立“单一兼容出口”，杜绝到处 re-export/别名。
-  - 手段：将历史导入路径集中到少量 compat 模块（推荐：`share/compat/` 或 `zinfra/compat/`），逐步替换调用方。
+- Phase 1（收敛兼容边界：从散落到可治理）
+  - 目标：将兼容层集中到少量明确的 compat 模块，避免每个子系统各自 re-export。
+  - 建议路径：优先使用 `share/interfaces/__init__.py`、`share/types/__init__.py` 作为唯一出口；其余旧路径统一变成薄转发 shim，并记录迁移窗口（例如 2 个版本周期）。
 
-- Phase 2（清理技术债：重复定义/错误依赖/破损导入面）
-  - 目标：清理无引用/重复实现/同名不同义接口；修正落盘格式/路径口径（SSOT）。
-  - 手段：每个删除项必须列“引用点清单 + 替代路径 + 回滚方案 + 验证方式”，遵守 Import Linter 合约。
+- Phase 2（清理技术债：删除孤岛与重复实现）
+  - 目标：删除无引用/重复定义/错误依赖方向的实现；统一落盘格式/路径（SSOT）。
+  - 纪律：每个删除项必须给出（1）引用点检索清单；（2）替代路径；（3）验证命令；（4）回滚方式。
 
 - Phase 3（门禁固化：防止复发）
-  - 目标：用 Import Linter + 契约测试固化分层、依赖方向、兼容窗口。
-  - 手段：CI 中强制 `lint-imports`；对 compat alias 增加计数/告警与移除版本号。
+  - 目标：Import Linter + 契约测试固化分层与兼容边界；对新增 shim 做数量告警。
+  - 手段：CI 强制 import 规则检查；compat 模块设“白名单窗口”，超期必须移除。
 
 ## 回滚策略（可操作）
 
-- 兼容 shim 回滚：回滚对应单文件即可；回滚后旧调用方应 fail-fast 暴露 ImportError/TypeError（禁止静默降级）。
+- shim 回滚：单文件回滚即可；回滚后应通过 ImportError/TypeError fail-fast 暴露问题（禁止静默降级）。
 - 导出面回滚：回滚 `share/types/__init__.py` 与 `share/interfaces/__init__.py` 的聚合导出改动即可。
-- WebPerformance 链路回滚：回滚 `zinfra/web_performance/*` 的“初始化缺口补齐”，不会影响业务层，但会恢复到“构造期失败”的显式问题。
+- 签名对齐回滚：回滚具体 manager/adapter 的参数对齐改动即可；不建议回滚到“构造期崩溃”。
 
 ## 最小验证清单
 
-- 单测推进（每次只修 1 个失败点）：`docker compose exec app sh -lc "pytest -c pytest.safe.ini --maxfail=1 --disable-warnings -o cache_dir=/tmp/pytest_cache"`
-- 关键契约回归（示例）：`docker compose exec app sh -lc "pytest -c pytest.safe.ini tests/contracts/test_subpage_component_dependency_injection.py -q -o cache_dir=/tmp/pytest_cache"`
+- 逐失败点推进：`docker compose exec app sh -lc "pytest -c pytest.safe.ini --maxfail=1 --disable-warnings -o cache_dir=/tmp/pytest_cache --timeout=0"`
+- 仅验证收集期：`docker compose exec app sh -lc "pytest -c pytest.safe.ini --collect-only -o cache_dir=/tmp/pytest_cache --timeout=0"`
 
+## 附录：文件名匹配清单（节选）
+
+- 适配器/兼容相关（按文件名包含关键字）：
+  - `autogen/persistence/*_adapter.py`（持久化适配器族）。
+  - `indicators/training_adapter.py`、`indicators/training_utils_adapter.py`（训练域兼容适配层）。
+  - `news/ml/model_trainer_adapter.py`、`strategies/rl_strategy_adapter.py`（策略/训练适配层）。
+  - `zinfra/cache_compatibility_adapter.py`（缓存兼容层）。
+  - `docs/LEGACY_CODE_README.md`、`docs/rfc/RFC-delete-legacy-gap-and-unused-methods.md`（历史治理文档）。
