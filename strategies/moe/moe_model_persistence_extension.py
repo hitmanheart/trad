@@ -94,7 +94,6 @@ class MoEModelPersistenceExtension:
 
         """
         self.base_manager = base_manager
-        self._persistence = base_manager._persistence
         logger.info("MoE模型持久化扩展初始化完成")
 
     def save_moe_coordinator(
@@ -168,23 +167,23 @@ class MoEModelPersistenceExtension:
         try:
             logger.info(f"开始加载MoE协调器模型: {model_id}")
 
-            # 获取基础元数据
-            base_metadata_dict = self._persistence.get_metadata(model_id)
-            base_metadata = ModelMetadata.from_dict(base_metadata_dict)
+            model_obj, base_metadata = self.base_manager.load_model(
+                model_id=model_id,
+                model_class=None,
+                device=device,
+            )
 
-            # 提取MoE专用元数据
-            moe_metadata_dict = base_metadata_dict.get("moe_metadata", {})
+            moe_metadata_dict = base_metadata.training_config.get("moe_metadata", {})
             moe_metadata = MoEModelMetadata.from_dict(moe_metadata_dict)
 
-            # 根据模型格式选择加载方式
-            if base_metadata.model_format == ModelFormat.CUSTOM:
-                # 检查是否为分离存储
-                if moe_metadata.gating_model_path or moe_metadata.expert_model_paths:
-                    coordinator = self._load_separated_coordinator(model_id, moe_metadata, device)
+            storage_mode = base_metadata.training_config.get("storage_mode")
+            if storage_mode == "separated" or moe_metadata.gating_model_path or moe_metadata.expert_model_paths:
+                coordinator = self._load_separated_coordinator(model_id, moe_metadata, device)
+            else:
+                if isinstance(model_obj, MoECoordinator):
+                    coordinator = model_obj
                 else:
                     coordinator = self._load_unified_coordinator(model_id, device)
-            else:
-                coordinator = self._load_unified_coordinator(model_id, device)
 
             logger.info(f"MoE协调器模型加载成功: {model_id}")
             return coordinator, moe_metadata
@@ -635,3 +634,11 @@ def get_moe_persistence_extension() -> MoEModelPersistenceExtension:
     if _global_moe_persistence_extension is None:
         _global_moe_persistence_extension = create_moe_persistence_extension()
     return _global_moe_persistence_extension
+
+
+def get_moe_persistence() -> MoEModelPersistenceExtension:
+    """兼容入口：历史调用方/测试 patch 的持久化获取函数。
+
+    真实 SSOT 为 :func:`get_moe_persistence_extension`，此函数仅做薄转发。
+    """
+    return get_moe_persistence_extension()

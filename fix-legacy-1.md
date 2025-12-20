@@ -20,6 +20,7 @@
 - `a55b29c90`：数据管理页下载入口统一走 `DownloadMixin` 的验证与准备流程。
 - `3f6da2991`：补齐 `IServiceRegistry.get_service_info`（迁移期契约面）。
 - `3c54cfc2e`：`ExpertModelFactory` 允许 `str` 类型参数（兼容旧调用/配置）。
+- (current) MoE persistence contract: add `get_moe_persistence`, make `MoETrainingEngine.save_model/load_model` call persistence, and remove `MoEModelPersistenceExtension` dependency on private `_persistence`.
 
 ## 当前失败概览（需要按失败簇推进）
 

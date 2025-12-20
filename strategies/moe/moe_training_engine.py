@@ -177,7 +177,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         self.moe_coordinator = moe_coordinator or self._create_moe_coordinator()
         self.metrics_collector = metrics_collector or self._create_metrics_collector()
         self.data_pipeline = data_pipeline or self._create_data_pipeline()
-        self.persistence = persistence or self._create_persistence()
+        # 持久化能力只在 save/load 时需要；构造阶段保持惰性初始化，便于测试 patch 与
+        # 上层按需注入（避免在 __init__ 中绑定具体持久化实现）。
+        self.persistence = persistence
 
         # 训练状态
         self.current_epoch = 0
@@ -408,7 +410,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
     def _create_persistence(self):
         """创建持久化组件"""
-        return "persistence_instance"
+        from .moe_model_persistence_extension import get_moe_persistence
+
+        return get_moe_persistence()
 
     def train(
         self,
@@ -812,8 +816,11 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 model_id = f"{expert_id}_{timestamp}"
 
             try:
+                persistence = self.persistence or self._create_persistence()
+                self.persistence = persistence
+
                 # 使用MoEModelPersistenceExtension保存专家模型
-                path = self.persistence.save_expert_model(
+                path = persistence.save_expert_model(
                     expert=expert,
                     expert_id=expert_id,
                     model_id=model_id,
@@ -862,8 +869,11 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             model_id = f"gating_{timestamp}"
 
         try:
+            persistence = self.persistence or self._create_persistence()
+            self.persistence = persistence
+
             # 使用MoEModelPersistenceExtension保存门控网络
-            path = self.persistence.save_gating_network(
+            path = persistence.save_gating_network(
                 gating_network=gating_network,
                 model_id=model_id,
                 trainer_id=self.trader_id or "moe_trainer",
@@ -1304,7 +1314,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                     if expert_model and hasattr(expert_model, "state_dict"):
                         try:
                             model_id = f"{base_model_id}_{expert_name}"
-                            path = self.persistence.save_expert_model(
+                            persistence = self.persistence or self._create_persistence()
+                            self.persistence = persistence
+                            path = persistence.save_expert_model(
                                 expert=expert_model,
                                 expert_id=expert_name,
                                 model_id=model_id,
@@ -1324,7 +1336,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 if hasattr(self.gating_network, "state_dict"):
                     try:
                         model_id = f"{base_model_id}_gating"
-                        path = self.persistence.save_gating_network(
+                        persistence = self.persistence or self._create_persistence()
+                        self.persistence = persistence
+                        path = persistence.save_gating_network(
                             gating_network=self.gating_network,
                             model_id=model_id,
                             trainer_id=self.trader_id or "moe_trainer",
@@ -2005,11 +2019,22 @@ class MoETrainingEngine(UnifiedTrainingEngine):
     def load_model(self, model_path: str) -> bool:
         """加载已保存的模型"""
         try:
-            # 模拟模型加载逻辑
             logger.info(f"加载模型: {model_path}")
 
-            # 这里应该实现实际的模型加载逻辑
-            # 暂时返回成功状态
+            persistence = self.persistence or self._create_persistence()
+            self.persistence = persistence
+
+            loaded = persistence.load_moe_coordinator(model_path)
+            if isinstance(loaded, tuple) and len(loaded) == 2:
+                coordinator, _ = loaded
+            else:
+                coordinator = loaded
+
+            self.moe_coordinator = coordinator
+            if coordinator is not None:
+                self.gating_network = getattr(coordinator, "gating_network", self.gating_network)
+                self.expert_models = getattr(coordinator, "experts", self.expert_models)
+
             return True
 
         except Exception as e:
@@ -2019,12 +2044,48 @@ class MoETrainingEngine(UnifiedTrainingEngine):
     def save_model(self, model_path: str) -> str:
         """保存模型"""
         try:
-            # 模拟模型保存逻辑
             logger.info(f"保存模型到: {model_path}")
 
-            # 这里应该实现实际的模型保存逻辑
-            # 暂时返回模型路径
-            return model_path
+            persistence = self.persistence or self._create_persistence()
+            self.persistence = persistence
+
+            coordinator = self.moe_coordinator
+            if not isinstance(coordinator, MoECoordinator):
+                coordinator = self.create_model()
+            if not isinstance(coordinator, MoECoordinator):
+                raise RuntimeError("MoETrainingEngine.save_model requires MoECoordinator")
+
+            from .moe_model_persistence_extension import MoEModelMetadata
+
+            training_config = self.config.__dict__ if hasattr(self.config, "__dict__") else {}
+            moe_metadata = MoEModelMetadata(
+                num_experts=int(getattr(self.config, "num_experts", 0) or 0),
+                expert_types=[f"expert_{i}" for i in range(int(getattr(self.config, "num_experts", 0) or 0))],
+                gating_strategy="unknown",
+                input_dim=int(getattr(self.moe_config, "input_dim", 0) or 0),
+                gating_network_config={"hidden_dims": getattr(self.config, "gating_hidden_dims", [])},
+                expert_configs={"hidden_dims": getattr(self.config, "expert_hidden_dims", [])},
+                coordinator_config={"trainer_id": self.trader_id or "moe_trainer"},
+                training_mode="joint",
+                joint_training_epochs=int(getattr(self.config, "epochs", 0) or 0),
+                gating_training_epochs=0,
+                expert_training_epochs=0,
+                gating_metrics={},
+                expert_metrics={},
+                joint_metrics={},
+            )
+
+            saved_path = persistence.save_moe_coordinator(
+                coordinator=coordinator,
+                model_id=model_path,
+                trainer_id=self.trader_id or "moe_trainer",
+                training_config=training_config,
+                moe_metadata=moe_metadata,
+                storage_mode="unified",
+            )
+
+            self.moe_coordinator = coordinator
+            return saved_path
 
         except Exception as e:
             logger.error(f"模型保存失败: {e!s}")
