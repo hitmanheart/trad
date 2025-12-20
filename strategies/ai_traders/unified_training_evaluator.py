@@ -37,9 +37,8 @@ class UnifiedTrainingEvaluator:
 
     def __init__(
         self,
-        *,
-        evaluator: IModelEvaluator | None = None,
         config: dict[str, Any] | None = None,
+        evaluator: IModelEvaluator | None = None,
         reward_config: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
@@ -149,7 +148,9 @@ class UnifiedTrainingEvaluator:
         model_or_engine: Any = None,
         test_data: Any = None,
         **kwargs: Any,
-    ) -> EvaluationResponse:
+    ) -> EvaluationResponse | EvaluationResult:
+        # 兼容：部分调用方/单测期望直接返回 EvaluationResult（不包 EvaluationResponse）
+        return_result_only = isinstance(request, EvaluationConfig)
         start_time = datetime.now()
 
         normalized = self._normalize_request(request)
@@ -172,7 +173,8 @@ class UnifiedTrainingEvaluator:
                     evaluation_end_time=datetime.now(),
                     evaluation_duration_seconds=0.0,
                 )
-                return EvaluationResponse(result=result, processing_time_ms=0.0)
+                response = EvaluationResponse(result=result, processing_time_ms=0.0)
+                return response.result if return_result_only else response
 
         config.evaluator_type = evaluator_type
         self.logger.info("开始评估，类型: %s", getattr(evaluator_type, "value", str(evaluator_type)))
@@ -213,7 +215,8 @@ class UnifiedTrainingEvaluator:
             result.evaluation_end_time = end_time
             result.evaluation_duration_seconds = duration
             self.logger.info("评估完成，耗时: %.2f 秒", duration)
-            return EvaluationResponse(result=result, processing_time_ms=duration * 1000.0)
+            response = EvaluationResponse(result=result, processing_time_ms=duration * 1000.0)
+            return response.result if return_result_only else response
 
         except Exception as exc:  # noqa: BLE001
             self.logger.error("评估过程出错: %s", exc)
@@ -229,7 +232,8 @@ class UnifiedTrainingEvaluator:
                 evaluation_end_time=datetime.now(),
                 evaluation_duration_seconds=0.0,
             )
-            return EvaluationResponse(result=result, processing_time_ms=0.0)
+            response = EvaluationResponse(result=result, processing_time_ms=0.0)
+            return response.result if return_result_only else response
 
     def evaluate_rl_model(self, model: Any, env: Any, episodes: int = 10) -> dict[str, Any]:
         """最小 RL 评估接口（用于单测契约；不依赖 RL 运行时）。"""

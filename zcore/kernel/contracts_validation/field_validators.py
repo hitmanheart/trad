@@ -27,11 +27,11 @@ class FieldValidator:
         operator = rule.get("operator", "==")
 
         if not field1 or not field2:
-            errors.append("字段比较规则缺少必要字段")
+            errors.append("필드 간 검증 실패: 규칙에 필요한 필드가 없습니다")
             return errors
 
         if field1 not in data or field2 not in data:
-            errors.append(f"比较字段缺失: {field1} 或 {field2}")
+            errors.append(f"필드 간 검증 실패: 필드 누락 ({field1}, {field2})")
             return errors
 
         value1 = data[field1]
@@ -39,17 +39,17 @@ class FieldValidator:
 
         try:
             if operator == ">" and not (value1 > value2):
-                errors.append(f"字段比较失败: {field1}({value1}) > {field2}({value2})")
+                errors.append(f"필드 간 검증 실패: {field1}({value1}) > {field2}({value2})")
             elif operator == "<" and not (value1 < value2):
-                errors.append(f"字段比较失败: {field1}({value1}) < {field2}({value2})")
+                errors.append(f"필드 간 검증 실패: {field1}({value1}) < {field2}({value2})")
             elif operator == "==" and not (value1 == value2):
-                errors.append(f"字段比较失败: {field1}({value1}) == {field2}({value2})")
+                errors.append(f"필드 간 검증 실패: {field1}({value1}) == {field2}({value2})")
             elif operator == ">=" and not (value1 >= value2):
-                errors.append(f"字段比较失败: {field1}({value1}) >= {field2}({value2})")
+                errors.append(f"필드 간 검증 실패: {field1}({value1}) >= {field2}({value2})")
             elif operator == "<=" and not (value1 <= value2):
-                errors.append(f"字段比较失败: {field1}({value1}) <= {field2}({value2})")
+                errors.append(f"필드 간 검증 실패: {field1}({value1}) <= {field2}({value2})")
         except (TypeError, ValueError) as e:
-            errors.append(f"字段比较类型错误: {e}")
+            errors.append(f"필드 간 검증 실패: 타입 오류 ({e})")
 
         return errors
 
@@ -71,17 +71,17 @@ class FieldValidator:
         tolerance = rule.get("tolerance", 0)
 
         if not fields:
-            errors.append("求和验证规则缺少字段列表")
+            errors.append("합계 검증 실패: 규칙에 fields가 없습니다")
             return errors
 
         if expected_sum is None:
-            errors.append("求和验证规则缺少期望值")
+            errors.append("합계 검증 실패: 규칙에 expected_sum이 없습니다")
             return errors
 
         # 检查所有字段是否存在
         missing_fields = [field for field in fields if field not in data]
         if missing_fields:
-            errors.append(f"求和验证字段缺失: {', '.join(missing_fields)}")
+            errors.append(f"합계 검증 실패: 필드 누락 ({', '.join(missing_fields)})")
             return errors
 
         try:
@@ -91,10 +91,10 @@ class FieldValidator:
             # 检查是否在容差范围内
             if abs(actual_sum - expected_sum) > tolerance:
                 errors.append(
-                    f"求和验证失败: 实际值 {actual_sum}, 期望值 {expected_sum}, "
-                    f"容差 {tolerance}",
+                    f"합계 검증 실패: 실제값 {actual_sum}, 기대값 {expected_sum}, "
+                    f"허용오차 {tolerance}",
                 )
         except (TypeError, ValueError) as e:
-            errors.append(f"求和验证计算错误: {e}")
+            errors.append(f"합계 검증 실패: 계산 오류 ({e})")
 
         return errors

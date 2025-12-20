@@ -73,10 +73,7 @@ class ConstraintValidator:
                 # 检查必需字段是否存在
                 for required_field in required_fields:
                     if required_field not in data or data[required_field] is None:
-                        errors.append(
-                            f"当 {condition_field}={condition_value} 时，"
-                            f"字段 {required_field} 为必需",
-                        )
+                        errors.append(f"필수 필드 누락: {required_field}")
 
         return errors
 

@@ -145,7 +145,55 @@ class DataProcessor:
         return df
 
 
-def load_stock_daily_impl(
+
+def load_stock_daily_impl(*args, **kwargs) -> pd.DataFrame | None:
+    """股票日线数据加载实现（兼容 wrapper）。
+
+    兼容两种调用方式：
+        1) 生产/脚本：关键字参数（symbol/start_date/end_date/adjust/pro_api/...）
+        2) 旧测试/旧调用：位置参数（pro_api, rate_limiter, mapper, schema_validator, symbol_converter, symbol, start_date, end_date, ...）
+
+    """
+    if kwargs:
+        # 关键字调用（主路径）
+        return _load_stock_daily_impl_kwargs(
+            symbol=kwargs.get("symbol"),
+            start_date=kwargs.get("start_date"),
+            end_date=kwargs.get("end_date"),
+            adjust=kwargs.get("adjust", "qfq"),
+            pro_api=kwargs.get("pro_api"),
+            rate_limiter=kwargs.get("rate_limiter"),
+            mapper=kwargs.get("mapper"),
+            schema_validator=kwargs.get("schema_validator"),
+            symbol_converter=kwargs.get("symbol_converter"),
+            rate_limit_retry_count=int(kwargs.get("rate_limit_retry_count", 3)),
+            **{k: v for k, v in kwargs.items() if k not in {
+                "symbol", "start_date", "end_date", "adjust", "pro_api", "rate_limiter", "mapper",
+                "schema_validator", "symbol_converter", "rate_limit_retry_count"
+            }},
+        )
+
+    # 旧位置参数兼容
+    if len(args) >= 8 and hasattr(args[0], "daily"):
+        pro_api, rate_limiter, mapper, schema_validator, symbol_converter, symbol, start_date, end_date, *rest = args
+        adjust = rest[0] if len(rest) >= 1 else "qfq"
+        rate_limit_retry_count = int(rest[1]) if len(rest) >= 2 else 3
+        return _load_stock_daily_impl_kwargs(
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
+            adjust=adjust,
+            pro_api=pro_api,
+            rate_limiter=rate_limiter,
+            mapper=mapper,
+            schema_validator=schema_validator,
+            symbol_converter=symbol_converter,
+            rate_limit_retry_count=rate_limit_retry_count,
+        )
+
+    raise TypeError("load_stock_daily_impl: unsupported call signature")
+
+def _load_stock_daily_impl_kwargs(
     symbol: str,
     start_date: str,
     end_date: str,

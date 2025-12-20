@@ -89,9 +89,9 @@ class DataContract:
         # 检查必需字段
         for field_name in self.required_fields:
             if field_name not in data:
-                errors.append(f"缺少必需字段: {field_name}")
+                errors.append(f"필수 필드 누락: {field_name}")
             elif data[field_name] is None:
-                errors.append(f"必需字段不能为空: {field_name}")
+                errors.append(f"필수 필드가 None인 경우: {field_name}")
 
         # 检查未知字段
         known_fields = set(self.all_fields)
@@ -99,7 +99,7 @@ class DataContract:
         unknown_fields = data_fields - known_fields
 
         if unknown_fields:
-            warnings.append(f"发现未知字段: {', '.join(unknown_fields)}")
+            warnings.append(f"알 수 없는 필드: {', '.join(sorted(unknown_fields))}")
 
         # 应用验证规则
         for field_name, rules in self.validation_rules.items():
@@ -128,32 +128,32 @@ class DataContract:
             expected_type = rules["type"]
             if not isinstance(value, expected_type):
                 errors.append(
-                    f"字段 {field_name} 类型错误, 期望 {expected_type.__name__}, "
-                    f"实际 {type(value).__name__}",
+                    f"필드 {field_name} 타입 오류: "
+                    f"expected={expected_type.__name__}, actual={type(value).__name__}",
                 )
 
         # 长度检查
         if "min_length" in rules and hasattr(value, "__len__"):
             if len(value) < rules["min_length"]:
-                errors.append(f"字段 {field_name} 长度不足, 最小长度 {rules['min_length']}")
+                errors.append(f"필드 {field_name} 길이 부족: 최소 길이 {rules['min_length']}")
 
         if "max_length" in rules and hasattr(value, "__len__"):
             if len(value) > rules["max_length"]:
-                errors.append(f"字段 {field_name} 长度超限, 最大长度 {rules['max_length']}")
+                errors.append(f"필드 {field_name} 길이 초과: 최대 길이 {rules['max_length']}")
 
         # 数值范围检查
         if "min_value" in rules and isinstance(value, int | float):
             if value < rules["min_value"]:
-                errors.append(f"字段 {field_name} 值过小, 最小值 {rules['min_value']}")
+                errors.append(f"필드 {field_name} 값이 작음: 최소값 {rules['min_value']}")
 
         if "max_value" in rules and isinstance(value, int | float):
             if value > rules["max_value"]:
-                errors.append(f"字段 {field_name} 值过大, 最大值 {rules['max_value']}")
+                errors.append(f"필드 {field_name} 값이 큼: 최대값 {rules['max_value']}")
 
         # 枚举值检查
         if "allowed_values" in rules:
             if value not in rules["allowed_values"]:
-                errors.append(f"字段 {field_name} 值不在允许范围内: {rules['allowed_values']}")
+                errors.append(f"값이 허용 값에 포함되지 않음: {field_name}")
 
         return errors
 
@@ -169,6 +169,10 @@ class DataContract:
 
         for constraint_name, constraint_config in self.constraints.items():
             try:
+                # 配置兼容：测试中使用的简写名称
+                if constraint_name == "conditional_required":
+                    constraint_name = "conditional_required_fields"
+
                 if constraint_name == "unique_fields":
                     # 唯一字段验证
                     unique_fields = constraint_config.get("fields", [])
@@ -200,7 +204,7 @@ class DataContract:
                     errors.extend(validator.validate_business_rules(data, business_rules))
 
             except Exception as e:
-                errors.append(f"约束验证异常 {constraint_name}: {e}")
+                errors.append(f"제약 검증 예외 {constraint_name}: {e}")
 
         return errors
 
