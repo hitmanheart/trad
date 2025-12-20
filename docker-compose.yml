@@ -89,6 +89,9 @@ services:
     networks:
       - trad-net
     restart: unless-stopped
+    healthcheck:
+      disable: true
+
 
   api:
     build: .
