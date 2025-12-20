@@ -21,6 +21,15 @@
 - `3f6da2991`：补齐 `IServiceRegistry.get_service_info`（迁移期契约面）。
 - `3c54cfc2e`：`ExpertModelFactory` 允许 `str` 类型参数（兼容旧调用/配置）。
 - (current) MoE persistence contract: add `get_moe_persistence`, make `MoETrainingEngine.save_model/load_model` call persistence, and remove `MoEModelPersistenceExtension` dependency on private `_persistence`.
+- `bdd0cec8c`：训练链路与 legacy 兼容修复一揽子收敛：
+  - `UnifiedTrainingEngine`：`data/raw_data` 兼容、RL 数据准备按 mode 返回类型对齐、RL 执行补齐 `config/data` 参数；
+  - `OpportunisticTrader`：注入 RL 环境工厂、训练调用契约对齐（传 `custom_params`）、`create_environment` 兼容标准 OHLCV 数据；
+  - `TradingEnv`：对 scaler/state 做 NaN/inf 清洗、降低 step 内日志噪音；
+  - `AppConfig._validate_dependencies`：对齐容器 `validate_dependencies` 契约并 fail-fast；
+  - `UnifiedDataManager`：补 `StockDataLoader/FundDataLoader/IndexDataLoader` patch 面；
+  - `EnvironmentDataPartitioner`：默认 MarketEnvJudge 回退与工厂注入兼容；
+  - `TushareLoader`：补 `get_stock_data/get_index_data` 兼容入口。
+- `880bd6354`：`TribeManager` 初始化日志引用 `_name`（修复 `_manager_name` 缺失导致合同测试 setup 直接报错）。
 
 ## 当前失败概览（需要按失败簇推进）
 
