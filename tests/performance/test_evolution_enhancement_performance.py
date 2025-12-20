@@ -33,9 +33,9 @@ class TestEvolutionEnhancementPerformance(BaseTestCase):
     )
     MEMORY_GROWTH_THRESHOLD = 50 * 1024 * 1024  # Memory growth should not exceed 50MB
 
-    def setup_method(self):
+    def setup_method(self, method=None):
         """Set up test environment."""
-        super().setup_method()
+        super().setup_method(method)
 
         # Set fixed random seed
         np.random.seed(42)
