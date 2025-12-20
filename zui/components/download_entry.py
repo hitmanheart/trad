@@ -21,8 +21,8 @@ class DownloadEntry:
     def render_download_button(
         button_text: str,
         button_key: str,
-        download_config: dict[str, Any],
-        on_confirm: Callable[[], None],
+        download_config: dict[str, Any] | None = None,
+        on_confirm: Callable[[], None] | None = None,
         disabled: bool = False,
         button_type: str = "primary",
     ) -> bool:
@@ -45,7 +45,9 @@ class DownloadEntry:
             return False
 
         if st.button(button_text, key=button_key, type=button_type):
-            on_confirm()
+            _ = download_config  # 预留：未来可用于确认弹窗/审计信息
+            if callable(on_confirm):
+                on_confirm()
             return True
 
         return False
@@ -69,6 +71,8 @@ class DownloadEntry:
             dict: 初始化的进度状态（同时写入 st.session_state）
 
         """
+        if not isinstance(progress_key, str) or not progress_key:
+            raise ValueError("progress_key must be a non-empty string")
         now = time.time()
 
         initial_state: dict[str, Any] = {
@@ -121,11 +125,12 @@ class DownloadEntry:
         st.session_state[progress_key] = state
         return st.session_state[progress_key]
 
+    @staticmethod
     def start_background_download(
         task_name: str,
         download_func: Callable[[], Any],
         progress_key: str,
-        data_name: str,
+        data_name: str = "",
         trace_id: str | None = None,
     ) -> None:
         """启动后台下载任务
@@ -218,7 +223,7 @@ class DownloadEntry:
     def start_threaded_download(
         download_func: Callable[[], Any],
         progress_key: str,
-        data_name: str,
+        data_name: str = "",
         trace_id: str | None = None,
     ) -> threading.Thread:
         """启动线程下载
@@ -309,6 +314,72 @@ class DownloadEntry:
         thread.start()
 
         return thread
+
+    @staticmethod
+    def render_download_confirmation(
+        title: str,
+        download_items: list[str],
+        button_text: str = "开始下载",
+        button_key: str = "download_confirm",
+    ) -> bool:
+        """渲染下载确认提示（契约方法）"""
+        st.markdown(f"### {title}")
+        if download_items:
+            st.info("将下载以下项目：\n- " + "\n- ".join(download_items))
+        else:
+            st.info("无下载项目")
+        return bool(st.button(button_text, key=button_key))
+
+    @staticmethod
+    def update_download_history(
+        history_key: str,
+        record: dict[str, Any],
+        max_records: int = 10,
+    ) -> None:
+        """更新下载历史记录（契约方法）"""
+        if history_key not in st.session_state or not isinstance(st.session_state.get(history_key), list):
+            st.session_state[history_key] = []
+
+        entry = {"time": time.time(), **(record or {})}
+        st.session_state[history_key].insert(0, entry)
+        st.session_state[history_key] = st.session_state[history_key][: int(max_records)]
+
+    @staticmethod
+    def check_download_timeout(progress_key: str, timeout_seconds: int = 300) -> bool:
+        """检查下载是否超时（契约方法）"""
+        state = st.session_state.get(progress_key)
+        if not isinstance(state, dict):
+            return False
+
+        started_at = state.get("started_at") or state.get("start_time")
+        if not isinstance(started_at, (int, float)):
+            return False
+
+        if not state.get("is_running", False):
+            return False
+
+        return (time.time() - float(started_at)) > float(timeout_seconds)
+
+    @staticmethod
+    def handle_download_retry(
+        progress_key: str,
+        download_func: Callable[[], Any],
+        data_name: str,
+        max_retries: int = 3,
+        retry_interval: int = 30,
+    ) -> bool:
+        """下载重试逻辑（契约方法）"""
+        state = DownloadEntry.initialize_progress_state(progress_key, data_name, max_retries=max_retries)
+        for attempt in range(int(max_retries)):
+            try:
+                state["retry_count"] = attempt
+                result = download_func()
+                return bool(result is not None or result is True)
+            except Exception as e:  # noqa: BLE001
+                state.setdefault("errors", []).append(str(e))
+                if attempt < int(max_retries) - 1:
+                    time.sleep(int(retry_interval))
+        return False
 
     @staticmethod
     def show_download_status(progress_key: str) -> None:
