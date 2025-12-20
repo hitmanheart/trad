@@ -59,6 +59,34 @@ class UnifiedTrainingEvaluator:
             raise ValueError("evaluator is required")
         self._evaluator = evaluator
 
+    def _initialize_evaluators(self) -> None:
+        """兼容旧调用链/测试：初始化内部评估组件（幂等）。"""
+        if getattr(self, "_reward_mechanism", None) is None:
+            self._reward_mechanism = _SimpleRewardMechanism()
+
+    def _ensure_evaluator_initialized(self) -> None:
+        """兼容旧调用链/测试：确保内部组件已初始化（幂等）。"""
+        self._initialize_evaluators()
+
+    def calculate_performance_metrics(self, performance_data: dict[str, Any]) -> PerformanceMetrics:
+        """兼容旧调用链/测试：从 performance dict 生成 PerformanceMetrics。"""
+        total_return = float(performance_data.get("total_return", 0.0) or 0.0)
+        max_drawdown = float(performance_data.get("max_drawdown", 0.0) or 0.0)
+        volatility = float(performance_data.get("volatility", 0.0) or 0.0)
+        sharpe_ratio = float(performance_data.get("sharpe_ratio", 0.0) or 0.0)
+        sortino_ratio = float(performance_data.get("sortino_ratio", 0.0) or 0.0)
+
+        metrics = PerformanceMetrics(
+            total_return=total_return,
+            annualized_return=total_return,
+            cumulative_return=total_return,
+            max_drawdown=max_drawdown,
+            volatility=volatility,
+            sharpe_ratio=sharpe_ratio,
+            sortino_ratio=sortino_ratio,
+        )
+        return metrics
+
     def get_supported_modes(self) -> list[EvaluationMode]:
         """返回评估器支持的 EvaluationMode 列表（契约方法）。"""
         return list(EvaluationMode)
@@ -149,6 +177,23 @@ class UnifiedTrainingEvaluator:
         test_data: Any = None,
         **kwargs: Any,
     ) -> EvaluationResponse | EvaluationResult:
+        # 兼容：旧 SSOT adapter 调用方式：evaluate(performance_dict, EvaluationConfig) -> EvaluationResult
+        if isinstance(model_or_engine, EvaluationConfig) and isinstance(request, dict) and test_data is None:
+            self._ensure_evaluator_initialized()
+            metrics = self.calculate_performance_metrics(request)
+            overall_fitness = float(self._reward_mechanism.calculate_reward(request))
+            return EvaluationResult(
+                evaluator_type=model_or_engine.evaluator_type,
+                evaluation_mode=model_or_engine.evaluation_mode,
+                success=True,
+                performance_metrics=metrics,
+                overall_fitness=overall_fitness,
+                fitness_components={},
+                portfolio_history=[],
+                trade_history=[],
+                metadata={"evaluation_type": "legacy_ssot_adapter"},
+            )
+
         # 兼容：部分调用方/单测期望直接返回 EvaluationResult（不包 EvaluationResponse）
         return_result_only = isinstance(request, EvaluationConfig)
         start_time = datetime.now()
@@ -234,6 +279,41 @@ class UnifiedTrainingEvaluator:
             )
             response = EvaluationResponse(result=result, processing_time_ms=0.0)
             return response.result if return_result_only else response
+
+
+class _SimpleRewardMechanism:
+    """最小 reward mechanism（仅用于兼容测试/适配层）。"""
+
+    def __init__(self) -> None:
+        self.reward_functions = [
+            self._reward_by_return,
+            self._reward_by_sharpe,
+            self._reward_by_drawdown,
+        ]
+
+    @staticmethod
+    def _clamp(value: float, lo: float = 0.0, hi: float = 10.0) -> float:
+        return max(lo, min(hi, float(value)))
+
+    def _reward_by_return(self, perf: dict[str, Any]) -> float:
+        total_return = float(perf.get("total_return", 0.0) or 0.0)
+        # [-0.1, 0.3] -> [0, 8] roughly, clamp to [0,10]
+        return self._clamp((total_return + 0.1) * 20.0)
+
+    def _reward_by_sharpe(self, perf: dict[str, Any]) -> float:
+        sharpe = float(perf.get("sharpe_ratio", 0.0) or 0.0)
+        return self._clamp(sharpe * 2.0 + 2.0)
+
+    def _reward_by_drawdown(self, perf: dict[str, Any]) -> float:
+        dd = float(perf.get("max_drawdown", 0.0) or 0.0)
+        dd_abs = abs(dd)
+        return self._clamp(10.0 - dd_abs * 100.0)
+
+    def calculate_reward(self, performance_data: dict[str, Any]) -> float:
+        values = [float(fn(performance_data)) for fn in self.reward_functions]
+        if not values:
+            return 0.0
+        return self._clamp(sum(values) / len(values))
 
     def evaluate_rl_model(self, model: Any, env: Any, episodes: int = 10) -> dict[str, Any]:
         """最小 RL 评估接口（用于单测契约；不依赖 RL 运行时）。"""

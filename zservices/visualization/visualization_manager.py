@@ -46,7 +46,14 @@ class VisualizationManager(UnifiedManager):
             **kwargs: 其他初始化参数
         """
         effective_config = self._resolve_effective_config(config=config, config_manager=config_manager)
-        super().__init__(name="visualization_manager", config=effective_config, logger=logger)
+        # UnifiedManager 默认会在构造期间 auto_initialize；这里显式关闭，避免子类属性尚未建立时触发 _initialize_impl。
+        super().__init__(
+            name="visualization_manager",
+            config=effective_config,
+            config_manager=config_manager,
+            logger=logger,
+            auto_initialize=False,
+        )
 
         self.manager_name = "visualization_manager"
         # 兼容：部分旧测试/调用方使用 _manager_name 字段

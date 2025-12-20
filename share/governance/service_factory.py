@@ -1,6 +1,6 @@
 """Service Factory
 
-服务工厂，负责创建和管理各种服务实例。
+服务工厂与注册表（Share 层契约实现）。
 """
 
 import logging
@@ -34,11 +34,19 @@ class ServiceGovernanceBase:
         self._init_trace_id = generate_trace_id()
         self._health_status = ServiceHealthStatus.UNKNOWN
 
-    def get_health_status(self) -> str:
+    @property
+    def health_status(self) -> ServiceHealthStatus:
+        return self._health_status
+
+    @property
+    def start_time(self) -> datetime:
+        return self._service_start_time
+
+    def get_health_status(self) -> ServiceHealthStatus:
         """获取服务健康状态"""
         return self._health_status
 
-    def set_health_status(self, status: str) -> None:
+    def set_health_status(self, status: ServiceHealthStatus) -> None:
         """设置服务健康状态"""
         self._health_status = status
         self.logger.info(
@@ -49,6 +57,14 @@ class ServiceGovernanceBase:
                 "health_status": status,
             },
         )
+
+    def get_service_info(self) -> dict[str, Any]:
+        """获取服务信息（Share 层契约）。"""
+        return {
+            "service_name": self.service_name,
+            "health_status": self._health_status,
+            "start_time": self._service_start_time,
+        }
 
     def health_check(self) -> dict[str, Any]:
         """健康检查"""
@@ -92,17 +108,20 @@ class ServiceRegistry:
         self.logger = logging.getLogger("ServiceRegistry")
 
     def register_service(
-        self, service: ServiceGovernanceBase, config: dict[str, Any] | None = None,
-    ):
+        self,
+        service_name: str,
+        service: ServiceGovernanceBase,
+        config: dict[str, Any] | None = None,
+    ) -> None:
         """注册服务实例
 
         Args:
+            service_name: 注册名（外部可见的服务键）
             service: 服务实例
             config: 服务配置
 
         """
         with self._lock:
-            service_name = service.service_name
             self._services[service_name] = service
             if config:
                 self._service_configs[service_name] = config
@@ -115,7 +134,7 @@ class ServiceRegistry:
                 },
             )
 
-    def get_service(self, service_name: str) -> ServiceGovernanceBase | None:
+    def get_service(self, service_name: str) -> ServiceGovernanceBase:
         """获取服务实例
 
         Args:
@@ -126,7 +145,24 @@ class ServiceRegistry:
 
         """
         with self._lock:
-            return self._services.get(service_name)
+            if service_name not in self._services:
+                raise KeyError(f"Service '{service_name}' not found")
+            return self._services[service_name]
+
+    def list_services(self) -> list[str]:
+        """列出所有已注册服务名。"""
+        with self._lock:
+            return list(self._services.keys())
+
+    def get_service_info(self, service_name: str) -> dict[str, Any]:
+        """获取指定服务的信息。"""
+        service = self.get_service(service_name)
+        return service.get_service_info()
+
+    def health_check(self, service_name: str) -> ServiceHealthStatus:
+        """获取指定服务健康状态。"""
+        service = self.get_service(service_name)
+        return service.get_health_status()
 
     def get_all_services(self) -> dict[str, ServiceGovernanceBase]:
         """获取所有服务实例"""
@@ -141,18 +177,20 @@ class ServiceRegistry:
 
         """
         with self._lock:
-            if service_name in self._services:
-                service = self._services.pop(service_name)
-                self._service_configs.pop(service_name, None)
-                service.stop()
+            if service_name not in self._services:
+                raise KeyError(f"Service '{service_name}' not found")
 
-                self.logger.info(
-                    f"服务注销成功: {service_name}",
-                    extra={
-                        "service_name": service_name,
-                        "trace_id": generate_trace_id(),
-                    },
-                )
+            service = self._services.pop(service_name)
+            self._service_configs.pop(service_name, None)
+            service.stop()
+
+            self.logger.info(
+                f"服务注销成功: {service_name}",
+                extra={
+                    "service_name": service_name,
+                    "trace_id": generate_trace_id(),
+                },
+            )
 
     def health_check_all(self) -> dict[str, dict[str, Any]]:
         """检查所有服务健康状态"""
@@ -185,7 +223,7 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
 
     def create_service(
         self,
-        service_type: str,
+        service_type,
         service_name: str | None = None,
         config: dict[str, Any] | None = None,
         **kwargs,
@@ -193,7 +231,7 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
         """创建服务实例
 
         Args:
-            service_type: 服务类型
+            service_type: 服务类型（支持传入服务类）
             service_name: 服务名称
             config: 服务配置
             **kwargs: 额外参数
@@ -206,13 +244,17 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
 
         """
         if service_name is None:
-            service_name = f"{service_type}_{generate_trace_id()[:8]}"
+            service_name = f"service_{generate_trace_id()[:8]}"
 
-        # 创建基础服务实例
-        service = ServiceGovernanceBase(service_name, self.config_manager)
+        # 支持传入服务类（Share 层契约）
+        if isinstance(service_type, type) and issubclass(service_type, ServiceGovernanceBase):
+            service = service_type(service_name, **kwargs)
+        else:
+            # 兼容：允许传入字符串 service_type
+            service = ServiceGovernanceBase(service_name, self.config_manager)
 
-        # 注册服务
-        self.registry.register_service(service, config)
+        # 注册服务（以 service_name 作为注册键）
+        self.registry.register_service(service_name, service, config)
 
         self.logger.info(
             f"服务创建成功: {service_type} -> {service_name}",
@@ -227,7 +269,27 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
 
     def get_service(self, service_name: str) -> ServiceGovernanceBase | None:
         """获取服务实例"""
-        return self.registry.get_service(service_name)
+        try:
+            return self.registry.get_service(service_name)
+        except KeyError:
+            return None
+
+    def register_service(
+        self,
+        service_name: str,
+        service: ServiceGovernanceBase,
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        """通过工厂注册服务（契约方法）。"""
+        self.registry.register_service(service_name, service, config)
+
+    def get_registry(self) -> ServiceRegistry:
+        """获取注册表（契约方法）。"""
+        return self.registry
+
+    def health_check_all(self) -> dict[str, dict[str, Any]]:
+        """检查所有服务健康状态（契约方法）。"""
+        return self.registry.health_check_all()
 
     def get_all_services(self) -> dict[str, ServiceGovernanceBase]:
         """获取所有服务实例"""

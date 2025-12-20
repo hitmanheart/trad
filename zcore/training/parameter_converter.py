@@ -50,6 +50,7 @@ class ParameterConverter:
     # 参数字段映射规则
     FIELD_MAPPING = {
         # 基础参数映射
+        "epochs": "epochs",
         "n_epochs": "epochs",
         "num_epochs": "epochs",
         "training_epochs": "epochs",
@@ -119,12 +120,18 @@ class ParameterConverter:
                 legacy_config, algorithm, migration_info,
             )
 
+            # 4.1 提取模型/环境参数（保持 legacy 字段同时提供结构化字段）
+            model_params = ParameterConverter._extract_model_params(legacy_config, migration_info)
+            env_params = ParameterConverter._extract_env_params(legacy_config, migration_info)
+
             # 5. 构建统一配置
             unified_config = TrainingConfig(
                 algorithm=algorithm,
                 training_mode=training_mode,
                 rl_params=rl_params,
                 sl_params=sl_params,
+                model_params=model_params,
+                env_params=env_params,
                 legacy_params=legacy_config.copy(),  # 保留原始参数
                 trace_id=trace_id,
                 **converted_params,
@@ -304,6 +311,46 @@ class ParameterConverter:
             sl_params = ParameterConverter._extract_sl_params(config, migration_info)
 
         return rl_params, sl_params
+
+    @staticmethod
+    def _extract_model_params(
+        config: dict[str, Any],
+        migration_info: ParameterMigrationInfo,
+    ) -> dict[str, Any]:
+        """提取模型参数（如 hidden_size/num_layers 等）到 TrainingConfig.model_params。"""
+        model_params: dict[str, Any] = {}
+
+        raw_model_params = config.get("model_params")
+        if isinstance(raw_model_params, dict):
+            model_params.update(raw_model_params)
+            migration_info.migrated_fields.append("model_params")
+
+        # 常见模型结构参数（测试/遗留配置常用）
+        for key in [
+            "hidden_size",
+            "num_layers",
+            "layer_sizes",
+            "dropout",
+            "activation",
+            "embedding_dim",
+        ]:
+            if key in config and key not in model_params:
+                model_params[key] = config[key]
+                migration_info.migrated_fields.append(f"model_params.{key}")
+
+        return model_params
+
+    @staticmethod
+    def _extract_env_params(
+        config: dict[str, Any],
+        migration_info: ParameterMigrationInfo,
+    ) -> dict[str, Any]:
+        """提取环境参数到 TrainingConfig.env_params。"""
+        env_params = config.get("env_params")
+        if isinstance(env_params, dict):
+            migration_info.migrated_fields.append("env_params")
+            return env_params
+        return {}
 
     @staticmethod
     def _extract_rl_params(

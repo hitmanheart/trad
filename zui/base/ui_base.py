@@ -15,8 +15,7 @@ from typing import Any
 import streamlit as st
 
 from share.interfaces.i_ui_component import IUIComponent
-from share.contracts.ui_components import ComponentStatus
-from share.types.ui_types import ComponentMetadata, RenderContext
+from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.web_performance import get_web_performance_manager
 
