@@ -224,8 +224,7 @@ class TestVisualizationManagerFactory(BaseTestCase):
         mock_manager = Mock()
         mock_manager.cleanup = Mock()
 
-        # 设置工厂实例（使用正确的类型）
-        VisualizationManagerFactory._instance = None
+        factory._instances["default"] = mock_manager
 
         # 重置管理器
         factory.reset_manager()

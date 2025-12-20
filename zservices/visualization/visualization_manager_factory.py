@@ -3,9 +3,9 @@
 提供可视化管理器的单例创建和配置管理。
 """
 
+import logging
+from threading import RLock
 from typing import TYPE_CHECKING, Any
-
-from config.unified_config_v2 import UnifiedConfigManagerV2
 
 if TYPE_CHECKING:
     from zinfra.base.factory_base import SingletonFactory
@@ -26,6 +26,51 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
     - 依赖注入和配置管理
     - 管理器实例的生命周期管理
     """
+
+    _instance: "VisualizationManagerFactory | None" = None
+    _instance_lock = RLock()
+
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        super().__init__(name=self.__class__.__name__, config=config or {}, logger=logger)
+        self.logger = self._logger
+
+        from .visualization_manager import VisualizationManager
+
+        self.register("default", VisualizationManager)
+
+    def get_instance(self, key: str, create_if_not_exists: bool = True, *args, **kwargs):
+        if key in self._instances:
+            return self._instances[key]
+        if not create_if_not_exists:
+            return None
+
+        instance = self.create(key, *args, **kwargs)
+        self._instances[key] = instance
+        return instance
+
+    def create(self, key: str, *args, **kwargs) -> "VisualizationManager":
+        if key != "default":
+            raise ValueError(f"Unsupported instance key: {key}")
+
+        provided_config = kwargs.get("config")
+        loaded_config = None
+        if provided_config is None:
+            loaded_config = self.get_manager_config()
+            config_for_validation = loaded_config or self._get_default_manager_config()
+        else:
+            config_for_validation = provided_config
+
+        if not self.validate_manager_config(config_for_validation):
+            self._logger.error("VisualizationManager config validation failed")
+
+        if provided_config is None:
+            kwargs["config"] = loaded_config or None
+
+        return self._create_instance(**kwargs)
 
     def get_config(self, key: str, default: Any = None) -> Any:
         """获取配置值
@@ -65,10 +110,6 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             if config is None and hasattr(self, "_config"):
                 config = self.get_manager_config()
 
-            # 如果没有提供配置管理器，使用默认的
-            if config_manager is None:
-                config_manager = UnifiedConfigManagerV2.get_instance()
-
             # 创建可视化管理器实例
             manager = VisualizationManager(
                 config=config,
@@ -99,16 +140,12 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             Dict[str, Any]: 管理器配置
 
         """
-        try:
-            config_manager = UnifiedConfigManagerV2.get_instance()
-            config = config_manager.get_config("visualization_manager", {})
-            # 确保返回正确的类型
-            if not isinstance(config, dict):
-                return {}
-            return config
-        except Exception as e:
-            self._logger.warning(f"获取管理器配置失败，使用默认配置: {e}")
-            return self._get_default_manager_config()
+        base = getattr(self, "_config", None)
+        if isinstance(base, dict):
+            loaded = base.get("visualization_manager")
+            if isinstance(loaded, dict):
+                return loaded
+        return {}
 
     def validate_manager_config(self, config: dict[str, Any]) -> bool:
         """验证管理器配置
@@ -124,12 +161,36 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             if not isinstance(config, dict):
                 return False
 
-            # 验证必需的配置项
-            required_keys = ["service_config", "performance_monitoring", "health_check"]
+            required_keys = ["service_config", "performance_monitoring", "health_check", "cache_management"]
             for key in required_keys:
                 if key not in config:
                     self._logger.warning(f"缺少必需的配置项: {key}")
                     return False
+
+            service_config = config.get("service_config")
+            perf = config.get("performance_monitoring")
+            health = config.get("health_check")
+            cache = config.get("cache_management")
+
+            if not isinstance(service_config, dict):
+                return False
+            if not isinstance(perf, dict) or not isinstance(health, dict) or not isinstance(cache, dict):
+                return False
+
+            enabled = perf.get("enabled", True)
+            metrics_interval = perf.get("metrics_interval", 60)
+            if not isinstance(enabled, bool) or not isinstance(metrics_interval, (int, float)):
+                return False
+
+            health_enabled = health.get("enabled", True)
+            check_interval = health.get("check_interval", 30)
+            if not isinstance(health_enabled, bool) or not isinstance(check_interval, (int, float)):
+                return False
+
+            auto_cleanup = cache.get("auto_cleanup", True)
+            cleanup_interval = cache.get("cleanup_interval", 300)
+            if not isinstance(auto_cleanup, bool) or not isinstance(cleanup_interval, (int, float)):
+                return False
 
             return True
         except Exception as e:
@@ -144,13 +205,18 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
         """
         try:
-            # 重置工厂实例
-            VisualizationManagerFactory._instance = None
+            # Reset cached manager instances created by this factory.
+            if clear_cache:
+                for instance in list(getattr(self, "_instances", {}).values()):
+                    cleanup = getattr(instance, "cleanup", None)
+                    if callable(cleanup):
+                        cleanup()
 
             if clear_cache:
                 # 清理相关缓存
                 self._logger.info("清理管理器相关缓存")
 
+            self.clear_instances()
             self._logger.info("管理器重置完成")
         except Exception as e:
             self._logger.error(f"管理器重置失败: {e}")
@@ -189,15 +255,17 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
 
 # 便捷函数
-def get_visualization_manager_factory() -> "VisualizationManagerFactory":
+def get_visualization_manager_factory() -> "VisualizationManagerFactory":       
     """获取可视化管理器工厂实例
 
     Returns:
         可视化管理器工厂单例
 
     """
-    factory: VisualizationManagerFactory = VisualizationManagerFactory.get_instance()
-    return factory
+    with VisualizationManagerFactory._instance_lock:
+        if VisualizationManagerFactory._instance is None:
+            VisualizationManagerFactory._instance = VisualizationManagerFactory()
+        return VisualizationManagerFactory._instance
 
 
 def get_visualization_manager(
@@ -217,6 +285,7 @@ def get_visualization_manager(
     """
     factory = get_visualization_manager_factory()
     manager = factory.get_instance(
+        "default",
         config=config,
         config_manager=config_manager,
         **kwargs,

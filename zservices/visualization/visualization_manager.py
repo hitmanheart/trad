@@ -466,8 +466,8 @@ def get_visualization_manager(
     Returns:
         可视化管理器实例
     """
-    from .visualization_manager_factory import VisualizationManagerFactory
+    from .visualization_manager_factory import get_visualization_manager_factory
 
-    factory = VisualizationManagerFactory.get_instance()
+    factory = get_visualization_manager_factory()
     manager = factory.get_instance(config=config, config_manager=config_manager, **kwargs)
     return manager

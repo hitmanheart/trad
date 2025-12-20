@@ -379,22 +379,12 @@ class SingletonFactory(BaseFactory[T]):
         super().__init__(name, config, logger)
 
     def create(self, key: str, *args, **kwargs) -> T:
-        """创建对象实例（单例模式）
+        instance = self._instances.get(key)
+        if instance is not None:
+            return instance
 
-        Args:
-            key: 类型标识符
-            *args: 构造参数
-            **kwargs: 构造关键字参数
-
-        Returns:
-            T: 单例对象实例
-
-        Raises:
-            FactoryError: 如果创建失败
-        """
-        instance = self.get_instance(key, True, *args, **kwargs)
-        if instance is None:
-            raise FactoryError(f"无法创建实例: {key}")
+        instance = super().create(key, *args, **kwargs)
+        self._instances[key] = instance
         return instance
 
     def _validate_type(self, cls: type[T]) -> None:
