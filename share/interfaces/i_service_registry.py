@@ -53,6 +53,20 @@ class IServiceRegistry(ABC, Generic[T]):
             return True
         return False
 
+    def stop_service(self, service_name: str) -> bool:
+        """Best-effort stop for a named service.
+
+        If the resolved service provides a `stop()` method, call it.
+        """
+        service = self.get_service(service_name)
+        if service is None:
+            return False
+        stop_method = getattr(service, "stop", None)
+        if callable(stop_method):
+            stop_method()
+            return True
+        return False
+
     def health_check(self) -> bool:
         """Registry-level health check（迁移期兼容）"""
         raise NotImplementedError

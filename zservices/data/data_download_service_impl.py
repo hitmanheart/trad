@@ -351,25 +351,37 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
 
     async def download_data(
         self,
-        data_types: list[str],
-        symbols: list[str],
-        start_date: datetime,
-        end_date: datetime,
+        data_types: list[str] | None = None,
+        symbols: list[str] | None = None,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+        data_type: DataType | str | None = None,
         **kwargs,
     ) -> dict[str, Any]:
         """统一数据下载接口
 
         Args:
-            data_types: 数据类型列表
+            data_types: 数据类型列表（legacy 入口，默认只支持单一类型）
             symbols: 股票代码列表
             start_date: 开始日期
             end_date: 结束日期
+            data_type: 单一数据类型（兼容入口，优先于 data_types）
             **kwargs: 其他参数
 
         Returns:
             Dict[str, Any]: 下载结果
         """
         try:
+            if data_type is not None:
+                data_type_str = data_type.value if isinstance(data_type, DataType) else str(data_type)
+                data_types = [data_type_str]
+
+            if symbols is None or start_date is None or end_date is None:
+                raise TypeError("download_data 需要 symbols/start_date/end_date 参数")
+
+            if not data_types:
+                raise TypeError("download_data 需要 data_type 或 data_types 参数")
+
             # 目前只支持单一数据类型
             if len(data_types) != 1:
                 raise ValueError("目前只支持单一数据类型下载")
