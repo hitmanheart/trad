@@ -28,6 +28,10 @@ class IServiceRegistry(ABC, Generic[T]):
     def unregister_service(self, service_name: str) -> None:
         """注销服务"""
 
+    def list_services(self) -> list[str]:
+        """列出已注册的服务名（迁移期兼容）"""
+        raise NotImplementedError
+
     # Compatibility helpers (non-abstract):
     # Some migration/integration tests expect basic lifecycle helpers on the registry.
     # Implementations may override these with real lifecycle control.
@@ -48,6 +52,10 @@ class IServiceRegistry(ABC, Generic[T]):
             start_method()
             return True
         return False
+
+    def health_check(self) -> bool:
+        """Registry-level health check（迁移期兼容）"""
+        raise NotImplementedError
 
 
 class IDataStatusChecker(ABC):

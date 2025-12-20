@@ -28,11 +28,11 @@ class StrategyConfig:
 
 class SelectionResult:
     """Mock selection result for testing"""
-    def __init__(self, selected_strategy, confidence_score, allocation_weights, risk_metrics):
-        self.selected_strategy = selected_strategy
-        self.confidence_score = confidence_score
+    def __init__(self, selected_strategies, allocation_weights, confidence_scores, selection_time):
+        self.selected_strategies = selected_strategies
         self.allocation_weights = allocation_weights
-        self.risk_metrics = risk_metrics
+        self.confidence_scores = confidence_scores
+        self.selection_time = selection_time
 
 
 class TestStrategySelectorContracts:

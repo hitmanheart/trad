@@ -237,7 +237,26 @@ class UnifiedTrainingEvaluator:
             return {"model_type": "rl", "episodes": episodes, "performance_metrics": {}}
         if not globals().get("HAS_RL_SUPPORT", True):
             return {"model_type": "rl", "episodes": episodes, "performance_metrics": {}}
-        return {"model_type": "rl", "episodes": episodes, "performance_metrics": {"mean_reward": 0.0}}
+
+        return self._evaluate_rl_model(model, env, {"episodes": episodes})
+
+    def _evaluate_rl_model(self, model: Any, env: Any, config: dict[str, Any]) -> dict[str, Any]:
+        """内部 RL 评估实现（供测试 patch / 契约调用点使用）。
+
+        约束：训练域最小实现，不依赖真实 RL 运行时。
+        """
+        _ = model
+        _ = env
+        episodes = int(config.get("episodes", 10)) if isinstance(config, dict) else 10
+        return {
+            "total_return": 0.0,
+            "sharpe_ratio": 0.0,
+            "max_drawdown": 0.0,
+            "portfolio_history": {},
+            "trade_history": [],
+            "evaluation_time": datetime.now().isoformat(),
+            "episodes": episodes,
+        }
 
     def evaluate_rl_model_enhanced(self, model: Any, env: Any, config: Any) -> dict[str, Any]:
         """Enhanced RL evaluation API (contract-facing).

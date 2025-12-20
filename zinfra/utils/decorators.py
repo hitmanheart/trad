@@ -307,16 +307,44 @@ def cache_result(
     return _default_decorator_utils.cache_result(max_size, ttl, key_func)
 
 
-def timeit(log_level: str = "DEBUG") -> Callable:
+def timeit(func: Callable | str | None = None, log_level: str = "DEBUG") -> Callable:
     """全局性能计时装饰器
 
-    Args:
-        log_level: 日志级别，默认为DEBUG
+    兼容两种用法：
+    - `@timeit`（直接作为装饰器使用）
+    - `@timeit(log_level="INFO")` 或 `@timeit("INFO")`
 
-    Returns:
-        Callable: 装饰器函数
+    注意：契约/单测口径要求向 stdout 输出计时信息（便于 CLI/测试捕获）。
     """
-    return _default_decorator_utils.timeit(log_level)
+
+    # 兼容 `@timeit("INFO")`
+    if isinstance(func, str):
+        log_level = func
+        func = None
+
+    def decorator(target: Callable) -> Callable:
+        @functools.wraps(target)
+        def wrapper(*args, **kwargs):
+            start_time = time.time()
+            try:
+                return target(*args, **kwargs)
+            finally:
+                execution_time = time.time() - start_time
+                # stdout 输出（测试会捕获并断言包含函数名）
+                print(f"{target.__name__} 执行时间: {execution_time:.4f} 秒")
+                # 同时保留 logger 行为
+                log_method = getattr(_default_decorator_utils._logger, log_level.lower(), None)
+                if callable(log_method):
+                    log_method(f"函数 {target.__name__} 执行时间: {execution_time:.4f} 秒")
+
+        return wrapper
+
+    # `@timeit`
+    if callable(func):
+        return decorator(func)
+
+    # `@timeit()` 或 `@timeit(log_level=...)`
+    return decorator
 
 
 def log_call(

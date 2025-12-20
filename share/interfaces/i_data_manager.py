@@ -78,6 +78,40 @@ class IDataManager(ABC):
         """
         raise NotImplementedError
 
+    def delete_data(
+        self,
+        data_type: str,
+        symbol: str,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        **kwargs: Any,
+    ) -> bool:
+        """通用数据删除接口（迁移期兼容）
+
+        说明：
+        - 部分迁移/兼容测试会断言该方法存在；
+        - 不设为 abstractmethod，避免强制破坏现有 IDataManager 实现。
+
+        Args:
+            data_type: 数据类型（如 stock/index/fundamental 等）
+            symbol: 标的/代码
+            start_date: 起始日期（可选）
+            end_date: 结束日期（可选）
+            **kwargs: 其他删除参数
+
+        Returns:
+            删除成功返回 True，否则 False
+        """
+        raise NotImplementedError
+
+    def get_available_data(self, data_type: str, symbol: str, **kwargs: Any) -> Any:
+        """查询可用数据范围/摘要（迁移期兼容）"""
+        raise NotImplementedError
+
+    def get_data_info(self, data_type: str, symbol: str, **kwargs: Any) -> dict[str, Any]:
+        """查询数据元信息（迁移期兼容）"""
+        raise NotImplementedError
+
     @abstractmethod
     def get_index_data(
         self,

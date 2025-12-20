@@ -12,6 +12,33 @@ if TYPE_CHECKING:
     from zinfra.base.service_governance_base import ServiceConfigProtocol
 
 
+class _HybridGetInstance:
+    """让同名 get_instance 同时满足：
+
+    - `VisualizationServiceFactory.get_instance()` 返回工厂单例（测试契约要求）；
+    - `factory.get_instance()` 返回服务实例（测试契约要求）。
+
+    说明：使用 descriptor 避免与 BaseFactory.get_instance(key, ...) 语义冲突。
+    """
+
+    def __get__(self, obj, objtype=None):
+        # class access: VisualizationServiceFactory.get_instance()
+        if obj is None:
+            def _get_factory_singleton():
+                cls = objtype
+                if getattr(cls, "_instance", None) is None:
+                    cls._instance = cls()
+                return cls._instance
+
+            return _get_factory_singleton
+
+        # instance access: factory.get_instance()
+        def _get_service_instance(self=None, config: dict[str, Any] | None = None, config_manager=None, **kwargs):
+            return obj._get_or_create_service(config=config, config_manager=config_manager, **kwargs)
+
+        return _get_service_instance
+
+
 class VisualizationServiceFactory(SingletonFactory):
     """可视化服务工厂类
 
@@ -26,8 +53,25 @@ class VisualizationServiceFactory(SingletonFactory):
 
         设置工厂名称和默认配置
         """
-        super().__init__()
+        super().__init__(name="VisualizationServiceFactory")
         self.factory_name = "visualization_service_factory"
+        self._service_instance = None
+
+    # 注意：这里用 descriptor 覆盖 BaseFactory.get_instance(key, ...) 的含义，满足历史契约测试
+    get_instance = _HybridGetInstance()
+
+    def _get_or_create_service(self, config: dict[str, Any] | None = None, config_manager=None, **kwargs):
+        if self._service_instance is None:
+            self._service_instance = self._create_instance(
+                config=config,
+                config_manager=config_manager,
+                **kwargs,
+            )
+        return self._service_instance
+
+    def reset_service(self) -> None:
+        """重置服务实例（用于测试/迁移期）。"""
+        self._service_instance = None
 
     def get_config(self) -> dict[str, Any]:
         """获取工厂配置
@@ -60,6 +104,13 @@ class VisualizationServiceFactory(SingletonFactory):
                 "logger": None,
             },
         }
+
+    # 契约别名（历史命名）
+    def get_service_config(self) -> dict[str, Any]:
+        return self.get_config()
+
+    def validate_service_config(self, config: dict[str, Any]) -> bool:
+        return self.validate_config(config)
 
     def _create_instance(
         self,

@@ -22,8 +22,12 @@ logger = logging.getLogger(__name__)
 class AdvancedMetricsCalculator:
     """高级指标计算器"""
 
-    def __init__(self, portfolio_history: pd.DataFrame, trades: list[dict[str, Any]],
-                 benchmark_data: pd.DataFrame | None = None):
+    def __init__(
+        self,
+        portfolio_history: pd.DataFrame,
+        trades: pd.DataFrame | list[dict[str, Any]] | None,
+        benchmark_data: pd.DataFrame | None = None,
+    ):
         """初始化高级指标计算器
 
         Args:
@@ -37,7 +41,12 @@ class AdvancedMetricsCalculator:
             if not portfolio_history.empty
             else pd.DataFrame()
         )
-        self.trades = trades.copy() if trades else []
+        if trades is None:
+            self.trades = []
+        elif isinstance(trades, pd.DataFrame):
+            self.trades = trades.to_dict("records")
+        else:
+            self.trades = trades.copy()
         self.benchmark_data = benchmark_data.copy() if benchmark_data is not None else None
 
         # 预处理数据
@@ -68,6 +77,369 @@ class AdvancedMetricsCalculator:
                     trade["date"] = pd.to_datetime(trade["date"])
 
     # ==================== 风险调整收益指标 ====================
+
+    def _get_daily_returns(self) -> pd.Series:
+        if self.portfolio_history.empty or "daily_return" not in self.portfolio_history.columns:
+            return pd.Series(dtype=float)
+        returns = self.portfolio_history["daily_return"].replace([np.inf, -np.inf], np.nan).dropna()
+        return returns.astype(float)
+
+    def calculate_sharpe_ratio(self, risk_free_rate: float = 0.03) -> float:
+        """计算夏普比率（年化）"""
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) < 2:
+                return 0.0
+            daily_rf = (1 + risk_free_rate) ** (1 / 252) - 1
+            excess = returns - daily_rf
+            std = excess.std(ddof=0)
+            if std == 0 or np.isnan(std):
+                return 0.0
+            return float((excess.mean() / std) * np.sqrt(252))
+        except Exception as e:
+            logger.warning(f"计算夏普比率失败: {e}")
+            return 0.0
+
+    def calculate_sortino_ratio(self, risk_free_rate: float = 0.03) -> float:
+        """计算索提诺比率（年化）"""
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) < 2:
+                return 0.0
+            daily_rf = (1 + risk_free_rate) ** (1 / 252) - 1
+            excess = returns - daily_rf
+            downside = excess.where(excess < 0, 0.0)
+            downside_std = downside.std(ddof=0)
+            if downside_std == 0 or np.isnan(downside_std):
+                return 0.0
+            return float((excess.mean() / downside_std) * np.sqrt(252))
+        except Exception as e:
+            logger.warning(f"计算索提诺比率失败: {e}")
+            return 0.0
+
+    def calculate_max_drawdown(self) -> float:
+        """计算最大回撤（负值或 0）"""
+        try:
+            if self.portfolio_history.empty or "total_value" not in self.portfolio_history.columns:
+                return 0.0
+            values = self.portfolio_history["total_value"].replace([np.inf, -np.inf], np.nan).dropna()
+            if len(values) < 2:
+                return 0.0
+            running_max = values.cummax()
+            drawdown = (values / running_max) - 1.0
+            return float(drawdown.min())
+        except Exception as e:
+            logger.warning(f"计算最大回撤失败: {e}")
+            return 0.0
+
+    def calculate_calmar_ratio(self) -> float | None:
+        """计算 Calmar 比率（年化收益 / 最大回撤幅度）"""
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) < 2:
+                return None
+            annual_return = returns.mean() * 252
+            max_dd = self.calculate_max_drawdown()
+            dd_mag = abs(max_dd)
+            if dd_mag == 0:
+                return None
+            return float(annual_return / dd_mag)
+        except Exception as e:
+            logger.warning(f"计算Calmar比率失败: {e}")
+            return None
+
+    def calculate_var(self, confidence_level: float = 0.95) -> float:
+        """计算 VaR（按日收益率分位数）"""
+        if not isinstance(confidence_level, (int, float)) or not (0 < float(confidence_level) < 1):
+            raise ValueError("confidence_level must be between 0 and 1")
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) == 0:
+                return 0.0
+            q = 1.0 - float(confidence_level)
+            return float(returns.quantile(q))
+        except Exception as e:
+            logger.warning(f"计算VaR失败: {e}")
+            return 0.0
+
+    def calculate_cvar(self, confidence_level: float = 0.95) -> float:
+        """计算 CVaR（尾部条件期望）"""
+        if not isinstance(confidence_level, (int, float)) or not (0 < float(confidence_level) < 1):
+            raise ValueError("confidence_level must be between 0 and 1")
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) == 0:
+                return 0.0
+            var = self.calculate_var(confidence_level=confidence_level)
+            tail = returns[returns <= var]
+            if len(tail) == 0:
+                return float(var)
+            return float(tail.mean())
+        except Exception as e:
+            logger.warning(f"计算CVaR失败: {e}")
+            return 0.0
+
+    def calculate_beta(self) -> float:
+        """计算 Beta（相对基准）"""
+        try:
+            if self.benchmark_data is None or self.benchmark_data.empty:
+                return 0.0
+            if "daily_return" not in self.benchmark_data.columns:
+                return 0.0
+            returns = self._get_daily_returns()
+            if len(returns) < 2:
+                return 0.0
+            if "date" in self.portfolio_history.columns and "date" in self.benchmark_data.columns:
+                merged = pd.merge(
+                    self.portfolio_history[["date", "daily_return"]],
+                    self.benchmark_data[["date", "daily_return"]],
+                    on="date",
+                    how="inner",
+                    suffixes=("_p", "_b"),
+                ).dropna()
+                pr = merged["daily_return_p"].astype(float)
+                br = merged["daily_return_b"].astype(float)
+            else:
+                br = self.benchmark_data["daily_return"].replace([np.inf, -np.inf], np.nan).dropna().astype(float)
+                pr = returns.reindex(br.index).dropna()
+
+            if len(pr) < 2 or len(br) < 2:
+                return 0.0
+
+            cov = np.cov(pr, br, ddof=0)[0, 1]
+            var = float(np.var(br, ddof=0))
+            if var == 0 or np.isnan(var):
+                return 0.0
+            return float(cov / var)
+        except Exception as e:
+            logger.warning(f"计算Beta失败: {e}")
+            return 0.0
+
+    def calculate_alpha(self, risk_free_rate: float = 0.03) -> float:
+        """计算 Alpha（CAPM 口径，年化）"""
+        try:
+            beta = self.calculate_beta()
+            returns = self._get_daily_returns()
+            if len(returns) < 2:
+                return 0.0
+            portfolio_annual = returns.mean() * 252
+            if self.benchmark_data is None or self.benchmark_data.empty or "daily_return" not in self.benchmark_data.columns:
+                benchmark_annual = 0.0
+            else:
+                benchmark_annual = (
+                    self.benchmark_data["daily_return"]
+                    .replace([np.inf, -np.inf], np.nan)
+                    .dropna()
+                    .astype(float)
+                    .mean()
+                    * 252
+                )
+            rf = float(risk_free_rate)
+            return float(portfolio_annual - (rf + beta * (benchmark_annual - rf)))
+        except Exception as e:
+            logger.warning(f"计算Alpha失败: {e}")
+            return 0.0
+
+    def calculate_treynor_ratio(self, risk_free_rate: float = 0.03) -> float | None:
+        """计算 Treynor Ratio（年化超额收益 / Beta）"""
+        try:
+            beta = self.calculate_beta()
+            if beta == 0:
+                return None
+            returns = self._get_daily_returns()
+            if len(returns) < 2:
+                return None
+            portfolio_annual = returns.mean() * 252
+            return float((portfolio_annual - float(risk_free_rate)) / beta)
+        except Exception as e:
+            logger.warning(f"计算Treynor比率失败: {e}")
+            return None
+
+    def calculate_win_rate(self) -> float:
+        """计算胜率（以日收益为近似口径）"""
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) == 0:
+                return 0.0
+            return float((returns > 0).mean())
+        except Exception as e:
+            logger.warning(f"计算胜率失败: {e}")
+            return 0.0
+
+    def calculate_profit_factor(self) -> float | None:
+        """计算 Profit Factor（正收益总和 / 负收益绝对值总和）"""
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) == 0:
+                return None
+            gains = returns[returns > 0].sum()
+            losses = -returns[returns < 0].sum()
+            if losses == 0:
+                return None
+            return float(gains / losses)
+        except Exception as e:
+            logger.warning(f"计算Profit Factor失败: {e}")
+            return None
+
+    def calculate_average_trade_return(self) -> float:
+        """计算平均收益（以日收益为近似口径）"""
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) == 0:
+                return 0.0
+            return float(returns.mean())
+        except Exception as e:
+            logger.warning(f"计算平均收益失败: {e}")
+            return 0.0
+
+    def calculate_trade_frequency(self) -> float:
+        """计算交易频率（年化：每年交易次数）"""
+        try:
+            if not self.trades or self.portfolio_history.empty:
+                return 0.0
+            # trades 为 list[dict]
+            trade_dates = [t.get("date") for t in self.trades if t.get("date") is not None]
+            if not trade_dates:
+                return 0.0
+            start = self.portfolio_history["date"].min() if "date" in self.portfolio_history.columns else None
+            end = self.portfolio_history["date"].max() if "date" in self.portfolio_history.columns else None
+            if start is None or end is None:
+                days = max(len(self.portfolio_history), 1)
+            else:
+                days = max((end - start).days + 1, 1)
+            trades_per_day = len(trade_dates) / days
+            return float(trades_per_day * 252)
+        except Exception as e:
+            logger.warning(f"计算交易频率失败: {e}")
+            return 0.0
+
+    def calculate_portfolio_turnover(self) -> float | None:
+        """计算组合换手率（近似：交易额 / 平均资产）"""
+        try:
+            if not self.trades or self.portfolio_history.empty or "total_value" not in self.portfolio_history.columns:
+                return None
+            trade_values = []
+            for t in self.trades:
+                qty = t.get("quantity") or t.get("shares") or 0
+                price = t.get("price") or 0
+                try:
+                    trade_values.append(abs(float(qty) * float(price)))
+                except Exception:
+                    continue
+            if not trade_values:
+                return None
+            avg_value = (
+                self.portfolio_history["total_value"].replace([np.inf, -np.inf], np.nan).dropna().astype(float).mean()
+            )
+            if avg_value == 0 or np.isnan(avg_value):
+                return None
+            return float(sum(trade_values) / avg_value)
+        except Exception as e:
+            logger.warning(f"计算换手率失败: {e}")
+            return None
+
+    def calculate_stability_metrics(self) -> dict[str, float]:
+        """计算稳定性指标（返回稳定性字典）"""
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) < 2:
+                return {"return_stability": 0.0, "volatility_stability": 0.0}
+            mean = returns.mean()
+            std = returns.std(ddof=0)
+            # return_stability: 越接近 1 越稳定
+            cv = abs(std / (mean + 1e-12))
+            return_stability = float(1.0 / (1.0 + cv))
+            # volatility_stability: 用滚动波动率的变异系数近似
+            rolling_vol = returns.rolling(window=30, min_periods=5).std(ddof=0).dropna()
+            if len(rolling_vol) < 2:
+                volatility_stability = 0.0
+            else:
+                vol_cv = float(rolling_vol.std(ddof=0) / (rolling_vol.mean() + 1e-12))
+                volatility_stability = float(1.0 / (1.0 + abs(vol_cv)))
+            return {"return_stability": return_stability, "volatility_stability": volatility_stability}
+        except Exception as e:
+            logger.warning(f"计算稳定性指标失败: {e}")
+            return {"return_stability": 0.0, "volatility_stability": 0.0}
+
+    def calculate_downside_deviation(self, mar: float = 0.0) -> float:
+        """计算下行偏差（Downside Deviation）"""
+        try:
+            returns = self._get_daily_returns()
+            if len(returns) == 0:
+                return 0.0
+            downside = (returns - mar).where(returns < mar, 0.0)
+            return float(downside.std(ddof=0))
+        except Exception as e:
+            logger.warning(f"计算下行偏差失败: {e}")
+            return 0.0
+
+    def calculate_upside_capture(self) -> float | None:
+        """计算上行捕获率（与基准在上涨期的相对表现）"""
+        try:
+            if self.benchmark_data is None or self.benchmark_data.empty:
+                return None
+            if "date" not in self.portfolio_history.columns or "date" not in self.benchmark_data.columns:
+                return None
+            if "daily_return" not in self.portfolio_history.columns or "daily_return" not in self.benchmark_data.columns:
+                return None
+            merged = pd.merge(
+                self.portfolio_history[["date", "daily_return"]],
+                self.benchmark_data[["date", "daily_return"]],
+                on="date",
+                how="inner",
+                suffixes=("_p", "_b"),
+            ).dropna()
+            up = merged[merged["daily_return_b"] > 0]
+            if up.empty:
+                return None
+            port_total = (1.0 + up["daily_return_p"].astype(float)).prod() - 1.0
+            bench_total = (1.0 + up["daily_return_b"].astype(float)).prod() - 1.0
+            if bench_total == 0:
+                return None
+            return float(port_total / bench_total)
+        except Exception as e:
+            logger.warning(f"计算上行捕获率失败: {e}")
+            return None
+
+    def calculate_downside_capture(self) -> float | None:
+        """计算下行捕获率（与基准在下跌期的相对表现，返回正值）"""
+        try:
+            if self.benchmark_data is None or self.benchmark_data.empty:
+                return None
+            if "date" not in self.portfolio_history.columns or "date" not in self.benchmark_data.columns:
+                return None
+            if "daily_return" not in self.portfolio_history.columns or "daily_return" not in self.benchmark_data.columns:
+                return None
+            merged = pd.merge(
+                self.portfolio_history[["date", "daily_return"]],
+                self.benchmark_data[["date", "daily_return"]],
+                on="date",
+                how="inner",
+                suffixes=("_p", "_b"),
+            ).dropna()
+            down = merged[merged["daily_return_b"] < 0]
+            if down.empty:
+                return None
+            port_total = (1.0 + down["daily_return_p"].astype(float)).prod() - 1.0
+            bench_total = (1.0 + down["daily_return_b"].astype(float)).prod() - 1.0
+            if bench_total == 0:
+                return None
+            return float(abs(port_total) / abs(bench_total))
+        except Exception as e:
+            logger.warning(f"计算下行捕获率失败: {e}")
+            return None
+
+    def calculate_all_metrics(self) -> dict[str, Any]:
+        """计算测试关心的一组核心指标（面向回测/展示的最小集合）"""
+        metrics: dict[str, Any] = {}
+        metrics["sharpe_ratio"] = self.calculate_sharpe_ratio()
+        metrics["sortino_ratio"] = self.calculate_sortino_ratio()
+        metrics["max_drawdown"] = self.calculate_max_drawdown()
+        metrics["var_95"] = self.calculate_var(confidence_level=0.95)
+        metrics["cvar_95"] = self.calculate_cvar(confidence_level=0.95)
+        metrics["beta"] = self.calculate_beta()
+        metrics["alpha"] = self.calculate_alpha()
+        return metrics
 
     def calculate_information_ratio(self, benchmark_return: float = 0.03) -> float:
         """计算信息比率 (Information Ratio)

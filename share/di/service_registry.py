@@ -310,6 +310,42 @@ class _StdlibAuditService(IAuditService):
     def generate_trace_id(self) -> str:
         return generate_trace_id()
 
+    # ---- Legacy compatibility (ServiceGovernanceBase expects these) ----
+    def log(
+        self,
+        stage: str,
+        event: str,
+        data: dict[str, Any],
+        trace_id: str | None = None,
+        level: Any = None,
+    ) -> str:
+        trace = trace_id or self.generate_trace_id()
+        payload = {"stage": stage, "event": event, "trace_id": trace, "level": getattr(level, "value", level)}
+        payload.update(data or {})
+        self._logger.info("audit_event", **payload)
+        return trace
+
+    def log_exception(
+        self,
+        stage: str,
+        exception: Exception,
+        operation: str,
+        module: str,
+        trace_id: str | None = None,
+        additional_data: dict[str, Any] | None = None,
+    ) -> str:
+        trace = trace_id or self.generate_trace_id()
+        payload = {
+            "stage": stage,
+            "operation": operation,
+            "module": module,
+            "trace_id": trace,
+            "exception": repr(exception),
+            **(additional_data or {}),
+        }
+        self._logger.error("audit_exception", **payload)
+        return trace
+
     def log_audit(
         self,
         action: AuditAction,
