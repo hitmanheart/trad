@@ -131,6 +131,14 @@ class ValidationServiceFactory:
         self.logger.info("创建自定义验证服务实例")
         return service
 
+    def create_default_service(self) -> IUnifiedDataValidationService:
+        """创建默认验证服务实例（兼容入口）。"""
+        return self.create_validation_service({})
+
+    def create_generic_service(self) -> IUnifiedDataValidationService:
+        """创建通用验证服务实例（兼容入口）。"""
+        return self.create_validation_service({})
+
     def _register_default_rules(self, service: IUnifiedDataValidationService) -> None:
         """注册默认验证规则"""
         # 基础验证规则

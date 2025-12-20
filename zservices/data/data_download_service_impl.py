@@ -428,6 +428,24 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
                 "download_results": {},
             }
 
+    async def download_generic_data(
+        self,
+        *,
+        data_type: str,
+        symbols: list[str],
+        start_date: datetime,
+        end_date: datetime,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """迁移期兼容入口：为各类 handler 提供统一的泛型下载方法。"""
+        return await self.download_data(
+            data_types=[str(data_type)],
+            symbols=symbols,
+            start_date=start_date,
+            end_date=end_date,
+            **kwargs,
+        )
+
     async def create_download_task(
         self,
         data_type: DataType,

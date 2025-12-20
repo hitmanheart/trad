@@ -280,6 +280,13 @@ class ValidationReport:
         """是否有警告"""
         return self.warning_files > 0
 
+    @property
+    def success_rate(self) -> float:
+        """成功率(兼容字段)."""
+        if self.total_files <= 0:
+            return 0.0
+        return self.passed_files / self.total_files
+
 
 # 数据下载状态枚举
 class DownloadStatus(Enum):
