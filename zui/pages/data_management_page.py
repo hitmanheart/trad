@@ -49,16 +49,22 @@ class DataManagementPage(BasePage, DownloadMixin):
     # ---------------------------------------------------------------------
 
     def _download_unified_data(self) -> None:
-        if self.data_adapter is None:
-            st.error("Data download adapter not initialized")
+        validation = self._prepare_download("data")
+        if not validation.can_proceed:
+            import streamlit
+
+            streamlit.error(validation.message)
             return
         from zui.pages.data_management_page_modules import execute_unified_data_download
 
         execute_unified_data_download(data_adapter=self.data_adapter)
 
     def _download_fund_data(self) -> None:
-        if self.data_adapter is None:
-            st.error("Data download adapter not initialized")
+        validation = self._prepare_download("fund")
+        if not validation.can_proceed:
+            import streamlit
+
+            streamlit.error(validation.message)
             return
         # Keep behavior minimal: delegate to unified download entry point for now.
         from zui.pages.data_management_page_modules import execute_unified_data_download
@@ -66,8 +72,11 @@ class DataManagementPage(BasePage, DownloadMixin):
         execute_unified_data_download(data_adapter=self.data_adapter)
 
     def _start_news_download(self, max_articles: int, source_selection: str) -> None:
-        if self.data_adapter is None:
-            st.error("Data download adapter not initialized")
+        validation = self._prepare_download("news")
+        if not validation.can_proceed:
+            import streamlit
+
+            streamlit.error(validation.message)
             return
         if hasattr(self.data_adapter, "trigger_news_download"):
             self.data_adapter.trigger_news_download(max_articles=max_articles, source_selection=source_selection)
