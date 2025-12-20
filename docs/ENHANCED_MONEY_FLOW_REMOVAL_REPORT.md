@@ -47,13 +47,13 @@
 - 移除 `_download_enhanced_money_flow()` 方法
 
 ### 3. ✅ UnifiedDataDownloadCore
-**文件**: `zservices/data/core/unified_download_core.py`
+**文件**: `zservices/data/unified_download_core.py`
 **操作**:
 - 移除 `_get_subdir()` 中的 `ENHANCED_MONEY_FLOW` 映射
 - 移除 `_get_file_suffix()` 中的 `ENHANCED_MONEY_FLOW` 映射
 
 ### 4. ✅ MetadataManager
-**文件**: `zservices/data/core/metadata_manager.py`
+**文件**: `zservices/data/metadata_manager.py`
 **操作**: 从 `event_based` 列表中移除 `DataType.ENHANCED_MONEY_FLOW`
 
 ### 5. ✅ FundBehaviorAnalyzer（495行代码）

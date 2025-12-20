@@ -83,7 +83,7 @@ if downloaded_count < expected_count * threshold:
 
 ### 2. 缺口检测逻辑
 
-**文件：** `zservices/data/core/gap_detector.py:211-212`
+**文件：** `zservices/data/gap_detector.py:211-212`
 
 **逻辑调整：**
 

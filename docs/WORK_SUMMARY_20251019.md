@@ -680,7 +680,7 @@ class GapDetector:
 
 #### 任务8: 完成Core层下载逻辑 ⏳
 
-**文件**: `zservices/data/core/unified_data_download_core.py`
+**文件**: `zservices/data/unified_data_download_core.py`
 
 **工作内容**:
 - 实现`_download_single_symbol()`方法

@@ -10,7 +10,7 @@
 
 ### 1. 修复缺口检测逻辑
 
-**文件：** `zservices/data/core/gap_detector.py`
+**文件：** `zservices/data/gap_detector.py`
 **修改位置：** Line 202-209
 
 **修改内容：**
@@ -112,7 +112,7 @@ if data_type in (DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPI
 3. 测试未上市股票返回空缺口
 4. 测试已退市股票返回空缺口
 
-**测试文件：** `tests/zservices/data/core/test_gap_detector.py` (新建)
+**测试文件：** `tests/zservices/data/test_gap_detector.py` (新建)
 
 ---
 

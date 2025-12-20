@@ -10,7 +10,7 @@
 
 ### 1. 修复缺口检测逻辑 ✅ 完成
 
-**文件：** `zservices/data/core/gap_detector.py`
+**文件：** `zservices/data/gap_detector.py`
 
 **修改1：** 扩展上市日期调整逻辑（Line 203-217）
 
@@ -174,7 +174,7 @@ test_adjust_window_for_listed_stock:
 
 | 文件 | 修改内容 | 行数 | 状态 |
 |------|---------|------|------|
-| `zservices/data/core/gap_detector.py` | 扩展上市日期调整 + 废弃元数据方式 | +120行 | ✅ 完成 |
+| `zservices/data/gap_detector.py` | 扩展上市日期调整 + 废弃元数据方式 | +120行 | ✅ 完成 |
 | `docker-compose.yml` | 添加 TUSHARE_WRITE_WORKERS=16 | +1行 | ✅ 完成 |
 | `tests/.../test_gap_detector.py` | 新增测试用例 | +235行 | ⚠️ 待修复 |
 

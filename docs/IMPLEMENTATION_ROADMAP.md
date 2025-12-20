@@ -29,7 +29,7 @@
 
 ### 步骤1: 实现MetadataManager（基础设施）
 
-**文件**: `zservices/data/core/metadata_manager.py`
+**文件**: `zservices/data/metadata_manager.py`
 
 **核心功能**:
 - 元数据的增删改查（O(1)复杂度）
@@ -40,7 +40,7 @@
 
 ### 步骤2: 实现GapDetector（缺口检测）
 
-**文件**: `zservices/data/core/gap_detector.py`
+**文件**: `zservices/data/gap_detector.py`
 
 **核心功能**:
 - 4种缺口检测策略
@@ -62,7 +62,7 @@
 
 ### 步骤4: 完成UnifiedDataDownloadCore._download_single_symbol
 
-**文件**: `zservices/data/core/unified_data_download_core.py`
+**文件**: `zservices/data/unified_data_download_core.py`
 
 **核心功能**:
 - 统一下载入口
@@ -93,7 +93,7 @@
 
 ```
 zservices/data/
-├── core/                                    # Core层（新增）
+├── zcore/                                   # 核心层（现行）
 │   ├── __init__.py
 │   ├── metadata_manager.py                 # 元数据管理器
 │   ├── gap_detector.py                     # 缺口检测器
@@ -113,7 +113,7 @@ docs/                                        # 设计文档（已创建）
 ### 修改文件
 
 ```
-zservices/data/core/unified_data_download_core.py  # 实现_download_single_symbol
+zservices/data/unified_data_download_core.py  # 实现_download_single_symbol
 zservices/data/unified_download_service.py          # 调整以使用新Core层
 ```
 
@@ -225,11 +225,11 @@ zservices/data/unified_download_service.py          # 调整以使用新Core层
    - 基于: `trad_data/sources/tushare/tushare_loader.py`
 
 2. **紧接着**: 实现MetadataManager
-   - 文件: `zservices/data/core/metadata_manager.py`
+   - 文件: `zservices/data/metadata_manager.py`
    - 基于: METADATA_DESIGN.md
 
 3. **然后**: 完成UnifiedDataDownloadCore._download_single_symbol
-   - 文件: `zservices/data/core/unified_data_download_core.py`
+   - 文件: `zservices/data/unified_data_download_core.py`
    - 整合Handler和MetadataManager
 
 4. **最后**: 端到端测试

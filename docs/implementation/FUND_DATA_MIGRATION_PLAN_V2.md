@@ -12,7 +12,7 @@
 1. ✅ `config/data_download_config.py` - 已回滚
 2. ✅ `zservices/data/adapters/generic_tushare_adapter.py` - 已回滚
 3. ✅ `zservices/data/extensions/tushare_download_handler.py` - 已回滚
-4. ✅ `zservices/data/core/gap_detector.py` - 已回滚
+4. ✅ `zservices/data/gap_detector.py` - 已回滚
 5. ✅ `zui/pages/data_management_page.py` - 已删除降级渲染代码
 
 ### ✅ 验证通过

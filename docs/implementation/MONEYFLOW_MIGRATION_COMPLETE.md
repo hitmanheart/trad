@@ -34,7 +34,7 @@
 
 ### 4. 缺口检测修改 ✅
 
-**文件：** `zservices/data/core/gap_detector.py`
+**文件：** `zservices/data/gap_detector.py`
 
 - ✅ 添加 `FUND_DATA` 到上市日期调整逻辑
 
@@ -103,14 +103,14 @@ raw/fund/moneyflow/
 ### 语法检查 ✅
 
 ```bash
-python -m compileall config/data_download_config.py zservices/data/adapters/generic_tushare_adapter.py zservices/data/extensions/tushare_download_handler.py zservices/data/core/gap_detector.py
+python -m compileall config/data_download_config.py zservices/data/adapters/generic_tushare_adapter.py zservices/data/extensions/tushare_download_handler.py zservices/data/gap_detector.py
 # 结果：所有文件编译通过
 ```
 
 ### Lint 检查 ✅
 
 ```bash
-ruff check --select E,F,B,I,UP config/data_download_config.py zservices/data/adapters/generic_tushare_adapter.py zservices/data/extensions/tushare_download_handler.py zservices/data/core/gap_detector.py
+ruff check --select E,F,B,I,UP config/data_download_config.py zservices/data/adapters/generic_tushare_adapter.py zservices/data/extensions/tushare_download_handler.py zservices/data/gap_detector.py
 # 结果：All checks passed!
 ```
 
@@ -165,7 +165,7 @@ execute_daily_data_update
 1. ✅ `config/data_download_config.py` - 配置修改
 2. ✅ `zservices/data/adapters/generic_tushare_adapter.py` - 适配器修改
 3. ✅ `zservices/data/extensions/tushare_download_handler.py` - 下载处理器修改
-4. ✅ `zservices/data/core/gap_detector.py` - 缺口检测修改
+4. ✅ `zservices/data/gap_detector.py` - 缺口检测修改
 5. ✅ `zui/pages/data_management_page.py` - UI 修改（删除降级渲染）
 6. ✅ `_tmp_test.py` - 删除临时测试文件
 

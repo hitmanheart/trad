@@ -45,7 +45,7 @@
 | **智能调度器** | `zservices/jobs/data_update_scheduler.py` | ✅ APScheduler，任务队列，重试机制 |
 | **告警中心** | `zui/pages/alert_center_page.py` | ✅ 独立告警页面 |
 | **缺口分析** | `zservices/data/gap_analysis_service.py` | ✅ 但当前**扫描元数据**（需修改） |
-| **下载核心** | `zservices/data/core/unified_download_core.py` | ✅ 支持date_range下载 |
+| **下载核心** | `zservices/data/unified_download_core.py` | ✅ 支持date_range下载 |
 | **数据管理页** | `zui/pages/data_management_page.py` | ✅ 数据管理UI |
 
 ---
@@ -375,7 +375,7 @@ def download_single_day(
     for data_type in data_types:
         try:
             # 下载数据
-            download_result = self.service.core.download_data(
+            download_result = self.service.download_data(
                 data_type=data_type,
                 date_range=(date, date),
                 storage_mode=STORAGE_MODE_CONFIG.get(data_type),

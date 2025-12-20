@@ -60,7 +60,7 @@
 | **智能调度器** | `zservices/jobs/data_update_scheduler.py` | APScheduler,任务队列,重试机制 | ✅ 无需重复实现 |
 | **告警中心** | `zui/pages/alert_center_page.py` | 独立告警页面 | ✅ 无需重复实现 |
 | **缺口分析** | `zservices/data/gap_analysis_service.py` | 但当前**扫描元数据**(需修改) | ⚠️ 需简化,优先使用SQLite |
-| **下载核心** | `zservices/data/core/unified_download_core.py` | 支持date_range下载 | ✅ 功能完整,直接使用 |
+| **下载核心** | `zservices/data/unified_download_core.py` | 支持date_range下载 | ✅ 功能完整,直接使用 |
 | **下载门面** | `zservices/data/download_facade.py` | 简化接口层 | ✅ 可扩展 |
 
 ### 10种数据类型确认
@@ -149,7 +149,7 @@ def download_single_day(self, date: str, data_types=None, force=False) -> Dict:
     for data_type in data_types:
         try:
             # 使用现有下载服务（facade → core）
-            download_result = self.facade.service.core.download_data(
+            download_result = self.facade.service.download_data(
                 data_type=data_type,
                 symbols=None,  # None表示全量
                 date_range=(datetime.strptime(date, '%Y-%m-%d'),
@@ -418,7 +418,7 @@ def __init__(self):
 download_result = self.engine.download(...)  # 使用脑裂引擎
 
 # 改造后:
-download_result = self.facade.service.core.download_data(
+download_result = self.facade.service.download_data(
     data_type=data_type,
     symbols=None,
     date_range=(date, date)
@@ -615,7 +615,7 @@ if len(missing) <= 10:
 | 2 | `config/api_config.py` | TuShare配置已存在 | 使用tushare_loader配置 |
 | 3 | `zservices/data/trade_calendar_manager.py` | 已有calendar_service | get_calendar_service() |
 | 4 | `zservices/data/tushare_rate_limiter.py` | 已有限流(480次/分钟) | tushare_loader内置限流 |
-| 5 | `zservices/data/unified_data_download_engine.py` | 已有unified_download_core | facade.service.core.download_data() |
+| 5 | `zservices/data/unified_data_download_engine.py` | 已有unified_download_core | facade.service.download_data() |
 | 6 | `zservices/data/data_download_scheduler.py` | 已有data_update_scheduler | 集成到现有调度器 |
 | 7 | `zservices/data/alert_manager.py` | 已有alert_center_page | 使用独立告警页面 |
 | 8 | `zui/pages/data_management_page_modules/alert_center_renderer.py` | 告警中心是独立页面 | 使用alert_center_page |
@@ -696,12 +696,12 @@ if len(missing) <= 10:
    User → WEB UI → DataDownloadWebService.download_initial_data()
    → CalendarService.get_trading_dates()  # 获取交易日列表
    → for each date:
-       → Facade.service.core.download_data()  # 下载数据
+       → Facade.service.download_data()  # 下载数据
        → StatusManager.record_download_attempt()  # 记录状态
 
 2. 当日数据更新
    User/Scheduler → DataDownloadWebService.download_single_day()
-   → Facade.service.core.download_data()
+   → Facade.service.download_data()
    → StatusManager.record_download_attempt()
 
 3. 缺口检测

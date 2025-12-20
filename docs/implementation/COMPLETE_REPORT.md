@@ -19,7 +19,7 @@
 
 ### 1. 修复缺口检测逻辑（生产代码）
 
-**文件：** `zservices/data/core/gap_detector.py`
+**文件：** `zservices/data/gap_detector.py`
 
 **修改A：扩展上市日期调整到所有股票维度数据**（Line 203-217）
 
@@ -64,7 +64,7 @@ symbol = (row.get("ts_code") or row.get("symbol") or "").strip()
 
 ### 3. 测试用例完整补充
 
-**文件：** `tests/zservices/data/core/test_gap_detector.py`（新建）
+**文件：** `tests/zservices/data/test_gap_detector.py`（新建）
 
 **测试类：** 4个类，17个测试方法
 
@@ -102,7 +102,7 @@ symbol = (row.get("ts_code") or row.get("symbol") or "").strip()
 
 ### BUG1：lifecycle cache 的 symbol key 不匹配
 
-**位置：** `zservices/data/core/gap_detector.py:259`
+**位置：** `zservices/data/gap_detector.py:259`
 
 **问题：**
 - Cache 存储时使用 `symbol` 列（'000001'）作为key
@@ -121,7 +121,7 @@ symbol = (row.get("ts_code") or row.get("symbol") or "").strip()
 
 ### BUG2：测试用例的 Mock 路径错误
 
-**位置：** `tests/zservices/data/core/test_gap_detector.py` 多处
+**位置：** `tests/zservices/data/test_gap_detector.py` 多处
 
 **问题：**
 - Mock 原始模块：`patch('zservices.data.storage_paths_provider.build_symbol_file_path')`
@@ -130,7 +130,7 @@ symbol = (row.get("ts_code") or row.get("symbol") or "").strip()
 **修复：**
 ```python
 # 正确的 Mock 路径
-patch('zservices.data.core.gap_detector.build_symbol_file_path')
+patch('zservices.data.gap_detector.build_symbol_file_path')
 ```
 
 **影响：** 🟡 中等 - 导致测试无法验证生产代码
@@ -228,7 +228,7 @@ if dt_key in ["stock", "stock_fundamental"]:
 
 | 文件 | 修改类型 | 行数 | 说明 |
 |------|---------|------|------|
-| `zservices/data/core/gap_detector.py` | 生产代码修复+功能增强 | +130行 | 核心逻辑 |
+| `zservices/data/gap_detector.py` | 生产代码修复+功能增强 | +130行 | 核心逻辑 |
 | `docker-compose.yml` | 配置优化 | +1行 | 性能提升 |
 | `tests/.../test_gap_detector.py` | 新增测试 | +357行 | 完整覆盖 |
 
@@ -286,7 +286,7 @@ if dt_key in ["stock", "stock_fundamental"]:
 patch('zservices.data.storage_paths_provider.build_symbol_file_path')
 
 # ✅ 正确
-patch('zservices.data.core.gap_detector.build_symbol_file_path')
+patch('zservices.data.gap_detector.build_symbol_file_path')
 ```
 
 ---
@@ -376,8 +376,8 @@ patch('zservices.data.core.gap_detector.build_symbol_file_path')
 
 ### 保留的文件
 
-- ✅ 生产代码：`zservices/data/core/gap_detector.py`
-- ✅ 测试代码：`tests/zservices/data/core/test_gap_detector.py`
+- ✅ 生产代码：`zservices/data/gap_detector.py`
+- ✅ 测试代码：`tests/zservices/data/test_gap_detector.py`
 - ✅ 配置文件：`docker-compose.yml`
 - ✅ 调研文档：`docs/implementation/*.md`（7份）
 

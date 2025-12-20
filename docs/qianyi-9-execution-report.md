@@ -14,9 +14,9 @@
 **状态：完成**
 
 **修改文件：**
-1. `share/types/core/base_enums.py` - 添加 IDLE 和 SKIPPED 状态
+1. `share/types/base_enums.py` - 添加 IDLE 和 SKIPPED 状态
 2. `share/types/business/data_types.py` - 删除重复定义
-3. `zcore/interfaces/i_news_data_service.py` - 改用统一导入
+3. `zzinfra/interfaces/i_news_data_service.py` - 改用统一导入
 4. `zinfra/interfaces/i_data_operation_service.py` - 改用统一导入
 5. `zinfra/interfaces/i_news_data_service.py` - 改用统一导入
 6. `zservices/data/news_data_downloader.py` - 改用统一导入
@@ -38,7 +38,7 @@
 - 保留 `ServiceStatus` 作为向后兼容别名
 
 **修改文件：**
-1. `share/types/core/base_enums.py` - 重命名核心枚举
+1. `share/types/base_enums.py` - 重命名核心枚举
 2. `share/types/system/service_types.py` - 更新引用，添加 RESTARTING
 3. `share/types/business/data_types.py` - 删除重复定义
 4. `zservices/services/background_service_manager.py` - 使用 ServiceLifecycleState
@@ -53,7 +53,7 @@
 - 支持双重语义：优先级级别 + 日志级别（兼容 logging 模块）
 
 **修改文件：**
-1. `share/types/core/base_enums.py` - 扩展为7值版本
+1. `share/types/base_enums.py` - 扩展为7值版本
 2. `share/interfaces/i_audit_service.py` - 删除重复定义，改用导入
 3. `zinfra/base/audit.py` - 删除重复定义，改用导入
 
@@ -113,9 +113,9 @@
 
 | 枚举名 | 重复次数 | 统一位置 | 值数量 |
 |--------|---------|---------|--------|
-| TaskStatus | 9 → 1 | share/types/core/base_enums.py | 7个值 |
-| ServiceStatus (→ HealthStatus) | 4 → 1 | share/types/core/base_enums.py | 4个值 |
-| AuditLevel | 3 → 1 | share/types/core/base_enums.py | 7个值 |
+| TaskStatus | 9 → 1 | share/types/base_enums.py | 7个值 |
+| ServiceStatus (→ HealthStatus) | 4 → 1 | share/types/base_enums.py | 4个值 |
+| AuditLevel | 3 → 1 | share/types/base_enums.py | 7个值 |
 
 ### 2. 语义冲突解决
 - **ServiceStatus** 分离为两个概念：

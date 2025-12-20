@@ -8,7 +8,7 @@
 ```
 zui (用户界面层)           ← 最上层
  ↓
-zapi (API接口层)  
+zapi (API接口层)
  ↓
 zservices (业务服务层)
  ↓
@@ -120,11 +120,11 @@ T = TypeVar('T')
 
 class IDataService(Protocol[T]):
     """数据服务抽象接口"""
-    
+
     def get_data(self, symbol: str) -> Optional[T]:
         """获取数据"""
         ...
-    
+
     def save_data(self, symbol: str, data: T) -> bool:
         """保存数据"""
         ...
@@ -136,7 +136,7 @@ from typing import Optional, Any
 
 class DataService(IDataService):
     """数据服务实现"""
-    
+
     def get_data(self, symbol: str) -> Optional[Any]:
         # 具体实现
         return self._fetch_data(symbol)
@@ -149,7 +149,7 @@ from zinfra.di.service_locator import get_service
 data_service: IDataService = get_service("data_service")
 result = data_service.get_data("000001.SZ")
 ```
-    
+
     def save_data(self, symbol: str, data: Any) -> bool:
         try:
             from zservices.data.data_service import DataService
@@ -196,7 +196,7 @@ downloader = factory.create_unified_data_downloader()
 
 #### zui/ (用户界面层)
 - **包含内容**: Streamlit页面、UI组件、用户交互逻辑
-- **判断标准**: 
+- **判断标准**:
   - 包含streamlit相关代码
   - 直接处理用户输入输出
   - 页面渲染和展示逻辑
@@ -303,7 +303,7 @@ class DataService(IDataService):
     def get_data(self, symbol: str) -> Optional[Any]:
         # 具体业务实现
         return self._fetch_from_source(symbol)
-    
+
     def process_data(self, data: Any) -> Any:
         # 数据处理逻辑
         return self._transform_data(data)
@@ -327,10 +327,10 @@ def process_rule():
 ```
 
 ### 2. 事件驱动模式 (保持现有实现)
-**代码位置**: `core/event_driven_architecture.py`, `README.md` 中的 DataUpdateNotifier
+**代码位置**: `zservices/events/`, `README.md` 中的 DataUpdateNotifier
 ```python
 # 事件发布和订阅
-from core.event_driven_architecture import EventBus
+from zservices.events import EventQueue
 
 event_bus = EventBus()
 event_bus.subscribe("data_updated", handler_function)
@@ -338,7 +338,7 @@ event_bus.publish("data_updated", {"symbol": "000001.SZ"})
 ```
 
 ### 3. 接口抽象模式 (Share层直接导入)
-**代码位置**: `share/interfaces/`, 原 `core/interfaces/`
+**代码位置**: `share/interfaces/`, 原 `zinfra/interfaces/`
 ```python
 # share/interfaces/i_data_orchestrator.py
 from typing import Protocol, TypeVar, Optional
@@ -347,7 +347,7 @@ T = TypeVar('T')
 
 class IDataOrchestrator(Protocol[T]):
     """数据编排器抽象接口"""
-    
+
     def orchestrate_data(self, request: T) -> Optional[T]:
         """编排数据处理流程"""
         ...
@@ -496,13 +496,13 @@ def update_imports(file_path, old_import, new_import):
     """批量更新导入语句"""
     with open(file_path, 'r', encoding='utf-8') as f:
         content = f.read()
-    
+
     updated_content = re.sub(
         rf'from {re.escape(old_import)}',
         f'from {new_import}',
         content
     )
-    
+
     with open(file_path, 'w', encoding='utf-8') as f:
         f.write(updated_content)
 
@@ -608,7 +608,7 @@ from zinfra.di.service_locator import get_service
 class SomeRule:
     def __init__(self):
         self.data_service: IDataService = get_service("data_service")
-    
+
     def execute(self):
         return self.data_service.process_data(raw_data)
 ```

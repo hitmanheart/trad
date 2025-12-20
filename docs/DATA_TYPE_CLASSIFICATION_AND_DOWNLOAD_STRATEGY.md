@@ -125,7 +125,7 @@ Step 3: 每周全量刷新（容错机制）
 """
 
 from datetime import datetime, timedelta
-from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+from zservices.data.unified_download_core import UnifiedDataDownloadCore
 from share.types import DataType
 
 # 类型B数据清单
@@ -215,7 +215,7 @@ if __name__ == "__main__":
 """
 
 from datetime import datetime, timedelta
-from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+from zservices.data.unified_download_core import UnifiedDataDownloadCore
 from share.types import DataType
 
 TYPE_B_DATA_TYPES = [

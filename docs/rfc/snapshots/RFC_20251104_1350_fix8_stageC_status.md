@@ -4,7 +4,7 @@ This snapshot records the execution status of the Fix-8 deletion window and comp
 
 Summary
 - Deleted/Absent (confirmed):
-  - zservices/data/core/unified_download_core.py
+  - zservices/data/unified_download_core.py
   - zservices/data/unified_data_downloader.py
   - zservices/data/simplified_download_service.py
   - zservices/utils/mapping/data_field_mapper.py
@@ -20,7 +20,7 @@ Risk and follow-ups
 - Dangling references:
   - UnifiedDataDownloadCore is still referenced by zservices/data/unified_download_service.py and several tests.
   - Package zservices.data.core no longer exports UnifiedDataDownloadCore; runtime import will be missing.
-  - Action: Migrate callers to canonical service path zservices.services.unified_data_downloader via service_interfaces, or restore a thin compatibility export in zservices/data/core/__init__.py (temporary) with clear deprecation notice. Requires RFC approval.
+  - Action: Migrate callers to canonical service path zservices.services.unified_data_downloader via service_interfaces, or restore a thin compatibility export in zservices/data/__init__.py (temporary) with clear deprecation notice. Requires RFC approval.
 
 - DI alignment:
   - IGapAnalysisService is routed to IGapDetectorService in zservices/bootstrap/service_registration.py; get_gap_analysis_service() prefers DI and detector fallback.

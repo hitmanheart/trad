@@ -24,7 +24,7 @@ def execute_daily_data_update(...):
     """
 
     # ========== 阶段1: 缺口分析 ==========
-    from zservices.data.core.gap_detector import GapDetector
+    from zservices.data.gap_detector import GapDetector
 
     detector = GapDetector(MetadataManager())
 
@@ -60,7 +60,7 @@ def execute_daily_data_update(...):
 
 ## 2. 缺口检测能力：GapDetector
 
-**核心类**：`zservices/data/core/gap_detector.py` - `GapDetector`
+**核心类**：`zservices/data/gap_detector.py` - `GapDetector`
 
 ### 2.1 检测策略
 

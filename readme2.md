@@ -10,7 +10,7 @@
 
 ```
 share/types/
-├── core/           # 核心基础类型
+├── zcore/           # 核心基础类型
 │   ├── base_enums.py      # 基础枚举类型
 │   └── base_fields.py     # 基础字段类型
 ├── business/       # 业务相关类型
@@ -771,7 +771,7 @@ engine.optimize_performance()
 │   ├── adjustment_rules.json # 调整规则
 │   ├── gating_rules.json   # 门控规则
 │   └── ...
-├── core/                   # 核心抽象与组件
+├── zcore/                   # 核心抽象与组件
 │   ├── execution/          # 交易执行核心模块
 │   ├── strategies/         # 策略核心组件
 │   ├── evaluation/         # 评估模块
@@ -817,7 +817,7 @@ engine.optimize_performance()
 ├── tests/                  # 测试模块
 │   ├── __init__.py         # 测试模块入口
 │   ├── conftest.py         # pytest配置和fixtures
-│   ├── core/               # 核心模块测试
+│   ├── zcore/               # 核心模块测试
 │   │   ├── __init__.py
 │   │   ├── config/         # 配置管理测试
 │   │   ├── data/           # 数据处理测试
@@ -847,7 +847,7 @@ engine.optimize_performance()
 │   │   └── performance/    # 性能测试
 │   ├── unit/               # 单元测试
 │   │   ├── __init__.py
-│   │   ├── core/           # 核心单元测试
+│   │   ├── zcore/           # 核心单元测试
 │   │   └── utils/          # 工具单元测试
 │   ├── fixtures/           # 测试数据和fixtures
 │   ├── migration/          # 迁移测试
@@ -942,7 +942,7 @@ TUSHARE_TOKEN=your_tushare_token
 - 所有数据源的输出均通过 `DataSourceMapper` 映射到统一的标准字段格式
 - 分钟级数据默认优先使用 Tushare `minute_bar` 接口，无权限时回退到 AkShare
 - 新闻数据源已替换原有的虚假实现，使用真实API调用
-- 字段映射定义位于：`core/mapping/data_field_mapper.py` 和 `core/mapping/unified_mapper.py`
+- 字段映射定义位于：`zcore/mapping/data_field_mapper.py` 和 `zcore/mapping/unified_mapper.py`
 
 # 服务注册表分层架构
 
@@ -973,7 +973,7 @@ TUSHARE_TOKEN=your_tushare_token
 ## 核心组件架构
 
 ### 1. ServiceRegistryManager (管理层)
-- **文件**: `core/services/service_registry_manager.py`
+- **文件**: `zservices/services/service_registry_manager.py`
 - **职责**: 全局服务注册表管理器，协调所有类型的服务注册表
 - **设计模式**: 单例模式确保全局唯一性
 - **核心功能**:
@@ -984,7 +984,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 生命周期管理和资源清理
 
 ### 2. ServiceRegistryFacade (门面层)
-- **文件**: `core/facade/service_registry_facade.py`
+- **文件**: `zservices/facade/service_registry_facade.py`
 - **职责**: 为应用层提供统一的服务注册表访问入口
 - **设计模式**: 门面模式屏蔽底层复杂性
 - **核心功能**:
@@ -994,7 +994,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 批量操作和事务性支持
 
 ### 3. UnifiedServiceRegistry (实现层)
-- **文件**: `core/services/unified_service_registry.py`
+- **文件**: `zservices/services/unified_service_registry.py`
 - **职责**: 统一服务注册表的基础实现
 - **设计模式**: 模板方法模式提供标准实现
 - **核心功能**:
@@ -1007,7 +1007,7 @@ TUSHARE_TOKEN=your_tushare_token
 ### 4. 专用服务注册表
 
 #### DataServiceRegistry (数据服务注册表)
-- **文件**: `core/data/data_service_registry.py`
+- **文件**: `zservices/data/data_service_registry.py`
 - **职责**: 专门管理数据相关服务的注册表
 - **特色功能**:
   - 数据服务的专用接口定义
@@ -1024,7 +1024,7 @@ TUSHARE_TOKEN=your_tushare_token
   - 全局UI服务单例
 
 ### 5. 适配器层 (兼容层)
-- **文件**: `core/services/service_registry_adapters.py`
+- **文件**: `zservices/services/service_registry_adapters.py`
 - **职责**: 提供向后兼容和平滑迁移支持
 - **适配器类型**:
   - `DataServiceRegistryAdapter`: 适配现有数据服务注册表
@@ -1659,7 +1659,7 @@ register_loader("custom", CustomLoader)  # 直接注册加载器
   - 技术指标计算
 
 ### 6. 数据更新通知器 (DataUpdateNotifier)
-- **文件**: `core/events/data_update_notifier.py`
+- **文件**: `zservices/events/data_update_notifier.py`
 - **职责**: 事件驱动架构的核心组件，实现模块间松耦合通信
 - **架构特点**:
   - **观察者模式**: 基于发布-订阅模式的事件总线架构
@@ -2065,7 +2065,7 @@ def convert_gaps_to_ui_format(self, gaps: List[GapInfo]) -> List[Dict[str, Any]]
 #### 服务层文件
 - **`services/unified_data_status_service.py`**: 修复GapInfo到字典的转换逻辑
 - **`services/gap_analysis_service.py`**: 确保返回标准的GapInfo对象
-- **`core/path_manager.py`**: 统一数据路径配置
+- **`config/path_manager.py`**: 统一数据路径配置
 
 #### 测试文件
 - **`tests/services/test_fund_data_downloader.py`**: 修复类名和方法名引用
@@ -2117,7 +2117,7 @@ collected 177 items
 
 **日志系统连接：**
 - 日志目录：`logs/` (项目根目录，自动创建)
-- 配置文件：`core/logging/log_config.py` (集中式管理)
+- 配置文件：`zinfra/logging/log_config.py` (集中式管理)
 
 **容器外可自定义：**
 - 通过配置文件或环境变量自定义连接地址
@@ -2166,9 +2166,9 @@ collected 177 items
 - **日志集成**：完整的操作日志记录，支持trace_id追踪
 
 ### 日志系统配置（已重构完成）
-- **统一架构**：所有模块使用 `core/logging/log_config.py` 集中配置
+- **统一架构**：所有模块使用 `zinfra/logging/log_config.py` 集中配置
 - **日志目录**：`logs/`（项目根目录，自动创建和管理）
-- **使用方式**：`from core.logging.log_config import get_logger`
+- **使用方式**：`from zinfra.logging import get_logger`
 - **环境控制**：`LOG_LEVEL=DEBUG docker compose up -d`
 - **轮转策略**：10MB/文件，7天历史，自动清理
 - **专用日志**：`decision.log` 记录交易决策完整链路
@@ -2437,7 +2437,7 @@ SignalConverter（信号翻译官）
 - **核心能力**:
   - **关注点分离**: 只负责信号到订单的"翻译"，不关心现金、持仓等执行约束。
   - 对生成的订单进行排序（如卖单优先），为后续执行做准备。
-- **文件**: `core/signal_to_order.py`
+- **文件**: `zcore/signal_to_order.py`
 
 Planner（交易计划生成器）
 - **定位**: 将理想的资产权重或信号转换为具体的交易计划。
@@ -2457,7 +2457,7 @@ PaperTradingVenue（模拟交易所/执行者）
   - **真实约束校验**: 负责处理所有与现实世界相关的交易约束，如现金是否足够、T+1交易规则、涨跌停限制、最小交易单位等。
   - **智能资金管理**: 在执行批量订单时，采用"先卖后买"的逻辑，确保资金的有效利用。
   - **订单生命周期管理**: 模拟订单的创建、部分成交、完全成交或失败的全过程。
-- **文件**: `core/execution/paper_trading.py`
+- **文件**: `zcore/execution/paper_trading.py`
 
 ## 风险管理角色
 
@@ -2470,7 +2470,7 @@ Gate（守门护栏）
 - **定位**: 实现硬性的风险红线和鲁棒性检查，是交易信号的最后一道防线。
 - **核心能力**: 对信号进行PASS（通过）、WARN（降级通过）或BLOCK（阻止）的三态决策。
 - **集成方式**: 与 `DoubleLayerArbitrator` 深度集成。
-- **文件**: `core/gate.py` (注意: 此为设计文档路径，具体实现可能内嵌于仲裁器中)
+- **文件**: `zservices/data/gap_analysis_service.py` (注意: 此为设计文档路径，具体实现可能内嵌于仲裁器中)
 
 ## 分析与判断角色
 
@@ -2660,7 +2660,7 @@ def test_market_clustering(self):
 ```
 
 #### 3. 模型持久化工厂测试修复
-**文件**: `tests/core/persistence/test_model_persistence_factory.py`
+**文件**: `tests/persistence/test_model_persistence_factory.py`
 
 **问题**: Mock返回值类型不匹配实际接口
 **解决方案**:
@@ -2674,7 +2674,7 @@ mock_factory.create_persistence.return_value = mock_persistence
 ```
 
 #### 4. MongoDB持久化测试修复
-**文件**: `tests/core/persistence/test_model_persistence.py`
+**文件**: `tests/persistence/test_model_persistence.py`
 
 **问题**: Mock配置与实际MongoDB实现不符
 **解决方案**:

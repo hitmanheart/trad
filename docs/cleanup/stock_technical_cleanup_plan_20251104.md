@@ -22,7 +22,7 @@
 - [ ] `trad_data/metadata/typed_data_meta_managers.py` - 引用清理
 
 ### 4. 数据缺口检测 ⚠️
-- [ ] `zservices/data/core/gap_detector.py` - 数据类型处理
+- [ ] `zservices/data/gap_detector.py` - 数据类型处理
 
 ### 5. 测试文件 ⚠️
 - [ ] `tests/contracts/test_storage_paths*.py`

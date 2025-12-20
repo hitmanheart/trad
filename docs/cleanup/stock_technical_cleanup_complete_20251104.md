@@ -121,7 +121,7 @@ _manager_classes: dict[str, type[DataMetaManager]] = {
 
 ### 6. 数据缺口检测
 
-**文件：** `zservices/data/core/gap_detector.py`
+**文件：** `zservices/data/gap_detector.py`
 
 **修改：** 2处
 

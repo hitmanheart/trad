@@ -620,7 +620,7 @@ docker compose exec app sh -lc "python -m pytest tests/unit/test_data_governance
 数据变更事件系统采用事件驱动架构，包含以下核心组件：
 
 ```
-core/events/
+zservices/events/
 ├── event_types.py              # 事件类型定义
 ├── events.py                   # 事件类实现
 ├── unified_queue_processor.py  # 统一队列处理器
@@ -685,9 +685,9 @@ core/events/
 #### 编程接口
 
 ```python
-from core.events import UnifiedQueueProcessor, FingerprintManager
-from core.events.events import DataSaveEvent
-from core.events.event_types import EventType
+from zservices.events import UnifiedQueueProcessor, FingerprintManager
+from zservices.events import DataSaveEvent
+from zservices.events import EventType
 
 # 创建统一队列处理器
 processor = UnifiedQueueProcessor(
@@ -732,7 +732,7 @@ print(f"处理统计: {stats}")
 #### 指纹管理
 
 ```python
-from core.events.fingerprint_manager import FingerprintManager
+from zservices.events import FingerprintManager
 
 # 创建指纹管理器
 fp_manager = FingerprintManager(
@@ -764,8 +764,8 @@ print(f"指纹管理统计: {stats}")
 #### 数据更新通知器
 
 ```python
-from core.events.data_update_notifier import DataUpdateNotifier
-from core.di.service_container import get_container
+from zservices.events.data_update_notifier import DataUpdateNotifier
+from zinfra.di import get_container
 
 # 通过依赖注入获取通知器实例
 container = get_container()
@@ -846,10 +846,10 @@ print("批量事件处理完成")
 
 ### 架构设计
 
-组合优化系统采用模块化设计，核心组件位于 `core/position_sizing/position_sizer.py`：
+组合优化系统采用模块化设计，核心组件位于 `zcore/position_sizing/position_sizer.py`：
 
 ```
-core/position_sizing/
+zcore/position_sizing/
 └── position_sizer.py          # 统一仓位定尺器
     ├── PositionSizer          # 主类
     ├── _apply_portfolio_optimization()      # 组合优化入口
@@ -981,7 +981,7 @@ def determine_target_positions(self, raw_signals: pd.DataFrame) -> pd.DataFrame:
 #### 基本配置
 
 ```python
-from core.position_sizing.position_sizer import PositionSizer
+from zcore.position_sizing.position_sizer import PositionSizer
 
 # 创建仓位定尺器
 sizer = PositionSizer(risk_manager, env_policy, context)
@@ -1468,7 +1468,7 @@ all_stocks = loader.load_stock_basic()  # 支持Tushare/Akshare/Baostock多源
 #### 批量加载历史数据
 ```python
 # 使用DataUpdateService（支持断点续传）
-from core.data.data_update_service import DataUpdateService
+from zservices.jobs.data_update_service import DataUpdateService
 service = DataUpdateService()
 service.load_historical_data(
     symbols=['000001.SZ', '600000.SH'],  # 支持批量股票
@@ -2054,8 +2054,8 @@ Web界面的"快速加载数据"按钮无法正确获取A股股票列表，总�
 ### 日志系统配置
 系统采用集中式日志管理架构：
 - **日志目录**：`logs/`（项目根目录）
-- **配置文件**：`core/logging/log_config.py`
-- **使用方式**：`from core.logging.log_config import get_logger`
+- **配置文件**：`zinfra/logging/log_config.py`
+- **使用方式**：`from zinfra.logging import get_logger`
 - **日志级别**：通过环境变量`LOG_LEVEL`控制（DEBUG/INFO/WARNING/ERROR）
 - **轮转策略**：单个文件10MB，保留7天历史
 - **专用日志**：`decision.log`用于记录交易决策过程
@@ -2413,7 +2413,7 @@ ________________________________________
 工作项：
 0.7.1.  ✅ 强化决策模板: 重构 `BaseTrader` 以实现模板方法模式，引入 `_validate_data`, `_core_decision_logic`, `_pre_decision_hooks`, `_post_decision_hooks`, `_update_state`, `_log_metrics` 和 `_handle_error` 等钩子方法
 0.7.2.  ✅ 精细化状态管理: 为 `BaseTrader` 引入 `TraderStatus` 枚举（`CREATED`, `INITIALIZED`, `RUNNING`, `STOPPED`, `ERROR`），并实现严格的状态转换逻辑
-0.7.3.  ✅ 增强异常处理: 在 `core/exceptions.py` 中添加具体异常，并在 `BaseTrader` 中集成，以提供更清晰的错误反馈
+0.7.3.  ✅ 增强异常处理: 在 `zinfra/exceptions.py` 中添加具体异常，并在 `BaseTrader` 中集成，以提供更清晰的错误反馈
 0.7.4.  ✅ 实现示例交易员: 创建 `HookTrader` 作为 `BaseTrader` 的子类，演示如何利用钩子函数实现具体的交易逻辑和数据验证
 0.7.5.  ✅ 完善单元测试: 为 `BaseTrader` 的状态管理、异常处理以及 `HookTrader` 的功能编写了全面的单元测试
 
@@ -2689,14 +2689,14 @@ AI训练周期理念:
 
 工作项:
 2.2.1.  ✅ 定义统一交易接口 (IExecution):
-    *   在 `core/execution/i_execution.py` 中定义统一的交易接口 `IExecution`，支持事件驱动的交互模式，作为模拟盘与未来实盘的统一契约。
+    *   在 `zcore/execution/i_execution.py` 中定义统一的交易接口 `IExecution`，支持事件驱动的交互模式，作为模拟盘与未来实盘的统一契约。
     *   接口应包含 `send_order`, `cancel_order`, `get_order_status`, `get_positions`, `get_account_balance` 等核心方法。
     *   验收标准: 接口定义清晰，有完整的文档注释。
     *   【口径声明】: 本接口是所有交易行为（回测、模拟、实盘）的统一抽象。
     *   【依赖/产出】: 消费：订单对象 `Order`；产出：成交回报 `Trade`、持仓快照 `Portfolio`。
 
 2.2.2.  ✅ 重构 SimulationEngine 为 PaperTradingVenue:
-    *   在 `core/execution/paper_trading.py` 中创建 `PaperTradingVenue` 类，实现 `IExecution` 接口。
+    *   在 `zcore/execution/paper_trading.py` 中创建 `PaperTradingVenue` 类，实现 `IExecution` 接口。
     *   核心职责: 精确模拟A股市场的交易规则和订单撮合行为。
     *   集成A股交易规则:
         *   T+1 规则: 严格执行，当日买入的股票次日才能卖出。在持仓信息中增加可卖数量 `available_quantity` 字段。
@@ -2707,7 +2707,7 @@ AI训练周期理念:
     *   【完成判定】: 单测覆盖 T+1/涨跌停/最小单位；违规下单被拒且写入审计理由。
 
 2.2.3.  ✅ 实现可插拔的成本与滑点模型:
-    *   在 `core/execution/fee_model.py` 和 `core/execution/slippage_model.py` 中设计并实现可插拔的成本和滑点模型。
+    *   在 `zcore/execution/fee_model.py` 和 `zcore/execution/slippage_model.py` 中设计并实现可插拔的成本和滑点模型。
     *   交易成本: 实现精确的成本模型，包含手续费（佣金，含最低收费）和印花税（仅卖出时收取）。
     *   滑点模型: 实现可配置的滑点模型，支持固定值、百分比或基于交易量和波动率的动态模型。
     *   验收标准: 回测及模拟交易的成交记录能精确反映所有成本和滑点影响。
@@ -2871,7 +2871,7 @@ ________________________________________
     *   4.4.2 阶段二：稳健性与一致性联测:
         *   活动: 执行全流程联测，模拟 `选股官 → ... → 策略仲裁官` 的完整链路。
         *   核心要求:
-            *   调用 `core/execution/` 下的统一执行抽象层 (EAL)，确保回测与模拟/实盘的成本模型、撮合逻辑一致。
+            *   调用 `zcore/execution/` 下的统一执行抽象层 (EAL)，确保回测与模拟/实盘的成本模型、撮合逻辑一致。
             *   加载历史执行报告，修正理想化的成交假设。
         *   评估指标: 评估整体收益、回撤、胜率、风险触线次数及执行可达性指标（滑点、成交率等）。
     *   4.4.3 ✅ 阶段三：潜力挖掘与训练优化:
@@ -2924,7 +2924,7 @@ ________________________________________
 5.3.2. ✅ 统一仓位定尺模块
 工作项：
 5.3.2.1. ✅ 统一仓位定尺器开发：
-    - 目标文件：`core/position_sizing/sizer_engines.py` (已完成)
+    - 目标文件：`zcore/position_sizing/sizer_engines.py` (已完成)
     - 功能设计：统一计算股数/金额，替代分散在各Trader中的sizing逻辑
     - 实现风险单位法 + 乘子体系 + Kelly-Lite收缩
     - 支持回撤节流 + 组合护栏
@@ -3059,7 +3059,7 @@ ________________________________________
 **设计理念阐述：**
 为确保系统优化的深度与广度，我们采用"两级火箭"式的分层优化思想：
 - **一级火箭（策略生成）**: `autogen` 模块，负责在广阔的未知空间中探索，通过遗传算法等手段发现全新的、有潜力的策略结构（"发现新大陆"）。
-- **二级火箭（参数优化）**: `core.evaluation.optimization_loop` 模块，负责对已经发现的优质策略结构进行精细化的参数调优，找到其在特定市场环境下的最佳性能点（"在大陆上精耕细作"）。
+- **二级火箭（参数优化）**: `zcore.evaluation.optimization_loop` 模块，负责对已经发现的优质策略结构进行精细化的参数调优，找到其在特定市场环境下的最佳性能点（"在大陆上精耕细作"）。
 
 **工作项实现状态：**
 1. **统一优化入口** [✅ 完整实现]：
@@ -3145,7 +3145,7 @@ ________________________________________
 **核心实现:**
 - ✅ `services/canary_analysis_service.py` - 自动化灰度分析服务
 - ✅ `strategies/capital/canary_manager.py` - 灰度决策引擎
-- ✅ `core/governance/canary_policy.py` - 策略基类及四种完整策略
+- ✅ `zservices/governance/canary_policy.py` - 策略基类及四种完整策略
 
 **评估策略体系 (全部实现):**
 - ✅ SharpeRatioPolicy: 基于夏普比率差异的决策策略
@@ -3297,7 +3297,7 @@ L5 阶段及之前的建设，核心是围绕“技术指标”构建一个高�
     - 去重机制：对(模板，参数子集)生成哈希指纹，避免重复评估
 3. 评估调度器开发：
     - 目标文件：`strategies/generation/evaluator.py` (新建)
-    - 评估流程：复用现有`core/evaluation/ssot_evaluator.py`
+    - 评估流程：复用现有`zcore/evaluation/ssot_evaluator.py`
     - 粗筛：快速回测+成本模型+硬约束
     - Walk-Forward：样本内训练+样本外验证
     - Paper：模拟交易环境测试
@@ -3622,7 +3622,7 @@ ________________________________________
 #### 7.8.3 消息队列语义完善
 
 **现状问题**：直接函数返回Dict，未接入统一消息队列
-**完善目标**：接入core/events/event_queue.py，实现幂等、有序、可回放
+**完善目标**：接入zservices/events/event_queue.py，实现幂等、有序、可回放
 
 **队列语义规范**：✅ **已完成**
 - ✅ **幂等性**：已实现基础幂等机制（基于新闻哈希去重）
@@ -3772,7 +3772,7 @@ class NewsEventConsumer: ✅
 
 #### 依赖注入架构
 
-系统采用统一的依赖注入容器 (`core.di.container`) 管理所有服务的生命周期和依赖关系：
+系统采用统一的依赖注入容器 (`zinfra.di`) 管理所有服务的生命周期和依赖关系：
 
 **核心组件**：
 - **Container**: 主要的依赖注入容器，支持单例、工厂和瞬态注册模式
@@ -3990,7 +3990,7 @@ UnifiedTrainingEvaluator → 底层评估器
 **迁移指南**：
 ```python
 # 推荐使用
-from core.evaluation.unified_training_evaluator import UnifiedTrainingEvaluator
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 evaluator = UnifiedTrainingEvaluator()
 
 # 直接使用增强评估函数（最佳实践）
@@ -4089,7 +4089,7 @@ result = evaluate_supervised_enhanced(model, config, enhanced_config)
 
 **1. 服务获取**
 ```python
-from core.app_config import get_service
+from zinfra.app_config import get_service
 from zinfra.interfaces.i_data_manager import IDataManager
 
 # 获取数据管理服务
@@ -4101,8 +4101,8 @@ stock_data = data_manager.get_stock_data('000001')
 
 **2. 新服务注册**
 ```python
-from core.di.container import Container
-from core.interfaces.i_custom_service import ICustomService
+from zinfra.di import Container
+# ICustomService 已迁移：请以具体 service 接口/Protocol 为准（示例略）
 
 # 注册新服务
 container = Container()
@@ -4111,7 +4111,7 @@ container.register_singleton(ICustomService, CustomServiceImpl)
 
 **3. 测试支持**
 ```python
-from core.di.container import Container
+from zinfra.di import Container
 from unittest.mock import Mock
 
 # 创建测试容器
@@ -4123,7 +4123,7 @@ test_container.register_singleton(IDataManager, Mock())
 
 **4. 健康检查**
 ```python
-from core.bootstrap_legacy import ApplicationBootstrap
+from zservices.bootstrap.app_bootstrap import AppBootstrap
 
 # 检查应用健康状态
 bootstrap = ApplicationBootstrap()
@@ -4585,7 +4585,7 @@ python dashboard.py
 8. 测试框架完善：创建了单元测试套件和测试运行器
 9. ✓ **日志系统统一重构完成**：
    - 移除25个分散的logging.basicConfig调用
-   - 统一使用`core/logging/log_config.py`集中配置
+   - 统一使用`zinfra/logging/log_config.py`集中配置
    - 日志目录统一到`logs/`根目录，释放138MB存储空间
    - 实现自动轮转、结构化日志、环境变量控制
 10. 配置验证：添加了完整的配置参数校验和自动修复功能
@@ -4597,7 +4597,7 @@ python dashboard.py
 - app.py: 项目统一入口，支持Web/CLI双模式启动，默认启动Web界面
 - scripts/cli/quant_cli.py: 功能完整的CLI工具（24.5KB），提供策略评估、回测、训练等命令行操作
 - dashboard.py: Streamlit Web界面实现文件（由app.py启动）
-- core/system_status.py: 系统状态管理，跟踪数据加载、回测、交易和模型训练状态
+- zservices/governance/health_monitor.py: 系统状态管理，跟踪数据加载、回测、交易和模型训练状态
 
 ### 2. 数据处理模块
 - trad_data/loader/data_loader.py: 核心数据加载器，支持股票、指数、财务等多源数据获取
@@ -4607,12 +4607,12 @@ python dashboard.py
 - trad_data/stock_pool_manager.py: 股票池管理器，负责筛选非垃圾股并维护动态股票池
 - trad_data/clean_transform.py: 数据清洗和转换工具，支持缺失值处理、异常值检测等
 - trad_data/data_processor.py: 数据预处理和特征工程，集成数据质量报告生成
-- core/unified_data_manager.py: 统一数据管理器，整合数据加载、缓存和处理功能
-- core/data/data_service_coordinator.py: ✅ 数据服务协调器，统一的数据服务入口，整合数据验证、缺口分析、完整性检查等功能
-- core/data/data_service_adapter.py: ✅ 数据服务适配器，提供向后兼容的接口适配，支持渐进式迁移到新架构
+- zservices/data/unified_download_service.py: 统一数据管理器，整合数据加载、缓存和处理功能
+- zservices/data/data_service_coordinator.py: ✅ 数据服务协调器，统一的数据服务入口，整合数据验证、缺口分析、完整性检查等功能
+- zservices/data/data_service_adapter.py: ✅ 数据服务适配器，提供向后兼容的接口适配，支持渐进式迁移到新架构
 - services/gap_analysis_service.py: ✅ 统一缺口分析服务，基于MetaManagerFactory架构提供标准化的缺口分析能力
-- core/data/data_integrity_service.py: ✅ 数据完整性服务，提供多级别的数据完整性检查和质量评估
-- core/data/data_validation_framework.py: ✅ 数据验证框架，提供统一的数据质量验证和报告生成功能
+- zservices/data/data_integrity_service.py: ✅ 数据完整性服务，提供多级别的数据完整性检查和质量评估
+- zservices/data/data_validation_framework.py: ✅ 数据验证框架，提供统一的数据质量验证和报告生成功能
 
 ### 3. 核心策略与仲裁模块
 - strategies/double_layer_arbitration.py: 双层仲裁器（29.6KB），系统的中央协调器，实现策略选择、风险控制和交易计划统一调度
@@ -4652,7 +4652,7 @@ python dashboard.py
 
 ### 7. 配置与工具模块
 - config/unified_config_v2.py: 统一配置管理器V2（Singleton模式），统一管理系统配置
-- core/execution/: 交易执行核心模块，包含模拟交易和订单管理
+- zcore/execution/: 交易执行核心模块，包含模拟交易和订单管理
 - utils/ai_assistant.py: AI助手模块，集成GPT API提供代码生成和解释功能
 
 
@@ -4792,13 +4792,13 @@ with exception_context(strategy=ExceptionHandlingStrategy.RETRY, max_retries=3):
 - **复杂度评分**: 基于嵌套层级、异常类型数量、处理逻辑复杂度等维度进行评分
 - **重构建议**: 提供具体的重构建议，包括异常类型优化、处理逻辑简化、最佳实践应用等
 
-**ExceptionPatternAnalyzer** (`core/exception_refactor.py`):
+**ExceptionPatternAnalyzer** (`tools/analysis/` 目录下的异常模式分析工具):
 - `analyze_file()`: 分析单个文件的异常处理模式
 - `analyze_directory()`: 批量分析目录下所有Python文件
 - `calculate_complexity()`: 计算异常处理复杂度评分
 - `extract_exception_types()`: 提取异常类型信息
 
-**ExceptionRefactorSuggester** (`core/exception_refactor.py`):
+**ExceptionRefactorSuggester** (`tools/analysis/` 目录下的异常模式分析工具):
 - `suggest_refactoring()`: 生成重构建议
 - `generate_best_practices()`: 提供最佳实践指导
 - `create_refactor_plan()`: 创建重构执行计划
@@ -4883,11 +4883,11 @@ with exception_context(strategy=ExceptionHandlingStrategy.RETRY, max_retries=3):
   4. **修复测试路径**: 更正测试用例中的patch路径，确保异常处理测试正确执行
 - **验证状态**: ✅ 已验证成功 - 462个核心测试全部通过，递归调用问题完全解决
 - **相关文件**:
-  - core/app_config.py (添加 `_reset_app_config_only` 函数)
-  - core/di/__init__.py (修复 `reset_container` 调用逻辑)
-  - core/application_bootstrap.py (完善生命周期方法)
-  - tests/core/test_app_config.py (修复测试路径)
-  - tests/core/test_dependency_injection.py (依赖注入测试)
+  - zinfra/app_config.py (添加 `_reset_app_config_only` 函数)
+  - zinfra/di/__init__.py (修复 `reset_container` 调用逻辑)
+  - zservices/bootstrap/app_bootstrap.py (完善生命周期方法)
+  - tests/test_app_config.py (修复测试路径)
+  - tests/test_dependency_injection.py (依赖注入测试)
 - **修复成果**:
   1. **递归调用消除**: 彻底解决了应用重置时的无限递归问题
   2. **生命周期完善**: ApplicationBootstrap 提供完整的启动、状态检查和健康管理功能
@@ -4898,7 +4898,7 @@ with exception_context(strategy=ExceptionHandlingStrategy.RETRY, max_retries=3):
 ### 2025年1月 - 第一阶段配置系统统一重构完成
 - **问题描述**: 配置系统分散且不统一，存在多套配置管理体系并存的问题
 - **根本原因**:
-  1. 配置访问方式不统一：ConfigManager、core/settings.py、直接JSON读取等多种方式并存
+  1. 配置访问方式不统一：ConfigManager、config/unified_config.py、直接JSON读取等多种方式并存
   2. 配置文件分散：主配置、策略配置、HPO配置等分布在不同位置
   3. 向后兼容性问题：新旧配置系统并存，导致维护复杂
   4. 缺乏统一的配置架构：没有统一的配置管理标准和接口
@@ -4937,8 +4937,8 @@ with exception_context(strategy=ExceptionHandlingStrategy.RETRY, max_retries=3):
 - **相关文件**:
   - config/unified_config_v2.py (统一配置系统)
   - config/config_utils.py (兼容接口)
-  - core/unified_data_manager.py (更新配置访问)
-  - tests/unit/core/test_config_access_refactor.py (测试更新)
+  - zservices/data/unified_download_service.py (更新配置访问)
+  - tests/unit/test_config_access_refactor.py (测试更新)
 - **迁移成果**:
   1. **配置系统完全统一**: 消除了 `env_loader` 与 `unified_config_v2` 的重复
   2. **向后兼容保障**: 通过 `config_utils.load_env()` 确保现有代码无需修改
@@ -4951,7 +4951,7 @@ with exception_context(strategy=ExceptionHandlingStrategy.RETRY, max_retries=3):
   1. 配置文件分散：主配置、策略配置、HPO配置、Redis配置等分布在不同文件
   2. 访问不统一：直接JSON读取、Python模块导入、ConfigManager等多种方式并存
   3. 语法错误：redis_sizing.py文件包含JSON格式内容但以Python文件存在
-  4. 双重体系：ConfigManager和core/settings.py两套配置管理系统并存
+  4. 双重体系：ConfigManager和config/unified_config.py两套配置管理系统并存
 - **修复方案**:
   1. **语法修复**: 修复redis_sizing.py语法错误，将JSON注释转换为Python字典
   2. **配置整合**: 创建config_consolidator.py脚本，将分散配置整合到主配置文件
@@ -5032,8 +5032,8 @@ with exception_context(strategy=ExceptionHandlingStrategy.RETRY, max_retries=3):
   4. **完善监控线程管理**: 确保监控线程在所有情况下都能正确停止
 - **验证状态**: ✅ 已验证成功 - 9个测试用例全部通过，服务编排适配器功能完全正常
 - **相关文件**:
-  - core/governance/adapters/legacy_service_adapter.py (主要修复文件)
-  - tests/unit/core/governance/adapters/test_legacy_service_adapter.py (测试文件)
+  - zservices/governance/adapters/legacy_service_adapter.py (主要修复文件)
+  - tests/unit/zservices/governance/adapters/test_legacy_service_adapter.py (测试文件)
 - **修复成果**:
   1. **服务生命周期管理完善**: shutdown、start、stop方法的错误处理和状态管理完全正确
   2. **监控线程管理优化**: 监控线程能够在所有情况下正确启动和停止
@@ -5169,8 +5169,8 @@ def test_your_new_type_manager():
   3. 更新SystemStatus类以正确跟踪批量加载任务状态
 - **验证状态**: ✅ 已验证成功 - 批量数据加载任务可正常添加到队列并被TaskManager识别
 - **相关文件**:
-  - core/system_status.py
-  - core/data/data_update_service.py
+  - zservices/governance/health_monitor.py
+  - zservices/data/data_update_service.py
   - test_batch_loading.py
 
 ### 2025年1月 - 系统测试全面修复
@@ -5189,8 +5189,8 @@ def test_your_new_type_manager():
 - **相关文件**:
   - tests/strategies/ai_traders/test_model_evaluator.py
   - tests/strategies/test_market_env_judge.py
-  - tests/core/persistence/test_model_persistence_factory.py
-  - tests/core/persistence/test_model_persistence.py
+  - tests/persistence/test_model_persistence_factory.py
+  - tests/persistence/test_model_persistence.py
 - **测试覆盖**: 修复涉及模型评估、聚类分析、数据持久化等核心功能的测试用例
 
 ### 2025年1月 - 终端疯狂输出问题修复
@@ -5318,7 +5318,7 @@ def test_your_new_type_manager():
   2. 调整日志轮转配置，将 `maxBytes` 从 10MB 增加到 100MB，`backupCount` 从 5 增加到 10
 - **验证状态**: ✅ 已验证成功 - 日志轮转配置已更新，相关文件已删除
 - **相关文件**:
-  - core/logging/log_config.py
+  - zinfra/logging/log_config.py
   - logs/governance_audit.log (已删除)
 
 ### 2025年9月 - 股票池依赖问题修复
@@ -5373,8 +5373,8 @@ def test_your_new_type_manager():
   4. **完整测试验证**: 创建集成测试验证数据下载->保存->检测的完整流程
 - **验证状态**: ✅ 已验证成功 - 股票数据保存、DataGapPlanner检测、批量加载流程全部测试通过
 - **相关文件**:
-  - core/unified_data_manager.py (实现save_stock_data方法)
-  - core/data/data_loader.py (添加数据保存调用)
+  - zservices/data/unified_download_service.py (实现save_stock_data方法)
+  - zservices/data/data_loader.py (添加数据保存调用)
   - tests/integration/ (集成测试)
 - **修复成果**:
   1. **数据持久化**: 股票数据下载后自动保存到标准目录结构
@@ -5428,10 +5428,10 @@ def test_your_new_type_manager():
   - **去重处理**: 基于文件指纹的智能去重，避免重复处理相同数据
 - **验证状态**: ✅ 已验证成功 - 所有核心功能测试通过，事件系统集成完整，数据处理流程稳定
 - **相关文件**:
-  - core/events/ (事件系统核心模块)
-  - core/unified_data_manager.py (集成事件触发)
+  - zservices/events/ (事件系统核心模块)
+  - zservices/data/unified_download_service.py (集成事件触发)
   - dashboard.py (应用启动集成)
-  - core/utils/atomic_file_writer.py (原子写入工具)
+  - zinfra/utils/atomic_file_writer.py (原子写入工具)
 - **测试覆盖**:
   1. **指纹管理器测试**: 验证文件指纹生成、缓存和去重功能
   2. **原子写入测试**: 验证CSV和JSON文件的原子写入机制
@@ -5490,7 +5490,7 @@ def test_your_new_type_manager():
   3. **配置传递优化**: 确保数据源优先级设置能正确传递到所有相关组件
   4. **向后兼容保证**: 保持原有接口不变，通过配置驱动实现数据源选择
 - **技术修复**:
-  - **导入路径修正**: 将错误的`from core.logging.logger import get_logger`修正为`from core.logging.log_config import get_logger`
+  - **导入路径修正**: 将错误的`from zinfra.logging import get_logger`修正为`from zinfra.logging import get_logger`
   - **拼写错误修复**: 修正`AssetTypeb`为`AssetType`
   - **缩进统一**: 修复universe_resolver.py中的缩进不一致问题
   - **配置驱动**: 实现从统一配置中读取数据源设置的机制
@@ -5505,7 +5505,7 @@ def test_your_new_type_manager():
 - **相关文件**:
   - services/universe_resolver.py (语法和导入修复)
   - services/gap_analysis_service.py (拼写错误修复)
-  - core/stock_pool_factory.py (数据源配置修复)
+  - trad_data/stock_pool_factory.py (数据源配置修复)
 - **系统价值**:
   1. **数据完整性**: 解决了股票数据加载不完整的问题，确保能获取完整的A股数据
   2. **配置灵活性**: 实现配置驱动的数据源选择，提升系统灵活性
@@ -5589,7 +5589,7 @@ def test_your_new_type_manager():
   - **测试验证**: 所有相关测试通过，包括catalog_service单元测试和集成测试
 - **验证状态**: ✅ 已验证成功 - 代码清理完成，逻辑修复生效，测试全部通过
 - **相关文件**:
-  - core/data/catalog_service.py (清理调试代码，修复逻辑)
+  - zservices/data/catalog_service.py (清理调试代码，修复逻辑)
   - tests/ (相关测试文件优化)
 - **系统价值**:
   1. **代码质量**: 提升代码整洁度，移除临时调试代码
@@ -5628,7 +5628,7 @@ def test_your_new_type_manager():
   - **向后兼容**: 确保现有数据和代码无需迁移即可正常工作
 - **验证状态**: ✅ 已验证成功 - 数据保存、读取、兼容性测试全部通过
 - **相关文件**:
-  - core/unified_data_manager.py (修改save_stock_data方法)
+  - zservices/data/unified_download_service.py (修改save_stock_data方法)
   - trad_data/sources/local/local_loader.py (优化load_stock_daily方法)
 - **系统价值**:
   1. **存储效率**: 减少目录层级，降低文件系统开销
@@ -5646,9 +5646,9 @@ def test_your_new_type_manager():
   4. **指标收集**: 实时收集刷新任务的执行统计和性能数据
 - **验证状态**: ✅ 已验证成功 - 核心服务实现完成，后台服务集成成功，测试覆盖率100%
 - **相关文件**:
-  - core/data/catalog_refresh_service.py (核心刷新服务)
-  - core/services/background_service_manager.py (后台服务集成)
-  - tests/unit/core/data/test_catalog_refresh_service.py (单元测试)
+  - zservices/data/catalog_refresh_service.py (核心刷新服务)
+  - zservices/services/background_service_manager.py (后台服务集成)
+  - tests/unit/zservices/data/test_catalog_refresh_service.py (单元测试)
   - tests/integration/test_catalog_refresh_service_integration.py (集成测试)
 - **系统价值**:
   1. **自动化维护**: 实现数据目录的全自动维护，减少人工干预
@@ -5836,7 +5836,7 @@ cache_config = get_config_value("cache.expire_days", default={})
 
 # 时间窗口配置
 from config.time_window_config import TimeWindowConfigManager
-from core.data.data_types import DataType
+from share.types.business.data_types import DataType
 from datetime import datetime
 
 config_manager = TimeWindowConfigManager()
@@ -5851,7 +5851,7 @@ monitor = performance_engine.get_monitor()
 
 ### 已重构模块
 
-- `core.analysis.fund_behavior_analyzer.FundBehaviorAnalyzer`
+- `strategies.fund_behavior_analyzer.FundBehaviorAnalyzer`
 - `services.gap_analysis_service.GapAnalysisService`
 - `zinfra.persistence.unified_data_manager.UnifiedDataManager`
 - `trad_data.metadata.unified_data_meta_manager.UnifiedDataMetaManager` ✅ **新增**

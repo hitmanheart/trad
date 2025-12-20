@@ -29,7 +29,7 @@
 
 ### 4. 缺口检测修改
 
-**文件：** `zservices/data/core/gap_detector.py`
+**文件：** `zservices/data/gap_detector.py`
 - ✅ 在 _detect_gaps_for_symbol 中添加 FUND_DATA 到上市日期调整逻辑
 
 ---

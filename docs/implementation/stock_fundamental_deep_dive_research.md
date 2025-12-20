@@ -114,7 +114,7 @@ max_workers = int(max_workers_str)  # 默认只有4个并发
 #### 方式1：基于元数据（不准确）
 
 ```python
-# zservices/data/core/gap_detector.py:195-292
+# zservices/data/gap_detector.py:195-292
 def _detect_gaps_for_symbol(
     self, data_type: DataType, symbol: str, start_date: str, end_date: str
 ) -> list[DataGap]:
@@ -130,7 +130,7 @@ def _detect_gaps_for_symbol(
 #### 方式2：基于上市日期（更准确）✅
 
 ```python
-# zservices/data/core/gap_detector.py:202-208
+# zservices/data/gap_detector.py:202-208
 def _detect_gaps_for_symbol(...):
     # 针对股票数据，结合上市/退市信息调整检测窗口
     if data_type == DataType.STOCK:
@@ -174,7 +174,7 @@ def _adjust_stock_date_window(
 #### 当前实现：仅基于元数据 ❌
 
 ```python
-# zservices/data/core/gap_detector.py:195-208
+# zservices/data/gap_detector.py:195-208
 def _detect_gaps_for_symbol(...):
     # ❌ 只有 DataType.STOCK 才会调用 _adjust_stock_date_window
     if data_type == DataType.STOCK:
@@ -230,7 +230,7 @@ def _detect_gaps_for_symbol(...):
 
 ### 行动2：修复 stock_fundamental 缺口检测
 
-**修改文件：** `zservices/data/core/gap_detector.py`
+**修改文件：** `zservices/data/gap_detector.py`
 
 **修改内容：**
 ```python

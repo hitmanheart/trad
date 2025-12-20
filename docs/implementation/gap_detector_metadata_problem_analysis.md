@@ -10,7 +10,7 @@
 
 ### 元数据方式的缺口检测流程
 
-**代码位置：** `zservices/data/core/gap_detector.py:211-300`
+**代码位置：** `zservices/data/gap_detector.py:211-300`
 
 **流程：**
 ```
@@ -223,7 +223,7 @@ def update_metadata_after_download(...):
 
 **新增方法：**
 ```python
-# zservices/data/core/gap_detector.py
+# zservices/data/gap_detector.py
 
 def _scan_actual_dates_from_file(
     self, data_type: DataType, symbol: str

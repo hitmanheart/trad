@@ -95,7 +95,7 @@ if dt_key == "stock" and symbols:
 
 ### 2.2 实现位置
 
-`zservices/data/core/gap_detector.py` - `GapDetector` 类
+`zservices/data/gap_detector.py` - `GapDetector` 类
 
 ```python
 class GapDetector:
@@ -267,7 +267,7 @@ elif job_name == "gap_detection_daily":
     end_date = today.strftime("%Y%m%d")
 
     # 调用 GapDetector
-    from zservices.data.core.gap_detector import GapDetector
+    from zservices.data.gap_detector import GapDetector
     detector = GapDetector(MetadataManager())
     result = detector.detect_gaps(
         data_type=DataType.STOCK,
