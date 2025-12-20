@@ -42,16 +42,16 @@ class AssetInfo:
 class UniverseResolver:
     """统一全市场标的解析服务 - 简化版"""
 
-    # 大盘指数常量定义
+    # Major indices constants (tests depend on these values)
     MAJOR_INDICES = {
-        "000001.SH": {"name": "上证指数", "exchange": "上交所"},
-        "399001.SZ": {"name": "深证成指", "exchange": "深交所"},
-        "399006.SZ": {"name": "创业板指", "exchange": "深交所"},
-        "000300.SH": {"name": "沪深300", "exchange": "上交所"},
-        "000905.SH": {"name": "中证500", "exchange": "上交所"},
-        "000852.SH": {"name": "中证1000", "exchange": "上交所"},
-        "399102.SZ": {"name": "创业板综", "exchange": "深交所"},
-        "000016.SH": {"name": "上证50", "exchange": "上交所"},
+        "000001.SH": {"name": "SSE Composite Index", "exchange": "SSE"},
+        "399001.SZ": {"name": "SZSE Component Index", "exchange": "SZSE"},
+        "399006.SZ": {"name": "ChiNext Index", "exchange": "SZSE"},
+        "000300.SH": {"name": "CSI 300", "exchange": "SSE"},
+        "000905.SH": {"name": "CSI 500", "exchange": "SSE"},
+        "000852.SH": {"name": "CSI 1000", "exchange": "SSE"},
+        "399102.SZ": {"name": "ChiNext Composite", "exchange": "SZSE"},
+        "000016.SH": {"name": "SSE 50", "exchange": "SSE"},
     }
 
     def __init__(self, config_manager=None):
@@ -62,7 +62,20 @@ class UniverseResolver:
         """
         self.config_manager = config_manager
         self.stock_pool_manager = None
+        self._init_stock_pool_manager()
         logger.info("UniverseResolver初始化完成（简化版）")
+
+    def _format_date(self, date_value: str | None) -> str | None:
+        if not date_value:
+            return None
+        raw = str(date_value).strip()
+        if not raw:
+            return None
+        if len(raw) == 8 and raw.isdigit():
+            return f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]}"
+        if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+            return raw
+        return None
 
     def get_all_stocks(
         self, include_st: bool = True, include_delisted: bool = True
@@ -77,40 +90,38 @@ class UniverseResolver:
             A股标的信息列表
         """
         if self.stock_pool_manager is None:
-            self._init_stock_pool_manager()
-
-        if self.stock_pool_manager is None:
             logger.error("股票池管理器未初始化")
             return []
 
         try:
-            # 获取股票池数据
-            stock_pool = self.stock_pool_manager.get_stock_pool(lightweight=True)
+            if hasattr(self.stock_pool_manager, "get_all_stocks_full"):
+                stock_pool = self.stock_pool_manager.get_all_stocks_full()
+            else:
+                stock_pool = self.stock_pool_manager.get_stock_pool(lightweight=True)
 
-            if stock_pool.empty:
+            if stock_pool is None or stock_pool.empty:
                 logger.warning("获取到的股票池为空")
                 return []
 
             stock_assets = []
             for _, row in stock_pool.iterrows():
                 try:
-                    symbol = row.get("symbol", row.get("ts_code", ""))
+                    symbol = row.get("code", row.get("symbol", row.get("ts_code", "")))
                     name = row.get("name", "")
 
                     if not symbol:
                         continue
 
-                    # 判断交易所
-                    exchange = "深交所" if symbol.endswith(".SZ") else "上交所"
+                    exchange = "SZSE" if symbol.endswith(".SZ") else "SSE"
 
                     asset = AssetInfo(
                         symbol=symbol,
                         name=name,
                         asset_type=AssetType.STOCK,
                         exchange=exchange,
-                        list_date=None,  # 简化实现，不获取上市日期
-                        delist_date=None,
-                        metadata={},
+                        list_date=self._format_date(row.get("list_date")),
+                        delist_date=self._format_date(row.get("delist_date")),
+                        metadata={k: row.get(k) for k in ("board", "industry", "market_cap") if k in row},
                     )
                     stock_assets.append(asset)
                 except Exception as e:
@@ -143,6 +154,55 @@ class UniverseResolver:
         except Exception as e:
             logger.error(f"获取大盘指数失败: {e}", exc_info=True)
             return []
+
+    def get_symbols_by_type(self, asset_type: AssetType) -> list[str]:
+        if asset_type == AssetType.INDEX:
+            return list(self.MAJOR_INDICES.keys())
+        if asset_type == AssetType.STOCK:
+            return [a.symbol for a in self.get_all_stocks()]
+        if asset_type == AssetType.FUND:
+            return []
+        return []
+
+    def _get_asset_info(self, symbol: str) -> AssetInfo | None:
+        if symbol in self.MAJOR_INDICES:
+            info = self.MAJOR_INDICES[symbol]
+            return AssetInfo(
+                symbol=symbol,
+                name=info["name"],
+                asset_type=AssetType.INDEX,
+                exchange=info["exchange"],
+                metadata={"type": "major_index"},
+            )
+        for asset in self.get_all_stocks():
+            if asset.symbol == symbol:
+                return asset
+        return None
+
+    def clip_time_window_by_asset_lifecycle(
+        self, symbol: str, start_date: str, end_date: str
+    ) -> tuple[str, str]:
+        asset = self._get_asset_info(symbol)
+        if asset is None:
+            return start_date, end_date
+        start = max(start_date, asset.list_date) if asset.list_date else start_date
+        end = min(end_date, asset.delist_date) if asset.delist_date else end_date
+        return start, end
+
+    def get_asset_count_summary(self) -> dict[str, int]:
+        stocks = self.get_all_stocks()
+        indices = self.get_major_indices()
+        st_stocks = sum(1 for a in stocks if (a.name or "").startswith("*ST"))
+        delisted_stocks = sum(1 for a in stocks if a.delist_date is not None)
+        normal_stocks = len(stocks) - st_stocks - delisted_stocks
+        return {
+            "total_stocks": len(stocks),
+            "st_stocks": st_stocks,
+            "delisted_stocks": delisted_stocks,
+            "normal_stocks": normal_stocks,
+            "major_indices": len(indices),
+            "total_assets": len(stocks) + len(indices),
+        }
 
     def get_index_symbols(self) -> list[str]:
         """获取指数代码列表（便捷方法）"""

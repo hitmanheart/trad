@@ -28,13 +28,15 @@ class TestAssetType(unittest.TestCase):
         """Test asset type enumeration values"""
         self.assertEqual(AssetType.STOCK.value, "stock")
         self.assertEqual(AssetType.INDEX.value, "index")
+        self.assertEqual(AssetType.FUND.value, "fund")
 
     def test_asset_type_membership(self):
         """Test asset type membership check"""
         all_types = list(AssetType)
-        self.assertEqual(len(all_types), 2)
+        self.assertEqual(len(all_types), 3)
         self.assertIn(AssetType.STOCK, all_types)
         self.assertIn(AssetType.INDEX, all_types)
+        self.assertIn(AssetType.FUND, all_types)
 
 
 class TestAssetInfo(unittest.TestCase):
@@ -105,7 +107,7 @@ class TestUniverseResolver(unittest.TestCase):
             }
         )
 
-    @patch("zservices.services.universe_resolver.UniverseResolver._init_stock_pool_manager")
+    @patch("zservices.trading.universe_resolver.UniverseResolver._init_stock_pool_manager")
     def test_resolver_initialization(self, mock_init):
         """Test resolver initialization"""
         resolver = UniverseResolver()
@@ -202,11 +204,9 @@ class TestUniverseResolver(unittest.TestCase):
         mock_stock_pool.get_all_stocks_full.return_value = pd.DataFrame()
         self.resolver.stock_pool_manager = mock_stock_pool
 
-        # error_handler decorator will catch exception and return None instead of throwing exception
         result = self.resolver.get_symbols_by_type(AssetType.STOCK)
 
-        # Verify returns None (default return value after error_handler handles exception)
-        self.assertIsNone(result)
+        self.assertEqual(result, [])
 
     def test_clip_time_window_by_asset_lifecycle(self):
         """Test clipping time window by asset lifecycle"""
