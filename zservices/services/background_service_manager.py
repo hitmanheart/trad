@@ -132,10 +132,47 @@ class BackgroundServiceManager:
         self._monitor_stop_event = threading.Event()
         self._config = get_config()
 
+        # Register default services (compat surface for tests/legacy callers)
+        self._register_default_services()
+
         # Start monitoring thread
         self._start_monitor()
 
         logger.info("Background service manager initialized")
+
+    def _register_default_services(self) -> None:
+        """Register built-in services from config (no-op if none)."""
+        services_cfg = self._config.get("default_services") if isinstance(self._config, dict) else None
+        if not isinstance(services_cfg, list):
+            return
+
+        for item in services_cfg:
+            if not isinstance(item, dict):
+                continue
+            try:
+                service_id = item.get("service_id")
+                service_type = item.get("service_type")
+                display_name = item.get("display_name") or service_id or "service"
+                if not service_id or not service_type:
+                    continue
+
+                config = ServiceConfig(
+                    service_id=str(service_id),
+                    service_type=ServiceType(str(service_type)),
+                    display_name=str(display_name),
+                    description=str(item.get("description") or ""),
+                    auto_start=bool(item.get("auto_start", False)),
+                    restart_policy=RestartPolicy(str(item.get("restart_policy", RestartPolicy.ON_FAILURE.value))),
+                    max_restart_attempts=int(item.get("max_restart_attempts", 3)),
+                    restart_delay=float(item.get("restart_delay", 5.0)),
+                    health_check_interval=float(item.get("health_check_interval", 30.0)),
+                    timeout=float(item.get("timeout", 60.0)),
+                    dependencies=[str(x) for x in (item.get("dependencies") or []) if x is not None],
+                    config=dict(item.get("config") or {}),
+                )
+                self.register_service(config)
+            except Exception:
+                logger.exception("Failed to register default service: %s", item)
 
     def _start_monitor(self):
         """Start service monitoring thread"""
