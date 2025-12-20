@@ -1238,7 +1238,7 @@ class ExpertModelFactory:
     """专家模型工厂"""
 
     @staticmethod
-    def create_expert(expert_type: ExpertType, config: dict[str, Any]) -> IExpertModel:
+    def create_expert(expert_type: ExpertType | str, config: dict[str, Any]) -> IExpertModel:
         """创建专家模型实例
 
         Args:
@@ -1249,6 +1249,12 @@ class ExpertModelFactory:
             专家模型实例
 
         """
+        if isinstance(expert_type, str):
+            try:
+                expert_type = ExpertType(expert_type)
+            except Exception:
+                raise ValueError(f"不支持的专家类型: {expert_type}")
+
         if expert_type == ExpertType.STABLE:
             from strategies.ai_traders.trader_stable import StableTrader
 
@@ -1275,7 +1281,7 @@ class ExpertModelFactory:
             cfg = dict(config)
             cfg.setdefault("enable_news_policy_features", False)
             return StableTrader(cfg)
-        raise ValueError(f"不支持的专家类型: {expert_type.value}")
+        raise ValueError(f"不支持的专家类型: {getattr(expert_type, 'value', expert_type)}")
 
 
     @staticmethod
