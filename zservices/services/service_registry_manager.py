@@ -194,7 +194,7 @@ class ServiceRegistryManager:
 
         """
         if self._facade is None:
-            raise ServiceRegistrationError("Service registry manager not initialized")
+            raise ServiceRegistrationError("Service registry manager is not initialized")
 
         try:
             # 根据服务类型调用相应的注册方法
@@ -231,7 +231,7 @@ class ServiceRegistryManager:
 
         """
         if self._facade is None:
-            raise ServiceRegistrationError("Service registry manager not initialized")
+            raise ServiceRegistrationError("Service registry manager is not initialized")
 
         try:
             return self._facade.get_service(service_type, service_id)
@@ -251,7 +251,7 @@ class ServiceRegistryManager:
 
         """
         if self._facade is None:
-            raise ServiceRegistrationError("Service registry manager not initialized")
+            raise ServiceRegistrationError("Service registry manager is not initialized")
 
         try:
             return self._facade.unregister_service(service_type, service_id)
@@ -273,7 +273,7 @@ class ServiceRegistryManager:
 
         """
         if self._facade is None:
-            raise ServiceRegistrationError("Service registry manager not initialized")
+            raise ServiceRegistrationError("Service registry manager is not initialized")
 
         try:
             return self._facade.list_services(service_type)
@@ -297,7 +297,7 @@ class ServiceRegistryManager:
 
         """
         if self._facade is None:
-            raise ServiceRegistrationError("Service registry manager not initialized")
+            raise ServiceRegistrationError("Service registry manager is not initialized")
 
         try:
             return self._facade.health_check(service_type, service_id)
@@ -313,7 +313,7 @@ class ServiceRegistryManager:
 
         """
         if self._facade is None:
-            raise ServiceRegistrationError("Service registry manager not initialized")
+            raise ServiceRegistrationError("Service registry manager is not initialized")
 
         try:
             return self._facade.get_service_count()
@@ -329,7 +329,7 @@ class ServiceRegistryManager:
 
         """
         if self._facade is None:
-            raise ServiceRegistrationError("Service registry manager not initialized")
+            raise ServiceRegistrationError("Service registry manager is not initialized")
 
         try:
             result = self._facade.clear_all()

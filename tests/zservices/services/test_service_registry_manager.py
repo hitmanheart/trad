@@ -229,7 +229,7 @@ class TestServiceRegistryManager:
         manager = ServiceRegistryManager()
 
         # Try to register service should raise exception
-        with pytest.raises(BusinessLogicError) as exc_info:
+        with pytest.raises(ServiceRegistrationError) as exc_info:
             manager.register_service(ServiceType.DATA_SERVICE, "test_service", Mock())
 
         assert "Service registry manager is not initialized" in str(exc_info.value)
