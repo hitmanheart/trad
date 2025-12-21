@@ -131,12 +131,50 @@ class IndicatorManager:
                     else:
                         indicator_instance = indicator_cls()
 
-                    indicator_data = indicator_instance.calculate(data)
-                    # 假设calculate返回DataFrame，取第一列作为Series
-                    if isinstance(indicator_data, pd.DataFrame) and len(indicator_data.columns) > 0:
-                        result[indicator_name] = indicator_data.iloc[:, 0]
-                    elif isinstance(indicator_data, pd.Series):
+                    input_df = data.copy()
+                    input_cols = set(input_df.columns)
+                    indicator_data = indicator_instance.calculate(input_df)
+
+                    if isinstance(indicator_data, pd.Series):
                         result[indicator_name] = indicator_data
+                        continue
+
+                    if not isinstance(indicator_data, pd.DataFrame) or indicator_data.empty:
+                        result[indicator_name] = pd.Series(dtype=float, index=data.index)
+                        continue
+
+                    # 兼容两类实现：
+                    # 1) 只返回指标列（如 SMA）
+                    # 2) 在原始 DataFrame 上新增指标列并返回全量（如 RSI/BB/MACD）
+                    expected_col: str | None = None
+                    if base_name.lower() == "rsi" and param_value is not None:
+                        expected_col = f"rsi_{param_value}"
+                    elif base_name.lower() == "bb" and param_value is not None:
+                        num_std = getattr(indicator_instance, "num_std", 2)
+                        expected_col = f"bb_middle_{param_value}_{num_std}"
+                    elif base_name.lower() == "macd":
+                        fast = getattr(indicator_instance, "fast_period", 12)
+                        slow = getattr(indicator_instance, "slow_period", 26)
+                        signal = getattr(indicator_instance, "signal_period", 9)
+                        expected_col = f"macd_{fast}_{slow}_{signal}"
+
+                    if expected_col and expected_col in indicator_data.columns:
+                        result[indicator_name] = indicator_data[expected_col]
+                        continue
+
+                    if indicator_name in indicator_data.columns:
+                        result[indicator_name] = indicator_data[indicator_name]
+                        continue
+
+                    new_cols = [c for c in indicator_data.columns if c not in input_cols]
+                    if len(new_cols) == 1:
+                        result[indicator_name] = indicator_data[new_cols[0]]
+                    elif len(new_cols) > 1:
+                        result[indicator_name] = indicator_data[new_cols[0]]
+                    elif len(indicator_data.columns) == 1:
+                        result[indicator_name] = indicator_data.iloc[:, 0]
+                    else:
+                        result[indicator_name] = pd.Series(dtype=float, index=data.index)
                 except Exception as e:
                     print(f"Error calculating indicator {indicator_name}: {e}")
                     # 返回空Series以保持接口一致性

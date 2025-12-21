@@ -156,6 +156,11 @@ class PerformanceMetricsFactory:
         return PerformanceMetrics(**complete_values)
 
     @classmethod
+    def create_custom(cls, **overrides: Any) -> PerformanceMetrics:
+        """Create PerformanceMetrics instance with partial overrides (test helper)."""
+        return cls.create_from_dict(overrides)
+
+    @classmethod
     def create_default(cls) -> PerformanceMetrics:
         """Create default value instance"""
         return PerformanceMetrics(**cls.DEFAULT_VALUES)

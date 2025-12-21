@@ -432,8 +432,8 @@ class CacheCompatibilityAdapter:
     # Dict接口支持
     def __getitem__(self, key: str) -> Any:
         """支持dict风格的获取操作"""
-        # Compatibility: treat `None` as a valid cached value (legacy cache managers
-        # often use `None` for both "missing" and "stored None").
+        if not self.exists(key):
+            raise KeyError(key)
         if hasattr(self._cache_manager, "get") and callable(self._cache_manager.get):
             return self._cache_manager.get(key)
         return self.get(key)
@@ -482,11 +482,15 @@ class CacheCompatibilityAdapter:
 
     def pop(self, key: str, default: Any = None) -> Any:
         """删除并返回键对应的值"""
-        value = self[key]
-        if value is None:
+        if not self.exists(key):
             if default is None:
                 raise KeyError(key)
             return default
+
+        if hasattr(self._cache_manager, "get") and callable(self._cache_manager.get):
+            value = self._cache_manager.get(key)
+        else:
+            value = self.get(key)
 
         self.delete(key)
         return value
