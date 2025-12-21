@@ -86,3 +86,10 @@
 - CacheCompatibilityAdapter：对齐 dict 语义：__getitem__ 缺失键抛 KeyError；pop(key, default) 在缺失时返回 default。
 - tests/fixtures/performance_metrics_factory.py：补 create_custom 测试工厂方法。
 - tests/unit/test_evolution_monitoring_page.py：该文件与当前 contracts/页面实现严重漂移（枚举/请求字段/内部方法均不匹配），先整体 skip，待按现状重写后再启用（避免伪绿/误导）。
+
+## 2025-12-21 调研：pytest.safe.ini 当前失败规模与失败簇（no:randomly）
+- 重要说明：pytest.safe.ini 默认隐含 --maxfail=3（不显式覆盖时会提前停止），容易低估失败规模；本次用 --maxfail=0 跑完整套件。
+- 全量结果（-p no:randomly --maxfail=0）：257 failed, 51 errors, 2339 passed, 32 skipped, 4342 warnings, 42 subtests passed（耗时约 5m18s）。
+- fail-fast（带 randomly seed=3525334728）最新阻断点：tests/unit/test_parameter_converter.py::TestParameterConverterAdvanced::test_extract_algorithm_specific_params；原因：ParameterConverter 缺少 extract_algorithm_specific_params（现有实现叫 extract_algorithm_params）。
+
+### 失败簇 Top（按
