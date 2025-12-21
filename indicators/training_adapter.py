@@ -314,12 +314,17 @@ class TechnicalIndicators:
                 return 0.5
 
             # 参数验证和默认值设置
-            if min_periods is None:
-                min_periods = max(window // 2, 3)
+            if not isinstance(window, int):
+                raise TypeError(f"window 必须是 int，当前类型: {type(window).__name__}")
+            if window <= 0:
+                raise ValueError(f"window 必须为正整数，当前值: {window}")
 
             if window < 3:
                 logger.warning(f"窗口大小过小 ({window})，调整为3")
                 window = 3
+
+            if min_periods is None:
+                min_periods = max(window // 2, 3)
 
             # 异常值处理：使用滚动Z-score检测
             rolling_mean = data.rolling(window=min(window, len(data))).mean()
@@ -394,6 +399,9 @@ class TechnicalIndicators:
             except Exception:
                 return 0.5
 
+        except (ValueError, TypeError):
+            # 参数校验类错误：应显式抛出，避免静默降级掩盖上游调用问题
+            raise
         except Exception as e:
             logger.error(f"计算趋势一致性失败: {e}")
             return 0.5

@@ -35,6 +35,7 @@ from share.exceptions import (
     GapAnalysisException,
     ValidationError as KernelValidationError,  # noqa: F401
 )
+from zinfra.exceptions import BusinessLogicError
 from zinfra.base.audit import generate_trace_id
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
@@ -297,6 +298,71 @@ class GapAnalysisService(UnifiedBaseManager):
             else:
                 base_params[category] = overrides
         self.estimation_params = base_params
+
+    def _ensure_dependency_health(self, trace_id: str, force_refresh: bool = False) -> None:
+        """依赖健康检查（fail-fast）。
+
+        - 依赖不可用时抛出 BusinessLogicError，避免缺口分析静默降级；
+        - 失败时写入审计日志（测试会 monkeypatch audit_logger.log）。
+        """
+        now = datetime.now()
+        last_check = getattr(self, "_last_dependency_health_check", None)
+        interval = getattr(self, "_dependency_health_interval", timedelta(minutes=5))
+
+        if not force_refresh and last_check and (now - last_check) < interval:
+            return
+
+        try:
+            baseline = getattr(self, "data_baseline_service", None)
+            if baseline is None or not hasattr(baseline, "check_health"):
+                raise RuntimeError("DataBaselineService not available")
+            baseline.check_health()
+
+            calendar_service = get_calendar_service()
+            if hasattr(calendar_service, "check_health"):
+                calendar_service.check_health()
+
+            self._last_dependency_health_check = now
+        except Exception as e:
+            audit_logger.log(
+                "dependency_health_check_failed",
+                trace_id=trace_id,
+                error=str(e),
+            )
+            raise BusinessLogicError(f"dependency health check failed: {e}") from e
+
+    def _get_trading_days(self, start_date: str, end_date: str):  # noqa: ANN001
+        """获取交易日并检测降级来源。
+
+        若检测到 WORKDAY_FALLBACK，直接抛出 BusinessLogicError（缺口分析需要精确日历）。
+        """
+        calendar_service = get_calendar_service()
+        if hasattr(calendar_service, "get_trading_days"):
+            result = calendar_service.get_trading_days(
+                start_date=start_date,
+                end_date=end_date,
+            )
+            if getattr(result, "source", None) == CalendarSource.WORKDAY_FALLBACK:
+                audit_logger.log(
+                    "calendar_fallback_detected",
+                    start_date=start_date,
+                    end_date=end_date,
+                    source=str(getattr(result, "source", None)),
+                )
+                raise BusinessLogicError("calendar fallback detected: workday_fallback")
+            return result
+
+        trading_dates = calendar_service.get_trading_dates(
+            start_date=start_date,
+            end_date=end_date,
+            source=CalendarSource.TUSHARE,
+        )
+        return {
+            "trading_days": trading_dates,
+            "source": CalendarSource.TUSHARE,
+            "cache_hit": False,
+            "error_message": None,
+        }
 
     def _preload_metadata(self) -> None:
         """预加载常用数据类型的元数据

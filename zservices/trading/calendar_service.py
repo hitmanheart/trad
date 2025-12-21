@@ -7,6 +7,7 @@
 """
 
 import logging
+from dataclasses import dataclass
 from enum import Enum
 
 import pandas as pd
@@ -20,6 +21,16 @@ class CalendarSource(Enum):
     LOCAL_CACHE = "local_cache"
     TUSHARE = "tushare"
     WORKDAY_FALLBACK = "workday_fallback"
+
+
+@dataclass(frozen=True)
+class TradingDaysResult:
+    """交易日历查询结果（用于上游做降级检测与审计）。"""
+
+    trading_days: list[str]
+    source: CalendarSource
+    cache_hit: bool
+    error_message: str | None = None
 
 
 class TradingCalendarService:
@@ -39,7 +50,9 @@ class TradingCalendarService:
         source: CalendarSource | None = None,
         force_refresh: bool = False,
     ) -> list[str]:
-        """获取交易日列表
+        """获取交易日列表（legacy 接口）。
+
+        推荐使用 `get_trading_days()` 以便上游识别降级来源。
 
         Args:
             start_date: 开始日期 (YYYY-MM-DD)
@@ -50,36 +63,76 @@ class TradingCalendarService:
         Returns:
             交易日列表
         """
+        _ = source
+        result = self.get_trading_days(
+            start_date=start_date,
+            end_date=end_date,
+            force_refresh=force_refresh,
+        )
+        return result.trading_days
+
+    def get_trading_days(
+        self,
+        start_date: str,
+        end_date: str,
+        force_refresh: bool = False,
+    ) -> TradingDaysResult:
+        """获取交易日历查询结果（带来源信息）。"""
         try:
-            # 参数校验
             if not self._validate_date_range(start_date, end_date):
                 logger.warning(f"日期范围无效: {start_date} ~ {end_date}")
-                return []
+                return TradingDaysResult(
+                    trading_days=[],
+                    source=CalendarSource.WORKDAY_FALLBACK,
+                    cache_hit=False,
+                    error_message="invalid_date_range",
+                )
 
             cache_key = f"{start_date}_{end_date}"
 
-            # 1. 检查内存缓存
             if not force_refresh and cache_key in self._memory_cache:
                 logger.debug(f"命中缓存: {cache_key}")
-                return self._memory_cache[cache_key]
+                return TradingDaysResult(
+                    trading_days=self._memory_cache[cache_key],
+                    source=CalendarSource.LOCAL_CACHE,
+                    cache_hit=True,
+                    error_message=None,
+                )
 
-            # 2. 尝试从Tushare获取（如果token可用）
             tushare_days = self._get_from_tushare(start_date, end_date)
             if tushare_days:
                 self._memory_cache[cache_key] = tushare_days
                 logger.info(f"从Tushare获取交易日: {len(tushare_days)}天")
-                return tushare_days
+                return TradingDaysResult(
+                    trading_days=tushare_days,
+                    source=CalendarSource.TUSHARE,
+                    cache_hit=False,
+                    error_message=None,
+                )
 
-            # 3. 降级到工作日近似
             workday_fallback = self._get_workday_fallback(start_date, end_date)
             self._memory_cache[cache_key] = workday_fallback
             logger.warning(f"使用工作日降级方案: {len(workday_fallback)}天")
-            return workday_fallback
+            return TradingDaysResult(
+                trading_days=workday_fallback,
+                source=CalendarSource.WORKDAY_FALLBACK,
+                cache_hit=False,
+                error_message=None,
+            )
 
         except Exception as e:
             logger.error(f"获取交易日历失败: {e}", exc_info=True)
-            # 紧急降级
-            return self._get_workday_fallback(start_date, end_date)
+            workday_fallback = self._get_workday_fallback(start_date, end_date)
+            return TradingDaysResult(
+                trading_days=workday_fallback,
+                source=CalendarSource.WORKDAY_FALLBACK,
+                cache_hit=False,
+                error_message=str(e),
+            )
+
+    def check_health(self) -> None:
+        """健康检查（迁移期最小实现）。"""
+        return None
 
     def is_trading_day(self, check_date: str) -> bool:
         """检查指定日期是否为交易日"""

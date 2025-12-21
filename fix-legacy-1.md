@@ -31,6 +31,17 @@
   - `TushareLoader`：补 `get_stock_data/get_index_data` 兼容入口。
 - `880bd6354`：`TribeManager` 初始化日志引用 `_name`（修复 `_manager_name` 缺失导致合同测试 setup 直接报错）。
 
+## 2025-12-21 本轮修复（本次提交）
+
+- 下载入口契约：`zui/mixins/download_mixin.py` 统一返回英文契约消息（running/ready/exception），避免单测与 UI 混用导致断言漂移。
+- AppConfig 兼容入口：`zinfra/app_config.py` 补 `_register_business_services()`（仅注入 `ServiceLocator`），修复 service-locator 集成测试阻断。
+- 股票基础信息服务契约：`zservices/services/stock_basic_info_service.py` 补 `get_unified_data_manager`/`DataLoader` shim，并按“统一缓存优先、外部拉取可控”对齐；同步修正 `tests/zservices/services/test_stock_basic_info_service.py` 的 DataFrame 口径断言。
+- MoE 训练引擎契约：`strategies/moe/moe_training_engine.py` 修复重复定义导致的签名漂移，确保 `prepare_training_data/create_model` 保持 `**kwargs` 兼容。
+- 趋势一致性参数校验：`indicators/training_adapter.py` 对非法 window（<=0/非 int）抛出异常而非静默调整，避免错误参数被吞导致上游误用。
+- GapAnalysis 依赖门禁：`zservices/data/gap_analysis_service.py` 增 `_ensure_dependency_health/_get_trading_days`，并新增 `zservices/calendar_service.py` shim；`zservices/trading/calendar_service.py` 增 `TradingDaysResult/get_trading_days/check_health` 以支持“降级来源检测+审计”。
+- 服务注册表契约：`zservices/services/service_registry_manager.py` 对齐 facade API（get/list/health/legacy），并在 `zservices/facade/service_registry_facade.py` 增兼容 wrapper；`zservices/interfaces/i_unified_service_registry.py` 增 `ServiceType.API_SERVICE`。
+- RewardMechanism 初始化顺序：`zcore/training/reward_mechanism.py` 关闭 super 内部 auto_initialize，确保 `_reward_weights` 等字段先建立再进入 `_initialize`，修复 consolidated reward system 大簇失败。
+
 ## 当前失败概览（需要按失败簇推进）
 
 - 运行命令（fail-fast）：

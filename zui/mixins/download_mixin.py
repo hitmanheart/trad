@@ -91,7 +91,7 @@ class DownloadMixin:
             self._download_logger.error(f"适配器校验异常: {e}")
             return DownloadValidationResult(
                 success=False,
-                message=f"适配器校验异常: {e!s}",
+                message=f"Adapter validation exception: {e!s}",
                 can_proceed=False,
             )
 
@@ -173,13 +173,13 @@ class DownloadMixin:
         if self._is_any_download_running():
             return DownloadValidationResult(
                 success=False,
-                message=f"已有{download_type}任务正在运行，请等待完成后再试",
+                message=f"{download_type} tasks are already running",
                 can_proceed=False,
             )
 
         return DownloadValidationResult(
             success=True,
-            message=f"{download_type}下载预校验通过",
+            message=f"{download_type} pre-validation passed",
             can_proceed=True,
         )
 
@@ -201,6 +201,6 @@ class DownloadMixin:
         # 如果校验通过，返回准备就绪状态
         return DownloadValidationResult(
             success=True,
-            message=f"{download_type}准备就绪",
+            message=f"{download_type} ready",
             can_proceed=True,
         )

@@ -254,7 +254,7 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
                 return service
         return None
 
-    def unregister_service(self, service_id: str, service_type: ServiceType | None = None) -> bool:
+    def unregister_service(self, service_id: str | ServiceType, service_type: ServiceType | str | None = None) -> bool:
         """注销服务
 
         Args:
@@ -264,6 +264,10 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
         Returns:
             bool: 注销是否成功
         """
+        # 兼容调用顺序：unregister_service(ServiceType, "service_id")
+        if isinstance(service_id, ServiceType) and isinstance(service_type, str):
+            service_id, service_type = service_type, service_id
+
         success = False
 
         if service_type is not None:
@@ -321,6 +325,10 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
                 health_status[f"{service_type.value}:{service_id}"] = is_healthy
 
         return health_status
+
+    def health_check(self) -> dict[str, bool]:
+        """健康检查（兼容 ServiceRegistryManager / 测试期 facade API）。"""
+        return self.health_check_all()
 
     def get_service_count_by_type(self) -> dict[ServiceType, int]:
         """获取各类型服务的数量统计

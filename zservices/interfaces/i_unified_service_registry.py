@@ -40,6 +40,7 @@ class ServiceType(Enum):
 
     DATA_SERVICE = "data_service"
     UI_SERVICE = "ui_service"
+    API_SERVICE = "api_service"
     STRATEGY_SERVICE = "strategy_service"
     BACKGROUND_SERVICE = "background_service"
     ADAPTER_SERVICE = "adapter_service"

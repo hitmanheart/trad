@@ -108,7 +108,8 @@ class TestStockBasicInfoService(unittest.TestCase):
         # Verify result
         assert result is not None
         assert len(result) == 3
-        assert all(isinstance(stock, StockBasicInfo) for stock in result)
+        assert isinstance(result, pd.DataFrame)
+        assert "symbol" in result.columns
 
     @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
     def test_get_all_stocks_cache_miss(self, mock_get_manager):
@@ -129,6 +130,7 @@ class TestStockBasicInfoService(unittest.TestCase):
 
             # Verify result
             assert result is not None
+            assert isinstance(result, pd.DataFrame)
             assert len(result) == 3
 
     @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
@@ -207,7 +209,8 @@ class TestStockBasicInfoService(unittest.TestCase):
         result = self.service.get_all_stocks()
 
         # Verify result
-        assert result == []
+        assert isinstance(result, pd.DataFrame)
+        assert result.empty
 
 
 if __name__ == "__main__":

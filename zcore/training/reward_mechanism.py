@@ -199,10 +199,16 @@ class RewardMechanism(UnifiedBaseManager):
             **kwargs: 其他初始化参数
 
         """
+        auto_initialize = kwargs.pop("auto_initialize", True)
+        # 关键点：UnifiedManager 默认 auto_initialize=True，会在 super().__init__ 内部调用
+        # initialize() -> 子类 _initialize()。RewardMechanism 的内部字段（如 _reward_weights）
+        # 需要在 _initialize 之前建立，因此这里显式关闭 auto_initialize，并在字段就绪后再初始化。
         super().__init__(
             name="reward_mechanism",
             config=config,
+            config_manager=config_manager,
             logger=logger,
+            auto_initialize=False,
         )
 
         # 奖励配置
@@ -223,6 +229,9 @@ class RewardMechanism(UnifiedBaseManager):
             "average_reward": 0.0,
             "reward_variance": 0.0,
         }
+
+        if auto_initialize:
+            self.initialize(**kwargs)
 
     def _initialize(self, **kwargs) -> None:
         """初始化奖励机制"""

@@ -30,6 +30,54 @@ from zservices.services.i_stock_basic_info_service import (
 logger = logging.getLogger(__name__)
 
 
+def get_unified_data_manager():  # noqa: ANN001
+    """迁移期 shim：提供旧 patch 路径与轻量缓存读取入口。
+
+    说明：
+    - 单测/旧代码会 patch `zservices.services.stock_basic_info_service.get_unified_data_manager`；
+    - 真实实现仍由 `zinfra.persistence.unified_data_manager.get_unified_data_manager` 提供；
+    - 这里做“导入面恢复”，不新增业务规则。
+    """
+    import zinfra.persistence.unified_data_manager as unified_data_manager
+
+    return unified_data_manager.get_unified_data_manager()
+
+
+class DataLoader:
+    """迁移期数据加载器薄封装（便于单测 patch）。"""
+
+    def get_stock_basic(self, exchange: str = "", list_status: str = "L") -> pd.DataFrame:
+        """获取股票基础信息表（优先 tushare，失败回退 baostock）。"""
+        try:
+            from trad_data.sources.tushare.tushare_loader import TushareLoader
+
+            tushare_loader = TushareLoader()
+            stock_basic = tushare_loader.load_stock_basic(
+                exchange=exchange,
+                list_status=list_status,
+            )
+            if stock_basic is not None and not stock_basic.empty:
+                return stock_basic
+        except Exception:
+            # 迁移期：保持降级，不吞掉上层异常语义（上层会记录）
+            pass
+
+        try:
+            from trad_data.sources.baostock.baostock_loader import BaostockLoader
+
+            baostock_loader = BaostockLoader()
+            stock_basic = baostock_loader.load_stock_basic(
+                exchange=exchange,
+                list_status=list_status,
+            )
+            if stock_basic is not None and not stock_basic.empty:
+                return stock_basic
+        except Exception:
+            pass
+
+        return pd.DataFrame()
+
+
 class StockBasicInfoService(IStockBasicInfoService):
     """"""
 
@@ -63,16 +111,35 @@ class StockBasicInfoService(IStockBasicInfoService):
             self._metrics.total_requests += 1
 
             cache_key = f"all_stocks_{exchange}_{list_status}"
+            block_external_fetch = False
 
             if use_cache and not force_refresh:
+                # 迁移期优先读取 UnifiedDataManager 的缓存（便于单测 patch & 统一缓存面）
+                try:
+                    manager = get_unified_data_manager()
+                    if manager is not None and hasattr(manager, "get_cached_data"):
+                        manager_cached = manager.get_cached_data(cache_key)
+                        if isinstance(manager_cached, pd.DataFrame):
+                            self._metrics.cache_hits += 1
+                            self._update_response_time(start_time)
+                            return manager_cached
+                except Exception:
+                    # 统一缓存层读取异常：允许回退到“本地内存缓存”，但禁止触发外部拉取
+                    # （避免单测/离线环境引入网络与副作用）。
+                    block_external_fetch = True
+
                 cached_data = self._get_from_cache(cache_key)
                 if cached_data is not None:
                     self._metrics.cache_hits += 1
                     self._update_response_time(start_time)
                     return cached_data
 
+            if block_external_fetch:
+                self._update_response_time(start_time)
+                return pd.DataFrame()
+
             self._metrics.api_calls += 1
-            data = self._get_from_data_source(exchange=exchange, list_status=list_status)
+            data = DataLoader().get_stock_basic(exchange=exchange, list_status=list_status)
 
             if data is not None and not data.empty:
                 self._save_to_cache(cache_key, data)

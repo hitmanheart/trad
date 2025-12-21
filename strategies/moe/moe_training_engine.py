@@ -1403,8 +1403,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             model_paths=merged_paths,
         )
 
-    def prepare_training_data(self) -> MoETrainingData:
-        """准备训练数据"""
+    def prepare_training_data(self, **kwargs) -> MoETrainingData:
+        """准备训练数据（兼容 UnifiedTrainingEngine 契约）。"""
+        _ = kwargs
         # 如果配置了数据管道，使用数据管道准备数据
         if self.data_pipeline:
             # 使用MoEDataPipeline准备完整的训练数据
@@ -1994,8 +1995,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             # 返回空字典，训练将继续但没有学习率调度
             return {}
 
-    def create_model(self):
-        """创建MoE模型"""
+    def create_model(self, **kwargs):
+        """创建MoE模型（兼容 UnifiedTrainingEngine 契约）。"""
+        _ = kwargs
         try:
             # 创建专家字典（用于MoE协调器）
             from .expert_models import create_expert_ensemble
