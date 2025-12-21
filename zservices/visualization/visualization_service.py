@@ -48,8 +48,15 @@ class VisualizationService(ServiceGovernanceBase):
         # 初始化基类
         super().__init__("visualization_service", config_manager=config_manager)
 
-        # 加载/合并配置（优先注入 config；否则从 config_manager 获取）
-        loaded = self._load_config()
+        # 加载/合并配置：
+        # - 若显式传入 config，则不再二次从 config_manager 拉取（避免重复 IO/便于测试断言）
+        # - 否则从 config_manager 获取；失败时回退默认配置
+        loaded: dict[str, Any]
+        if isinstance(config, dict) and config:
+            loaded = {}
+        else:
+            loaded = self._load_config()
+
         merged = dict(loaded)
         if isinstance(config, dict):
             merged.update(config)
@@ -672,5 +679,13 @@ def get_visualization_service(
     Returns:
         可视化服务实例
     """
-    service = VisualizationService(config=config, config_manager=config_manager, **kwargs)
-    return service
+    # 显式传入 config/config_manager 时保持“按需创建”的语义，避免污染全局单例
+    if config is not None or config_manager is not None or kwargs:
+        return VisualizationService(config=config, config_manager=config_manager, **kwargs)
+
+    # 默认走工厂单例（测试/运行期都更符合服务语义）
+    from zservices.visualization.visualization_service_factory import (
+        get_visualization_service_factory,
+    )
+
+    return get_visualization_service_factory().create_service()

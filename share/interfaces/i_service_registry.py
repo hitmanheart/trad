@@ -13,8 +13,19 @@ class IServiceRegistry(ABC, Generic[T]):
     """服务注册接口"""
 
     @abstractmethod
-    def register_service(self, service_name: str, service_instance: T) -> None:
-        """注册服务实例"""
+    def register_service(
+        self,
+        name: str | None = None,
+        service: T | None = None,
+        service_name: str | None = None,
+        service_instance: T | None = None,
+    ) -> None:
+        """注册服务实例（迁移期兼容）
+
+        兼容两套命名：
+        - 新/迁移期：name / service（用于契约与迁移测试）
+        - 旧/历史：service_name / service_instance（用于 legacy 调用方）
+        """
 
     @abstractmethod
     def get_service(self, service_name: str) -> T | None:

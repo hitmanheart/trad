@@ -71,3 +71,8 @@
 - 收集期门禁：`docker compose exec -T app sh -lc "cd /app && pytest -c pytest.safe.ini --collect-only -o cache_dir=/tmp/pytest_cache"`
 - 执行期 fail-fast：`docker compose exec -T app sh -lc "cd /app && pytest -c pytest.safe.ini --maxfail=1 --disable-warnings -o cache_dir=/tmp/pytest_cache"`
 - 粗估失败簇：`docker compose exec -T app sh -lc "cd /app && pytest -c pytest.safe.ini --maxfail=20 --disable-warnings -o cache_dir=/tmp/pytest_cache"`
+
+## 2025-12-21 Follow-up (pending)
+
+- Added compatibility surface fixes across UI visualization, data loaders, service factories, auto-validation registry, and training evaluator patch points.
+- Latest fail-fast blocker observed: tests/e2e/test_unified_evaluation_pipeline.py::TestUnifiedEvaluationPipeline::test_autogen_evaluation_pipeline (fixed by adding _autogen_evaluator patch surface).

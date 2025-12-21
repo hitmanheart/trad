@@ -52,6 +52,20 @@ class EvolutionVisualizationEnhanced:
             TraderType.EXPLORER: "#d62728",     # 红色 - 探索型
         }
 
+        # 兼容性别名（供 unit tests / legacy UI 使用）
+        # - tribe_colors：按 tribe/trader_type 字符串索引
+        # - evolution_colors：按可视化语义索引（fitness/return 等）
+        self.tribe_colors: dict[str, str] = {
+            trader_type.value: color for trader_type, color in self.color_palette.items()
+        }
+        self.evolution_colors: dict[str, str] = {
+            "fitness": "#1f77b4",
+            "total_return": "#2ca02c",
+            "sharpe_ratio": "#ff7f0e",
+            "diversity": "#9467bd",
+            "convergence": "#d62728",
+        }
+
         # 可视化配置
         self.chart_config = {
             "height": 500,
@@ -62,6 +76,173 @@ class EvolutionVisualizationEnhanced:
         }
 
         self.logger.info("进化可视化增强组件初始化完成")
+
+    # ==================== 兼容层（unit tests / legacy UI） ====================
+
+    def render_fitness_trend_chart(self, data: pd.DataFrame) -> None:
+        """渲染适应度趋势图（DataFrame 直入版本）
+
+        说明：该方法是 UI/测试用的便捷入口，不替代 `render_fitness_trend`（契约入口）。
+        """
+        try:
+            if data is None or data.empty:
+                st.warning("📊 暂无适应度趋势数据")
+                return
+
+            required_cols = {"generation", "fitness", "trader_type"}
+            if not required_cols.issubset(set(data.columns)):
+                st.warning("📊 适应度趋势数据列缺失，无法渲染")
+                return
+
+            fig = go.Figure()
+            for trader_type, group in data.groupby("trader_type"):
+                color = self.tribe_colors.get(str(trader_type), "#1f77b4")
+                fig.add_trace(
+                    go.Scatter(
+                        x=group["generation"],
+                        y=group["fitness"],
+                        mode="lines+markers",
+                        name=str(trader_type),
+                        line=dict(color=color, width=self.chart_config["line_width"]),
+                        marker=dict(size=self.chart_config["marker_size"]),
+                    )
+                )
+
+            fig.update_layout(
+                title="Evolution Fitness Trend",
+                xaxis_title="Generation",
+                yaxis_title="Fitness",
+                height=self.chart_config["height"],
+                margin=self.chart_config["margin"],
+                hovermode="x unified",
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            self.logger.exception(f"渲染适应度趋势图表失败: {e}")
+            st.error(f"渲染适应度趋势图表失败: {e}")
+
+    def render_evolution_heatmap(self, data: pd.DataFrame) -> None:
+        """渲染进化热力图（generation x trader_type 的 fitness 分布）"""
+        try:
+            if data is None or data.empty:
+                st.warning("📊 暂无热力图数据")
+                return
+
+            required_cols = {"generation", "fitness", "trader_type"}
+            if not required_cols.issubset(set(data.columns)):
+                st.warning("📊 热力图数据列缺失，无法渲染")
+                return
+
+            pivot = (
+                data.pivot_table(
+                    index="trader_type",
+                    columns="generation",
+                    values="fitness",
+                    aggfunc="mean",
+                )
+                .sort_index()
+            )
+
+            fig = go.Figure(
+                data=go.Heatmap(
+                    z=pivot.values,
+                    x=list(pivot.columns),
+                    y=[str(x) for x in pivot.index],
+                    colorscale="Viridis",
+                    colorbar=dict(title="Fitness"),
+                )
+            )
+            fig.update_layout(
+                title="Evolution Heatmap (Fitness)",
+                xaxis_title="Generation",
+                yaxis_title="Tribe/Trader Type",
+                height=self.chart_config["height"],
+                margin=self.chart_config["margin"],
+            )
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            self.logger.exception(f"渲染进化热力图失败: {e}")
+            st.error(f"渲染进化热力图失败: {e}")
+
+    def _render_trend_statistics(self, data: pd.DataFrame) -> None:
+        """渲染趋势统计（unit tests 依赖 columns 调用）"""
+        try:
+            if data is None or data.empty or "fitness" not in data.columns:
+                return
+
+            total_generations = int(data["generation"].nunique()) if "generation" in data.columns else 0
+            best_fitness = float(pd.to_numeric(data["fitness"], errors="coerce").max())
+            avg_fitness = float(pd.to_numeric(data["fitness"], errors="coerce").mean())
+
+            cols = st.columns(4)
+            with cols[0]:
+                st.metric("Generations", total_generations)
+            with cols[1]:
+                st.metric("Best Fitness", f"{best_fitness:.4f}")
+            with cols[2]:
+                st.metric("Avg Fitness", f"{avg_fitness:.4f}")
+            with cols[3]:
+                st.metric("Last Update", datetime.now().strftime("%H:%M:%S"))
+        except Exception as e:
+            self.logger.exception(f"渲染趋势统计失败: {e}")
+
+    def _render_kpi_leaderboard(self, kpis: list[Any]) -> None:
+        """渲染 KPI 排行榜（测试用：只要求 subheader/dataframe 被调用）"""
+        try:
+            st.subheader("📋 KPI 排行榜")
+            rows: list[dict[str, Any]] = []
+            for item in kpis or []:
+                if hasattr(item, "__dict__"):
+                    rows.append(dict(item.__dict__))
+                elif isinstance(item, dict):
+                    rows.append(dict(item))
+                else:
+                    rows.append({"value": str(item)})
+            st.dataframe(pd.DataFrame(rows))
+        except Exception as e:
+            self.logger.exception(f"渲染 KPI 排行榜失败: {e}")
+            st.error(f"渲染 KPI 排行榜失败: {e}")
+
+    def _render_generation_comparison_table(self, data: pd.DataFrame) -> None:
+        """渲染代际对比表格（测试用）"""
+        try:
+            st.subheader("📊 代际对比明细")
+            st.dataframe(data if data is not None else pd.DataFrame())
+        except Exception as e:
+            self.logger.exception(f"渲染代际对比表格失败: {e}")
+            st.error(f"渲染代际对比表格失败: {e}")
+
+    def _render_convergence_metrics(self, data: pd.DataFrame) -> None:
+        """渲染收敛指标（测试用：只要求 subheader/columns 被调用）"""
+        try:
+            st.subheader("📈 收敛指标")
+            cols = st.columns(3)
+            if data is None or data.empty or "fitness" not in data.columns:
+                with cols[0]:
+                    st.metric("Convergence", "N/A")
+                with cols[1]:
+                    st.metric("Variance", "N/A")
+                with cols[2]:
+                    st.metric("Improvement", "N/A")
+                return
+
+            fitness = pd.to_numeric(data["fitness"], errors="coerce").dropna()
+            if fitness.empty:
+                return
+
+            variance = float(fitness.var())
+            improvement = float(fitness.iloc[-1] - fitness.iloc[0]) if len(fitness) >= 2 else 0.0
+            convergence_score = self._calculate_convergence_score(fitness.tolist())
+
+            with cols[0]:
+                st.metric("Convergence", f"{convergence_score:.3f}")
+            with cols[1]:
+                st.metric("Variance", f"{variance:.6f}")
+            with cols[2]:
+                st.metric("Improvement", f"{improvement:.4f}")
+        except Exception as e:
+            self.logger.exception(f"渲染收敛指标失败: {e}")
 
     def render_fitness_trend(self,
                            trader_types: list[TraderType],
@@ -503,6 +684,366 @@ class EvolutionVisualizationEnhanced:
                                     ),
                                 })
 
+            return pd.DataFrame(convergence_records)
         except Exception as e:
             self.logger.error(f"获取收敛分析数据失败: {e}")
             return pd.DataFrame()
+
+    def _smooth_data(self, data: np.ndarray, window: int = 5) -> np.ndarray:
+        """简单移动平均平滑"""
+        try:
+            if data is None or len(data) == 0:
+                return np.array([])
+            window = int(window)
+            if window <= 1 or len(data) < window:
+                return np.asarray(data, dtype=float)
+            kernel = np.ones(window) / float(window)
+            return np.convolve(np.asarray(data, dtype=float), kernel, mode="same")
+        except Exception as e:
+            self.logger.exception(f"平滑数据失败: {e}")
+            return np.asarray(data, dtype=float) if data is not None else np.array([])
+
+    def _show_fitness_statistics(self, trend_data: pd.DataFrame, trader_types: list[TraderType]) -> None:
+        """展示适应度统计信息（辅助信息）"""
+        try:
+            if trend_data is None or trend_data.empty:
+                return
+            self._render_trend_statistics(trend_data)
+        except Exception as e:
+            self.logger.exception(f"展示适应度统计失败: {e}")
+
+    def _render_fitness_comparison_bar(self, kpi_data: dict[str, Any]) -> None:
+        """渲染适应度对比柱状图"""
+        try:
+            if not kpi_data:
+                return
+            types = list(kpi_data.keys())
+            values = [float(kpi_data[t].get("avg_fitness", 0.0)) for t in types]
+            fig = go.Figure(
+                data=go.Bar(
+                    x=types,
+                    y=values,
+                    marker_color=[self.tribe_colors.get(t, "#1f77b4") for t in types],
+                )
+            )
+            fig.update_layout(title="平均适应度对比", yaxis_title="Avg Fitness")
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            self.logger.exception(f"渲染适应度对比柱状图失败: {e}")
+
+    def _render_performance_radar(self, kpi_data: dict[str, Any]) -> None:
+        """渲染性能雷达图（简版）"""
+        try:
+            if not kpi_data:
+                return
+            metrics = ["avg_fitness", "best_fitness", "stability_score", "avg_return"]
+            fig = go.Figure()
+            for t, record in kpi_data.items():
+                r = [float(record.get(m, 0.0)) for m in metrics]
+                fig.add_trace(
+                    go.Scatterpolar(
+                        r=r,
+                        theta=metrics,
+                        fill="toself",
+                        name=str(t),
+                        line=dict(color=self.tribe_colors.get(str(t), "#1f77b4")),
+                    )
+                )
+            fig.update_layout(title="性能雷达图", polar=dict(radialaxis=dict(visible=True)))
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            self.logger.exception(f"渲染性能雷达图失败: {e}")
+
+    def _render_performance_table(self, kpi_data: dict[str, Any]) -> None:
+        """渲染性能表格"""
+        try:
+            if not kpi_data:
+                return
+            df = pd.DataFrame(list(kpi_data.values()))
+            st.dataframe(df)
+        except Exception as e:
+            self.logger.exception(f"渲染性能表格失败: {e}")
+
+    def _add_convergence_curve(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
+        try:
+            fig.add_trace(
+                go.Scatter(
+                    x=data["generation"],
+                    y=data["avg_fitness"],
+                    mode="lines+markers",
+                    name="Avg Fitness",
+                    line=dict(color=self.evolution_colors["fitness"]),
+                ),
+                row=row,
+                col=col,
+            )
+        except Exception as e:
+            self.logger.exception(f"添加收敛曲线失败: {e}")
+
+    def _add_variance_curve(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
+        try:
+            fig.add_trace(
+                go.Scatter(
+                    x=data["generation"],
+                    y=data["fitness_variance"],
+                    mode="lines+markers",
+                    name="Variance",
+                    line=dict(color=self.evolution_colors["diversity"]),
+                ),
+                row=row,
+                col=col,
+            )
+        except Exception as e:
+            self.logger.exception(f"添加方差曲线失败: {e}")
+
+    def _add_improvement_rate(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
+        try:
+            fig.add_trace(
+                go.Scatter(
+                    x=data["generation"],
+                    y=data["improvement_rate"],
+                    mode="lines+markers",
+                    name="Improvement Rate",
+                    line=dict(color=self.evolution_colors["total_return"]),
+                ),
+                row=row,
+                col=col,
+            )
+        except Exception as e:
+            self.logger.exception(f"添加改进率曲线失败: {e}")
+
+    def _add_convergence_indicator(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
+        try:
+            series = pd.to_numeric(data.get("convergence_score"), errors="coerce").dropna()
+            latest = float(series.iloc[-1]) if not series.empty else 0.0
+            fig.add_trace(
+                go.Indicator(
+                    mode="gauge+number",
+                    value=max(0.0, min(1.0, latest)),
+                    title={"text": "Convergence"},
+                    gauge={"axis": {"range": [0, 1]}},
+                ),
+                row=row,
+                col=col,
+            )
+        except Exception as e:
+            self.logger.exception(f"添加收敛指示器失败: {e}")
+
+    def _show_convergence_diagnosis(self, data: pd.DataFrame) -> None:
+        try:
+            if data is None or data.empty:
+                return
+            series = pd.to_numeric(data.get("convergence_score"), errors="coerce").dropna()
+            if series.empty:
+                return
+            latest = float(series.iloc[-1])
+            if latest >= 0.8:
+                st.success("收敛状态：稳定收敛")
+            elif latest >= 0.5:
+                st.info("收敛状态：正在收敛")
+            else:
+                st.warning("收敛状态：尚未收敛")
+        except Exception as e:
+            self.logger.exception(f"收敛诊断失败: {e}")
+
+    def _get_diversity_data(self, generations: int, diversity_metrics: list[str]) -> pd.DataFrame:
+        """从 monitor 推导多样性数据（缺失时返回空 DataFrame）"""
+        try:
+            if not hasattr(self.evolution_monitor, "performance_archive"):
+                return pd.DataFrame()
+
+            max_gens = int(generations) if generations else 50
+            records: list[dict[str, Any]] = []
+
+            archive = self.evolution_monitor.performance_archive
+            generation_set: set[int] = set()
+            for _, type_data in archive.items():
+                generation_set.update(type_data.keys())
+
+            for gen in sorted(generation_set)[-max_gens:]:
+                fitness_values: list[float] = []
+                for _, type_data in archive.items():
+                    for record in type_data.get(gen, []):
+                        fitness_values.append(float(record.get("fitness", 0.0)))
+
+                if not fitness_values:
+                    continue
+
+                row: dict[str, Any] = {"generation": gen}
+                # 兼容常见指标名（若上游未来提供更丰富指标，可在此扩展，但不发明新业务规则）
+                row["strategy_diversity"] = float(np.std(fitness_values))
+                row["performance_spread"] = float(np.max(fitness_values) - np.min(fitness_values))
+                row["novelty_score"] = float(np.mean(fitness_values))
+                records.append(row)
+
+            df = pd.DataFrame(records)
+            keep = ["generation"] + [m for m in diversity_metrics if m in df.columns]
+            return df[keep] if not df.empty else df
+        except Exception as e:
+            self.logger.exception(f"获取多样性数据失败: {e}")
+            return pd.DataFrame()
+
+    def _render_diversity_heatmap(self, diversity_data: pd.DataFrame) -> None:
+        try:
+            if diversity_data is None or diversity_data.empty:
+                return
+            metric_cols = [c for c in diversity_data.columns if c != "generation"]
+            if not metric_cols:
+                return
+            z = diversity_data[metric_cols].T.values
+            fig = go.Figure(
+                data=go.Heatmap(
+                    z=z,
+                    x=diversity_data["generation"].tolist(),
+                    y=metric_cols,
+                    colorscale="Viridis",
+                )
+            )
+            fig.update_layout(title="多样性热力图", xaxis_title="代数", yaxis_title="指标")
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            self.logger.exception(f"渲染多样性热力图失败: {e}")
+
+    def _show_diversity_statistics(self, diversity_data: pd.DataFrame, metrics: list[str]) -> None:
+        try:
+            if diversity_data is None or diversity_data.empty:
+                return
+            metrics = [m for m in metrics if m in diversity_data.columns]
+            if not metrics:
+                return
+            cols = st.columns(min(3, len(metrics)))
+            for idx, metric in enumerate(metrics[: len(cols)]):
+                series = pd.to_numeric(diversity_data[metric], errors="coerce").dropna()
+                if series.empty:
+                    continue
+                with cols[idx]:
+                    st.metric(metric, f"{float(series.iloc[-1]):.4f}")
+        except Exception as e:
+            self.logger.exception(f"展示多样性统计失败: {e}")
+
+    def _get_generation_comparison_data(self, generation_list: list[int], metrics: list[str]) -> pd.DataFrame:
+        """从 monitor 中抽取指定 generation 的对比数据"""
+        try:
+            if not hasattr(self.evolution_monitor, "performance_archive"):
+                return pd.DataFrame()
+            if not generation_list:
+                return pd.DataFrame()
+
+            archive = self.evolution_monitor.performance_archive
+            records: list[dict[str, Any]] = []
+            for type_key, type_data in archive.items():
+                for gen in generation_list:
+                    for record in type_data.get(gen, []):
+                        row = {"generation": gen, "trader_type": type_key}
+                        for m in metrics:
+                            row[m] = record.get(m, 0.0)
+                        records.append(row)
+            return pd.DataFrame(records)
+        except Exception as e:
+            self.logger.exception(f"获取代际对比数据失败: {e}")
+            return pd.DataFrame()
+
+    def _render_metrics_comparison(self, comparison_data: pd.DataFrame, metrics: list[str]) -> None:
+        try:
+            if comparison_data is None or comparison_data.empty:
+                return
+            metrics = [m for m in metrics if m in comparison_data.columns]
+            if not metrics:
+                st.dataframe(comparison_data.head(50))
+                return
+            summary = comparison_data.groupby(["generation"])[metrics].mean().reset_index()
+            st.dataframe(summary)
+        except Exception as e:
+            self.logger.exception(f"渲染指标对比失败: {e}")
+
+    def _render_distribution_comparison(self, comparison_data: pd.DataFrame, generation_list: list[int]) -> None:
+        try:
+            if comparison_data is None or comparison_data.empty:
+                return
+            if "fitness" not in comparison_data.columns:
+                st.dataframe(comparison_data.head(50))
+                return
+            fig = go.Figure()
+            for gen in generation_list:
+                gen_data = comparison_data[comparison_data["generation"] == gen]
+                fig.add_trace(
+                    go.Histogram(
+                        x=gen_data["fitness"],
+                        name=f"gen {gen}",
+                        opacity=0.6,
+                    )
+                )
+            fig.update_layout(barmode="overlay", title="Fitness 分布对比")
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            self.logger.exception(f"渲染分布对比失败: {e}")
+
+    def _render_evolution_trajectory(self, comparison_data: pd.DataFrame, generation_list: list[int]) -> None:
+        try:
+            if comparison_data is None or comparison_data.empty:
+                return
+            if not {"generation", "fitness"}.issubset(set(comparison_data.columns)):
+                st.dataframe(comparison_data.head(50))
+                return
+            trajectory = (
+                comparison_data.groupby("generation")["fitness"]
+                .mean()
+                .reindex(generation_list)
+                .reset_index()
+            )
+            fig = go.Figure(
+                data=go.Scatter(
+                    x=trajectory["generation"],
+                    y=trajectory["fitness"],
+                    mode="lines+markers",
+                    line=dict(color=self.evolution_colors["fitness"]),
+                    name="Avg Fitness",
+                )
+            )
+            fig.update_layout(title="进化轨迹（平均适应度）", xaxis_title="代数", yaxis_title="Fitness")
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            self.logger.exception(f"渲染进化轨迹失败: {e}")
+
+    def _apply_time_range_filter(self, df: pd.DataFrame, time_range: EvolutionTimeRange) -> pd.DataFrame:
+        try:
+            if df is None or df.empty or "generation" not in df.columns:
+                return df
+
+            max_gen = int(pd.to_numeric(df["generation"], errors="coerce").max())
+            if time_range == EvolutionTimeRange.LAST_10_GENERATIONS:
+                return df[df["generation"] >= max_gen - 9]
+            if time_range == EvolutionTimeRange.LAST_50_GENERATIONS:
+                return df[df["generation"] >= max_gen - 49]
+            if time_range == EvolutionTimeRange.LAST_100_GENERATIONS:
+                return df[df["generation"] >= max_gen - 99]
+            return df
+        except Exception as e:
+            self.logger.exception(f"应用时间范围过滤失败: {e}")
+            return df
+
+    def _calculate_improvement_rate(self, window_fitness: list[float]) -> float:
+        try:
+            if not window_fitness or len(window_fitness) < 2:
+                return 0.0
+            start = float(window_fitness[0])
+            end = float(window_fitness[-1])
+            base = abs(start) if abs(start) > 1e-8 else 1.0
+            return (end - start) / base
+        except Exception as e:
+            self.logger.exception(f"计算改进率失败: {e}")
+            return 0.0
+
+    def _calculate_convergence_score(self, window_fitness: list[float]) -> float:
+        try:
+            if not window_fitness:
+                return 0.0
+            arr = np.asarray(window_fitness, dtype=float)
+            mean = float(np.mean(arr))
+            std = float(np.std(arr))
+            denom = abs(mean) if abs(mean) > 1e-8 else 1.0
+            score = 1.0 - (std / denom)
+            return float(max(0.0, min(1.0, score)))
+        except Exception as e:
+            self.logger.exception(f"计算收敛分数失败: {e}")
+            return 0.0

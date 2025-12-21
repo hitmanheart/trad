@@ -4,6 +4,7 @@
 """
 
 import logging
+import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
@@ -211,16 +212,44 @@ class BaseDataLoader(ABC):
         end_date: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """新接口：按 symbol/日期范围加载数据（单测/工厂期望）。"""
+        """新接口：按 symbol/日期范围加载数据（单测/工厂期望）。
+
+        语义：
+        - 重试逻辑在此处实现（统一入口），避免要求每个子类在 `_load_from_source` 内重复实现；
+        - 失败不静默吞掉：重试耗尽后抛出最后一次异常，由上游决定降级策略。
+        """
         if not self.is_initialized:
             self.initialize()
-        return self._load_from_source(
-            symbol=symbol,
-            start_date=start_date,
-            end_date=end_date,
-            **kwargs,
-        )
 
+        max_retries = int(self._config.get("max_retries", 1) or 1)
+        retry_delay = float(self._config.get("retry_delay", 0.0) or 0.0)
+
+        last_error: Exception | None = None
+        for attempt in range(1, max_retries + 1):
+            try:
+                return self._load_from_source(
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    **kwargs,
+                )
+            except Exception as e:
+                last_error = e
+                self._logger.warning(
+                    "load_data 失败 (attempt %s/%s) symbol=%s: %s",
+                    attempt,
+                    max_retries,
+                    symbol,
+                    e,
+                )
+                if attempt < max_retries and retry_delay > 0:
+                    time.sleep(retry_delay)
+
+        if last_error is not None:
+            raise last_error
+        raise DataLoaderError("load_data failed without captured error")
+
+    @abstractmethod
     def _load_from_source(
         self,
         symbol: str,
@@ -228,7 +257,7 @@ class BaseDataLoader(ABC):
         end_date: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """新接口实现点（子类可覆盖）。"""
+        """新接口实现点（子类必须实现）。"""
         raise NotImplementedError("BaseDataLoader._load_from_source is not implemented")
 
     def initialize(self, **kwargs: Any) -> None:

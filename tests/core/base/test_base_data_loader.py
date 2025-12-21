@@ -111,7 +111,8 @@ class TestBaseDataLoader(unittest.TestCase):
         self.assertIsInstance(data, pd.DataFrame)
         self.assertEqual(len(data), 10)  # ConcreteDataLoader返回10行数据
         self.assertIn("close", data.columns)
-        self.assertEqual(loader.load_call_count, 0)  # _load_data被调用，而不是_load_from_source
+        # load() 走 `_load_data`（本用例的 ConcreteDataLoader 会计数）
+        self.assertEqual(loader.load_call_count, 1)
 
     def test_cache_functionality(self):
         """测试缓存功能"""
@@ -142,15 +143,12 @@ class TestBaseDataLoader(unittest.TestCase):
         """测试重试机制"""
         loader = ConcreteDataLoader(name="test", config=self.config)
 
-        # 加载应该失败但不抛出异常，返回None
-        try:
-            _ = loader._load_from_source(symbol="TEST001", should_fail=True)
-        except ValueError:
-            # 预期的异常
-            pass
+        # load_data() 内部实现重试：失败时会重试耗尽并抛出最后一次异常
+        with self.assertRaises(ValueError):
+            _ = loader.load_data(symbol="TEST001", should_fail=True)
 
-        # 验证重试次数
-        self.assertEqual(loader.load_call_count, 1)
+        # 验证重试次数（每次 attempt 都会触发一次 _load_from_source）
+        self.assertEqual(loader.load_call_count, self.config["max_retries"])
 
     def test_retry_success_after_failure(self):
         """测试重试后成功"""
@@ -170,7 +168,7 @@ class TestBaseDataLoader(unittest.TestCase):
         loader._load_from_source = mock_load
 
         # 加载应该成功
-        data = loader._load_from_source(symbol="TEST001")
+        data = loader.load_data(symbol="TEST001")
         self.assertIsInstance(data, pd.DataFrame)
         self.assertEqual(call_count, 2)
 

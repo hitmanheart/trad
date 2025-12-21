@@ -104,6 +104,34 @@ class IDataManager(ABC):
         """
         raise NotImplementedError
 
+    def update_data(
+        self,
+        data_type: str,
+        symbol: str,
+        data: Any | None = None,
+        **kwargs: Any,
+    ) -> bool:
+        """通用数据更新接口（迁移期兼容）
+
+        说明：
+        - 迁移契约测试期望该方法存在；
+        - 不设为 abstractmethod，避免强制破坏现有 IDataManager 实现。
+        """
+        raise NotImplementedError
+
+    def get_metadata(self, data_type: str, symbol: str, **kwargs: Any) -> dict[str, Any]:
+        """获取数据元数据（迁移期兼容）。"""
+        # 默认行为与 get_data_info 语义一致（实现方可覆盖）
+        return self.get_data_info(data_type=data_type, symbol=symbol, **kwargs)
+
+    def update_metadata(self, data_type: str, symbol: str, **kwargs: Any) -> bool:
+        """更新数据元数据（迁移期兼容）。"""
+        raise NotImplementedError
+
+    def list_available_data(self, data_type: str, symbol: str | None = None, **kwargs: Any) -> Any:
+        """列出可用数据范围/摘要（迁移期兼容别名）。"""
+        raise NotImplementedError
+
     def get_available_data(self, data_type: str, symbol: str, **kwargs: Any) -> Any:
         """查询可用数据范围/摘要（迁移期兼容）"""
         raise NotImplementedError

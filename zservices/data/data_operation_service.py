@@ -162,6 +162,13 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                 "error": str(e),
             }
 
+    def download_data(self, dry_run: bool = False, trace_id: str | None = None) -> dict[str, Any]:
+        """兼容入口：统一触发数据下载（契约/迁移期别名）。
+
+        约束：薄别名，仅委托到 `trigger_unified_download`，不发明新业务规则。
+        """
+        return self.trigger_unified_download(dry_run=dry_run, trace_id=trace_id)
+
     def get_stock_symbols(self) -> list[str]:
         """获取股票代码列表
 

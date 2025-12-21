@@ -423,6 +423,67 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         """获取数据加载器（向后兼容性方法）"""
         return self.data_loader
 
+    def _load_from_source(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        data_type: str = "stock",
+        **kwargs,
+    ) -> pd.DataFrame | None:
+        """兼容性 patch 点：从底层数据源加载 DataFrame。
+
+        约束：薄委托，不引入新业务规则；用于测试/legacy 调用方的 patch。
+        """
+        if not self.data_loader:
+            return None
+
+        # 优先走旧 load_* 接口（此前 load_stock_data/load_index_data 依赖此表面）
+        if data_type == "stock":
+            if hasattr(self.data_loader, "load_stock_data"):
+                return self.data_loader.load_stock_data(
+                    symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
+                )
+            if hasattr(self.data_loader, "get_stock_data"):
+                return self.data_loader.get_stock_data(
+                    symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
+                )
+            return None
+
+        if data_type == "index":
+            if hasattr(self.data_loader, "load_index_data"):
+                return self.data_loader.load_index_data(
+                    symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
+                )
+            if hasattr(self.data_loader, "get_index_data"):
+                return self.data_loader.get_index_data(
+                    symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
+                )
+            return None
+
+        if data_type == "fund":
+            # fund 可能返回 dict（多种资金数据）或 DataFrame（兼容模式）
+            if hasattr(self.data_loader, "load_fund_data"):
+                result = self.data_loader.load_fund_data(
+                    symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
+                )
+            elif hasattr(self.data_loader, "get_fund_data"):
+                result = self.data_loader.get_fund_data(
+                    symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
+                )
+            else:
+                return None
+
+            if isinstance(result, pd.DataFrame):
+                return result
+            if isinstance(result, dict):
+                for value in result.values():
+                    if isinstance(value, pd.DataFrame) and not value.empty:
+                        return value
+            return None
+
+        return None
+
     def load_stock_data(
         self,
         symbol: str,
@@ -449,8 +510,12 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         """
         try:
-            loader = StockDataLoader(self.data_loader)
-            data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            data = self._load_from_source(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                data_type="stock",
+            )
 
             if data is None or data.empty:
                 self.logger.warning(f"股票数据为空, 跳过保存: {symbol}")
@@ -632,8 +697,16 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         """
         try:
-            loader = FundDataLoader(self)
-            data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            data = self._load_from_source(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                data_type="fund",
+            )
+            if data is None or data.empty:
+                # 兼容旧逻辑：当 _load_from_source 不可用/不可返回 DataFrame 时回退
+                loader = FundDataLoader(self)
+                data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
             if data is None or data.empty:
                 return None
             return data
@@ -881,8 +954,12 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         """
         try:
-            loader = IndexDataLoader(self.data_loader)
-            data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            data = self._load_from_source(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                data_type="index",
+            )
 
             if data is None or data.empty:
                 self.logger.warning(f"指数数据为空, 跳过保存: {symbol}")

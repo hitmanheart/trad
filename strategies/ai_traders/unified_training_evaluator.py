@@ -54,6 +54,54 @@ class UnifiedTrainingEvaluator:
 
         self._evaluator = evaluator
 
+        # 迁移期 patch 点（E2E/契约测试会 patch 这些字段）
+        self._ssot_evaluator: Any | None = None
+        self._backtest_evaluator: Any | None = None
+        self._autogen_evaluator: Any | None = None
+
+    def _performance_metrics_from_dict(self, payload: dict[str, Any]) -> PerformanceMetrics:
+        """从 dict 构造 PerformanceMetrics（忽略未知字段）。"""
+        if not isinstance(payload, dict):
+            return PerformanceMetrics()
+        allowed = set(PerformanceMetrics.__dataclass_fields__.keys())
+        filtered: dict[str, Any] = {k: v for k, v in payload.items() if k in allowed}
+        try:
+            return PerformanceMetrics(**filtered)
+        except Exception:
+            return PerformanceMetrics()
+
+    def _result_from_evaluator_payload(
+        self,
+        request: EvaluationRequest,
+        payload: Any,
+        evaluator_mode: str,
+    ) -> EvaluationResult:
+        """把外部 evaluator 的 payload 转换为统一 EvaluationResult。"""
+        if isinstance(payload, EvaluationResult):
+            return payload
+        if not isinstance(payload, dict):
+            raise TypeError("evaluator payload must be dict or EvaluationResult")
+
+        metrics = self._performance_metrics_from_dict(payload.get("performance_metrics") or {})
+        success = bool(payload.get("success", True))
+        error_message = payload.get("error_message")
+
+        portfolio_history = payload.get("portfolio_history") or []
+        trade_history = payload.get("trade_history") or []
+        metadata = dict(payload.get("metadata") or {})
+        metadata.setdefault("evaluation_mode", evaluator_mode)
+
+        return EvaluationResult(
+            evaluator_type=request.config.evaluator_type,
+            evaluation_mode=request.config.evaluation_mode,
+            success=success,
+            error_message=error_message if not success else None,
+            performance_metrics=metrics,
+            portfolio_history=portfolio_history if isinstance(portfolio_history, list) else [],
+            trade_history=trade_history if isinstance(trade_history, list) else [],
+            metadata=metadata,
+        )
+
     def set_model_evaluator(self, evaluator: IModelEvaluator) -> None:
         if evaluator is None:
             raise ValueError("evaluator is required")
@@ -111,12 +159,24 @@ class UnifiedTrainingEvaluator:
         return EvaluationRequest(config=config)
 
     def _evaluate_with_ssot(self, request: EvaluationRequest, **kwargs: Any) -> EvaluationResult:
+        evaluator = getattr(self, "_ssot_evaluator", None)
+        if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
+            payload = evaluator.evaluate(request, **kwargs)
+            return self._result_from_evaluator_payload(request, payload, evaluator_mode="ssot")
         return self._build_mock_result(request, evaluator_mode="ssot")
 
     def _evaluate_with_backtest(self, request: EvaluationRequest, **kwargs: Any) -> EvaluationResult:
+        evaluator = getattr(self, "_backtest_evaluator", None)
+        if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
+            payload = evaluator.evaluate(request, **kwargs)
+            return self._result_from_evaluator_payload(request, payload, evaluator_mode="backtest")
         return self._build_mock_result(request, evaluator_mode="backtest")
 
     def _evaluate_with_autogen(self, request: EvaluationRequest, **kwargs: Any) -> EvaluationResult:
+        evaluator = getattr(self, "_autogen_evaluator", None)
+        if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
+            payload = evaluator.evaluate(request, **kwargs)
+            return self._result_from_evaluator_payload(request, payload, evaluator_mode="autogen")
         return self._build_mock_result(request, evaluator_mode="autogen")
 
     def _build_mock_result(self, request: EvaluationRequest, evaluator_mode: str) -> EvaluationResult:

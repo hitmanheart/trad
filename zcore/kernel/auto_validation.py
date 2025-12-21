@@ -123,7 +123,7 @@ class ValidationRegistry:
             # 查找最新版本
             matching_contracts = [
                 (key, contract)
-                for key, contract in self._data_share.contracts.items()
+                for key, contract in self._data_contracts.items()
                 if key.startswith(f"{name}:")
             ]
             if matching_contracts:
@@ -132,7 +132,7 @@ class ValidationRegistry:
                 return latest[1]
         else:
             contract_key = f"{name}:{version}"
-            return self._data_share.contracts.get(contract_key)
+            return self._data_contracts.get(contract_key)
 
         return None
 
@@ -141,7 +141,7 @@ class ValidationRegistry:
         if version == "latest":
             matching_contracts = [
                 (key, contract)
-                for key, contract in self._service_share.contracts.items()
+                for key, contract in self._service_contracts.items()
                 if key.startswith(f"{name}:")
             ]
             if matching_contracts:
@@ -149,7 +149,7 @@ class ValidationRegistry:
                 return latest[1]
         else:
             contract_key = f"{name}:{version}"
-            return self._service_share.contracts.get(contract_key)
+            return self._service_contracts.get(contract_key)
 
         return None
 
@@ -240,8 +240,8 @@ class ValidationRegistry:
     def list_contracts(self) -> dict[str, list[str]]:
         """列出所有已注册的契约"""
         return {
-            "data_contracts": list(self._data_share.contracts.keys()),
-            "service_contracts": list(self._service_share.contracts.keys()),
+            "data_contracts": list(self._data_contracts.keys()),
+            "service_contracts": list(self._service_contracts.keys()),
         }
 
 

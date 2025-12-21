@@ -6,10 +6,19 @@
 
 from typing import TYPE_CHECKING, Any, Optional
 
+import threading
+
 from zinfra.base.factory_base import SingletonFactory
 
 if TYPE_CHECKING:
     from zinfra.base.service_governance_base import ServiceConfigProtocol
+
+
+def get_config_manager():
+    """兼容性入口：获取全局配置管理器（供单测 patch）。"""
+    from config.config_manager import get_config_manager as _get_config_manager
+
+    return _get_config_manager()
 
 
 class _HybridGetInstance:
@@ -53,9 +62,22 @@ class VisualizationServiceFactory(SingletonFactory):
 
         设置工厂名称和默认配置
         """
+        # 单例：避免重复初始化覆盖状态
+        if getattr(self, "_factory_initialized", False):
+            return
         super().__init__(name="VisualizationServiceFactory")
         self.factory_name = "visualization_service_factory"
         self._service_instance = None
+        # unit tests 兼容别名
+        self._service = None
+        self._service_lock = threading.Lock()
+        self._factory_initialized = True
+
+    def __new__(cls, *args: Any, **kwargs: Any):
+        # 工厂本身单例（测试契约期望 `VisualizationServiceFactory()` 返回同一实例）
+        if getattr(cls, "_instance", None) is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
 
     # 注意：这里用 descriptor 覆盖 BaseFactory.get_instance(key, ...) 的含义，满足历史契约测试
     get_instance = _HybridGetInstance()
@@ -72,6 +94,40 @@ class VisualizationServiceFactory(SingletonFactory):
     def reset_service(self) -> None:
         """重置服务实例（用于测试/迁移期）。"""
         self._service_instance = None
+        self._service = None
+
+    # ========== unit tests / legacy API ==========
+
+    def create_service(self) -> Any:
+        """创建/获取可视化服务（测试期兼容入口）。"""
+        if self._service is not None:
+            return self._service
+
+        with self._service_lock:
+            if self._service is not None:
+                return self._service
+
+            # 单测可能直接写入 `factory._service = None` 以强制重建：保持行为一致
+            self._service_instance = None
+
+            cfg_manager = None
+            try:
+                cfg_manager = get_config_manager()
+            except Exception:
+                cfg_manager = None
+
+            cfg: dict[str, Any] | None = None
+            if cfg_manager is not None and hasattr(cfg_manager, "get_config"):
+                try:
+                    loaded = cfg_manager.get_config("visualization_service")
+                    cfg = loaded if isinstance(loaded, dict) else None
+                except Exception:
+                    cfg = None
+
+            # 已经显式加载了 cfg，避免 service 侧再次读取配置造成重复 get_config 调用
+            service = self.get_instance(config=cfg, config_manager=None)
+            self._service = service
+            return service
 
     def get_config(self) -> dict[str, Any]:
         """获取工厂配置
