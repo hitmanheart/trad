@@ -21,6 +21,61 @@ from zui.mixins import DownloadMixin
 _module_logger = logging.getLogger(__name__)
 
 
+class _ImmediateFuture:
+    """Minimal Future-like object for synchronous execution (tests can patch submit_task)."""
+
+    def __init__(self, result: Any = None):
+        self._result = result
+
+    def done(self) -> bool:
+        return True
+
+    def result(self) -> Any:
+        return self._result
+
+
+def submit_task(task_key: str, func, *args, **kwargs) -> _ImmediateFuture:
+    """Submit a UI task (legacy hook point for tests).
+
+    Production UI may override/patch this to run asynchronously; default is synchronous.
+    """
+
+    return _ImmediateFuture(func(*args, **kwargs))
+
+
+class _UIDataAdapter:
+    """Legacy UI adapter used by tests and backward-compatible page methods."""
+
+    def download_unified_data(self) -> None:
+        from zui.pages.data_management_page_modules import execute_unified_data_download
+
+        execute_unified_data_download(data_adapter=self)
+
+    def download_stock_data(self) -> None:
+        # Best-effort: treat as unified download for now.
+        self.download_unified_data()
+
+    def get_stock_codes(self) -> list[str]:
+        from zui.pages.data_management_page_modules.download_business_logic import (
+            get_stock_symbols_for_download,
+        )
+
+        return get_stock_symbols_for_download()
+
+    def get_stock_data(self) -> dict[str, Any]:
+        # Legacy placeholder: real stock data retrieval is handled by UnifiedDataManager paths.
+        return {}
+
+
+def get_data_adapter() -> _UIDataAdapter:
+    """Legacy hook: return an adapter instance for DataManagementPage operations.
+
+    Tests patch this symbol directly: `zui.pages.data_management_page.get_data_adapter`.
+    """
+
+    return _UIDataAdapter()
+
+
 class DataManagementPage(BasePage, DownloadMixin):
     """数据管理页面"""
 
@@ -48,6 +103,58 @@ class DataManagementPage(BasePage, DownloadMixin):
     # These names were used by older UI implementations and some integration tests.
     # ---------------------------------------------------------------------
 
+    def download_unified_data(self) -> None:
+        try:
+            self.data_adapter = get_data_adapter()
+        except Exception as e:
+            _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
+            st.error(f"初始化失败: {e!s}")
+            return
+        validation = self._prepare_download("data")
+        if not validation.can_proceed:
+            st.error(validation.message)
+            return
+        try:
+            submit_task("download_unified_data", self.data_adapter.download_unified_data)
+        except Exception as e:
+            _module_logger.error(f"统一数据下载失败: {e!s}", exc_info=True)
+            st.error(f"下载失败: {e!s}")
+
+    def download_stock_data(self) -> None:
+        try:
+            self.data_adapter = get_data_adapter()
+        except Exception as e:
+            _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
+            st.error(f"初始化失败: {e!s}")
+            return
+        validation = self._prepare_download("stock")
+        if not validation.can_proceed:
+            st.error(validation.message)
+            return
+        try:
+            submit_task("download_stock_data", self.data_adapter.download_stock_data)
+        except Exception as e:
+            _module_logger.error(f"股票数据下载失败: {e!s}", exc_info=True)
+            st.error(f"下载失败: {e!s}")
+
+    def get_stock_codes(self) -> None:
+        try:
+            self.data_adapter = get_data_adapter()
+        except Exception as e:
+            _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
+            st.error(f"初始化失败: {e!s}")
+            return
+        submit_task("get_stock_codes", self._get_stock_codes)
+
+    def get_stock_data(self) -> None:
+        try:
+            self.data_adapter = get_data_adapter()
+        except Exception as e:
+            _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
+            st.error(f"初始化失败: {e!s}")
+            return
+        submit_task("get_stock_data", self._get_stock_data)
+
     def _download_unified_data(self) -> None:
         validation = self._prepare_download("data")
         if not validation.can_proceed:
@@ -58,6 +165,42 @@ class DataManagementPage(BasePage, DownloadMixin):
         from zui.pages.data_management_page_modules import execute_unified_data_download
 
         execute_unified_data_download(data_adapter=self.data_adapter)
+
+    def _download_stock_data(self) -> None:
+        validation = self._prepare_download("stock")
+        if not validation.can_proceed:
+            import streamlit
+
+            streamlit.error(validation.message)
+            return
+        try:
+            if hasattr(self.data_adapter, "download_stock_data"):
+                self.data_adapter.download_stock_data()
+            else:
+                raise AttributeError("data_adapter does not support download_stock_data")
+        except Exception as e:
+            _module_logger.error(f"下载股票数据失败: {e!s}", exc_info=True)
+            st.error(f"下载失败: {e!s}")
+
+    def _get_stock_codes(self) -> list[str]:
+        try:
+            if hasattr(self.data_adapter, "get_stock_codes"):
+                return self.data_adapter.get_stock_codes()
+            raise AttributeError("data_adapter does not support get_stock_codes")
+        except Exception as e:
+            _module_logger.error(f"获取股票代码失败: {e!s}", exc_info=True)
+            st.error(f"获取股票代码失败: {e!s}")
+            return []
+
+    def _get_stock_data(self) -> dict[str, Any]:
+        try:
+            if hasattr(self.data_adapter, "get_stock_data"):
+                return self.data_adapter.get_stock_data()
+            raise AttributeError("data_adapter does not support get_stock_data")
+        except Exception as e:
+            _module_logger.error(f"获取股票数据失败: {e!s}", exc_info=True)
+            st.error(f"获取股票数据失败: {e!s}")
+            return {}
 
     def _download_fund_data(self) -> None:
         validation = self._prepare_download("fund")
@@ -194,8 +337,18 @@ class DataManagementPage(BasePage, DownloadMixin):
 
             st.title(self.title)
 
+            # Legacy quick actions (tests and older UI flows expect columns/buttons).
+            quick_cols = st.columns(3)
+            if quick_cols and len(quick_cols) >= 3:
+                if quick_cols[0].button("下载统一数据") is True:
+                    self.download_unified_data()
+                if quick_cols[1].button("下载股票数据") is True:
+                    self.download_stock_data()
+                if quick_cols[2].button("刷新缓存") is True:
+                    self._refresh_all_caches()
+
             # 创建标签页
-            tab1, tab2, tab3, tab4, tab5 = st.tabs(
+            tabs = st.tabs(
                 [
                     "📥 数据下载",
                     "📊 数据概览",
@@ -204,6 +357,10 @@ class DataManagementPage(BasePage, DownloadMixin):
                     "⚙️ 数据配置",
                 ]
             )
+            if not isinstance(tabs, (list, tuple)) or len(tabs) != 5:
+                return
+
+            tab1, tab2, tab3, tab4, tab5 = tabs
 
             with tab1:
                 render_simplified_download_tab()
@@ -239,7 +396,12 @@ def render_data_management() -> None:
 
 
 # 导出
-__all__ = ["DataManagementPage", "render_data_management"]
+__all__ = [
+    "DataManagementPage",
+    "get_data_adapter",
+    "render_data_management",
+    "submit_task",
+]
 
 
 # ===== 以下代码已废弃（2025-10-20）=====

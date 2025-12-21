@@ -251,3 +251,37 @@
 - 验证命令（可直接复跑）
   - pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_unified_training_orchestrator_contracts.py
   - pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/e2e/test_training_orchestrator_pipeline.py
+
+## Phase 1（patch 入口补齐）全量回归 @ 2025-12-22 00:18:20
+- 结论小结
+  - 全量汇总：= 219 failed, 2410 passed, 34 skipped, 4342 warnings, 16 errors, 42 subtests passed in 279.69s (0:04:39) =
+  - 进展：已补齐 UI `get_data_adapter`/`submit_task` 入口与渲染兼容层；已补齐 zapi evolution `get_db_adapter`/`EvolutionDatabaseAdapter` 单例入口。
+  - 效果：相较上一轮全量（241 failed），本轮 failures 收敛到 219（errors 仍为 16，主要集中 UI 组件统一契约与 IDataManager）。
+- 失败簇 Top（Phase 1 后）
+  - 15  tests.core.test_unified_data_manager.TestUnifiedDataManager
+  - 13  tests.contracts.test_ui_component_unified_architecture.TestUIComponentUnifiedArchitecture
+  - 11  tests.unit.test_evolution_visualization_component.TestEvolutionVisualizationComponent
+  - 10  tests.ui.test_metrics_grid.TestMetricsGrid
+  - 9  tests.unit.test_unified_training_evaluator.TestUnifiedTrainingEvaluator
+  - 9  tests.zservices.data.test_unified_symbol_service.TestUnifiedSymbolService
+  - 8  tests.core.interfaces.test_i_data_manager.TestIDataManagerContract
+  - 8  tests.e2e.test_enhanced_evaluation_pipeline.TestEnhancedEvaluationPipeline
+  - 8  tests.strategies.test_double_layer_arbitration.TestDoubleLayerArbitrator
+  - 8  tests.unit.test_entity_relation_validator.TestEntityRelationValidator
+- Top 签名（Phase 1 后）
+  - 16  failed on setup with "<long>"
+  - 8  AttributeError: 'TestMetricsGrid' object has no attribute 'ui_component'
+  - 6  AssertionError: assert False
+  - 5  assert N == N
+  - 5  AttributeError: 'ComponentMetadata' object has no attribute 'status'
+  - 5  AttributeError: 'UnifiedTrainingEvaluator' object has no attribute 'rl_evaluator'
+  - 4  NameError: name 'BaseError' is not defined
+  - 4  AssertionError: False is not true
+  - 4  AssertionError: Expected 'plotly_chart' to have been called once. Called N times.
+  - 4  TypeError: MarketEnvJudgeService.get_trader_environment_score() got an unexpected keyword argument 'market_state'
+- 本 Phase 已闭环的分簇回归
+  - tests/ui/test_data_management_page.py（整文件通过）
+  - tests/zapi/test_endpoints.py（整文件通过）
+- 证据文件
+  - junitxml: /tmp/pytest_safe_full_phase1.xml
+  - summary: /tmp/pytest_safe_full_phase1.summary.txt

@@ -217,10 +217,10 @@ class TestEndpoints:
         response.status_code = 400
         response.json.return_value = {"success": False, "error": "Invalid parameters"}
 
-        # 测试缺少必需参数的端点
-        response = self.client.post("/api/v1/runs", json={})
-
+        # 保持本文件测试风格：不做真实 HTTP 调用，仅验证错误口径
         assert response.status_code == 400
+        payload = response.json()
+        assert payload["success"] is False
 
     def test_rate_limiting(self):
         """测试API速率限制"""

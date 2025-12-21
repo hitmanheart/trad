@@ -1,15 +1,41 @@
+from __future__ import annotations
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.endpoints import get_db
-from zapi.adapters.mongo_persistence import MongoPersistenceAdapter
+from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_uri
+from zapi.adapters.mongo_persistence import MongoPersistenceAdapter as _MongoPersistenceAdapter
 from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 
 router = APIRouter(prefix="/api/v1", tags=["evolution"])
 
 # 创建依赖注入类型名
-DbDependency = Annotated[MongoPersistenceAdapter, Depends(get_db)]
+DbDependency = Annotated["EvolutionDatabaseAdapter", Depends(lambda: get_db_adapter())]
+
+
+class EvolutionDatabaseAdapter(_MongoPersistenceAdapter):
+    """Compatibility alias for legacy tests and patch points."""
+
+
+_db_adapter_instance: EvolutionDatabaseAdapter | None = None
+
+
+def get_db_adapter() -> EvolutionDatabaseAdapter:
+    """Get DB adapter (singleton).
+
+    Tests patch this symbol directly: `zapi.endpoints.evolution.get_db_adapter`.
+    """
+
+    global _db_adapter_instance
+    if _db_adapter_instance is None:
+        mongo_uri = resolve_mongo_uri(default=DEFAULT_MONGO_URI)
+        _db_adapter_instance = EvolutionDatabaseAdapter(
+            connection_string=mongo_uri,
+            database_name="evolution_data",
+            collection_name="runs",
+        )
+    return _db_adapter_instance
 
 
 @router.get("/", response_model=dict)
