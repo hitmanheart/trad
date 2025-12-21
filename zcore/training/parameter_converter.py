@@ -202,9 +202,10 @@ class ParameterConverter:
         if config.model_params:
             params.update(config.model_params)
 
-        # 添加环境参数
-        if config.env_params:
-            params["env_params"] = config.env_params
+        # 添加环境参数（保持结构稳定：即使为空也提供 env_params，便于上游统一处理）
+        env_params = dict(getattr(config, "env_params", None) or {})
+        env_params.setdefault("max_episode_steps", 1000)
+        params["env_params"] = env_params
 
         # 添加遗留参数（向后兼容）
         if config.legacy_params:
@@ -214,6 +215,14 @@ class ParameterConverter:
                     params[key] = value
 
         return params
+
+    @staticmethod
+    def extract_algorithm_specific_params(
+        config: TrainingConfig,
+        algorithm: str | None = None,
+    ) -> dict[str, Any]:
+        """迁移期兼容别名：历史调用方/测试期望的方法名。"""
+        return ParameterConverter.extract_algorithm_params(config, algorithm)
 
     @staticmethod
     def _identify_algorithm(

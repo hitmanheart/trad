@@ -504,6 +504,11 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             return {"error": str(e), "signal": "hold", "target_position": 0.0}
 
 
+    def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
+        """Concrete override to satisfy abstract contract; delegates to base implementation."""
+        return super()._create_rl_environment(data, **kwargs)
+
+
 class OpportunisticTrainingEngine(UnifiedTrainingEngine):
     """机会主义角色训练引擎
 
@@ -525,9 +530,9 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
             data={
                 "role_type": self.role_type.value,
                 "config": {
-                    "model_type": config.model_type.value,
-                    "training_mode": config.mode.value,
-                    "epochs": config.epochs,
+                    "model_type": self.config.model_type.value,
+                    "training_mode": self.config.mode.value,
+                    "epochs": self.config.epochs,
                 },
             },
         )
@@ -883,9 +888,9 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
                 "service_name": self.service_name,
                 "training_mode": "rl",
                 "model_type": (
-                    config.model_type.value
-                    if hasattr(config.model_type, "value")
-                    else str(config.model_type)
+                    self.config.model_type.value
+                    if hasattr(self.config.model_type, "value")
+                    else str(self.config.model_type)
                 ),
             },
         )
@@ -1261,6 +1266,11 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
             return {"error": str(e), "signal": "hold", "target_position": 0.0}
 
 
+    def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
+        """Concrete override to satisfy abstract contract; delegates to base implementation."""
+        return super()._create_rl_environment(data, **kwargs)
+
+
 class StableTrainingEngine(UnifiedTrainingEngine):
     """稳健型角色训练引擎
 
@@ -1585,6 +1595,11 @@ class StableTrainingEngine(UnifiedTrainingEngine):
 
 
 # 工厂函数
+
+
+    def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
+        """Concrete override to satisfy abstract contract; delegates to base implementation."""
+        return super()._create_rl_environment(data, **kwargs)
 def create_role_training_engine(
     role_type: RoleType,
     config: TrainingConfig,

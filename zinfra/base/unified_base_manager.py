@@ -357,7 +357,8 @@ class UnifiedManager(BaseManager):
 
     def __init__(
         self,
-        name: str,
+        name: str | None = None,
+        manager_name: str | None = None,
         config: dict[str, Any] | str | None = None,
         config_manager: Any | None = None,
         logger: logging.Logger | None = None,
@@ -379,6 +380,9 @@ class UnifiedManager(BaseManager):
         # 防御：防止对同一实例重复调用 __init__ 导致状态被覆盖（部分测试会直接调用 __init__）。
         if getattr(self, "_initialized", False):
             return
+
+        if name is None:
+            name = manager_name or self.__class__.__name__
 
         effective_config = self._resolve_effective_config(config=config, config_manager=config_manager)
         class_logger = logger or logging.getLogger(

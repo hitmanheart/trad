@@ -46,6 +46,10 @@ class EvaluationConfig:
     end_date: str
     initial_capital: float = 100000.0
 
+    # Execution control (legacy contracts)
+    timeout_threshold: int = 300
+    max_retries: int = 3
+
     # 评估参数
     benchmark_symbol: str | None = None
     risk_free_rate: float = 0.03

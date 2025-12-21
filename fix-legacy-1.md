@@ -93,3 +93,161 @@
 - fail-fast（带 randomly seed=3525334728）最新阻断点：tests/unit/test_parameter_converter.py::TestParameterConverterAdvanced::test_extract_algorithm_specific_params；原因：ParameterConverter 缺少 extract_algorithm_specific_params（现有实现叫 extract_algorithm_params）。
 
 ### 失败簇 Top（按
+
+## 2025-12-21 compat shims (contracts-first)
+
+- \u672c\u8f6e\u76ee\u6807\uff1a\u5148\u6e05\u6389 fail-fast \u963b\u65ad\u70b9\uff0c\u518d\u7528 \u201c\u8865\u8db3\u5165\u53e3/\u522b\u540d\u201d \u7684\u6700\u5c0f\u4fb5\u5165\u7b56\u7565\u4fee\u590d\u5951\u7ea6\u65ad\u88c2\uff08\u4e0d\u5f15\u5165\u65b0\u4e1a\u52a1\u89c4\u5219\uff09
+- ParameterConverter: \u8865\u9f50 extract_algorithm_specific_params \u517c\u5bb9\u522b\u540d \u4ee5\u6ee1\u8db3 \u65e7\u6d4b\u8bd5\u671f\u671b
+- zui ComponentFactory: \u8865\u9f50 get_instance() \u548c get_component_metadata() \u5951\u7ea6\u8d44\u6e90
+- zinfra UnifiedDataManagerFactory: \u65b0\u589e get_unified_data_manager() \u5165\u53e3\uff0c\u4fdd\u8bc1 tests patch \u8def\u5f84
+- trad_data StockPoolManagerFactory: \u65b0\u589e create() \u7ee7\u627f\u522b\u540d\uff0c\u59d4\u6258 get_stock_pool_manager()
+- zservices UniverseResolver: \u65b0\u589e resolve() \u5951\u7ea6\u5165\u53e3\uff0c\u8fd4\u56de\u6309\u8d44\u4ea7\u7c7b\u578b\u7684\u5217\u8868
+- strategies UnifiedTrainingEvaluator: \u8865\u9f50 evaluate_rl_model_enhanced() \u65b9\u6cd5\uff08\u5951\u7ea6\u9700\u8981\u7684 dict shape\uff0c\u4e0d\u4f9d\u8d56 RL \u8fd0\u884c\u65f6\uff09
+- strategies UnifiedTrainingEngine: \u5c06 _create_rl_environment \u6807\u8bb0\u4e3a abstract \u4ee5\u7b26\u5408\u589e\u5f3a\u8bad\u7ec3\u5951\u7ea6\uff1b\u5e76\u5728 Trend/Opportunistic/Stable/MoE \u8bad\u7ec3\u5f15\u64ce\u4e2d\u63d0\u4f9b\u59d4\u6258 super() \u7684\u5177\u4f53\u8986\u76d6
+- share EvaluationConfig: \u8865\u9f50 timeout_threshold(\u9ed8\u8ba4 300) \u548c max_retries(\u9ed8\u8ba4 3)
+
+- \u9a8c\u8bc1\uff1a\u5df2\u5728\u5bb9\u5668\u5185\u8dd1\u901a\u8fdb\u9636\u5951\u7ea6\u7684\u591a\u4e2a fail-fast \u963b\u65ad\u70b9\uff08\u540e\u7eed\u4ecd\u6709\u5927\u91cf\u5386\u53f2\u5931\u8d25\uff0c\u9700\u7ee7\u7eed\u6309\u5931\u8d25\u7c07\u63a8\u8fdb\uff09
+- \u6ce8\uff1a\u5bb9\u5668\u65e5\u5fd7\u4e2d\u53cd\u590d\u51fa\u73b0\u201c\u52a0\u8f7d\u7f13\u5b58\u5143\u6570\u636e\u5931\u8d25 Expecting value...\u201d \u76ee\u524d\u4e0d\u963b\u65ad\u6d4b\u8bd5\uff0c\u4f46\u5e94\u4f5c\u4e3a\u540e\u7eed\u6e05\u7406\u5bf9\u8c61
+
+
+## 2025-12-21 15:44 pytest.safe 全量失败聚类（SSOT）
+
+- 结论：当前失败不是零碎；主要集中在少数底座契约面（Orchestrator/评估契约/UI 组件契约/DataManager/异常体系/API patch 点）。
+- 全量口径：`pytest -c pytest.safe.ini -p no:randomly --maxfail=0 --tb=no -q --junitxml=/tmp/pytest_safe_full.xml`
+- 规模：`246 failed, 51 errors, 2348 passed, 34 skipped`（总计 2674 items）
+
+### 失败簇（按 tests 子域粗聚类，fail+error 合计）
+- tests/contracts: 85
+- tests/unit: 44
+- tests/core: 34
+- tests/ui: 34
+- tests/zservices: 24
+- tests/e2e: 23
+- tests/strategies: 17
+- tests/integration: 13
+- tests/zapi: 9
+
+### Top 失败位置（按 testcase.classname 计数，Top 10）
+- tests.ui.test_data_management_page: 18
+- tests.core.test_unified_data_manager.TestUnifiedDataManager: 15
+- tests.contracts.test_training_orchestrator.TestTrainingOrchestratorContract: 13
+- tests.contracts.test_ui_component_unified_architecture.TestUIComponentUnifiedArchitecture: 13
+- tests.unit.test_evolution_visualization_component.TestEvolutionVisualizationComponent: 11
+- tests.contracts.test_unified_training_orchestrator_contracts.TestTrainingOrchestratorContract: 10
+- tests.e2e.test_training_orchestrator_pipeline.TestTrainingOrchestratorE2E: 10
+- tests.ui.test_metrics_grid.TestMetricsGrid: 10
+- tests.unit.test_unified_training_evaluator.TestUnifiedTrainingEvaluator: 9
+- tests.zapi.test_endpoints.TestEndpoints: 9
+
+### Top 失败签名（归一化后，Top 8）
+- 51: failed on setup（多集中在 Orchestrator 契约/管线）
+- 12: 缺少 get_data_adapter（UI DataManagement 页相关）
+- 7:  缺少 zapi.endpoints.evolution.get_db_adapter（API patch 点）
+- 6:  UnifiedManager.__init__ 缺少 name（统一管理器/工厂基类契约不一致）
+- 5:  ComponentMetadata 缺少 status（UI 元数据契约）
+- 4:  NameError: BaseError / ErrorResponseBuilder / ErrorResponse（share.exceptions 契约缺口）
+- 3:  VisualizationManagerFactory.get_instance 签名不符（单例工厂契约）
+- 3:  EnumType.__call__ unexpected kw（枚举/构造参数漂移，集中在 evolution/monitoring）
+
+### 整体修复策略（避免散乱修复）
+- Phase 0（先消灭 error=51 的“阻断性 setup 失败”）：
+  - 目标：让 Orchestrator / pipeline 的 setup 不再炸（errors 大幅下降），从而暴露真实的 failures（业务契约断裂）。
+  - 做法：挑 1 个代表性 nodeid 用 `--tb=short` 复跑，定位同源 fixture/patch 点，再做最小兼容补齐（入口/别名/缺失字段）。
+- Phase 1（patch 点与入口稳定化：一次修一簇）：
+  - zapi：补齐 `get_db_adapter` patch 入口（不改真实生产路径，只提供稳定可 patch 的 shim）。
+  - UI：补齐 `get_data_adapter` patch 入口；同时对 ComponentMetadata/status 做契约对齐。
+  - zinfra/zcore：统一“工厂/管理器”基类的 __init__ 约束（name 必填 vs 默认名），优先做兼容别名而非大改。
+- Phase 2（Share 异常体系与 ErrorResponse 契约）：
+  - 目标：消灭 NameError 类失败簇，确保 error response/异常类型可导入、可序列化。
+- Phase 3（DataManager / 指标/评估二级簇）：
+  - 以 IDataManager 契约为先（接口存在性+返回类型稳定），再处理 IndicatorManager 缺失方法、UnifiedDataManager 指标方法等。
+
+### 验证命令（最小→分簇→全量）
+- 最小定位：`pytest -c pytest.safe.ini -p no:randomly --maxfail=1 --tb=short <nodeid>`
+- 分簇回归：`pytest -c pytest.safe.ini -p no:randomly --maxfail=1 tests/contracts`（或 tests/ui、tests/core）
+- 全量回归（口径稳定）：`pytest -c pytest.safe.ini -p no:randomly --maxfail=0 --tb=no -q`
+
+### 工具与证据
+- junitxml：`/tmp/pytest_safe_full.xml`
+- 聚类脚本：`tools/pytest/parse_junit.py`
+
+### 推进顺序（强约束：按簇推进，避免乱修）
+
+- Phase 0（先消灭 errors=51 的 setup 阻断）
+  - 目标：让 Orchestrator/管线相关用例不再在 fixture/setup 阶段炸掉（否则会持续掩盖真实 failure）。
+  - 优先簇：
+    - tests/contracts/test_training_orchestrator.py
+    - tests/contracts/test_unified_training_orchestrator_contracts.py
+    - tests/e2e/test_training_orchestrator_pipeline.py
+  - 最小验证：
+    - pytest -c pytest.safe.ini -p no:randomly --maxfail=1 --tb=short <代表性nodeid>
+
+- Phase 1（补齐 patch 入口/薄 shim，降低大面积断言漂移）
+  - 目标：把 get_*_adapter / get_*_db_adapter 这类 patch 点补齐为稳定入口（薄 re-export/委托），一次降低多处失败。
+  - 优先簇：
+    - UI 数据管理页（get_data_adapter）
+    - API evolution endpoint（get_db_adapter）
+
+- Phase 2（UI 元数据契约 + 工厂/管理器基类一致性）
+  - 目标：解决 ComponentMetadata.status、UnifiedManager.__init__(name) 等底座类型/基类契约不一致导致的批量失败。
+  - 原则：优先做向后兼容（提供默认值/别名），禁止为了绿测改业务语义。
+
+- Phase 3（异常体系与 ErrorResponse 契约）
+  - 目标：消灭 NameError: BaseError/ErrorResponseBuilder/ErrorResponse 这一类导入即炸的系统性缺口。
+
+- Phase 4（DataManager / 指标 / 二级业务簇）
+  - 目标：以 IDataManager 契约为先，再推进 UnifiedDataManager 指标方法、IndicatorManager 能力缺口。
+
+### 停止条件（防止任务膨胀/脑裂）
+
+- 任意修复出现跨层改动倾向时立即暂停，先回到 DESIGN.md 的一次只动一层。
+- 若某测试明显与现状严重漂移：
+  - 允许删除重建/或先隔离（skip），但必须在本 SSOT 写明：证据（代码/契约/实现差异）、替代路径、移除窗口、验证命令。
+
+### 复现与聚类命令（固定口径）
+
+- 全量跑测（稳定口径）：
+  - pytest -c pytest.safe.ini -p no:randomly --maxfail=0 --tb=no -q --junitxml=/tmp/pytest_safe_full.xml
+- 聚类报告：
+  - python tools/pytest/parse_junit.py /tmp/pytest_safe_full.xml --top 30
+
+## 全量回归口径（pytest.safe 稳定口径）@ 2025-12-21 21:04:23
+- 结论小结
+  - 全量汇总：= 241 failed, 2388 passed, 34 skipped, 4342 warnings, 16 errors, 42 subtests passed in 276.34s (0:04:36) =
+  - 本轮重点：训练编排簇（Orchestrator/TrainingManager）已从大量 setup errors 收敛；errors 从 51 降到 16（以本文件历史记录为对比口径）。
+  - 当前剩余高杠杆簇：UI 数据管理页/组件统一工厂、IDataManager/UnifiedDataManager、share.exceptions、评估契约（UnifiedTrainingEvaluator）。
+- 失败簇 Top（来自 junit 聚类，便于按簇推进）
+  - 18  tests.ui.test_data_management_page
+  - 15  tests.core.test_unified_data_manager.TestUnifiedDataManager
+  - 13  tests.contracts.test_ui_component_unified_architecture.TestUIComponentUnifiedArchitecture
+  - 11  tests.unit.test_evolution_visualization_component.TestEvolutionVisualizationComponent
+  - 10  tests.ui.test_metrics_grid.TestMetricsGrid
+  - 9  tests.unit.test_unified_training_evaluator.TestUnifiedTrainingEvaluator
+  - 9  tests.zapi.test_endpoints.TestEndpoints
+  - 9  tests.zservices.data.test_unified_symbol_service.TestUnifiedSymbolService
+  - 8  tests.core.interfaces.test_i_data_manager.TestIDataManagerContract
+  - 8  tests.e2e.test_enhanced_evaluation_pipeline.TestEnhancedEvaluationPipeline
+- Top 签名（优先修“底座契约面”）
+  - 16  failed on setup with "<long>"
+  - 12  AttributeError: <module '<long>' from '<long>'> does not have the attribute 'get_data_adapter'
+  - 8  AttributeError: 'TestMetricsGrid' object has no attribute 'ui_component'
+  - 7  AttributeError: <module 'zapi.endpoints.evolution' from '<long>'> does not have the attribute 'get_db_adapter'
+  - 6  AssertionError: assert False
+  - 5  AttributeError: 'ComponentMetadata' object has no attribute 'status'
+  - 5  AttributeError: 'UnifiedTrainingEvaluator' object has no attribute 'rl_evaluator'
+  - 4  NameError: name 'BaseError' is not defined
+- 固定复现/统计命令（稳定口径）
+  - Full: pytest -c pytest.safe.ini -p no:randomly --maxfail=0 --tb=no -q --junitxml=/tmp/pytest_safe_full.xml > /tmp/pytest_safe_full.txt
+  - Cluster: python tools/pytest/parse_junit.py /tmp/pytest_safe_full.xml
+
+### Phase 0 进展补记 @ 2025-12-21 21:16:25
+- 已验证通过的关键用例
+  - tests/contracts/test_training_orchestrator.py（全文件通过）
+  - tests/contracts/test_unified_training_orchestrator_contracts.py（全文件通过）
+  - tests/e2e/test_training_orchestrator_pipeline.py（全文件通过）
+- 本轮关键改动（高杠杆）
+  - TrainingManager：补齐编排器生命周期 status + shutdown_orchestrator（用于 E2E/运维接口契约）。
+  - 测试修正：纠正 TrainingResult.history 的类型构造，避免把错误测试当生产缺陷。
+- 验证命令（可直接复跑）
+  - pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_unified_training_orchestrator_contracts.py
+  - pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/e2e/test_training_orchestrator_pipeline.py

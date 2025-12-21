@@ -309,6 +309,11 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
     # ==================== 契约测试要求的持久化/配置辅助方法（最小实现） ====================
 
+
+    def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
+        """Concrete override to satisfy abstract contract; delegates to base implementation."""
+        return super()._create_rl_environment(data, **kwargs)
+
     def save_model(self, model_name: str, **kwargs: Any) -> str:
         """最小实现：保存一份元数据文件，返回路径"""
         base = Path(getattr(self.config, "model_save_path", "models/moe"))

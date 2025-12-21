@@ -164,6 +164,35 @@ class UniverseResolver:
             return []
         return []
 
+    def resolve(self, asset_type: AssetType | str | None = None) -> list[AssetInfo]:
+        """Legacy contract entrypoint: resolve a universe for a given asset type.
+
+        - None / 'stock' / AssetType.STOCK -> all stocks
+        - 'index' / AssetType.INDEX -> major indices
+        - 'fund' / AssetType.FUND -> empty (not implemented)
+        """
+        if asset_type is None:
+            return self.get_all_stocks()
+
+        if isinstance(asset_type, str):
+            normalized = asset_type.strip().lower()
+            if normalized in ('stock', 'stocks'):
+                asset_type = AssetType.STOCK
+            elif normalized in ('index', 'indices'):
+                asset_type = AssetType.INDEX
+            elif normalized in ('fund', 'funds'):
+                asset_type = AssetType.FUND
+            else:
+                return []
+
+        if asset_type == AssetType.STOCK:
+            return self.get_all_stocks()
+        if asset_type == AssetType.INDEX:
+            return self.get_major_indices()
+        if asset_type == AssetType.FUND:
+            return []
+        return []
+
     def _get_asset_info(self, symbol: str) -> AssetInfo | None:
         if symbol in self.MAJOR_INDICES:
             info = self.MAJOR_INDICES[symbol]

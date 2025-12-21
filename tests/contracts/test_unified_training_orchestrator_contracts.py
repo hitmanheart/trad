@@ -52,7 +52,7 @@ class TestTrainingOrchestratorContract:
             success=True,
             model=MagicMock(),
             metrics={"accuracy": 0.85, "loss": 0.15},
-            history={"epochs": 10},
+            history={"epochs": [10.0]},
             metadata={"engine_type": "mock"},
         )
         return engine
@@ -296,6 +296,8 @@ class TestTrainingOrchestratorIntegration:
 
         # 创建训练配置
         config = TrainingConfig(
+            algorithm=TrainingAlgorithm.PPO,
+            training_mode=TrainingMode.HYBRID_LEARNING,
             model_type=ModelType.NEURAL_NETWORK,
             mode=TrainingMode.HYBRID_LEARNING,
             epochs=5,  # 减少训练轮数以加快测试
@@ -338,7 +340,7 @@ class TestTrainingOrchestratorIntegration:
                 success=True,
                 model=MagicMock(),
                 metrics={"accuracy": 0.85},
-                history={"epochs": 5},
+                history={"epochs": [5.0]},
                 metadata={"engine_type": "trend"},
             )
 

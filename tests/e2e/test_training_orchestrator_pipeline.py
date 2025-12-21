@@ -205,8 +205,10 @@ class TestTrainingOrchestratorE2E:
         assert child_status.status == TrainingTaskStatus.PENDING
 
         # Step 5: Simulate parent task completion
-        self.training_manager.task_results[parent_id].status = TrainingTaskStatus.COMPLETED
-        self.training_manager.task_results[parent_id].completed_at = datetime.now()
+        parent_task = self.training_manager.task_coordinator.get_task_info(parent_id)
+        assert parent_task is not None
+        parent_task.status = "completed"
+        parent_task.completed_at = datetime.now()
 
         # Step 6: Verify status after parent task completion
         updated_parent_status = self.training_manager.get_task_status(parent_id)

@@ -42,6 +42,10 @@ class StockPoolManagerFactory:
             self._initialized = True
             self.logger.info("StockPoolManagerFactory 初始化完成")
 
+    def create(self, config_manager: Any | None = None, force_recreate: bool = False) -> StockPoolManager:
+        """Legacy alias: create a configured StockPoolManager instance."""
+        return self.get_stock_pool_manager(config_manager=config_manager, force_recreate=force_recreate)
+
     def get_stock_pool_manager(
         self, config_manager: Any | None = None, force_recreate: bool = False,
     ) -> StockPoolManager:

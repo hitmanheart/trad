@@ -134,6 +134,7 @@ class TrainingManager(TrainingOrchestratorInterface):
 
         # 初始化统一训练编排器
         self.orchestrator = TrainingOrchestrator()
+        self._orchestrator_lifecycle_status = "active"
 
         # 任务管理
         self.task_coordinator = UnifiedTrainingCoordinator(
@@ -489,6 +490,7 @@ class TrainingManager(TrainingOrchestratorInterface):
 
                 return {
                     "mode": "orchestrator",
+                    "status": self._orchestrator_lifecycle_status,
                     "active_tasks_count": len(self.active_tasks),
                     "pending_tasks": len(
                         [
@@ -518,6 +520,12 @@ class TrainingManager(TrainingOrchestratorInterface):
                             if t.status == TrainingTaskStatus.FAILED
                         ],
                     ),
+                    "max_concurrent_tasks": int(
+                        coordinator_status.get("max_concurrent_tasks")
+                        or self.orchestrator_config.get("max_concurrent_tasks", 0)
+                        or 0
+                    ),
+                    "legacy_mode_enabled": self.legacy_mode,
                     "coordinator_status": coordinator_status,
                 }
         else:
@@ -525,6 +533,7 @@ class TrainingManager(TrainingOrchestratorInterface):
             with self.task_lock:
                 return {
                     "mode": "legacy",
+                    "status": self._orchestrator_lifecycle_status,
                     "active_tasks_count": len(self.active_tasks),
                     "pending_tasks": len(
                         [
@@ -558,7 +567,24 @@ class TrainingManager(TrainingOrchestratorInterface):
                     "legacy_mode_enabled": self.legacy_mode,
                 }
 
+    def shutdown_orchestrator(self) -> bool:
+        """Shutdown orchestrator/coordinator and mark lifecycle status."""
+        try:
+            if getattr(self, "orchestrator", None):
+                self.orchestrator.shutdown()
+            if getattr(self, "task_coordinator", None):
+                self.task_coordinator.shutdown()
+            self._orchestrator_lifecycle_status = "shutdown"
+            return True
+        except Exception as e:
+            logger.error(f"shutdown_orchestrator failed: {e!s}")
+            self._orchestrator_lifecycle_status = "shutdown"
+            return False
+
     def stage_one_training(self, start_date: str, end_date: str) -> dict[str, Any]:
+        return self._legacy_stage_one_training(start_date, end_date)
+
+    def _legacy_stage_one_training(self, start_date: str, end_date: str) -> dict[str, Any]:
         """第一阶段训练接口"""
         # 使用新的编排器模式
         task_config = TrainingTaskConfig(
@@ -573,6 +599,9 @@ class TrainingManager(TrainingOrchestratorInterface):
         return {"task_id": task_id, "status": "submitted"}
 
     def stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> dict[str, Any]:
+        return self._legacy_stage_two_training(recent_days, training_rounds)
+
+    def _legacy_stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> dict[str, Any]:
         """第二阶段训练接口"""
         # 使用新的编排器模式
         task_config = TrainingTaskConfig(

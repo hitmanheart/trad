@@ -24,6 +24,7 @@ from share.contracts.training_orchestrator_schema import (
     TrainingTaskResult,
     TrainingTaskStatus,
     TrainingTaskType,
+    TrainingTaskPriority,
 )
 from share.governance import ServiceGovernanceBase
 from strategies.ai_traders.unified_training_engine import UnifiedTrainingEngine
@@ -98,8 +99,9 @@ class TrainingPipelineExecutor:
                 config=TrainingTaskConfig(
                     task_id=task_id,
                     task_type=TrainingTaskType.SINGLE_TRAINING,
-                    trader_type=trader_type,
-                    config_params=kwargs,
+                    priority=TrainingTaskPriority.MEDIUM,
+                    parameters=kwargs,
+                    dependencies=[],
                 ),
                 created_at=datetime.now(),
                 started_at=datetime.now(),
@@ -115,10 +117,10 @@ class TrainingPipelineExecutor:
             # 更新任务状态
             if training_result.success:
                 task_result.status = TrainingTaskStatus.COMPLETED
-                task_result.result = {
+                task_result.result_data = {
                     "model": training_result.model,
                     "metrics": training_result.metrics,
-                    "training_history": training_result.training_history,
+                    "training_history": training_result.history,
                 }
                 logger.info(f"训练完成: {trader_type}, 任务ID: {task_id}")
             else:
@@ -175,6 +177,8 @@ class TrainingOrchestrator(ServiceGovernanceBase):
 
         # 初始化核心组件
         self.registry = TrainingEngineRegistry()
+        # Legacy/contract alias: tests patch and access training_engines directly
+        self.training_engines = self.registry._engines
         self.evaluator = TrainingEvaluator()
         self.executor = TrainingPipelineExecutor(self.registry, self.evaluator)
 
@@ -214,6 +218,8 @@ class TrainingOrchestrator(ServiceGovernanceBase):
                 },
             )
 
+            return True
+
         except Exception as e:
             error_msg = f"训练引擎注册失败: {trader_type}, 错误: {e!s}"
             self.logger.error(error_msg, exc_info=True)
@@ -244,7 +250,7 @@ class TrainingOrchestrator(ServiceGovernanceBase):
 
             # 验证引擎是否已注册
             if trader_type not in self.registry.list_engines():
-                raise ValueError(f"未注册的交易者类型: {trader_type}")
+                raise ValueError(f"未找到训练引擎: {trader_type}")
 
             # 执行训练
             loop = asyncio.new_event_loop()
@@ -270,6 +276,9 @@ class TrainingOrchestrator(ServiceGovernanceBase):
             return result
 
         except Exception as e:
+            # Contract: missing engine should raise, not be wrapped into TrainingResult
+            if isinstance(e, ValueError) and "未找到训练引擎" in str(e):
+                raise
             error_msg = f"训练流水线执行失败: {trader_type}, 错误: {e!s}"
             self.logger.error(
                 error_msg,
@@ -289,102 +298,37 @@ class TrainingOrchestrator(ServiceGovernanceBase):
                 training_history={},
             )
 
-    def batch_training(self, training_configs: list[TrainingConfig]) -> list[TrainingResult]:
-        """批量训练执行
+    async def execute_async_training(self, trader_type: str, **kwargs) -> TrainingResult:
+        # Contract helper: async entrypoint
+        return await self.executor.execute_training(trader_type, **kwargs)
 
-        Args:
-            training_configs: 训练配置列表
+    def batch_training(self, training_configs: list[dict[str, Any]]) -> list[TrainingResult]:
+        """Batch training (contract format).
 
-        Returns:
-            List[TrainingResult]: 训练结果列表
-
+        Each item is expected to be a dict like:
+          {trader_type: str, config: TrainingConfig, data: Any, kwargs: dict(optional)}
         """
-        trace_id = self._generate_trace_id()
+        results: list[TrainingResult] = []
+        for item in training_configs:
+            if isinstance(item, dict):
+                trader_type = item.get("trader_type")
+                cfg = item.get("config")
+                data = item.get("data")
+                extra = dict(item.get("kwargs") or {})
+                if cfg is not None:
+                    extra.setdefault("config", cfg)
+                if data is not None:
+                    extra.setdefault("data", data)
+                results.append(self.execute_training_pipeline(trader_type, **extra))
+                continue
 
-        try:
-            self.logger.info(
-                f"开始批量训练: {len(training_configs)} 个任务",
-                extra={
-                    "trace_id": trace_id,
-                    "task_count": len(training_configs),
-                    "stage": "batch_training",
-                },
-            )
+            # Fallback for legacy config objects (best-effort)
+            trader_type = getattr(item, "trader_type", None)
+            config_params = getattr(item, "config_params", None)
+            kwargs = dict(config_params) if isinstance(config_params, dict) else {}
+            results.append(self.execute_training_pipeline(trader_type, **kwargs))
 
-            results = []
-
-            # 提交所有训练任务到线程池
-            future_to_config = {}
-            for config in training_configs:
-                future = self.thread_pool.submit(
-                    self._execute_single_training,
-                    config.trader_type,
-                    trace_id,
-                    **config.config_params,
-                )
-                future_to_config[future] = config
-
-            # 收集结果
-            for future in as_completed(future_to_config):
-                config = future_to_config[future]
-                try:
-                    result = future.result()
-                    results.append(result)
-
-                    self.logger.debug(
-                        f"批量训练任务完成: {config.trader_type}, 成功: {result.success}",
-                        extra={
-                            "trace_id": trace_id,
-                            "trader_type": config.trader_type,
-                            "success": result.success,
-                        },
-                    )
-
-                except Exception as e:
-                    error_msg = f"批量训练任务失败: {config.trader_type}, 错误: {e!s}"
-                    self.logger.error(error_msg, exc_info=True)
-
-                    results.append(TrainingResult(
-                        success=False,
-                        error_message=error_msg,
-                        model=None,
-                        metrics={},
-                        training_history={},
-                    ))
-
-            # 统计结果
-            success_count = sum(1 for r in results if r.success)
-            self.logger.info(
-                f"批量训练完成: 成功 {success_count}/{len(results)}",
-                extra={
-                    "trace_id": trace_id,
-                    "success_count": success_count,
-                    "total_count": len(results),
-                    "stage": "batch_training",
-                },
-            )
-
-            return results
-
-        except Exception as e:
-            error_msg = f"批量训练执行失败: {e!s}"
-            self.logger.error(
-                error_msg,
-                extra={"trace_id": trace_id, "stage": "batch_training"},
-                exc_info=True,
-            )
-
-            # 返回失败结果
-            return [
-                TrainingResult(
-                    success=False,
-                    error_message=error_msg,
-                    model=None,
-                    metrics={},
-                    training_history={},
-                )
-                for _ in training_configs
-            ]
+        return results
 
     def _execute_single_training(self, trader_type: str, trace_id: str, **kwargs) -> TrainingResult:
         """执行单个训练任务（线程池使用）"""
@@ -411,9 +355,9 @@ class TrainingOrchestrator(ServiceGovernanceBase):
                 training_history={},
             )
 
-    def get_registered_engines(self) -> list[str]:
-        """获取已注册的训练引擎列表"""
-        return self.registry.list_engines()
+    def get_registered_engines(self) -> dict[str, UnifiedTrainingEngine]:
+        """Get registered engines as a mapping (contract expects dict)."""
+        return dict(self.registry._engines)
 
     def unregister_training_engine(self, trader_type: str) -> bool:
         """注销训练引擎"""
