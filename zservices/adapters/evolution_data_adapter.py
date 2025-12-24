@@ -7,8 +7,7 @@ performance data retrieval, fitness trend analysis, and data refresh management.
 """
 
 import logging
-from datetime import datetime
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pandas as pd

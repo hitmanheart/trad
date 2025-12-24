@@ -203,7 +203,7 @@ docker compose up -d --watch
 
 #### 方法 C：修改启动脚本（推荐）
 
-**创建开发启动脚本** `scripts/dev_start.sh`：
+**创建开发启动脚本** `tools/dev/dev_start.sh`：
 ```bash
 #!/bin/bash
 # 开发环境启动脚本
@@ -324,7 +324,7 @@ docker compose build app --no-cache
 #### 1. 使用 Watch 模式
 ```bash
 # 每天开发开始时
-./scripts/dev_start.sh
+./tools/dev/dev_start.sh
 
 # 或手动执行
 docker compose up -d --watch

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 import threading
-from typing import Any
 
 from share.tasks.task_scheduler import TaskContext
 from zinfra.base.audit import generate_trace_id

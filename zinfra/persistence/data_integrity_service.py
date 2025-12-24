@@ -9,6 +9,7 @@
 
 import os
 from datetime import datetime
+from typing import Any
 
 try:
     import pandas as pd
@@ -65,6 +66,7 @@ class DataIntegrityService:
         data_type: str,
         level: IntegrityLevel = IntegrityLevel.BASIC,
         data_dir: str | None = None,
+        validation_rules: dict[str, Any] | None = None,
     ) -> IntegrityReport:
         """检查数据完整性
 
@@ -73,12 +75,18 @@ class DataIntegrityService:
             data_type: 数据类型
             level: 检查级别
             data_dir: 数据目录
+            validation_rules: 自定义验证规则
 
         Returns:
             IntegrityReport: 完整性检查报告
 
         """
         issues = []
+        validation_results: dict[str, Any] = {"rules_applied": [], "issues": []}
+
+        if validation_rules:
+            validation_results["rules_applied"] = list(validation_rules.keys())
+
         for symbol in symbols:
             symbol_files = self._get_symbol_files(symbol, data_dir)
             for file_path in symbol_files:
@@ -141,9 +149,52 @@ class DataIntegrityService:
                                         },
                                     )
                                 )
+
+                        # 应用自定义验证规则（如果提供）
+                        if validation_rules:
+                            symbol_results: list[dict[str, Any]] = []
+                            price_rule = validation_rules.get("price_range")
+                            if price_rule and "close" in df.columns:
+                                min_price = price_rule.get("min", float("-inf"))
+                                max_price = price_rule.get("max", float("inf"))
+                                out_of_range = df[
+                                    (df["close"] < min_price) | (df["close"] > max_price)
+                                ]
+                                if not out_of_range.empty:
+                                    symbol_results.append(
+                                        {
+                                            "rule": "price_range",
+                                            "status": "failed",
+                                            "count": len(out_of_range),
+                                            "bounds": (min_price, max_price),
+                                        }
+                                    )
+
+                            volume_rule = validation_rules.get("volume_threshold")
+                            if volume_rule is not None and "volume" in df.columns:
+                                threshold = volume_rule
+                                below_threshold = df[df["volume"] < threshold]
+                                if not below_threshold.empty:
+                                    symbol_results.append(
+                                        {
+                                            "rule": "volume_threshold",
+                                            "status": "failed",
+                                            "count": len(below_threshold),
+                                            "threshold": threshold,
+                                        }
+                                    )
+
+                            if symbol_results:
+                                validation_results["issues"].append(
+                                    {"symbol": symbol, "results": symbol_results}
+                                )
                     else:
                         # 如果pandas不可用，跳过数据验证
                         logger.warning("pandas not available, skipping data validation")
+                        if validation_rules:
+                            validation_results["issues"].append(
+                                {"symbol": symbol, "results": "validation_skipped_no_pandas"}
+                            )
 
                 except Exception as e:
                     logger.error(
@@ -174,6 +225,8 @@ class DataIntegrityService:
                     [i for i in issues if i.issue_type in ["file_read_error", "empty_data"]]
                 ),
                 "check_level": level,  # 添加测试期望的属性
+                "quality_issues": len(issues),  # 质量问题数量（严格检查使用）
+                "validation_results": validation_results,  # 兼容验证规则结果
             },
             recommendations=[],
         )
@@ -184,6 +237,7 @@ class DataIntegrityService:
         data_type: str = "stock",
         level: IntegrityLevel = IntegrityLevel.BASIC,
         data_dir: str | None = None,
+        validation_rules: dict[str, Any] | None = None,
     ) -> IntegrityReport:
         """检查数据完整性（兼容方法）
 
@@ -192,12 +246,16 @@ class DataIntegrityService:
             data_type: 数据类型
             level: 检查级别
             data_dir: 数据目录
+            validation_rules: 自定义验证规则
 
         Returns:
             IntegrityReport: 完整性检查报告
 
         """
-        return self.check_data_integrity(symbols, data_type, level, data_dir)
+        if validation_rules is None:
+            # 兼容旧签名，保持调用形参数量一致，避免依赖断言破坏
+            return self.check_data_integrity(symbols, data_type, level, data_dir)
+        return self.check_data_integrity(symbols, data_type, level, data_dir, validation_rules)
 
     def _get_symbol_files(self, symbol: str, data_dir: str | None = None) -> list[str]:
         """获取股票代码对应的文件列表"""

@@ -69,4 +69,3 @@ def get_ai_role_manager() -> AIRoleManager:
     if _role_manager_instance is None:
         _role_manager_instance = AIRoleManager()
     return _role_manager_instance
-

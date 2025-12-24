@@ -12,7 +12,7 @@ class IndicatorManager:
     """Manages the loading and calculation of technical indicators.
     """
 
-    def __init__(self, indicators_dir: str = "indicators"):
+    def __init__(self, indicators_dir: str = "indicators", auto_load: bool = False):
         """Initializes the IndicatorManager.
 
         Args:
@@ -20,7 +20,32 @@ class IndicatorManager:
 
         """
         self.indicators_package_name = indicators_dir
-        self.indicators: dict[str, type[BaseIndicator]] = self._load_indicators()
+        self.indicators: dict[str, BaseIndicator | type[BaseIndicator]] = {}
+        if auto_load:
+            # auto_load 为兼容旧行为，可显式关闭以满足“空仓库”测试期望
+            self.indicators.update(self._load_indicators())
+
+    def add_indicator(self, name: str, indicator: BaseIndicator) -> None:
+        """手动注册指标实例。"""
+        if not name or indicator is None:
+            return
+        self.indicators[name] = indicator
+
+    def calculate_all(self, data: pd.DataFrame) -> pd.DataFrame:
+        """计算已注册的所有指标，返回包含原始数据的 DataFrame。"""
+        df = data.copy()
+        for name, indicator in self.indicators.items():
+            try:
+                indicator_instance = indicator if isinstance(indicator, BaseIndicator) else indicator()
+                result = indicator_instance.calculate(df)
+                if isinstance(result, pd.Series):
+                    df[name] = result
+                    continue
+                if isinstance(result, pd.DataFrame):
+                    df = pd.concat([df, result], axis=1)
+            except Exception as e:
+                print(f"Error calculating indicator {name}: {e}")
+        return df
 
     def _load_indicators(self) -> dict[str, type[BaseIndicator]]:
         """Dynamically loads all indicator classes from the specified package.
@@ -78,10 +103,14 @@ class IndicatorManager:
             params = config.get("params", {})
             if not name:
                 continue
-            indicator_cls = self.indicators.get(name.lower())
-            if indicator_cls:
+            indicator_entry = self.indicators.get(name.lower())
+            if indicator_entry:
                 try:
-                    indicator_instance = indicator_cls(**params)
+                    indicator_instance: BaseIndicator
+                    if isinstance(indicator_entry, BaseIndicator):
+                        indicator_instance = indicator_entry
+                    else:
+                        indicator_instance = indicator_entry(**params)
                     indicator_data = indicator_instance.calculate(df)
                     # The calculate method should return a DataFrame with new columns
                     df = pd.concat([df, indicator_data], axis=1)
@@ -118,18 +147,26 @@ class IndicatorManager:
                 param_value = None
 
             indicator_cls = self.indicators.get(base_name.lower())
+            if indicator_cls is None:
+                # 懒加载内置指标以支持即时使用
+                indicator_cls = self._load_indicators().get(base_name.lower())
+                if indicator_cls:
+                    self.indicators[base_name.lower()] = indicator_cls
             if indicator_cls:
                 try:
                     # 根据指标类型传递参数
-                    if param_value is not None:
-                        if base_name.lower() in ["sma", "rsi"]:
-                            indicator_instance = indicator_cls(period=param_value)
-                        elif base_name.lower() == "bb":
-                            indicator_instance = indicator_cls(window=param_value)
+                    if isinstance(indicator_cls, BaseIndicator):
+                        indicator_instance = indicator_cls
+                    else:
+                        if param_value is not None:
+                            if base_name.lower() in ["sma", "rsi"]:
+                                indicator_instance = indicator_cls(period=param_value)
+                            elif base_name.lower() == "bb":
+                                indicator_instance = indicator_cls(window=param_value)
+                            else:
+                                indicator_instance = indicator_cls()
                         else:
                             indicator_instance = indicator_cls()
-                    else:
-                        indicator_instance = indicator_cls()
 
                     input_df = data.copy()
                     input_cols = set(input_df.columns)

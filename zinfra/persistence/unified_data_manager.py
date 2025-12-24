@@ -7,6 +7,7 @@
 """
 
 import os
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -282,6 +283,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         self.cache = CacheCompatibilityAdapter(cache_manager)
         self.cache_metadata = CacheCompatibilityAdapter(metadata_cache_manager)
+        # 兼容 tests 对 _cache 的直接访问（使用简单 dict 记录条目数）
+        self._cache: dict[str, Any] = {}
 
         # 回测相关目录
         self.data_cache_dir = os.path.join(self.cache_dir, "backtest")
@@ -292,6 +295,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         # 加载缓存元数据
         self._load_cache_metadata()
+
+        # 自定义指标注册表
+        self._custom_indicators: dict[str, Callable[..., pd.Series]] = {}
 
     def _validate_config_impl(self) -> None:
         """配置验证的具体实现"""
@@ -423,6 +429,52 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         """获取数据加载器（向后兼容性方法）"""
         return self.data_loader
 
+    def _generate_cache_key(
+        self,
+        data_type: str,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
+    ) -> str:
+        """生成缓存键（兼容测试与 legacy 调用）"""
+        parts = [data_type or "data", symbol or "unknown"]
+        if start_date:
+            parts.append(str(start_date))
+        if end_date:
+            parts.append(str(end_date))
+        if kwargs:
+            parts.append(str(sorted(kwargs.items())))
+        return "|".join(parts)
+
+    def _ensure_series(self, data: pd.DataFrame | pd.Series, column: str = "close") -> pd.Series:
+        """从 DataFrame/Series 提取 Series（用于指标计算）"""
+        if isinstance(data, pd.Series):
+            return data
+        if isinstance(data, pd.DataFrame):
+            if column in data.columns:
+                return data[column]
+            if len(data.columns) > 0:
+                return data.iloc[:, 0]
+        return pd.Series(dtype=float)
+
+    def _get_indicator_calculator(self):
+        """获取可用的技术指标计算器"""
+        try:
+            from indicators.training_adapter import TechnicalIndicators as AdapterIndicators
+
+            return AdapterIndicators
+        except Exception:
+            pass
+
+        try:
+            from indicators.training_utils_adapter import TechnicalIndicators as UtilsIndicators
+
+            return UtilsIndicators
+        except Exception:
+            self.logger.warning("技术指标模块不可用，返回空结果占位")
+            return None
+
     def _load_from_source(
         self,
         symbol: str,
@@ -510,12 +562,23 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         """
         try:
-            data = self._load_from_source(
-                symbol=symbol,
-                start_date=start_date,
-                end_date=end_date,
-                data_type="stock",
-            )
+            data = None
+
+            # 优先使用兼容性加载器（便于测试 patch）
+            try:
+                loader = StockDataLoader(self.data_loader) if self.data_loader is not None else StockDataLoader(None)
+                data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            except Exception:
+                data = None
+
+            # 回退到底层数据源
+            if data is None or getattr(data, "empty", False):
+                data = self._load_from_source(
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    data_type="stock",
+                )
 
             if data is None or data.empty:
                 self.logger.warning(f"股票数据为空, 跳过保存: {symbol}")
@@ -678,6 +741,20 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             )
             if data is not None:
                 results[symbol] = data
+        return results
+
+    def load_batch_stock_data(
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
+    ) -> dict[str, pd.DataFrame | None]:
+        """批量加载股票数据（向后兼容接口）"""
+        results: dict[str, pd.DataFrame | None] = {}
+        for symbol in symbols:
+            data = self.load_stock_data(symbol, start_date=start_date, end_date=end_date, **kwargs)
+            results[symbol] = data
         return results
 
     def load_fund_data(
@@ -954,12 +1031,21 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
         """
         try:
-            data = self._load_from_source(
-                symbol=symbol,
-                start_date=start_date,
-                end_date=end_date,
-                data_type="index",
-            )
+            data = None
+
+            try:
+                loader = IndexDataLoader(self.data_loader) if self.data_loader is not None else IndexDataLoader(None)
+                data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            except Exception:
+                data = None
+
+            if data is None or getattr(data, "empty", False):
+                data = self._load_from_source(
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    data_type="index",
+                )
 
             if data is None or data.empty:
                 self.logger.warning(f"指数数据为空, 跳过保存: {symbol}")
@@ -1070,6 +1156,24 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             self.logger.error(f"保存数据失败 {symbol}: {e}")
             return False
 
+    def export_to_csv(self, data: pd.DataFrame, file_path: str, **kwargs) -> bool:
+        """导出数据到 CSV（兼容测试口径）"""
+        try:
+            os.makedirs(os.path.dirname(file_path), exist_ok=True)
+            data.to_csv(file_path, index=False, **kwargs)
+            return True
+        except Exception as e:
+            self.logger.error(f"导出 CSV 失败 {file_path}: {e}")
+            return False
+
+    def import_from_csv(self, file_path: str, **kwargs) -> pd.DataFrame:
+        """从 CSV 导入数据（兼容测试口径）"""
+        try:
+            return pd.read_csv(file_path, **kwargs)
+        except Exception as e:
+            self.logger.error(f"导入 CSV 失败 {file_path}: {e}")
+            return pd.DataFrame()
+
     def preprocess_data(self, data, operations=None):
         """数据预处理
         Args:
@@ -1121,6 +1225,77 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             data["date"] = pd.to_datetime(data["date"])
             data = data.set_index("date")
         return data
+
+    def normalize_data(self, data: pd.DataFrame) -> pd.DataFrame:
+        """简单标准化（零均值单位方差），空值填 0"""
+        try:
+            normalized = data.copy()
+            numeric_cols = normalized.select_dtypes(include=["float", "int"]).columns
+            for col in numeric_cols:
+                series = normalized[col]
+                std = series.std(ddof=0)
+                if std == 0 or pd.isna(std):
+                    normalized[col] = 0.0
+                else:
+                    normalized[col] = (series - series.mean()) / std
+            return normalized.fillna(0)
+        except Exception as e:
+            self.logger.error(f"标准化数据失败: {e}")
+            return data
+
+    def aggregate_data(self, data: pd.DataFrame, freq: str = "D") -> pd.DataFrame:
+        """按频率聚合（默认基于 date 索引）"""
+        try:
+            if "date" in data.columns:
+                df = data.copy()
+                df["date"] = pd.to_datetime(df["date"])
+                df = df.set_index("date")
+            else:
+                df = data.copy()
+            agg = df.resample(freq).mean().dropna(how="all")
+            return agg.reset_index() if "date" in agg.index.names else agg
+        except Exception as e:
+            self.logger.error(f"聚合数据失败: {e}")
+            return data
+
+    def filter_by_date_range(
+        self, data: pd.DataFrame, start_date: str | None = None, end_date: str | None = None
+    ) -> pd.DataFrame:
+        """按日期范围过滤"""
+        try:
+            if "date" not in data.columns:
+                return data
+            df = data.copy()
+            df["date"] = pd.to_datetime(df["date"])
+            if start_date:
+                df = df[df["date"] >= pd.to_datetime(start_date)]
+            if end_date:
+                df = df[df["date"] <= pd.to_datetime(end_date)]
+            return df
+        except Exception as e:
+            self.logger.error(f"日期过滤失败: {e}")
+            return data
+
+    def filter_by_value(
+        self,
+        data: pd.DataFrame,
+        column: str,
+        min_value: float | None = None,
+        max_value: float | None = None,
+    ) -> pd.DataFrame:
+        """按值过滤"""
+        try:
+            if column not in data.columns:
+                return data
+            df = data.copy()
+            if min_value is not None:
+                df = df[df[column] >= min_value]
+            if max_value is not None:
+                df = df[df[column] <= max_value]
+            return df
+        except Exception as e:
+            self.logger.error(f"值过滤失败: {e}")
+            return data
 
     def get_default_config(self) -> dict[str, Any]:
         """获取默认配置
@@ -1181,7 +1356,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
     def _get_cache(self, key: str) -> Any:
         """获取缓存数据"""
-        if not self.get_config_value("enable_cache", True):
+        cache_enabled = self.get_config_value("enable_cache", self.get_config_value("cache_enabled", True))
+        if not cache_enabled:
             return None
 
         if key in self.cache:
@@ -1191,6 +1367,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
                 return self.cache[key]
             # 清理过期缓存
             del self.cache[key]
+            if key in self._cache:
+                del self._cache[key]
             if key in self.cache_metadata:
                 del self.cache_metadata[key]
 
@@ -1198,13 +1376,15 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
     def _set_cache(self, key: str, data: Any) -> None:
         """设置缓存数据"""
-        if not self.get_config_value("enable_cache", True):
+        cache_enabled = self.get_config_value("enable_cache", self.get_config_value("cache_enabled", True))
+        if not cache_enabled:
             return
 
         # 检查缓存大小限制
         self._check_cache_size()
 
         self.cache[key] = data
+        self._cache[key] = data
         self.cache_metadata[key] = {
             "timestamp": datetime.now().timestamp(),
             "size": self._estimate_size(data),
@@ -1213,19 +1393,52 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         # 保存缓存元数据
         self._save_cache_metadata()
 
+        # 再次检查数量限制，确保新增项后仍满足上限
+        if isinstance(self.get_config_value("max_cache_size", None), (int, float)):
+            self._check_cache_size()
+
     def _is_cache_valid(self, metadata: dict) -> bool:
         """检查缓存是否有效"""
         if not metadata:
             return False
 
-        expiry_days = self.get_config_value("cache_expiry_days", 7)
         cache_time = metadata.get("timestamp", 0)
         current_time = datetime.now().timestamp()
+        ttl_seconds = self._get_cache_ttl_seconds()
+        return ttl_seconds > 0 and (current_time - cache_time) < ttl_seconds
 
-        return (current_time - cache_time) < (expiry_days * 24 * 3600)
+    def _get_cache_ttl_seconds(self) -> float:
+        """获取 TTL（秒），兼容 cache_ttl（秒）与 cache_expiry_days（天）"""
+        ttl = self.get_config_value("cache_ttl", None)
+        if isinstance(ttl, (int, float)) and ttl > 0:
+            return float(ttl)
+        expiry_days = self.get_config_value("cache_expiry_days", 7)
+        try:
+            days = float(expiry_days)
+            return days * 24 * 3600 if days > 0 else 0
+        except Exception:
+            return 0
 
     def _check_cache_size(self) -> None:
         """检查并清理缓存大小"""
+        # 优先兼容测试使用的 “max_cache_size” （按条目数）
+        max_items = self.get_config_value("max_cache_size", None)
+        if isinstance(max_items, (int, float)) and max_items > 0:
+            while len(self.cache_metadata) > max_items:
+                # 按元数据时间戳淘汰最旧
+                if self.cache_metadata:
+                    oldest_key = sorted(
+                        self.cache_metadata.keys(),
+                        key=lambda k: self.cache_metadata[k].get("timestamp", 0),
+                    )[0]
+                    del self.cache[oldest_key]
+                    self._cache.pop(oldest_key, None)
+                    if oldest_key in self.cache_metadata:
+                        del self.cache_metadata[oldest_key]
+                else:
+                    break
+            return
+
         max_size_mb = self.get_config_value("max_cache_size_mb", 1000)
         current_size_mb = sum(meta.get("size", 0) for meta in self.cache_metadata.values()) / (
             1024 * 1024
@@ -1243,6 +1456,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             for key in keys_to_remove:
                 if key in self.cache:
                     del self.cache[key]
+                self._cache.pop(key, None)
                 if key in self.cache_metadata:
                     del self.cache_metadata[key]
 
@@ -1291,6 +1505,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         """清空所有缓存"""
         self.cache.clear()
         self.cache_metadata.clear()
+        self._cache.clear()
         self._save_cache_metadata()
         self.logger.info("缓存已清空")
 
@@ -1339,23 +1554,16 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             股票数据DataFrame，失败时返回None
         """
         try:
-            if not self.data_loader:
-                self.logger.error("数据加载器未初始化")
-                return None
-
-            # 使用数据加载器获取股票数据
-            data = self.data_loader.get_stock_data(
+            return self.load_stock_data(
                 symbol=symbol,
                 start_date=start_date,
                 end_date=end_date,
-                **kwargs
+                with_indicators=with_indicators,
+                indicator_configs=indicator_configs if isinstance(indicator_configs, list) else None,
+                use_cache=use_cache,
+                force_refresh=force_refresh,
+                **kwargs,
             )
-
-            # 添加技术指标
-            if with_indicators and data is not None and not data.empty:
-                data = self.add_technical_indicators(data, indicator_configs)
-
-            return data
 
         except Exception as e:
             self.logger.error(f"获取股票数据失败 {symbol}: {e}")
@@ -1386,16 +1594,13 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             指数数据DataFrame，失败时返回None
         """
         try:
-            if not self.data_loader:
-                self.logger.error("数据加载器未初始化")
-                return None
-
-            # 使用数据加载器获取指数数据
-            return self.data_loader.get_index_data(
+            return self.load_index_data(
                 symbol=symbol,
                 start_date=start_date,
                 end_date=end_date,
-                **kwargs
+                use_cache=use_cache,
+                force_refresh=force_refresh,
+                **kwargs,
             )
 
         except Exception as e:
@@ -1528,6 +1733,58 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             self.logger.error(f"添加技术指标失败: {e}")
             return data
 
+    def calculate_sma(self, data: pd.DataFrame | pd.Series, period: int = 20, column: str = "close") -> pd.Series:
+        """计算简单移动平均线（兼容 period/window 口径）"""
+        series = self._ensure_series(data, column)
+        calculator = self._get_indicator_calculator()
+        try:
+            if calculator and hasattr(calculator, "calculate_sma"):
+                return calculator.calculate_sma(series, window=period)
+        except TypeError:
+            # 兼容 span/period 不同参数名
+            return calculator.calculate_sma(series, period=period) if calculator else pd.Series(dtype=float, index=series.index)
+        except Exception as e:
+            self.logger.error(f"SMA 计算失败: {e}")
+        return pd.Series(dtype=float, index=series.index)
+
+    def calculate_ema(self, data: pd.DataFrame | pd.Series, period: int = 20, column: str = "close") -> pd.Series:
+        """计算指数移动平均线"""
+        series = self._ensure_series(data, column)
+        calculator = self._get_indicator_calculator()
+        try:
+            if calculator and hasattr(calculator, "calculate_ema"):
+                return calculator.calculate_ema(series, span=period)
+        except TypeError:
+            return calculator.calculate_ema(series, period=period) if calculator else pd.Series(dtype=float, index=series.index)
+        except Exception as e:
+            self.logger.error(f"EMA 计算失败: {e}")
+        # 最小回退实现
+        try:
+            return series.ewm(span=period).mean()
+        except Exception:
+            return pd.Series(dtype=float, index=series.index)
+
+    def calculate_rsi(self, data: pd.DataFrame | pd.Series, period: int = 14, column: str = "close") -> pd.Series:
+        """计算 RSI 指标"""
+        series = self._ensure_series(data, column)
+        calculator = self._get_indicator_calculator()
+        try:
+            if calculator and hasattr(calculator, "calculate_rsi"):
+                return calculator.calculate_rsi(series, period=period)
+        except Exception as e:
+            self.logger.error(f"RSI 计算失败: {e}")
+        # 简单回退实现
+        try:
+            delta = series.diff()
+            gain = delta.where(delta > 0, 0.0)
+            loss = (-delta.where(delta < 0, 0.0)).fillna(0.0)
+            avg_gain = gain.rolling(window=period, min_periods=period).mean()
+            avg_loss = loss.rolling(window=period, min_periods=period).mean()
+            rs = avg_gain / (avg_loss + 1e-12)
+            return 100.0 - (100.0 / (1.0 + rs))
+        except Exception:
+            return pd.Series(dtype=float, index=series.index)
+
     def validate_data(self, data: pd.DataFrame, data_type: str = "stock") -> bool:
         """验证数据质量
 
@@ -1564,6 +1821,41 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         except Exception as e:
             self.logger.error(f"数据验证失败: {e}")
             return False
+
+    def check_data_quality(self, data: pd.DataFrame) -> dict[str, Any]:
+        """返回数据质量报告（缺失值/重复值等）"""
+        try:
+            if data is None or data.empty:
+                return {"missing_values": 0, "duplicate_rows": 0, "empty": True}
+            missing = int(data.isnull().sum().sum())
+            duplicates = int(data.duplicated().sum())
+            return {
+                "missing_values": missing,
+                "duplicate_rows": duplicates,
+                "empty": False,
+            }
+        except Exception as e:
+            self.logger.error(f"检查数据质量失败: {e}")
+            return {"missing_values": 0, "duplicate_rows": 0, "empty": True}
+
+    def register_custom_indicator(self, name: str, func: Callable[..., pd.Series]) -> None:
+        """注册自定义指标函数"""
+        if not callable(func):
+            raise TypeError("自定义指标必须是可调用对象")
+        self._custom_indicators[name] = func
+
+    def calculate_custom_indicator(
+        self, name: str, data: pd.DataFrame | pd.Series, **kwargs
+    ) -> pd.Series:
+        """计算自定义指标"""
+        if name not in self._custom_indicators:
+            raise KeyError(f"未注册的自定义指标: {name}")
+        series = self._ensure_series(data)
+        return self._custom_indicators[name](series if isinstance(data, pd.Series) else data, **kwargs)
+
+    def _get_current_time(self) -> float:
+        """返回当前时间戳（秒）"""
+        return datetime.now().timestamp()
 
     def get_config(self, key: str, default: Any = None) -> Any:
         """获取配置值
@@ -1688,10 +1980,11 @@ def get_unified_data_manager(
     Returns:
         IUnifiedDataManager实例
     """
-    from share.interfaces.i_data_manager_factory import IDataManagerFactory
     import importlib
+
+    from share.interfaces.i_data_manager_factory import IDataManagerFactory
     factory_mod = importlib.import_module("zinfra.persistence.unified_data_manager_factory")
-    get_unified_data_manager_factory = getattr(factory_mod, "get_unified_data_manager_factory")
+    get_unified_data_manager_factory = factory_mod.get_unified_data_manager_factory
 
     factory: IDataManagerFactory = get_unified_data_manager_factory()
     return factory.get_instance(
@@ -1704,10 +1997,11 @@ def get_unified_data_manager(
 
 def reset_unified_data_manager():
     """重置全局实例（测试用）"""
-    from share.interfaces.i_data_manager_factory import IDataManagerFactory
     import importlib
+
+    from share.interfaces.i_data_manager_factory import IDataManagerFactory
     factory_mod = importlib.import_module("zinfra.persistence.unified_data_manager_factory")
-    get_unified_data_manager_factory = getattr(factory_mod, "get_unified_data_manager_factory")
+    get_unified_data_manager_factory = factory_mod.get_unified_data_manager_factory
 
     factory: IDataManagerFactory = get_unified_data_manager_factory()
     factory.reset_factory()

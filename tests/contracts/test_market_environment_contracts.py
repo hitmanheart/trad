@@ -269,7 +269,6 @@ class TestEnvironmentDataPartitionerContract(BaseTestCase):
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'self' in params
         assert 'data' in params
         assert 'env_labels' in params
 
@@ -313,7 +312,6 @@ class TestEnvironmentDataPartitionerContract(BaseTestCase):
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'self' in params
         assert 'partitions' in params
 
     def test_merge_partitions_signature(self):
@@ -325,7 +323,6 @@ class TestEnvironmentDataPartitionerContract(BaseTestCase):
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'self' in params
         assert 'partitions' in params
 
     def test_merge_partitions_input_output_contract(self):

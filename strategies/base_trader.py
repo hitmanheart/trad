@@ -110,13 +110,20 @@ class BaseTrader(ABC):
         self.logger.info(f"Trader {self.name} has been initialized.")
 
     def make_decision(
-        self, data: Any, market_data: Any = None, portfolio: Any = None,
+        self,
+        data: Any,
+        market_data: Any = None,
+        portfolio: Any = None,
+        custom_params: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """执行交易决策的核心模板方法
         Args:
             data: 当前市场快照或相关数据
             market_data: 完整的市场数据上下文
             portfolio: 当前的投资组合状态
+            custom_params: 兼容增强策略的自定义参数
+            context: 额外决策上下文（市场环境、宏观信息等）
         Returns:
             一个包含交易决策的字典
         """
@@ -148,7 +155,24 @@ class BaseTrader(ABC):
             signals = self.generate_signals(processed_data)
 
             self.logger.debug("Executing core decision logic...")
-            trade_decision = self._core_decision_logic(data, market_data, portfolio)
+            try:
+                trade_decision = self._core_decision_logic(
+                    data,
+                    market_data=market_data,
+                    portfolio=portfolio,
+                    custom_params=custom_params,
+                    context=context,
+                )
+            except TypeError as e:
+                # 兼容历史子类未声明 custom_params/context 的情况
+                if "custom_params" in str(e) or "context" in str(e):
+                    trade_decision = self._core_decision_logic(
+                        data,
+                        market_data=market_data,
+                        portfolio=portfolio,
+                    )
+                else:
+                    raise
             trade_decision["signals"] = signals
 
             self.logger.debug("Executing post-decision hooks...")
@@ -207,7 +231,11 @@ class BaseTrader(ABC):
 
     @abstractmethod
     def _core_decision_logic(
-        self, data: Any, market_data: Any = None, portfolio: Any = None,
+        self,
+        data: Any,
+        market_data: Any = None,
+        portfolio: Any = None,
+        custom_params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """核心决策逻辑，必须由子类实现
         """

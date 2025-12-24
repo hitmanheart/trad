@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 
@@ -103,7 +103,7 @@ def _load_history_payload(history_dir: str, filename: str) -> dict[str, Any] | N
     path = os.path.join(history_dir, filename)
     if not os.path.exists(path):
         return None
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return data if isinstance(data, dict) else {}
 
@@ -314,7 +314,7 @@ def _swap_registry_current_and_challenger(*, base_dir: str, env_tag: str) -> Non
     path = os.path.join(str(base_dir), f"candidate_generation_registry__{safe}.json")
     if not os.path.exists(path):
         raise FileNotFoundError(f"candidate generation registry file not found: {path}")
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
         raise RuntimeError("candidate generation registry file must be a dict json")

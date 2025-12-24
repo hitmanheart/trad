@@ -14,8 +14,8 @@ from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
-from zinfra.logging.log_config import get_logger
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, mongo_uri_from_env
+from zinfra.logging.log_config import get_logger
 
 from .i_model_persistence import IModelPersistence, ModelNotFoundError, ModelPersistenceError
 

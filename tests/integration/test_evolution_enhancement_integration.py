@@ -482,7 +482,8 @@ class TestEndToEndIntegration(BaseTestCase):
         test_data = pd.DataFrame(
             {
                 "close": list(range(100, 200)),
-                "volume": list(range(1000000, 1100000)),
+                # 对齐列长度，避免构建 DataFrame 时长度不一致
+                "volume": list(range(1000000, 1000100)),
                 "high": list(range(102, 202)),
                 "low": list(range(98, 198)),
                 "open": list(range(99, 199)),

@@ -33,6 +33,18 @@ class DataOverviewComponent(BaseUIComponent):
 
         # 使用父类的logger属性，不需要重新赋值
 
+    def _safe_columns(self, count: int) -> list[Any]:
+        """在无真实 Streamlit 上下文时提供列占位，避免解包错误。"""
+        cols = st.columns(count)
+        if not isinstance(cols, (list, tuple)):
+            cols = list(cols) if hasattr(cols, "__iter__") else []
+        cols = list(cols)
+        if len(cols) < count:
+            from contextlib import nullcontext
+
+            cols.extend([nullcontext()] * (count - len(cols)))
+        return cols[:count]
+
     def _get_default_config(self) -> dict:
         """获取默认配置"""
         return {
@@ -94,8 +106,8 @@ class DataOverviewComponent(BaseUIComponent):
 
     def _render_catalog_data_overview(self):
         """渲染基于Catalog的数据概览"""
-        # 添加强制刷新按钮和缓存控制
-        col1, col2, col3 = st.columns([2, 1, 1])
+        # 添加强制刷新按钮和缓存控制（在打桩环境下提供占位列）
+        col1, col2, col3 = self._safe_columns(3)
 
         with col1:
             st.subheader("📊 数据状态总览")

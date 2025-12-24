@@ -22,9 +22,9 @@ import pandas as pd
 from autogen.evolution_zoned import ZonedEvolutionManager as ZonedEvolutionRunner
 from config import get_config
 from traders.trader_manager import TraderManager
+from zinfra.config.mongo_settings import resolve_mongo_uri
 from zinfra.logging.log_config import get_logger
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
-from zinfra.config.mongo_settings import resolve_mongo_uri
 
 # 初始化日志
 logger = get_logger("AutoGenRunner")

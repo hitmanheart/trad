@@ -159,4 +159,3 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
 
     def get_performance_metrics(self) -> dict[str, Any]:
         return {}
-

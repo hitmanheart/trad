@@ -161,13 +161,13 @@ class LocalLoader(BaseDataLoader):
         try:
             # 首先尝试读取basic目录下的stock_basic_*.csv文件
             basic_dir = self.data_root / "stock" / "basic"
-            logger.info(f"🔍 [LocalLoader] 开始加载股票基本信息")
+            logger.info("🔍 [LocalLoader] 开始加载股票基本信息")
             logger.info(f"🔍 [LocalLoader] 数据根目录: {self.data_root}")
             logger.info(f"🔍 [LocalLoader] 基础数据目录: {basic_dir}")
 
             # 查找所有 stock_basic_*.csv 文件
             if basic_dir.exists():
-                logger.info(f"🔍 [LocalLoader] 基础数据目录存在，查找 stock_basic_*.csv 文件")
+                logger.info("🔍 [LocalLoader] 基础数据目录存在，查找 stock_basic_*.csv 文件")
                 stock_basic_files = list(basic_dir.glob("stock_basic_*.csv"))
                 logger.info(f"🔍 [LocalLoader] 找到 {len(stock_basic_files)} 个文件: {[f.name for f in stock_basic_files]}")
 

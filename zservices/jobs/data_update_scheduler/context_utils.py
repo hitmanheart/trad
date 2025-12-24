@@ -29,4 +29,3 @@ def find_completed_task_metadata(
             continue
         return meta
     return None
-

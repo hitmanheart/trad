@@ -6,7 +6,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import Enum, EnumMeta
 from typing import Any, Protocol
 
 import pandas as pd
@@ -14,24 +14,82 @@ import pandas as pd
 from share.types.business_types import TraderType
 
 
+@dataclass
+class EvolutionCustomTimeRange:
+    """自定义进化时间范围载体，用于兼容带起止参数的调用。"""
+
+    start_generation: int | None = None
+    end_generation: int | None = None
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    value: str = "custom"
+    label: str = "custom_range"
+
+    @property
+    def is_custom(self) -> bool:
+        return True
+
+
+class EvolutionTimeRangeMeta(EnumMeta):
+    """扩展枚举元类，允许通过关键字参数创建自定义时间范围对象。"""
+
+    def __call__(cls, *args: Any, **kwargs: Any) -> Any:
+        if kwargs:
+            return EvolutionCustomTimeRange(
+                start_generation=kwargs.get("start_generation"),
+                end_generation=kwargs.get("end_generation"),
+                start_time=kwargs.get("start_time"),
+                end_time=kwargs.get("end_time"),
+                value="custom",
+                label="custom_range",
+            )
+        return super().__call__(*args, **kwargs)
+
+
 class EvolutionVisualizationType(Enum):
     """进化可视化类型"""
 
-    FITNESS_TREND = "fitness_trend"           # 适应度趋势图
+    FITNESS_TREND = "fitness_trend"  # 适应度趋势图
     GENERATION_COMPARISON = "generation_comparison"  # 代际对比
-    TRIBE_PERFORMANCE = "tribe_performance"   # 部落性能对比
+    TRIBE_PERFORMANCE = "tribe_performance"  # 部落性能对比
     CONVERGENCE_ANALYSIS = "convergence_analysis"  # 收敛分析
     DIVERSITY_TRACKING = "diversity_tracking"  # 多样性追踪
 
 
-class EvolutionTimeRange(Enum):
+class EvolutionTimeRange(Enum, metaclass=EvolutionTimeRangeMeta):
     """进化时间范围"""
 
     LAST_10_GENERATIONS = "last_10"
     LAST_50_GENERATIONS = "last_50"
     LAST_100_GENERATIONS = "last_100"
     ALL_GENERATIONS = "all"
+    LAST_24H = "last_24h"
+    LAST_7D = "last_7d"
     CUSTOM_RANGE = "custom"
+
+    def __init__(self, value: str):
+        # 兼容自定义调用时的起止参数占位
+        self.start_generation: int | None = None
+        self.end_generation: int | None = None
+        self.start_time: datetime | None = None
+        self.end_time: datetime | None = None
+
+    def with_range(
+        self,
+        start_generation: int | None = None,
+        end_generation: int | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> EvolutionCustomTimeRange:
+        """生成携带具体范围参数的自定义时间范围对象。"""
+        return EvolutionCustomTimeRange(
+            start_generation=start_generation,
+            end_generation=end_generation,
+            start_time=start_time,
+            end_time=end_time,
+            value=self.value if self is not EvolutionTimeRange.CUSTOM_RANGE else "custom",
+            label="custom_range",
+        )
 
 
 @dataclass
@@ -72,13 +130,38 @@ class EvolutionTribeKPI:
 class EvolutionSummaryStats:
     """进化汇总统计"""
 
-    total_generations: int
-    active_tribes: list[str]
-    best_overall_fitness: float
-    best_tribe: str
-    convergence_status: str
-    diversity_index: float
-    last_update: datetime
+    total_generations: int = 0
+    active_tribes: list[str] | int = field(default_factory=list)
+    best_fitness: float | None = None
+    average_fitness: float | None = None
+    best_overall_fitness: float | None = None
+    best_tribe: str | None = None
+    convergence_status: str | None = None
+    convergence_rate: float | None = None
+    convergence_generation: int | None = None
+    diversity_index: float | None = None
+    last_update: datetime | None = None
+    last_updated: datetime | None = None
+    current_generation: int | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # 兼容 active_tribes 传入整数或列表两种形态
+        if isinstance(self.active_tribes, int):
+            self.active_tribes = ["unknown"] * self.active_tribes if self.active_tribes > 0 else []
+        self.active_tribes_count = len(self.active_tribes) if isinstance(self.active_tribes, list) else 0
+
+        # 对齐 best_fitness / best_overall_fitness 双口径
+        if self.best_overall_fitness is None and self.best_fitness is not None:
+            self.best_overall_fitness = self.best_fitness
+        if self.best_fitness is None and self.best_overall_fitness is not None:
+            self.best_fitness = self.best_overall_fitness
+
+        # 对齐 last_update / last_updated 双口径
+        if self.last_update is None and self.last_updated is not None:
+            self.last_update = self.last_updated
+        if self.last_updated is None and self.last_update is not None:
+            self.last_updated = self.last_update
 
 
 @dataclass

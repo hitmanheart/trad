@@ -14,4 +14,3 @@ from zservices.data import gap_analysis_service as _impl
 
 # Make this module name resolve to the implementation module object.
 sys.modules[__name__] = _impl
-

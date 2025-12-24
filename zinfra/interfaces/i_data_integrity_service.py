@@ -58,6 +58,16 @@ class IntegrityReport:
         return [issue for issue in self.issues if issue.symbol == symbol]
 
     @property
+    def quality_issues(self) -> int:
+        """数据质量问题数量（兼容契约）"""
+        return int(self.summary.get("quality_issues", len(self.issues)))
+
+    @property
+    def validation_results(self) -> Any:
+        """验证规则执行结果（兼容契约）"""
+        return self.summary.get("validation_results")
+
+    @property
     def total_files(self) -> int:
         """总文件数（兼容属性）"""
         return self.summary.get("total_files", len(self.symbols))

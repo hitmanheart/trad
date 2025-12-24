@@ -30,6 +30,30 @@ class DataStatisticsComponent(BaseUIComponent):
 
         # 使用父类的logger属性，不需要重新赋值
 
+    def _safe_tabs(self, count: int) -> list[Any]:
+        """在打桩环境下提供可迭代的标签占位，避免解包错误。"""
+        tabs = st.tabs([
+            "📊 数据覆盖统计",
+            "📋 数据类型分布",
+            "🏢 基金类型统计",
+            "📅 时间范围分析",
+        ])
+        if not isinstance(tabs, (list, tuple)):
+            tabs = list(tabs) if hasattr(tabs, "__iter__") else []
+        if len(tabs) < count:
+            from contextlib import nullcontext
+
+            tabs.extend([nullcontext()] * (count - len(tabs)))
+        # 确保每个 tab 都可用作上下文管理器
+        normalized = []
+        for idx in range(count):
+            tab = tabs[idx] if idx < len(tabs) else nullcontext()
+            if hasattr(tab, "__enter__"):
+                normalized.append(tab)
+            else:
+                normalized.append(nullcontext())
+        return normalized
+
     def _get_default_config(self) -> dict:
         """获取默认配置"""
         return {
@@ -93,20 +117,26 @@ class DataStatisticsComponent(BaseUIComponent):
         """渲染数据统计页面"""
         st.subheader("📈 数据统计分析")
 
-        # 获取数据模型
-        data_model = get_catalog_ui_model(include_detailed=True)
+        # 获取数据模型（优先使用注入服务，避免依赖容器）
+        data_model = None
+        try:
+            catalog_service = self.get_service("catalog_ui_service")
+            if hasattr(catalog_service, "get_ui_data_model"):
+                data_model = catalog_service.get_ui_data_model(include_detailed_coverage=True)
+            elif hasattr(catalog_service, "get_catalog_data"):
+                data_model = catalog_service.get_catalog_data()
+        except Exception:
+            data_model = None
+
+        if data_model is None:
+            data_model = get_catalog_ui_model(include_detailed=True)
 
         if not data_model:
             st.warning("暂无数据统计信息")
             return
 
         # 创建标签页
-        tab1, tab2, tab3, tab4 = st.tabs([
-            "📊 数据覆盖统计",
-            "📋 数据类型分布",
-            "🏢 基金类型统计",
-            "📅 时间范围分析",
-        ])
+        tab1, tab2, tab3, tab4 = self._safe_tabs(4)
 
         with tab1:
             self._render_data_coverage_stats(data_model)

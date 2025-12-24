@@ -99,6 +99,7 @@ class DownloadResult:
     status: DownloadStatus
     total_symbols: int
     completed_symbols: int
+    downloaded_symbols: list[str] = field(default_factory=list)
     failed_symbols: list[str] = field(default_factory=list)
     validation_report: dict[str, Any] | None = None
     duration: float | None = None
@@ -407,6 +408,7 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
                 "task_id": task_id,
                 "symbols_count": result.total_symbols,
                 "completed_count": result.completed_symbols,
+                "downloaded_symbols": result.downloaded_symbols,
                 "errors": result.failed_symbols,
                 "download_results": {
                     data_type_str: {
@@ -529,6 +531,7 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
                     status=DownloadStatus.COMPLETED,
                     total_symbols=len(task.symbols),
                     completed_symbols=len(task.symbols),
+                    downloaded_symbols=list(task.symbols),
                 )
 
             # 更新任务状态
@@ -631,6 +634,7 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
                 status=task.status,
                 total_symbols=len(task.symbols),
                 completed_symbols=len(task.symbols) - len(failed_symbols),
+                downloaded_symbols=[s for s in task.symbols if s not in failed_symbols],
                 failed_symbols=failed_symbols,
                 validation_report=validation_report,
                 duration=duration,
@@ -653,6 +657,7 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
                 status=DownloadStatus.FAILED,
                 total_symbols=len(task.symbols),
                 completed_symbols=0,
+                downloaded_symbols=[],
                 error_message=str(e),
             )
 

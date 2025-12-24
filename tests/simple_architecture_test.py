@@ -12,16 +12,15 @@
 
 import logging
 import sys
-from datetime import datetime
 from pathlib import Path
 
 # 确保项目根目录在 sys.path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from share.types.business.data_types import DataType
+from zservices.data.core.gap_detector import GapDetector
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
-from zservices.data.core.gap_detector import GapDetector
 
 # 配置日志
 logging.basicConfig(
@@ -57,7 +56,7 @@ def test_metadata_manager():
 
     # 测试保存
     metadata_manager.save(DataType.STOCK)
-    print(f"✅ 元数据已保存")
+    print("✅ 元数据已保存")
 
     # 测试统计
     stats = metadata_manager.get_statistics(DataType.STOCK)
@@ -115,7 +114,7 @@ def test_gap_detector():
         end_date="20251018"
     )
 
-    print(f"✅ 缺口检测完成")
+    print("✅ 缺口检测完成")
     print(f"   总标的数: {result.total_symbols}")
     print(f"   总缺口数: {result.total_gaps}")
     print(f"   预估数据量: {result.estimated_volume_mb:.2f} MB")
@@ -124,7 +123,7 @@ def test_gap_detector():
     print(f"   Gate消息: {result.gate_message}")
 
     if result.total_gaps > 0:
-        print(f"\n   缺口示例:")
+        print("\n   缺口示例:")
         for gap in result.gaps[:2]:
             print(f"   - {gap.symbol}: {gap.start_date} ~ {gap.end_date} ({gap.gap_days}天)")
 
@@ -162,7 +161,7 @@ def test_end_to_end():
         print(f"✅ 下载成功: {len(df)} 条记录")
 
         # 3. 更新元数据
-        print(f"\n步骤2: 更新元数据")
+        print("\n步骤2: 更新元数据")
         # 转换日期为YYYYMMDD格式字符串
         import pandas as pd
         if "date" in df.columns:
@@ -184,18 +183,18 @@ def test_end_to_end():
             file_size_kb=0.1  # 简化
         )
         metadata_manager.save(DataType.STOCK)
-        print(f"✅ 元数据已更新并保存")
+        print("✅ 元数据已更新并保存")
 
         # 4. 验证元数据
-        print(f"\n步骤3: 验证元数据")
+        print("\n步骤3: 验证元数据")
         meta = metadata_manager.get_metadata(DataType.STOCK, symbol)
-        print(f"✅ 元数据验证成功:")
+        print("✅ 元数据验证成功:")
         print(f"   - start_date: {meta.get('start_date')}")
         print(f"   - end_date: {meta.get('end_date')}")
         print(f"   - record_count: {meta.get('record_count')}")
 
         # 5. 缺口检测（应该没有缺口）
-        print(f"\n步骤4: 缺口检测")
+        print("\n步骤4: 缺口检测")
         gap_detector = GapDetector(metadata_manager)
         result = gap_detector.detect_gaps(
             data_type=DataType.STOCK,
@@ -205,7 +204,7 @@ def test_end_to_end():
         )
         print(f"✅ 缺口检测完成: {result.total_gaps} 个缺口")
 
-        print(f"\n✅ 端到端测试成功！")
+        print("\n✅ 端到端测试成功！")
         return True
 
     except Exception as e:

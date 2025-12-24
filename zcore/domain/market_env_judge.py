@@ -374,6 +374,7 @@ class MarketEnvJudge:
         trader_type: TraderType,
         data: Any,
         window: int = 20,
+        environment: MarketEnvironment | str | None = None,
     ) -> float:
         """获取交易员类型在特定环境下的适应性评分
 
@@ -381,18 +382,26 @@ class MarketEnvJudge:
             trader_type: 交易员类型
             data: 市场环境或用于识别环境的数据（DataFrame/契约对象等）
             window: 识别窗口（当 data 为原始数据时使用）
+            environment: 显式传入的环境（兼容契约要求），优先于 data 推断
 
         Returns:
             float: 适应性评分 (0.0-1.0)
 
         """
         try:
+            # 兼容：显式传入环境时优先使用
+            if environment:
+                environment = (
+                    environment
+                    if isinstance(environment, MarketEnvironment)
+                    else MarketEnvironment.from_string(str(environment))
+                )
             # 兼容：允许直接传 MarketEnvironment
-            if isinstance(data, MarketEnvironment):
+            elif isinstance(data, MarketEnvironment):
                 environment = data
             # 兼容：允许传入带 environment 字段的契约对象（如 MarketEnvJudgeOutputContract）
             elif hasattr(data, "environment"):
-                environment = getattr(data, "environment")
+                environment = data.environment
             else:
                 # 兜底：尝试从原始数据识别市场环境
                 environment = self.identify_market_environment(data, window=window)

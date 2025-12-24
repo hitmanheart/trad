@@ -184,6 +184,15 @@ class MockDataManager(IDataManager):
     def get_cache_stats(self):
         return self._cache_stats.copy()
 
+    def get_validation_service(self):
+        """返回最小验证服务占位，满足接口契约"""
+
+        class _ValidationService:
+            def validate(self, data, data_type="stock"):
+                return True if data is not None else False
+
+        return _ValidationService()
+
     def health_check(self):
         return {"status": "healthy", "cache_size": len(self._cache), "last_check": "now"}
 

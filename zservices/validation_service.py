@@ -9,4 +9,3 @@ from __future__ import annotations
 
 class ValidationService:
     pass
-

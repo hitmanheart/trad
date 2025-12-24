@@ -197,7 +197,7 @@ def load_stock_basic(self) -> pd.DataFrame:
 2. **`docs/STOCK_BASIC_INFO_FIX_SUMMARY.md`**（本文档）- 修复总结
 
 #### 创建的工具脚本
-1. **`scripts/dev_start.sh`** - 开发环境启动脚本（带 Docker Watch）
+1. **`tools/dev/dev_start.sh`** - 开发环境启动脚本（带 Docker Watch）
 2. **`scripts/prod_start.sh`** - 生产环境启动脚本（标准模式）
 
 ---
@@ -278,7 +278,7 @@ find trad_data/unified/raw/stock/basic -name "stock_basic_*.csv"
 #### 方案 A：启用 Docker Watch（推荐）
 ```bash
 # 使用快速启动脚本
-./scripts/dev_start.sh
+./tools/dev/dev_start.sh
 
 # 或手动启动
 docker compose down

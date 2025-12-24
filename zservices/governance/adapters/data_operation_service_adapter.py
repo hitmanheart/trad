@@ -116,7 +116,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                 # 延迟导入避免循环依赖
                 import importlib
                 mod = importlib.import_module("zservices.data.data_operation_service")
-                DataOperationService = getattr(mod, "DataOperationService")
+                DataOperationService = mod.DataOperationService
 
                 self.logger.info("正在初始化DataOperationService...")
                 self._service = DataOperationService(config_manager=self.config_manager)

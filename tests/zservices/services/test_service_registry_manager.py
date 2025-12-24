@@ -14,7 +14,6 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from share.exceptions import BusinessLogicError
 from zservices.interfaces.i_unified_service_registry import ServiceType
 from zservices.services.service_registry_adapters import ServiceRegistrationError
 from zservices.services.service_registry_manager import ServiceRegistryManager

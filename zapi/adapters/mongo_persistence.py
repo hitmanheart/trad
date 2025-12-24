@@ -3,8 +3,8 @@
 from datetime import datetime
 from typing import Any
 
-from zservices.autogen.persistence import MongoPersistenceAdapter as BaseMongoPersistenceAdapter
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_uri
+from zservices.autogen.persistence import MongoPersistenceAdapter as BaseMongoPersistenceAdapter
 
 
 class MongoPersistenceAdapter(BaseMongoPersistenceAdapter):

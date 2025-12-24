@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 import docker
 from docker.errors import DockerException
+
 from zinfra.config.mongo_settings import mongo_uri_from_env
 
 # Optional imports - handle cases where these dependencies might not be available

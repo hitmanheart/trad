@@ -23,10 +23,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from share.types import DataType
 from trad_data.stock_pool_factory import StockPoolManagerFactory
-from zservices.data.unified_symbol_service import get_unified_symbol_service
-from zservices.data.download_facade import DataDownloadFacade
+from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.data.unified_download_service import UnifiedDataDownloadService
-from zinfra.base.audit import generate_trace_id, audit_logger
+from zservices.data.unified_symbol_service import get_unified_symbol_service
 
 # 配置日志
 logging.basicConfig(
@@ -140,7 +139,7 @@ def download_data_by_type(
         download_duration = (datetime.now() - download_start).total_seconds()
 
         # 记录结果
-        logger.info(f"\n下载完成:")
+        logger.info("\n下载完成:")
         logger.info(f"  状态: {result.status}")
         logger.info(f"  总标的数: {result.total_symbols}")
         logger.info(f"  成功标的数: {result.completed_symbols}")
@@ -278,12 +277,12 @@ def main():
     success_count = sum(1 for r in results if r.get("success", False))
     failed_count = len(results) - success_count
 
-    logger.info(f"\n总览:")
+    logger.info("\n总览:")
     logger.info(f"  总耗时: {total_duration / 60:.1f} 分钟")
     logger.info(f"  成功类型: {success_count}/{len(results)}")
     logger.info(f"  失败类型: {failed_count}/{len(results)}")
 
-    logger.info(f"\n详细结果:")
+    logger.info("\n详细结果:")
     for result in results:
         if result.get("success"):
             logger.info(

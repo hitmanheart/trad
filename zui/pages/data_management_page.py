@@ -83,6 +83,10 @@ class DataManagementPage(BasePage, DownloadMixin):
         """初始化数据管理页面"""
         super().__init__(page_name="data_management", title="数据管理")
         DownloadMixin.__init__(self)
+        # 确保基类使用与当前模块一致的 streamlit mock（便于单测注入）
+        import zui.base.base_page as base_page
+
+        base_page.st = st
         self.metadata = metadata or {}
         self.optimizer = get_unified_optimization_engine()
         self.data_adapter = None
@@ -329,9 +333,9 @@ class DataManagementPage(BasePage, DownloadMixin):
         try:
             from zui.pages.data_management_page_modules import (
                 render_config_tab,
-                render_simplified_download_tab,
                 render_news_tab,
                 render_overview_tab,
+                render_simplified_download_tab,
                 render_statistics_tab,
             )
 

@@ -2,10 +2,12 @@
 """手动执行MongoDB中的待处理任务"""
 
 import sys
+
 sys.path.insert(0, "/app")
 
-from zservices.jobs.task_queue_manager import get_task_queue_manager
 from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateSchedulerConfig
+from zservices.jobs.task_queue_manager import get_task_queue_manager
+
 
 def execute_pending_tasks():
     """执行所有待处理的任务"""
@@ -36,7 +38,7 @@ def execute_pending_tasks():
     # 创建调度器实例
     scheduler = DataUpdateScheduler(config)
 
-    print(f"\n🚀 开始执行任务...")
+    print("\n🚀 开始执行任务...")
 
     # 手动调用处理队列方法（会检查MongoDB任务）
     scheduler._process_queues()
@@ -58,7 +60,7 @@ def execute_pending_tasks():
             if status == "running":
                 print(f"\r⏳ 任务执行中: {progress}% - {current_step}".ljust(100), end="", flush=True)
             elif status == "completed":
-                print(f"\n\n✅ 任务执行完成！")
+                print("\n\n✅ 任务执行完成！")
                 print(f"   耗时: {i} 秒")
                 break
             elif status == "failed":

@@ -19,7 +19,7 @@ class HookTrader(BaseTrader):
         self.pre_hook_called = False
         self.post_hook_called = False
 
-    def _core_decision_logic(self, data, market_data=None, portfolio=None):
+    def _core_decision_logic(self, data, market_data=None, portfolio=None, custom_params=None):
         """核心决策逻辑：
         - 价格 > 150, 卖出
         - 价格 < 50, 买入

@@ -4,7 +4,6 @@ import importlib
 import importlib.util
 import sys
 import types
-from unittest.mock import Mock
 
 import pytest
 

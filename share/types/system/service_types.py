@@ -31,6 +31,9 @@ class ServiceLifecycleState(Enum):
     RESTARTING = "restarting"  # 重启中
     ERROR = "error"
 
+    def __str__(self) -> str:  # 确保字符串表示返回枚举值
+        return self.value
+
 
 @dataclass
 class ServiceRegistration(BaseEntity):

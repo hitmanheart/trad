@@ -4,7 +4,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_uri
 from zapi.adapters.mongo_persistence import MongoPersistenceAdapter as _MongoPersistenceAdapter
 from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 
@@ -18,24 +17,18 @@ class EvolutionDatabaseAdapter(_MongoPersistenceAdapter):
     """Compatibility alias for legacy tests and patch points."""
 
 
-_db_adapter_instance: EvolutionDatabaseAdapter | None = None
-
-
 def get_db_adapter() -> EvolutionDatabaseAdapter:
-    """Get DB adapter (singleton).
+    """获取 DB 适配器（兼容旧 patch 路径）。
 
-    Tests patch this symbol directly: `zapi.endpoints.evolution.get_db_adapter`.
+    - 旧测试 patch `api.endpoints.get_db_adapter`；这里每次运行期从该模块获取，确保 patch 生效。
+    - 默认保持 legacy 单例逻辑，由 `api.endpoints.get_db_adapter` 内部控制。
     """
+    try:
+        from api import endpoints as legacy_endpoints
 
-    global _db_adapter_instance
-    if _db_adapter_instance is None:
-        mongo_uri = resolve_mongo_uri(default=DEFAULT_MONGO_URI)
-        _db_adapter_instance = EvolutionDatabaseAdapter(
-            connection_string=mongo_uri,
-            database_name="evolution_data",
-            collection_name="runs",
-        )
-    return _db_adapter_instance
+        return legacy_endpoints.get_db_adapter()  # 委托给兼容层，避免重复单例与 patch 失效
+    except Exception as exc:  # pragma: no cover - 保护性转换为 HTTP 异常
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.get("/", response_model=dict)

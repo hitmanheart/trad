@@ -32,6 +32,7 @@ from strategies.ai_traders.unified_training_engine import (
     UnifiedTrainingEngine,
 )
 
+
 @pytest.fixture
 def training_config() -> TrainingConfig:
     return TrainingConfig(mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK, epochs=1, batch_size=4)

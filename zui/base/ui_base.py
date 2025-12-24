@@ -14,10 +14,35 @@ from typing import Any
 
 import streamlit as st
 
+from share.contracts.ui_components import (
+    ComponentMetadata as ContractComponentMetadata,
+    ComponentStatus as ContractComponentStatus,
+    RenderContext as ContractRenderContext,
+)
 from share.interfaces.i_ui_component import IUIComponent
 from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.web_performance import get_web_performance_manager
+
+
+class _StatusProxy:
+    """状态代理：按值比较，兼容 share.types 与 share.contracts 的 ComponentStatus。"""
+
+    def __init__(self, value: str):
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (ComponentStatus, ContractComponentStatus)):
+            return other.value == self.value
+        if hasattr(other, "value"):
+            try:
+                return str(other.value) == self.value
+            except Exception:
+                return False
+        return str(other) == self.value
+
+    def __repr__(self) -> str:
+        return f"<ComponentStatus.{self.value.upper()}: '{self.value}'>"
 
 
 class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
@@ -57,10 +82,24 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             injected_context = metadata  # type: ignore[assignment]
             metadata = None
 
+        def _coerce_metadata(meta: Any) -> ComponentMetadata | None:
+            if isinstance(meta, ComponentMetadata):
+                return meta
+            if isinstance(meta, ContractComponentMetadata):
+                return ComponentMetadata(
+                    name=meta.name,
+                    display_name=meta.display_name,
+                    description=meta.description,
+                    dependencies=list(meta.dependencies or []),
+                    version=meta.version,
+                )
+            return None
+
         # 处理统一架构的metadata参数
-        if metadata is not None:
-            self._metadata = metadata
-            effective_component_name = metadata.name
+        normalized_metadata = _coerce_metadata(metadata)
+        if normalized_metadata is not None:
+            self._metadata = normalized_metadata
+            effective_component_name = normalized_metadata.name
         else:
             # 向后兼容：使用传统的component_name参数
             effective_component_name = component_name or self.__class__.__name__
@@ -80,13 +119,24 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             self.refresh_manager = self.web_performance_manager.get_refresh_manager()
         self._last_render_time = None
         self._render_count = 0
+        # 同步维护状态值（字符串）+ types/contract 枚举缓存
+        self._status_value = ComponentStatus.INACTIVE.value
         self._status = ComponentStatus.INACTIVE
+        self._status_contract = ContractComponentStatus.INACTIVE
         self._services: dict[str, Any] = {}
 
         # 如果注入了 RenderContext，把 session_data 中的服务注入到组件（用于 e2e 测试与旧调用方）
-        if injected_context is not None and isinstance(injected_context.session_data, dict):
-            for service_name, service_instance in injected_context.session_data.items():
-                self.inject_service(service_name, service_instance)
+        if injected_context is not None:
+            if isinstance(injected_context, ContractRenderContext):
+                injected_context = RenderContext(
+                    page_name=injected_context.page_name,
+                    tab_name=injected_context.tab_name,
+                    user_permissions=list(injected_context.user_permissions or []),
+                    session_data=dict(injected_context.session_data or {}),
+                )
+            if isinstance(injected_context, RenderContext) and isinstance(injected_context.session_data, dict):
+                for service_name, service_instance in injected_context.session_data.items():
+                    self.inject_service(service_name, service_instance)
 
         # 初始化组件状态
         self._init_component_state()
@@ -182,9 +232,9 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         return self._metadata
 
     @property
-    def status(self) -> ComponentStatus:
-        """组件状态"""
-        return self._status
+    def status(self) -> _StatusProxy:
+        """组件状态（值比对，兼容 contracts/types 两侧枚举）"""
+        return _StatusProxy(self._status_value)
 
     def activate(self) -> bool:
         """激活组件
@@ -194,15 +244,23 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             False: 激活失败
 
         """
-        if self.validate_dependencies():
-            self._status = ComponentStatus.ACTIVE
-            return True
-        self._status = ComponentStatus.ERROR
-        return False
+        deps_ok = self.validate_dependencies()
+        if not deps_ok:
+            self._set_status(ComponentStatus.ERROR)
+            try:
+                self.logger.warning(
+                    "组件依赖未全部满足，激活失败",
+                    extra={"component": self.component_name},
+                )
+            except Exception:
+                pass
+            return False
+        self._set_status(ComponentStatus.ACTIVE)
+        return True
 
     def deactivate(self) -> None:
         """去激活组件"""
-        self._status = ComponentStatus.INACTIVE
+        self._set_status(ComponentStatus.INACTIVE)
 
     def should_refresh(self) -> bool:
         """检查组件是否需要刷新
@@ -225,6 +283,26 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
                 "last_update": self._last_render_time,
                 "render_count": self._render_count,
             })
+
+    def _set_status(self, status_value: ComponentStatus | ContractComponentStatus) -> None:
+        """同步设置内部状态，确保 types 与 contracts 两侧保持一致。"""
+        try:
+            value_str = status_value.value
+        except Exception:
+            value_str = str(status_value)
+
+        # 优先以 types 枚举存储
+        try:
+            self._status = ComponentStatus(value_str)
+        except Exception:
+            self._status = ComponentStatus.INACTIVE
+
+        try:
+            self._status_contract = ContractComponentStatus(value_str)
+        except Exception:
+            self._status_contract = ContractComponentStatus.INACTIVE
+
+        self._status_value = value_str
 
     def force_refresh(self):
         """强制刷新组件"""

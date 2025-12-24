@@ -42,12 +42,26 @@ class IDataManager(ABC):
 
         """
 
-    def get_data(self, *args: Any, **kwargs: Any) -> Any | None:
+    def get_data(
+        self,
+        data_type: str,
+        symbol: str | None = None,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        **kwargs: Any,
+    ) -> Any | None:
         """通用数据获取接口（迁移期兼容）
 
         说明：
         - 迁移/端到端测试会以 `get_data(...)` 作为统一入口进行 Mock；
         - 该方法不设为 abstractmethod，以避免强制破坏现有 IDataManager 实现。
+
+        Args:
+            data_type: 数据类型（如 stock/index/fundamental 等）
+            symbol: 标的代码，可选
+            start_date: 起始日期，可选
+            end_date: 结束日期，可选
+            **kwargs: 其他参数
 
         Returns:
             任意数据结构，失败返回 None

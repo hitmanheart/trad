@@ -17,14 +17,12 @@
 
 import sys
 import time
-import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
 # 确保项目根目录在 sys.path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import pandas as pd
 
 from config.unified_config_v2 import get_data_source_config
 from trad_data.sources.tushare.tushare_config import TushareConfig

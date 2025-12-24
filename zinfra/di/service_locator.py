@@ -5,8 +5,7 @@
 from typing import TypeVar
 
 # 导入正确的容器类
-from .dependency_injection_container import Container
-from .dependency_injection_container import get_container
+from .dependency_injection_container import Container, get_container
 
 T = TypeVar("T")
 
@@ -119,6 +118,11 @@ class ServiceLocator:
     def clear_cache(self) -> None:
         """清除缓存"""
         self._cache.clear()
+
+    # 兼容口径：部分调用方会在初始化时注入 AppConfig
+    def set_config(self, config: object) -> None:
+        """注入配置（兼容旧接口，无副作用）"""
+        self._config = config
 
 
 # 全局服务定位器实例

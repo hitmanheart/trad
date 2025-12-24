@@ -9,7 +9,12 @@ from typing import Any
 from urllib.parse import quote_plus
 
 from pymongo import MongoClient
-from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, mongo_db_name_from_env, mongo_uri_from_env
+
+from zinfra.config.mongo_settings import (
+    DEFAULT_MONGO_URI,
+    mongo_db_name_from_env,
+    mongo_uri_from_env,
+)
 
 logger = logging.getLogger(__name__)
 

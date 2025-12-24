@@ -120,6 +120,7 @@ class MoESelectionResult:
     """MoE选股结果（迁移期/对外契约）"""
 
     selected_stocks: list[str]
+    stock_scores: dict[str, float]
     trace_id: str
     timestamp: datetime
     debug_info: dict[str, Any] = field(default_factory=dict)
@@ -250,9 +251,15 @@ class MoECoordinator:
 
         max_selections = max(0, max_selections)
         selected = unique_candidates[: max_selections or 1]
+        # 简单分数：按候选顺序递减，保证存在 stock_scores 供契约使用
+        total = max(len(unique_candidates), 1)
+        stock_scores = {
+            code: float((total - idx) / total) for idx, code in enumerate(unique_candidates)
+        }
 
         return MoESelectionResult(
             selected_stocks=selected,
+            stock_scores=stock_scores,
             trace_id=trace_id,
             timestamp=datetime.now(),
             debug_info={

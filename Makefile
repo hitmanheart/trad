@@ -5,3 +5,9 @@ smoke:
 
 safe:
 	pytest -c pytest.safe.ini --maxfail=1 --disable-warnings
+
+governance:
+	docker compose exec app sh -lc "cd /app && python tools/architecture/governance_runner.py"
+
+governance-quick:
+	docker compose exec app sh -lc "cd /app && python tools/architecture/governance_runner.py --quick"

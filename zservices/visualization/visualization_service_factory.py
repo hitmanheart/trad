@@ -4,9 +4,8 @@
 提供可视化服务的单例工厂实现，遵循项目统一架构设计，支持配置驱动的服务创建和依赖注入。
 """
 
-from typing import TYPE_CHECKING, Any, Optional
-
 import threading
+from typing import TYPE_CHECKING, Any, Optional
 
 from zinfra.base.factory_base import SingletonFactory
 
@@ -251,6 +250,9 @@ class VisualizationServiceFactory(SingletonFactory):
             bool: 配置是否有效
         """
         try:
+            # 先与默认配置合并，避免调用方仅提供增量时触发缺少必需项
+            config = self._merge_config(config)
+
             # 验证必需的配置项
             required_keys = ["chart_types", "performance", "rendering"]
             for key in required_keys:

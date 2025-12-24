@@ -4,8 +4,8 @@
 快速重建所有元数据文件，确保日期格式统一为YYYY-MM-DD
 """
 
-import sys
 import logging
+import sys
 from pathlib import Path
 
 # 添加项目根目录到路径
@@ -42,11 +42,11 @@ def rebuild_metadata():
                 continue
 
             # 强制刷新缓存（重新扫描CSV文件）
-            print(f"   扫描CSV文件...")
+            print("   扫描CSV文件...")
             manager.refresh_cache()
 
             # 导出到metadata.json
-            print(f"   导出元数据...")
+            print("   导出元数据...")
             manager.export_metadata()
 
             # 获取统计信息

@@ -16,8 +16,9 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from .base_adapter import BaseAdapter, PersistenceError
 from zinfra.config.mongo_settings import resolve_mongo_uri
+
+from .base_adapter import BaseAdapter, PersistenceError
 
 
 class MongoPersistenceAdapter(BaseAdapter):

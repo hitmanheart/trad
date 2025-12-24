@@ -14,17 +14,17 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 
-from share.contracts.training_contracts import TrainingConfig, TrainingResult
+from share.contracts.training_contracts import TrainingResult
 from share.contracts.training_orchestrator_schema import (
     TrainingTaskConfig,
+    TrainingTaskPriority,
     TrainingTaskResult,
     TrainingTaskStatus,
     TrainingTaskType,
-    TrainingTaskPriority,
 )
 from share.governance import ServiceGovernanceBase
 from strategies.ai_traders.unified_training_engine import UnifiedTrainingEngine

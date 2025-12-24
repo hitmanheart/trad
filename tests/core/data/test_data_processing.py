@@ -15,6 +15,7 @@ from zinfra.interfaces.i_data_integrity_service import IntegrityCheckLevel
 # 导入接口定义用于Mock
 from zinfra.interfaces.i_data_manager import IDataManager
 from zinfra.persistence.data_integrity_service import DataIntegrityService
+from zinfra.persistence.data_processing_pipeline import DataProcessingPipeline
 
 
 class TestDataLoaderImpl:

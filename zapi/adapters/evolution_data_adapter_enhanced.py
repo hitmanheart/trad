@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from config.unified_config_v2 import get_unified_config
+from config.unified_config_v2 import get_config as get_unified_config_value, get_unified_config
 from share.contracts.evolution_monitoring_contracts import (
     EvolutionSummaryStats,
     EvolutionTimeRange,
@@ -42,10 +42,13 @@ class EvolutionDataAdapterEnhanced:
 
         # 集成现有配置系统
         self.config = get_unified_config()
-        self.cache_config = self.config.get_config("evolution_visualization.cache_config", {
-            "ttl_seconds": 30,
-            "max_cache_size": 100,
-        })
+        self.cache_config = get_unified_config_value(
+            "evolution_enhancement.visualization.cache_config",
+            {
+                "ttl_seconds": 30,
+                "max_cache_size": 100,
+            },
+        )
 
         # 缓存管理
         self._cache: dict[str, Any] = {}

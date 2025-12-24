@@ -247,6 +247,16 @@ class Container:
         finally:
             self._resolution_stack.pop()
 
+    def get(self, interface: type[T] | str, name: str | None = None) -> T:
+        """兼容旧接口的 get 方法。
+
+        - 字符串标识未注册时抛出 ValueError，让调用方走降级逻辑。
+        - 类型标识直接复用 resolve。
+        """
+        if isinstance(interface, str):
+            raise ValueError(f"未注册的字符串标识: {interface}")
+        return self.resolve(interface, name)
+
     def _create_instance_with_injection(self, cls: type) -> Any:
         """使用依赖注入创建实例"""
         try:

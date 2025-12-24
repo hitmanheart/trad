@@ -32,6 +32,7 @@ class ComponentMetadata:
     version: str = "1.0.0"
     author: str = "System"
     tags: list[str] = field(default_factory=list)
+    status: ComponentStatus = ComponentStatus.INACTIVE
 
     def __post_init__(self):
         """验证元数据完整性"""
@@ -41,6 +42,12 @@ class ComponentMetadata:
             raise ValueError("组件显示名称不能为空")
         if not self.description:
             raise ValueError("组件描述不能为空")
+        if not isinstance(self.status, ComponentStatus):
+            # 向后兼容：允许传入字符串，统一转换
+            try:
+                self.status = ComponentStatus(self.status)  # type: ignore[arg-type]
+            except Exception as exc:  # pragma: no cover - 防御性分支
+                raise ValueError("组件状态必须是 ComponentStatus 枚举值") from exc
 
 
 @dataclass
@@ -51,6 +58,7 @@ class RenderContext:
     """
 
     page_name: str
+    user_id: str | None = None
     tab_name: str | None = None
     user_permissions: list[str] = field(default_factory=list)
     session_data: dict[str, Any] = field(default_factory=dict)

@@ -941,4 +941,3 @@ class LegacyConfigAdapter:
 
 # Global legacy adapter instance (kept for backward compatibility)
 legacy_adapter = LegacyConfigAdapter()
-

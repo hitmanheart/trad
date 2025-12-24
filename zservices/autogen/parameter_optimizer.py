@@ -250,6 +250,8 @@ class ParameterOptimizer:
         self._fitness_history = []
         self._diversity_history = []
         self._convergence_counter = 0
+        # 记录离散参数取值集合，用于变异时保持在合法集合内
+        self._param_choices: dict[str, list[Any]] = {}
 
         # 统计信息
         self._stats = {
@@ -316,6 +318,17 @@ class ParameterOptimizer:
         except Exception as e:
             self.logger.error(f"种群初始化失败: {e}")
             return []
+
+    def _extract_discrete_choices(self, param_space: dict[str, Any]) -> dict[str, list[Any]]:
+        """提取离散参数候选值（用于变异时约束取值）。"""
+        choices: dict[str, list[Any]] = {}
+        for param_name, param_config in param_space.items():
+            if isinstance(param_config, (list, tuple)):
+                # 数值范围(len=2且全为数字)不计入离散集合
+                if len(param_config) == 2 and all(isinstance(x, (int, float)) for x in param_config):
+                    continue
+                choices[param_name] = list(param_config)
+        return choices
 
     def _initialize_nested_params(self, param_config: dict[str, Any]) -> dict[str, Any]:
         """初始化嵌套参数"""
@@ -537,6 +550,11 @@ class ParameterOptimizer:
     def _mutate_parameter(self, param_name: str, param_value: Any) -> Any:
         """变异单个参数"""
         try:
+            # 如果有离散候选集合（如 batch_size），优先保持在合法集合
+            base_name = param_name.split(".")[0].split("[")[0]
+            if base_name in self._param_choices and self._param_choices[base_name]:
+                return random.choice(self._param_choices[base_name])
+
             if isinstance(param_value, (int, float)):
                 # 数值参数：添加高斯噪声
                 noise_scale = abs(param_value) * 0.1 if param_value != 0 else 0.1
@@ -586,6 +604,9 @@ class ParameterOptimizer:
         try:
             self._stats["start_time"] = datetime.now()
             self.logger.info("开始参数优化")
+
+            # 记录离散参数取值集合，供变异约束使用
+            self._param_choices = self._extract_discrete_choices(param_space)
 
             # 初始化种群
             population = self.initialize_population(param_space, self.config.population_size)

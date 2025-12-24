@@ -41,14 +41,43 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         from .visualization_manager import VisualizationManager
 
         self.register("default", VisualizationManager)
+        # 兼容：实例调用 get_instance() 返回管理器实例（默认 key="default"）
+        def _instance_get_instance(
+            key: str = "default",
+            create_if_not_exists: bool = True,
+            **kwargs: Any,
+        ):
+            return self._get_or_create_instance(key, create_if_not_exists, **kwargs)
 
-    def get_instance(self, key: str, create_if_not_exists: bool = True, *args, **kwargs):
+        self.get_instance = _instance_get_instance  # type: ignore[assignment]
+
+    @classmethod
+    def get_instance(
+        cls,
+        key: str | None = None,
+        create_if_not_exists: bool = True,
+        **kwargs: Any,
+    ):
+        """类级入口：无 self 调用。
+
+        - 不传 key：返回工厂单例本身（契约：SingletonFactory 行为）。
+        - 传 key：返回对应的 VisualizationManager 实例。
+        """
+        if cls._instance is None:
+            with cls._instance_lock:
+                if cls._instance is None:
+                    cls._instance = cls()
+        if key is None:
+            return cls._instance
+        return cls._instance._get_or_create_instance(key, create_if_not_exists, **kwargs)
+
+    def _get_or_create_instance(self, key: str, create_if_not_exists: bool = True, **kwargs: Any):
         if key in self._instances:
             return self._instances[key]
         if not create_if_not_exists:
             return None
 
-        instance = self.create(key, *args, **kwargs)
+        instance = self.create(key, **kwargs)
         self._instances[key] = instance
         return instance
 
@@ -255,7 +284,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
 
 # 便捷函数
-def get_visualization_manager_factory() -> "VisualizationManagerFactory":       
+def get_visualization_manager_factory() -> "VisualizationManagerFactory":
     """获取可视化管理器工厂实例
 
     Returns:

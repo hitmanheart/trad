@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """实时监控下载进度"""
+import re
 import sys
 import time
-import re
 from datetime import datetime
+
 sys.path.insert(0, "/app")
 
 from zservices.jobs.task_queue_manager import get_task_queue_manager
+
 
 def get_latest_progress_from_logs():
     """从日志中提取最新进度"""
@@ -91,7 +93,7 @@ def monitor_download():
 
             last_progress = current
         else:
-            print(f"  ⚠️  无法获取实际进度（可能正在切换数据类型）")
+            print("  ⚠️  无法获取实际进度（可能正在切换数据类型）")
 
         print(f"{'=' * 80}")
 

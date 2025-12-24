@@ -15,7 +15,6 @@ from zinfra.di.container import LifecycleScope
 def register_training_contract_services(container) -> None:
     """将训练域依赖的 Share 接口实现注册到容器中（允许覆盖占位符）。"""
     from share.interfaces import INewsFeatureProvider
-
     from zservices.training.news_feature_provider_impl import NewsFeatureProvider
 
     container.register(

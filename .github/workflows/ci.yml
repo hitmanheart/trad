@@ -21,7 +21,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: 1
 
       - name: Smart syntax check (optimized)
-        run: docker compose exec -T app sh -lc "python scripts/smart_syntax_check.py --fast"
+        run: docker compose exec -T app sh -lc "python tools/checks/smart_syntax_check.py --fast"
 
       - name: Lint (ruff) - Full Syntax Check
         run: |

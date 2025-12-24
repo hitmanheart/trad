@@ -17,10 +17,10 @@ import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from share.utils import generate_trace_id
 from share.interfaces.i_audit_service import AuditAction, IAuditService
 from share.interfaces.i_logger import ILogger
 from share.types import AuditLevel
+from share.utils import generate_trace_id
 
 T = TypeVar("T")
 

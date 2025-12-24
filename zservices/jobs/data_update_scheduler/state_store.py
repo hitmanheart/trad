@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from __future__ import annotations
-
 import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
 from share.types import TaskStatus
+
 from .task_defs import DataUpdateTaskType, TaskPriority
 
 

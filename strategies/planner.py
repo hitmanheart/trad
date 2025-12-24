@@ -207,7 +207,6 @@ class Planner:
             优化后的信号字典 (target_position已被优化算法更新)
         """
         try:
-            import pandas as pd
 
             # 1. 转换信号格式: dict → DataFrame
             signals_df = self._signals_dict_to_dataframe(signals)

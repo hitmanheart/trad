@@ -588,7 +588,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
 
                 # 回退：走底层兼容接口（可能触发外部数据源）
                 if hasattr(self._enhanced_manager, "get_data"):
-                    return self._enhanced_manager.get_data(symbol) or pd.DataFrame()
+                    data = self._enhanced_manager.get_data(symbol)
+                    return data if data is not None else pd.DataFrame()
                 return pd.DataFrame()
 
             if data_type == "stock":
@@ -624,15 +625,12 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         """数据落盘保存（迁移期兼容）"""
 
         try:
-            if not hasattr(self._enhanced_manager, "save_data"):
-                return False
-            return bool(
-                self._enhanced_manager.save_data(
-                    data=data,
-                    symbol=symbol,
-                    data_type=data_type,
-                    **kwargs,
-                ),
+            return self._store_to_backend(
+                symbol=symbol,
+                data=data,
+                data_type=data_type,
+                frequency=frequency,
+                **kwargs,
             )
         except Exception as e:
             self.logger.error(
@@ -647,18 +645,32 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
             return False
 
+    def _store_to_backend(
+        self,
+        symbol: str,
+        data: pd.DataFrame,
+        data_type: str = "stock",
+        frequency: str | None = None,
+        **kwargs: Any,
+    ) -> bool:
+        """统一的落盘入口，便于测试/兼容 patch。"""
+        if not hasattr(self._enhanced_manager, "save_data"):
+            return False
+        # 迁移期兼容：底层 save_data 不接受 frequency/未知参数，过滤后再落盘
+        sanitized_kwargs = {key: value for key, value in kwargs.items() if key != "frequency"}
+        return bool(
+            self._enhanced_manager.save_data(
+                data=data,
+                symbol=symbol,
+                data_type=data_type,
+                **sanitized_kwargs,
+            ),
+        )
+
     def save_data(self, symbol: str, data: pd.DataFrame, data_type: str = "stock") -> bool:
         """保存数据"""
         try:
-            if hasattr(self._enhanced_manager, "save_data"):
-                return bool(
-                    self._enhanced_manager.save_data(
-                        data=data,
-                        symbol=symbol,
-                        data_type=data_type,
-                    ),
-                )
-            return False
+            return self._store_to_backend(symbol=symbol, data=data, data_type=data_type)
         except Exception as e:
             self.logger.error(
                 f"保存数据失败: {e}",

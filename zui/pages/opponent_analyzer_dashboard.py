@@ -10,7 +10,12 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from pymongo import MongoClient
-from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, mongo_db_name_from_env, mongo_uri_from_env
+
+from zinfra.config.mongo_settings import (
+    DEFAULT_MONGO_URI_SLASH,
+    mongo_db_name_from_env,
+    mongo_uri_from_env,
+)
 
 
 class OpponentAnalyzerDashboard:

@@ -63,7 +63,7 @@ class OpportunisticTrader(BaseEnvTrader):
                 enable_fundamental = bool(env_params.get("enable_fundamental", False))
 
                 return TradingEnv(
-                    data=getattr(env_config, "market_data"),
+                    data=env_config.market_data,
                     window_size=window_size,
                     initial_balance=initial_balance,
                     trader_id=trader_id,

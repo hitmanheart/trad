@@ -1,6 +1,6 @@
 import pandas as pd
-import talib
 
+import talib
 from indicators.base import BaseIndicator
 
 

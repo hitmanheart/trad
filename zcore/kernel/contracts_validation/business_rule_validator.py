@@ -3,8 +3,8 @@
 处理复杂的业务逻辑验证，包括自定义规则和条件验证。
 """
 
-from collections.abc import Callable
 import re
+from collections.abc import Callable
 from typing import Any
 
 

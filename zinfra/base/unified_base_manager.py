@@ -66,6 +66,11 @@ class BaseManager(LifecycleHooksMixin, ABC):
         """
         return self._logger
 
+    @logger.setter
+    def logger(self, value: logging.Logger) -> None:
+        """设置日志记录器（兼容测试桩替换场景）"""
+        self._logger = value
+
     @property
     def is_initialized(self) -> bool:
         """检查是否已初始化
@@ -377,6 +382,10 @@ class UnifiedManager(BaseManager):
             auto_initialize: 构造后是否自动 initialize（默认 True，测试/调用方依赖）
             **init_kwargs: 额外初始化参数（传递给子类 _initialize）
         """
+        # 基类不允许直接实例化，保持抽象契约（tests/core/base/test_unified_base_manager.py）
+        if self.__class__ is UnifiedManager:
+            raise TypeError("UnifiedManager 是抽象基类，请使用具体子类实例化")
+
         # 防御：防止对同一实例重复调用 __init__ 导致状态被覆盖（部分测试会直接调用 __init__）。
         if getattr(self, "_initialized", False):
             return

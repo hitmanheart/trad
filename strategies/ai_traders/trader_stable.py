@@ -5,12 +5,12 @@ from typing import Any, ClassVar
 import gymnasium as gym
 import numpy as np
 import pandas as pd
-import talib as ta
 from gymnasium import spaces
 from sklearn.preprocessing import StandardScaler
 from stable_baselines3 import PPO
 from stable_baselines3.common.evaluation import evaluate_policy
 
+import talib as ta
 from share.interfaces import ICacheManager, INewsFeatureProvider
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from strategies.risk.risk_manager import RiskManager

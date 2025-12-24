@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 from config.path_service import get_runtime_dir
 
@@ -26,10 +26,10 @@ logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SETTINGS_PATH = Path(get_runtime_dir("system_scheduler_settings.json"))
 
-_DEFAULT_SETTINGS: Dict[str, Any] = {"enable_daily_scheduler": True}
+_DEFAULT_SETTINGS: dict[str, Any] = {"enable_daily_scheduler": True}
 
 
-def load_scheduler_settings() -> Dict[str, Any]:
+def load_scheduler_settings() -> dict[str, Any]:
     """加载调度器设置，失败时返回默认值。
 
     返回结构至少包含：
@@ -62,7 +62,7 @@ def is_daily_scheduler_enabled() -> bool:
     return bool(settings.get("enable_daily_scheduler", True))
 
 
-def update_scheduler_settings(enable_daily_scheduler: bool) -> Dict[str, Any]:
+def update_scheduler_settings(enable_daily_scheduler: bool) -> dict[str, Any]:
     """更新调度器设置并返回最新配置（best-effort）。"""
     settings = load_scheduler_settings()
     settings["enable_daily_scheduler"] = bool(enable_daily_scheduler)

@@ -19,7 +19,7 @@ from apscheduler.triggers.cron import CronTrigger
 from config.path_service import get_path_service
 from share.tasks.task_scheduler import BaseTaskScheduler
 from share.types import TaskStatus
-from zservices.data.market_data_loader import load_equity_market_snapshot
+
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .defaults import (
     DEFAULT_HISTORY_DIR,
@@ -32,12 +32,11 @@ from .defaults import (
     DEFAULT_SIGNAL_OUTPUT_DIR,
     DEFAULT_TASK_TIMEOUT,
     DEFAULT_TOP_N_SELECTIONS,
-    DEFAULT_TRADER_PLAN_ROOT,
 )
+from .runner import enqueue_task, get_runnable_tasks, start_task_execution
 from .scheduler_settings_service import is_daily_scheduler_enabled
-from .runner import enqueue_task, execute_task, get_runnable_tasks, start_task_execution
 from .state_store import DataUpdateTask
-from .task_defs import DataUpdateTaskType, TaskPriority, _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS
+from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
 
 logger = logging.getLogger(__name__)
 
@@ -1375,13 +1374,13 @@ class DataUpdateScheduler(BaseTaskScheduler):
         - 将评分摘要写入 task.metadata['fundamental_summary']。
         """
         try:
-            from trad_data.stock_pool_factory import StockPoolManagerFactory
-            from strategies.fundamental_analyzer import FundamentalAnalyzer
-            from zservices.trading.candidate_generation_service import (
-                generate_candidates_by_trader,
-            )
             from share.contracts.candidate_generation_contracts import (
                 CandidateGenerationRequest,
+            )
+            from strategies.fundamental_analyzer import FundamentalAnalyzer
+            from trad_data.stock_pool_factory import StockPoolManagerFactory
+            from zservices.trading.candidate_generation_service import (
+                generate_candidates_by_trader,
             )
 
             logger.info(f"[{trace_id}] 开始基本面分析任务...")

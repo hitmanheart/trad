@@ -69,8 +69,8 @@ except Exception as e:  # noqa: BLE001
 
 # 3) 轻量验证新闻下载相关模块的导入与实例化（不触发真实下载）
 try:
-    from zservices.data.news_data_downloader import NewsDataDownloader
     from zservices.data.handlers.news_data_processor import NewsDataProcessor
+    from zservices.data.news_data_downloader import NewsDataDownloader
 
     _nd = NewsDataDownloader()
     _np = NewsDataProcessor()

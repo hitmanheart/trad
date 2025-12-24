@@ -22,6 +22,12 @@ from zinfra.persistence import (
 )
 from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
+try:
+    from zcore.algorithms.indicators import CachedIndicatorCalculator, TechnicalIndicatorCalculator
+except Exception:
+    CachedIndicatorCalculator = None  # 兼容测试 patch：即便依赖缺失也保留符号
+    TechnicalIndicatorCalculator = None
+
 logger = logging.getLogger(__name__)
 
 
@@ -143,10 +149,41 @@ class AppConfig:
         logger.debug("已注册数据管理器")
 
     def _register_indicator_calculators(self, config: dict) -> None:
-        """注册技术指标计算器 - 已迁移到service_bootstrap.py"""
-        # 技术指标计算器注册逻辑已迁移到 zinfra/di/service_bootstrap.py
-        # 保留此方法以维持向后兼容性，但不执行任何操作
-        logger.debug("技术指标计算器注册已迁移到service_bootstrap.py")
+        """注册技术指标计算器（兼容旧初始化路径）"""
+        if not TechnicalIndicatorCalculator:
+            logger.warning("技术指标计算器依赖缺失，跳过注册")
+            return
+
+        cache_enabled = config.get("cache_enabled", True)
+        cache_ttl = config.get("cache_ttl", 3600)
+        cache_dir = config.get("cache_dir", "cache/indicators")
+
+        def _factory(container: Container):
+            base_calc = TechnicalIndicatorCalculator(
+                data_manager=container.resolve("IDataManager"),
+                cache_dir=cache_dir,
+                enable_cache=cache_enabled,
+            )
+            if cache_enabled and CachedIndicatorCalculator:
+                return CachedIndicatorCalculator(
+                    base_calc,
+                    cache_manager=container.resolve("ICacheManager"),
+                    cache_ttl=cache_ttl,
+                    enable_cache=cache_enabled,
+                )
+            return base_calc
+
+        self._container.register_factory(
+            "IIndicatorCalculator",
+            _factory,
+            allow_override=True,
+        )
+
+        logger.debug("已注册技术指标计算器（兼容路径）")
+
+    def _register_indicator_services(self, config: dict) -> None:
+        """兼容旧方法名：委托到 _register_indicator_calculators"""
+        self._register_indicator_calculators(config)
 
     def _register_services_via_bootstrap(self) -> None:
         """使用service_bootstrap注册业务服务，避免架构违规"""

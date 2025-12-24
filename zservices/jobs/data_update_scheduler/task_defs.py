@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from share.types.business.data_types import DataUpdateTaskType
 from enum import Enum
+
+from share.types.business.data_types import DataUpdateTaskType
+
 
 class TaskPriority(Enum):
     """任务优先级枚举"""

@@ -6,10 +6,17 @@
 import pytest
 
 from share.exceptions import (
+    BaseError,
     DataError,
     ErrorCategory,
+    ErrorResponse,
+    ErrorResponseBuilder,
     ErrorSeverity,
     ServiceError,
+    StrategyError,
+    StrategyExecutionError,
+    StrategyLoadError,
+    StrategyRegistrationError,
     TradingSystemError,
     convert_exception,
 )

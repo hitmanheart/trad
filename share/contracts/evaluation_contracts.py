@@ -19,7 +19,8 @@ from typing import Any
 
 import pandas as pd
 
-from .evaluation_enums import EvaluatorType, EvaluationMode, MetricType
+from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
+
 
 # 移除TYPE_CHECKING导入以避免循环依赖
 # PerformanceMetrics将在需要时延迟导入
@@ -41,9 +42,9 @@ class EvaluationConfig:
     evaluation_mode: EvaluationMode
 
     # 数据配置
-    symbol: str
-    start_date: str
-    end_date: str
+    symbol: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
     initial_capital: float = 100000.0
 
     # Execution control (legacy contracts)
@@ -89,11 +90,17 @@ class EvaluationResult:
     # 基础信息
     evaluator_type: EvaluatorType
     evaluation_mode: EvaluationMode
+    symbol: str = ""
+    start_date: str = ""
+    end_date: str = ""
     success: bool = True
-    error_message: str | None = None
+    error_message: str = ""
 
     # 性能指标（统一使用PerformanceMetrics）
     performance_metrics: Any | None = None
+    execution_time: float = 0.0
+    memory_usage: float = 0.0
+    warnings: list[str] = field(default_factory=list)
 
     # 综合评分组件（保留用于向后兼容）
     fitness_components: dict[str, float] = field(default_factory=dict)
@@ -106,6 +113,7 @@ class EvaluationResult:
     trade_history: list[dict[str, Any]] = field(default_factory=list)
 
     # 时间信息
+    timestamp: datetime | None = None
     evaluation_start_time: datetime | None = None
     evaluation_end_time: datetime | None = None
     evaluation_duration_seconds: float = 0.0
@@ -122,13 +130,31 @@ class EvaluationResult:
             self.metadata = {}
         if not self.debug_info:
             self.debug_info = {}
+        if not self.warnings:
+            self.warnings = []
 
         # 兼容：如果未显式提供 overall_fitness，但 performance_metrics 携带该字段，则同步
         try:
             if (self.overall_fitness == 0.0) and self.performance_metrics and hasattr(self.performance_metrics, "overall_fitness"):
-                self.overall_fitness = float(getattr(self.performance_metrics, "overall_fitness"))
+                self.overall_fitness = float(self.performance_metrics.overall_fitness)
         except Exception:
             pass
+
+        # 追踪时间戳：兼容 str/缺省
+        if isinstance(self.timestamp, str):
+            try:
+                self.timestamp = datetime.fromisoformat(self.timestamp)
+            except Exception:
+                self.timestamp = None
+        if self.timestamp is None:
+            self.timestamp = datetime.utcnow()
+
+        # 确保错误信息为字符串（契约期望空字符串表示无错误）
+        if self.error_message is None:
+            if not self.success:
+                self.error_message = ""
+        elif not isinstance(self.error_message, str):
+            self.error_message = str(self.error_message)
 
         # 如果performance_metrics为None，创建默认实例
         if self.performance_metrics is None:
@@ -165,6 +191,7 @@ class EvaluationResult:
             "fitness_components": self.fitness_components,
             "portfolio_history": self.portfolio_history,
             "trade_history": self.trade_history,
+            "timestamp": self.timestamp.isoformat() if self.timestamp else None,
             "evaluation_start_time": (
                 self.evaluation_start_time.isoformat()
                 if self.evaluation_start_time else None
@@ -195,12 +222,23 @@ class EvaluationResult:
             return {}
         return self.performance_metrics.aggregate_by_metric_type()
 
+    # 兼容别名：部分调用方使用 result.metrics 访问性能指标
+    @property
+    def metrics(self) -> Any:
+        return self.performance_metrics
+
+    @metrics.setter
+    def metrics(self, value: Any) -> None:
+        self.performance_metrics = value
+
 
 @dataclass
 class EvaluationRequest:
     """评估请求"""
 
     config: EvaluationConfig
+    request_id: str | None = None
+    timestamp: datetime | None = None
     strategy_instance: Any | None = None
     market_data: pd.DataFrame | None = None
     population_phenotypes: list[dict[str, Any]] = field(default_factory=list)
@@ -208,6 +246,8 @@ class EvaluationRequest:
     def __post_init__(self):
         if not self.population_phenotypes:
             self.population_phenotypes = []
+        if self.timestamp is None:
+            self.timestamp = datetime.utcnow()
 
 
 @dataclass
@@ -216,11 +256,36 @@ class EvaluationResponse:
 
     result: EvaluationResult
     request_id: str | None = None
-    processing_time_ms: float = 0.0
+    timestamp: datetime | None = None
+    processing_time: float = 0.0
+    status: str = "completed"
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if self.timestamp is None:
+            self.timestamp = datetime.utcnow()
+        if not self.metadata:
+            self.metadata = {}
+        # 当存在错误消息时自动标记为失败
+        if self.result and self.result.error_message:
+            self.status = "failed"
 
     def is_success(self) -> bool:
         """检查评估是否成功"""
-        return self.result.success and self.result.error_message is None
+        return bool(self.result and self.result.success and not self.result.error_message)
+
+    # 兼容旧字段：processing_time_ms
+    @property
+    def processing_time_ms(self) -> float:
+        return self.processing_time * 1000.0
+
+    @processing_time_ms.setter
+    def processing_time_ms(self, value: float) -> None:
+        # 允许调用方继续设置毫秒字段
+        try:
+            self.processing_time = float(value) / 1000.0
+        except Exception:
+            self.processing_time = 0.0
 
 
 # I/O 对齐矩阵类型定义

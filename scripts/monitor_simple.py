@@ -6,11 +6,12 @@
 """
 import sys
 import time
-import re
 from datetime import datetime
+
 sys.path.insert(0, "/app")
 
 from zservices.jobs.task_queue_manager import get_task_queue_manager
+
 
 def monitor_download():
     """监控下载进度"""

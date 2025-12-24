@@ -4,8 +4,8 @@ import secrets
 
 import numpy as np
 
-from .base_agent import RLAgent
 from .adaptive_mutation_strategy import AdaptiveMutationStrategy
+from .base_agent import RLAgent
 
 
 class GeneticOptimizer(RLAgent):

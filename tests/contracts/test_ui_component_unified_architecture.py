@@ -179,6 +179,11 @@ class TestUIComponentUnifiedArchitecture:
         # 测试初始状态
         assert component.status == ComponentStatus.INACTIVE
 
+        # 为声明的依赖注入占位服务，确保激活语义遵循“依赖满足后方可激活”
+        for dep in getattr(getattr(component, "metadata", None), "dependencies", []):
+            if hasattr(component, "inject_service"):
+                component.inject_service(dep, object())
+
         # 测试激活
         component.activate()
         assert component.status == ComponentStatus.ACTIVE

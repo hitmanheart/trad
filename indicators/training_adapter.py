@@ -89,12 +89,13 @@ class TechnicalIndicators:
         try:
             # 构造DataFrame格式以适配indicators系统
             data = pd.DataFrame({"close": prices})
-            num_std = int(std_dev)
-            bb_indicator = BB(window=period, num_std=num_std)
+            num_std_value = float(std_dev)
+            num_std_label = f"{num_std_value:.1f}"
+            bb_indicator = BB(window=period, num_std=num_std_value)
             result = bb_indicator.calculate(data)
-            upper_key = f"bb_upper_{period}_{num_std}"
-            middle_key = f"bb_middle_{period}_{num_std}"
-            lower_key = f"bb_lower_{period}_{num_std}"
+            upper_key = f"bb_upper_{period}_{num_std_label}"
+            middle_key = f"bb_middle_{period}_{num_std_label}"
+            lower_key = f"bb_lower_{period}_{num_std_label}"
             empty_series = pd.Series(dtype=float, index=prices.index)
             return (
                 result.get(upper_key, empty_series),
@@ -176,15 +177,17 @@ class TechnicalIndicators:
             return pd.Series(dtype=float, index=getattr(prices, "index", None))
 
     @staticmethod
-    def calculate_sma(data: pd.Series, period: int = 20) -> pd.Series:
-        """计算简单移动平均线"""
+    def calculate_sma(data: pd.Series, window: int = 20, period: int | None = None) -> pd.Series:
+        """计算简单移动平均线（兼容 period/window 参数）。"""
         try:
+            period_val = int(period if period is not None else window)
+            if period_val <= 0:
+                period_val = 1
             df = pd.DataFrame({"close": data})
-            sma_indicator = SMA(period=period)
+            sma_indicator = SMA(period=period_val)
             result = sma_indicator.calculate(df)
-            # SMA.calculate returns a column named `sma_{period}`
-            key = f"sma_{period}"
-            return result.get(key, result.get("sma", pd.Series(dtype=float, index=data.index)))
+            key = f"sma_{period_val}"
+            return result.get(key, result.get("sma", pd.Series(dtype=float, index=data.index))).bfill()
         except Exception as e:
             logger.error(f"计算SMA失败: {e}")
             return pd.Series(dtype=float, index=data.index)

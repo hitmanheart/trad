@@ -249,10 +249,19 @@ class VisualizationService(ServiceGovernanceBase):
         self._cache[key] = (value, time.time())
         return True
 
-    def render_evolution_chart(self, data: Any, chart_type: str = "timeline", **kwargs: Any) -> Any:
-        """渲染进化图表（单测契约方法）。"""
+    def render_evolution_chart(
+        self,
+        evolution_data: Any,
+        chart_type: str = "timeline",
+        **kwargs: Any,
+    ) -> Any:
+        """渲染进化图表（契约要求 evolution_data 命名，兼容旧 data 参数）。"""
         if chart_type not in {"timeline"}:
             raise ValueError("invalid chart_type")
+        # 兼容旧调用：部分调用方仍传 data 位置参数
+        data = evolution_data
+        if data is None and "data" in kwargs:
+            data = kwargs.get("data")
         if not data:
             return None
 
@@ -611,6 +620,7 @@ class VisualizationService(ServiceGovernanceBase):
                 "is_initialized": self.is_initialized(),
                 "component_count": 1 if self._evolution_visualization is not None else 0,
                 "cache_enabled": bool(self._config.get("cache", {}).get("enabled", True)),
+                "status": "active" if self.is_initialized() else "inactive",
             }
 
         except Exception as e:

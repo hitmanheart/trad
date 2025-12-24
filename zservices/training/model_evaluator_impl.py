@@ -7,9 +7,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
 
-from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationResult, EvaluatorType, EvaluationMode
+from share.contracts.evaluation_contracts import (
+    EvaluationConfig,
+    EvaluationMode,
+    EvaluationResult,
+    EvaluatorType,
+)
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 from share.interfaces import IModelEvaluator
 

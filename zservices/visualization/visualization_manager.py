@@ -30,6 +30,9 @@ class VisualizationManager(UnifiedManager):
     - 性能监控和健康检查
     """
 
+    # 兼容测试/patch：提供类级 _logger 供 patch.object 使用
+    _logger = logging.getLogger("visualization_manager")
+
     def __init__(
         self,
         config: dict[str, Any] | None = None,
@@ -54,6 +57,9 @@ class VisualizationManager(UnifiedManager):
             logger=logger,
             auto_initialize=False,
         )
+        if logger is None:
+            # 与测试 patch.object(VisualizationManager, "_logger") 对齐
+            self._logger = self.__class__._logger
 
         self.manager_name = "visualization_manager"
         # 兼容：部分旧测试/调用方使用 _manager_name 字段

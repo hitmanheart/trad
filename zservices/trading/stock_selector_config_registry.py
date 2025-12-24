@@ -23,7 +23,7 @@ class StockSelectorConfigRegistry:
         path = self._get_registry_path(env_tag)
         if not os.path.exists(path):
             return {}
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
 

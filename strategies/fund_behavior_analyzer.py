@@ -971,6 +971,7 @@ class FundBehaviorAnalyzer:
         try:
             from pymongo import ASCENDING, DESCENDING, MongoClient
             from pymongo.errors import PyMongoError
+
             from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 
             # 获取MongoDB连接
@@ -1031,6 +1032,7 @@ class FundBehaviorAnalyzer:
         """
         try:
             from pymongo import MongoClient
+
             from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 
             mongo_client = MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))

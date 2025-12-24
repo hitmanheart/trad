@@ -15,4 +15,3 @@ class ServiceGovernanceBase(Protocol):
     service_name: str
     logger: Any
     is_initialized: Any
-

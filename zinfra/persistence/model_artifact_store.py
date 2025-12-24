@@ -36,7 +36,6 @@ class ModelArtifactStore(IModelArtifactStore):
 
         from zinfra.persistence.model_persistence_factory import (
             ModelPersistenceFactory,
-            PersistenceType,
         )
 
         if self._persistence_type in ("filesystem", "fs"):

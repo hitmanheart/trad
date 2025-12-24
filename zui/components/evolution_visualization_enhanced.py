@@ -77,6 +77,16 @@ class EvolutionVisualizationEnhanced:
 
         self.logger.info("进化可视化增强组件初始化完成")
 
+    def _refresh_streamlit_module(self):
+        """动态获取 streamlit，避免被外部测试桩污染。"""
+        try:
+            import importlib
+
+            globals()["st"] = importlib.import_module("streamlit")
+        except Exception:
+            pass
+        return globals().get("st") or st
+
     # ==================== 兼容层（unit tests / legacy UI） ====================
 
     def render_fitness_trend_chart(self, data: pd.DataFrame) -> None:
@@ -244,6 +254,26 @@ class EvolutionVisualizationEnhanced:
         except Exception as e:
             self.logger.exception(f"渲染收敛指标失败: {e}")
 
+    def render_fitness_trend_analysis(
+        self,
+        trader_types: list[TraderType] | None = None,
+        time_range: EvolutionTimeRange | None = None,
+        show_smoothed: bool = True,
+    ) -> None:
+        """兼容入口：保留历史接口别名，内部复用主入口渲染逻辑。"""
+        st = self._refresh_streamlit_module()
+        trader_types = trader_types or list(TraderType)
+        time_range = time_range or EvolutionTimeRange(start_generation=0, end_generation=100)
+        try:
+            self.render_fitness_trend(
+                trader_types=trader_types,
+                time_range=time_range,
+                show_smoothed=show_smoothed,
+            )
+        except Exception as e:
+            self.logger.error(f"渲染适应度趋势分析失败: {e}")
+            st.error(f"渲染适应度趋势分析失败: {e}")
+
     def render_fitness_trend(self,
                            trader_types: list[TraderType],
                            time_range: EvolutionTimeRange,
@@ -257,6 +287,7 @@ class EvolutionVisualizationEnhanced:
 
         """
         try:
+            st = self._refresh_streamlit_module()
             st.subheader("🎯 适应度趋势分析")
 
             if not self.evolution_monitor:
@@ -348,6 +379,7 @@ class EvolutionVisualizationEnhanced:
 
         """
         try:
+            st = self._refresh_streamlit_module()
             st.subheader("🏆 部落性能对比")
 
             if not self.evolution_monitor:
@@ -390,6 +422,7 @@ class EvolutionVisualizationEnhanced:
 
         """
         try:
+            st = self._refresh_streamlit_module()
             st.subheader("📈 收敛分析")
 
             if not self.evolution_monitor:
@@ -449,6 +482,7 @@ class EvolutionVisualizationEnhanced:
 
         """
         try:
+            st = self._refresh_streamlit_module()
             st.subheader("🌈 多样性追踪")
 
             if not self.evolution_monitor:
@@ -510,6 +544,7 @@ class EvolutionVisualizationEnhanced:
 
         """
         try:
+            st = self._refresh_streamlit_module()
             st.subheader("⚖️ 代际对比分析")
 
             if not self.evolution_monitor:

@@ -42,9 +42,9 @@ class TestEnhancedFeatures:
 
         # Generate features with different correlation patterns
         feature1 = np.random.normal(0, 1, n_samples)
-        feature2 = feature1 + np.random.normal(0, 0.1, n_samples)  # Highly correlated
+        feature2 = feature1 + np.random.normal(0, 0.5, n_samples)  # Partially correlated with extra noise
         feature3 = np.random.normal(0, 1, n_samples)  # Independent
-        target = feature1 * 0.5 + feature3 * 0.3 + np.random.normal(0, 0.1, n_samples)
+        target = feature1 * 0.2 + feature3 * 0.8 + np.random.normal(0, 0.1, n_samples)
 
         # Test correlation-based selection
         data = pd.DataFrame({

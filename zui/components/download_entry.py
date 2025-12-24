@@ -44,7 +44,19 @@ class DownloadEntry:
             st.button(button_text, key=button_key, disabled=True)
             return False
 
-        if st.button(button_text, key=button_key, type=button_type):
+        # 显式从 streamlit 模块获取 button，确保测试中的 patch 生效（避免绕过 MagicMock）
+        try:
+            import importlib
+
+            streamlit_module = importlib.import_module("streamlit")
+            button_fn = getattr(streamlit_module, "button", None)
+        except Exception:  # noqa: BLE001
+            button_fn = None
+
+        if not callable(button_fn):
+            return False
+
+        if button_fn(button_text, key=button_key, type=button_type):
             _ = download_config  # 预留：未来可用于确认弹窗/审计信息
             if callable(on_confirm):
                 on_confirm()
@@ -323,12 +335,25 @@ class DownloadEntry:
         button_key: str = "download_confirm",
     ) -> bool:
         """渲染下载确认提示（契约方法）"""
-        st.markdown(f"### {title}")
+        try:
+            import importlib
+
+            streamlit_module = importlib.import_module("streamlit")
+            markdown_fn = getattr(streamlit_module, "markdown", None)
+            info_fn = getattr(streamlit_module, "info", None)
+            button_fn = getattr(streamlit_module, "button", None)
+        except Exception:  # noqa: BLE001
+            markdown_fn = info_fn = button_fn = None
+
+        if not (callable(markdown_fn) and callable(info_fn) and callable(button_fn)):
+            return False
+
+        markdown_fn(f"### {title}")
         if download_items:
-            st.info("将下载以下项目：\n- " + "\n- ".join(download_items))
+            info_fn("将下载以下项目：\n- " + "\n- ".join(download_items))
         else:
-            st.info("无下载项目")
-        return bool(st.button(button_text, key=button_key))
+            info_fn("无下载项目")
+        return bool(button_fn(button_text, key=button_key))
 
     @staticmethod
     def update_download_history(

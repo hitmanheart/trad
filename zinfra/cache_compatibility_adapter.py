@@ -482,7 +482,13 @@ class CacheCompatibilityAdapter:
 
     def pop(self, key: str, default: Any = None) -> Any:
         """删除并返回键对应的值"""
-        if not self.exists(key):
+        key_exists = False
+        try:
+            key_exists = self.exists(key)
+        except Exception:
+            key_exists = False
+
+        if not key_exists:
             if default is None:
                 raise KeyError(key)
             return default
@@ -490,10 +496,10 @@ class CacheCompatibilityAdapter:
         if hasattr(self._cache_manager, "get") and callable(self._cache_manager.get):
             value = self._cache_manager.get(key)
         else:
-            value = self.get(key)
+            value = self.get(key, default)
 
         self.delete(key)
-        return value
+        return default if value is None else value
 
     def popitem(self) -> tuple[str, Any]:
         """删除并返回任意一个键值对"""

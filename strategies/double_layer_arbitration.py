@@ -123,6 +123,10 @@ class DoubleLayerArbitrator:
 
         return best_strategy, strategy_params, risk_validation
 
+    def get_arbitration_history(self) -> list[dict[str, Any]]:
+        """返回仲裁历史记录（测试/调试使用）"""
+        return list(self.arbitration_history)
+
     def _validate_strategy_risk(
         self,
         strategy_name: str,
@@ -325,7 +329,15 @@ class DoubleLayerArbitrator:
                 )
 
             # 再平衡
-            rebalance_needed, adjusted_signals = self.rebalance_policy.apply(signals, portfolio)
+            try:
+                rebalance_needed, adjusted_signals = self.rebalance_policy.apply(signals, portfolio)
+            except Exception as exc:  # 容错：策略外部依赖（mock/未实现）返回异常/非可解包对象
+                logger.warning(
+                    "再平衡策略返回异常或不可解包，跳过再平衡，使用原始信号",
+                    extra={"extra_data": {"trace_id": trace_id, "error": str(exc)}},
+                )
+                rebalance_needed, adjusted_signals = False, signals
+
             if rebalance_needed:
                 logger.info("投资组合需要再平衡")
                 audit_logger.log(

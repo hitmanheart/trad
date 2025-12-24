@@ -6,9 +6,8 @@
 import logging
 from typing import Any
 
-from zservices.validation.validation_service import UnifiedDataValidationService
-
 from share.interfaces import IUnifiedDataValidationService
+from zservices.validation.validation_service import UnifiedDataValidationService
 
 # 规则类导入（按需导入避免循环依赖）
 RequiredFieldsRule = None

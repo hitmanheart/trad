@@ -40,10 +40,21 @@ class ZonedEvolutionRunner:
         service_locator = get_service_locator()
 
         # 使用依赖注入获取服务实例
-        self.ai_framework = (ai_framework or
-                           service_locator.get("ai_evolutionary_framework"))
-        self.evolution_monitor = (evolution_monitor or
-                                service_locator.get("evolution_monitor"))
+        if ai_framework is not None:
+            self.ai_framework = ai_framework
+        else:
+            try:
+                self.ai_framework = service_locator.get("ai_evolutionary_framework")
+            except Exception:
+                self.ai_framework = None
+
+        if evolution_monitor is not None:
+            self.evolution_monitor = evolution_monitor
+        else:
+            try:
+                self.evolution_monitor = service_locator.get("evolution_monitor")
+            except Exception:
+                self.evolution_monitor = None
 
         # 初始化环境数据分区器
         self.data_partitioner = EnvironmentDataPartitioner()

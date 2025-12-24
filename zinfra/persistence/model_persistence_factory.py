@@ -6,13 +6,13 @@ import os
 from enum import Enum
 from typing import Any
 
-from zinfra.logging.log_config import get_logger
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI,
     mongo_db_name_from_env,
     mongo_uri_from_env,
     resolve_mongo_uri,
 )
+from zinfra.logging.log_config import get_logger
 
 from .filesystem_model_persistence import FileSystemModelPersistence
 from .i_model_persistence import IModelPersistence, ModelPersistenceError

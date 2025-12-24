@@ -22,7 +22,7 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
     for legacy contracts/tests.
     """
 
-    _singleton_instance: "ComponentFactory | None" = None
+    _singleton_instance: ComponentFactory | None = None
     _singleton_lock = threading.RLock()
 
     def __init__(self):
@@ -31,7 +31,7 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
         self._default_metadata: dict[str, ComponentMetadata] = {}
 
     @classmethod
-    def get_instance(cls) -> "ComponentFactory":
+    def get_instance(cls) -> ComponentFactory:
         """Global singleton (contract: no args)."""
         if cls._singleton_instance is not None:
             return cls._singleton_instance

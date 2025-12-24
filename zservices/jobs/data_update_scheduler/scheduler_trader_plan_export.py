@@ -3,8 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import os
-from typing import Any
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .snapshot_utils import get_runtime_dir, write_json
@@ -12,7 +11,7 @@ from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
 
 if TYPE_CHECKING:
-    from .scheduler import DataUpdateScheduler
+    pass
 
 
 def _plan_path_for(plan_dir: str, trader_type: str | None) -> str:

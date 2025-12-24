@@ -85,6 +85,7 @@ EVALUATION_MODE_CONTRACTS = {
         ],
         optional_config_fields=[
             "benchmark_symbol", "risk_free_rate", "commission", "slippage",
+            "learning_rate", "epochs", "batch_size",
         ],
         expected_output_fields=[
             "total_return", "annualized_return", "volatility", "max_drawdown",
@@ -149,6 +150,7 @@ EVALUATION_MODE_CONTRACTS = {
         description="生产环境评估 - 用于实时交易环境的性能监控",
         required_config_fields=[
             "symbol", "initial_capital", "real_time_data_source",
+            "realtime_data_source", "risk_management",
         ],
         optional_config_fields=[
             "benchmark_symbol", "risk_free_rate", "commission", "slippage",
@@ -172,10 +174,11 @@ EVALUATION_MODE_CONTRACTS = {
         description="回测评估 - 基于历史数据的策略回测",
         required_config_fields=[
             "symbol", "start_date", "end_date", "initial_capital",
+            "market_data_source",
         ],
         optional_config_fields=[
             "benchmark_symbol", "risk_free_rate", "commission", "slippage",
-            "rebalance_frequency", "lookback_window",
+            "rebalance_frequency", "lookback_window", "commission_rate",
         ],
         expected_output_fields=[
             "total_return", "annualized_return", "volatility", "max_drawdown",
@@ -288,6 +291,7 @@ EVALUATION_MODE_CONTRACTS = {
         description="模拟交易 - 实时数据环境下的模拟交易",
         required_config_fields=[
             "symbol", "initial_capital", "real_time_data_source",
+            "realtime_data_source", "risk_management",
         ],
         optional_config_fields=[
             "simulated_slippage", "simulated_commission", "latency_simulation",

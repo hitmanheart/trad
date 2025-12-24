@@ -4,6 +4,50 @@
 \> Git 行为约束（强制）：
 \- 禁止在未获用户明确批准的情况下执行任何可能拉取/覆盖工作区的 Git 操作（包括但不限于：`git fetch` / `git pull` / `git checkout` / `git restore` / `git reset --hard` / `git clean -fd`）。
 \- 如确需使用 Git 内容（例如恢复误删文件/比对历史），必须先说明：目的、将执行的具体命令、可能影响的文件范围、回滚方案；用户明确批准后方可执行。
+\- 删除跟踪文件必须走 Git 闭环：禁止仅在文件系统删除；应使用 `git rm <path>`（或删除后 `git add -u`）并提交，确保 `git ls-files` 不再包含该路径。
+\- 运行 `tools/create_backup_v2.py --mode code` 前必须确保工作区与 Git 跟踪集一致：若出现 tracked-but-missing，优先修复 Git 状态（提交删除/回滚删除），禁止为了让备份通过而执行 `git checkout` 去“恢复”有意删除的文件。
+
+\> 无分支提交策略（强制）：
+\- 本地与远端必须保持单分支（默认分支）工作流：禁止创建/切换/合并任何分支；禁止创建 tag（除非用户明确要求）。
+\- 项目备份语义以“远端最新提交”为唯一恢复点：不做多版本管理、不过度依赖历史节点。
+\- 每完成关键动作必须进行一次 `Checkpoint` 提交，避免变更长期堆积到一次提交。
+
+\> Checkpoint 提交（强制）：
+\- `Backup Checkpoint`（备份优先）：不要求执行 `pytest`；允许 `mypy` / `ruff` 不全绿，但必须满足最低质量闸门。
+\- `Quality Checkpoint`（质量里程碑）：必须全量质量闸门全绿。
+\- 所有质量闸门命令必须在容器内执行：`docker compose exec app sh -lc "<cmd>"`。
+
+\> 质量闸门（强制）：
+\- 提交阶段禁止使用 `python -m compileall .`（会生成 `__pycache__/*.pyc`）。
+\- 提交阶段语法检查统一使用“无产物”方式（不生成 `*.pyc`）：
+  \- 运行：
+    ```sh
+    python -c 'code="""import ast, pathlib, sys
+bad=[]
+for p in pathlib.Path(".").rglob("*.py"):
+    try:
+        ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+    except SyntaxError as e:
+        bad.append(f"{p}:{e.lineno}:{e.msg}")
+if bad:
+    print("\\n".join(bad)); sys.exit(1)
+print("syntax ok")
+"""; exec(code)'
+    ```
+\- 最低质量闸门（用于 `Backup Checkpoint`）：
+  \- 通过上述“无产物语法检查”
+\- 全量质量闸门（用于 `Quality Checkpoint`）：
+  \- 通过上述“无产物语法检查”
+  \- `ruff check --select E,F,B,I,UP`
+  \- `mypy --strict .`
+\- `pytest -q --cov=. --cov-branch` 不作为提交闸门；仅在需要时独立执行。
+
+\> 提交信息规范（强制，适用于两类 Checkpoint）：
+\- 提交信息默认由 AI 生成；用户只需复制粘贴到 IDE/终端的提交信息输入框。
+\- 必须包含：`CheckpointType`（Backup/Quality）与“变更范围摘要”。
+\- 建议包含：风险点（如有）。
+\- 回滚方式不是必填项；若用户不提供，默认回滚策略为 `git revert HEAD`。
+\- `Backup Checkpoint` 不要求执行 `pytest`；若执行了 `mypy` / `ruff`，可记录摘要；若为首次建立基线，必须明确写明“本次仅记录基线”。
 
 
 
@@ -620,7 +664,12 @@
 
 \- 所有命令必须在容器内执行，统一形式为：
 
-&nbsp; - `docker compose exec app sh -lc "<cmd>"`
+&nbsp; - `docker compose exec -T app sh -lc "<cmd>"`
+
+\- 团队约定（减少来回确认、提升推进效率）：
+
+&nbsp; - 以 `docker compose exec -T app sh -lc "<cmd>"` 开头的命令（跑测/统计/只读调研/文档写入等），默认无需再向用户逐条确认“同意下一步”，Codex 可直接执行。
+&nbsp; - 例外：若命令涉及明显破坏性操作（如大范围删除/覆盖/重置）或触发外部网络访问/权限弹窗，则仍需按系统/用户安全要求处理与确认（不得绕过）。
 
 \- 可用服务：
 

@@ -3,7 +3,7 @@
 显示今日是否已完成数据下载任务
 """
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import streamlit as st
 
@@ -151,9 +151,9 @@ def render_today_download_status():
     elif status_info["status"] == "not_started":
         # ⚠️ 未开始
         st.info(
-            f"💤 **今日尚未执行数据下载**\n\n"
-            f"💡 建议每日执行一次数据下载，以保持数据最新\n\n"
-            f"⏰ 定时任务时间: 每日 17:30"
+            "💤 **今日尚未执行数据下载**\n\n"
+            "💡 建议每日执行一次数据下载，以保持数据最新\n\n"
+            "⏰ 定时任务时间: 每日 17:30"
         )
 
     elif status_info["status"] == "error":

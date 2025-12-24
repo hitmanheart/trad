@@ -118,7 +118,7 @@ class TestCircularImportDetection:
     def test_import_error_handling(self):
         """Test proper handling of import errors"""
         with pytest.raises(ImportError):
-            pass
+            __import__("nonexistent_module_for_circular_import_test")
 
     def test_module_reload_safety(self):
         """Test that modules can be safely reloaded"""

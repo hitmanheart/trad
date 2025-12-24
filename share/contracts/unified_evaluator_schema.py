@@ -406,6 +406,10 @@ class IEvaluator(ABC):
 
         """
 
+    def get_evaluator_type(self) -> str:
+        """非抽象辅助接口，便于调用方识别评估器类型。"""
+        return "ievaluator"
+
 
 # I/O对齐矩阵
 IO_ALIGNMENT_MATRIX = {

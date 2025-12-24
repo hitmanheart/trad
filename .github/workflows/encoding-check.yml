@@ -22,7 +22,7 @@ jobs:
       run: |
         docker compose run --rm --no-deps app sh -lc '
           git ls-files -z "*.py" "*.md" "*.yml" "*.yaml" "*.toml" "*.ini" "*.cfg" "*.sh" "*.txt" "*.json" \
-            | xargs -0 python scripts/hooks/check_utf8_readonly.py
+            | xargs -0 python tools/checks/check_utf8_readonly.py
         '
 
     - name: 检查结果

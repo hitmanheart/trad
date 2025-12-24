@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .snapshot_utils import get_runtime_dir, write_json
@@ -13,7 +10,7 @@ from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
 
 if TYPE_CHECKING:
-    from .scheduler import DataUpdateScheduler
+    pass
 
 
 def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
@@ -169,8 +166,8 @@ def _try_run_candidate_generation(
     load_effective_candidate_generation_config: Any,
 ) -> CandidateGenerationOutputs:
     try:
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+        from trad_data.stock_pool_factory import StockPoolManagerFactory
 
         factory = StockPoolManagerFactory.get_instance()
         spm = factory.get_stock_pool_manager(config_manager=None)
@@ -420,18 +417,19 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
     logger = scheduler.logger
     try:
         from datetime import datetime as _dt
+
         from config import get_config
         from strategies.stock_selector_moe import create_stock_selector
         from zinfra.persistence.unified_data_manager_factory import (
             get_unified_data_manager_factory,
         )
-        from zservices.trading.candidate_generation_service import (
-            generate_candidates_by_trader,
-            write_candidate_generation_snapshot,
-        )
         from zservices.trading.candidate_generation_config_registry import (
             get_candidate_generation_config_registry,
             load_effective_candidate_generation_config,
+        )
+        from zservices.trading.candidate_generation_service import (
+            generate_candidates_by_trader,
+            write_candidate_generation_snapshot,
         )
         from zservices.trading.stock_selection_service import (
             build_stock_selection_request,

@@ -16,13 +16,13 @@ import pandas as pd
 from share.contracts.market_env_contracts import (
     MarketEnvJudgeInputContract,
     MarketEnvJudgeOutputContract,
+    TraderAdaptationContract,
 )
 from share.interfaces.i_market_env_judge import IMarketEnvJudge
 from share.types.market_environment_types import (
     ConceptHeatInfo,
     FeatureCacheConfig,
     MarketEnvironment as ShareMarketEnvironment,
-    MarketEnvironmentScore,
     MarketStateFeatures,
     TraderEnvironmentAdaptation,
     TraderType,
@@ -273,6 +273,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         self,
         trader_type: TraderType,
         environment: ShareMarketEnvironment | None = None,
+        market_state: ShareMarketEnvironment | None = None,
         timestamp: datetime | None = None,
     ) -> TraderEnvironmentAdaptation:
         """获取交易员环境适应性评分
@@ -280,6 +281,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         Args:
             trader_type: 交易员类型
             environment: 市场环境（可选，不提供则使用当前环境）
+            market_state: 兼容旧参数名（等价于 environment）
             timestamp: 时间戳
 
         Returns:
@@ -288,13 +290,14 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         """
         # 使用正确的MarketEnvironment枚举
         neutral_env = ShareMarketEnvironment.NEUTRAL
+        effective_env = environment or getattr(market_state, "environment", None) or neutral_env
 
         try:
             # 创建模拟的市场状态契约以保持兼容性
             market_state = MarketEnvJudgeOutputContract(
-                environment=environment or neutral_env,
+                environment=effective_env,
                 confidence=0.8,
-                probability_distribution={env: 0.2 for env in ShareMarketEnvironment},
+                probability_distribution={env: (1.0 if env == effective_env else 0.0) for env in ShareMarketEnvironment},
                 volatility_state=VolatilityState.MEDIUM,
                 trend_direction=TrendDirection.SIDEWAYS,
                 trend_strength=0.0,
@@ -318,25 +321,27 @@ class MarketEnvJudgeService(IMarketEnvJudge):
             )
 
             # 转换为TraderEnvironmentAdaptation类型以符合接口
-            return TraderEnvironmentAdaptation(
+            return TraderAdaptationContract(
                 trader_type=trader_type,
                 environment=market_state.environment,
                 adaptation_score=adaptation_score,
                 performance_expectation=performance_expectation,
                 risk_level=risk_level,
                 recommended_position_size=recommended_position,
+                timestamp=market_state.timestamp or datetime.now(),
             )
 
         except Exception as e:
             logger.error(f"交易员适应性评分失败: {e}")
             # 返回默认结果
-            return TraderEnvironmentAdaptation(
+            return TraderAdaptationContract(
                 trader_type=trader_type,
                 environment=environment or neutral_env,
                 adaptation_score=0.5,
                 performance_expectation=0.0,
                 risk_level="medium",
                 recommended_position_size=0.5,
+                timestamp=timestamp or datetime.now(),
             )
 
     def analyze_concept_heat(

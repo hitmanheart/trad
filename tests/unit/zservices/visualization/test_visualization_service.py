@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 from zinfra.base.service_governance_base import ServiceGovernanceBase
-
 from zservices.visualization.visualization_service import VisualizationService
 
 

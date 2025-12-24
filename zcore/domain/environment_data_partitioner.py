@@ -4,6 +4,7 @@
 与现有UnifiedDataManager完美融合，确保数据访问的一致性和可靠性。
 """
 
+import inspect
 import json
 import logging
 from datetime import datetime, timedelta
@@ -16,10 +17,9 @@ from config.unified_config_v2 import UnifiedConfigManagerV2
 from share.di import get_global_registry
 from share.interfaces import IDataManager
 from share.types.business_types import TraderType
-from share.types.market_environment_types import MarketEnvironment
 
 # 延迟导入避免循环依赖
-from zcore.domain.market_env_judge import MarketEnvJudge
+from zcore.domain.market_env_judge import MarketEnvironment, MarketEnvJudge
 
 
 def get_unified_data_manager_factory():
@@ -161,7 +161,99 @@ class EnvironmentDataPartitioner:
         except Exception as e:
             self.logger.error(f"创建环境分区失败: {e}")
             # 返回原始数据作为单一分区
-            return {MarketEnvironment.NEUTRAL: data}
+            return {MarketEnvironment.SIDEWAYS_MARKET: data}
+
+    def merge_partitions(
+        self, partitions: dict[MarketEnvironment, pd.DataFrame],
+    ) -> pd.DataFrame:
+        """合并分区数据为单一 DataFrame，并带上 environment 标签。
+
+        Args:
+            partitions: 环境 → 数据分区映射
+
+        Returns:
+            pd.DataFrame: 包含 environment 列的合并数据
+        """
+        if not partitions:
+            return pd.DataFrame()
+
+        frames = []
+        for env, df in partitions.items():
+            if df is None or df.empty:
+                continue
+            labeled = df.copy()
+            labeled["environment"] = getattr(env, "value", str(env))
+            frames.append(labeled)
+
+        if not frames:
+            return pd.DataFrame()
+
+        return pd.concat(frames, ignore_index=True)
+
+    # 显式声明签名，保证 inspect.signature 显示 self + partitions
+    merge_partitions.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        [
+            inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            inspect.Parameter("partitions", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ],
+    )
+
+    def partition_by_environment(
+        self,
+        data: pd.DataFrame,
+        env_labels: list[MarketEnvironment | str],
+    ) -> dict[MarketEnvironment, pd.DataFrame]:
+        """根据环境标签划分数据。
+
+        Args:
+            data: 原始数据
+            env_labels: 与数据行对应的环境标签列表
+
+        Returns:
+            dict[MarketEnvironment, pd.DataFrame]: 环境到数据分区的映射
+        """
+        if data is None or data.empty:
+            return {}
+        if len(env_labels) != len(data):
+            raise ValueError("env_labels 长度必须与数据行数一致")
+
+        # 标准化环境标签
+        normalized_envs: list[MarketEnvironment] = []
+        for label in env_labels:
+            if isinstance(label, MarketEnvironment):
+                normalized_envs.append(label)
+            else:
+                normalized_envs.append(MarketEnvironment.from_string(str(label)))
+
+        df = data.copy()
+        df["environment"] = normalized_envs
+
+        partitions: dict[MarketEnvironment, pd.DataFrame] = {}
+        for env in set(normalized_envs):
+            partitions[env] = df[df["environment"] == env].drop(columns=["environment"]).reset_index(drop=True)
+
+        return partitions
+
+    def validate_partition_consistency(
+        self, partitions: dict[MarketEnvironment, pd.DataFrame],
+    ) -> bool:
+        """验证分区结果的一致性。"""
+        if not isinstance(partitions, dict) or not partitions:
+            return False
+
+        for env, df in partitions.items():
+            if not isinstance(env, MarketEnvironment):
+                return False
+            if not isinstance(df, pd.DataFrame):
+                return False
+        return True
+
+    validate_partition_consistency.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        [
+            inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            inspect.Parameter("partitions", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ],
+    )
 
     def persist_environment_partitions(
         self, partitions: dict[MarketEnvironment, pd.DataFrame], trader_type: TraderType

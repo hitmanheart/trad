@@ -26,8 +26,8 @@ from pathlib import Path
 from typing import Any
 
 # 导入统一的标的解析器
-from zservices.trading.universe_resolver import AssetType, UniverseResolver
-from zservices.trading.calendar_service import CalendarSource, get_calendar_service
+from ..trading.universe_resolver import AssetType, UniverseResolver
+from ..trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
 from trad_data.metadata.manager_factory import MetaManagerFactory
@@ -40,7 +40,7 @@ from zinfra.base.audit import generate_trace_id
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
 from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
-from zservices.data.data_baseline_service import (
+from .data_baseline_service import (
     DataBaseline,
     DataType as BaselineDataType,
     get_data_baseline_service,
@@ -942,19 +942,33 @@ class GapAnalysisService(UnifiedBaseManager):
         symbols: list[str] | None,
         data_type: GapDataType,
         use_full_market: bool,
-        trace_id: str,
+        trace_id: str | None = None,
     ) -> list[str]:
         """解析目标标的"""
+        trace_id = trace_id or generate_trace_id()
+
         if symbols:
             return symbols
+
         if use_full_market:
             try:
                 # 根据数据类型获取对应的资产类型
                 asset_type = self._map_data_type_to_asset_type(data_type)
-                return self.universe_resolver.get_universe(asset_type)
+                resolver = self.universe_resolver
+
+                if resolver is None:
+                    raise BusinessLogicError("Target symbol resolution error: resolver unavailable")
+
+                if hasattr(resolver, "get_symbols_by_type"):
+                    return resolver.get_symbols_by_type(asset_type)
+                return resolver.get_universe(asset_type)
             except Exception as e:
-                self.logger.warning(f"获取全市场标的失败: {e}", extra={"trace_id": trace_id})
-                return []
+                self.logger.error(
+                    f"获取全市场标的失败: {e}",
+                    extra={"trace_id": trace_id},
+                )
+                raise BusinessLogicError("Target symbol resolution error") from e
+
         return []
 
     def _map_data_type_to_asset_type(self, data_type: GapDataType) -> AssetType:

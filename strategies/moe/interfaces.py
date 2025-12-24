@@ -19,6 +19,9 @@ class ExpertType(Enum):
     STABLE = "stable"                    # 稳健型专家
     OPPORTUNISTIC = "opportunistic"      # 机会型专家
     TREND = "trend"                     # 趋势型专家
+    VALUE = "value"                     # 价值型专家
+    MOMENTUM = "momentum"               # 动量型专家
+    VOLATILITY = "volatility"           # 波动率专家
     EXPLORER = "explorer"               # 探索型专家
     CUSTOM = "custom"                   # 自定义专家
 

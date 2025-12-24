@@ -36,6 +36,8 @@ class ServiceBootstrap:
         self._register_visualization_services()
         # 新增：注册市场环境服务
         self._register_market_env_services()
+        # 新增：注册分区进化执行器
+        self._register_zoned_evolution_services()
 
     def _register_config_services(self) -> None:
         """Register configuration related services."""
@@ -376,6 +378,29 @@ class ServiceBootstrap:
         except ImportError:
             # 如果接口不可用，跳过注册
             pass
+
+    def _register_zoned_evolution_services(self) -> None:
+        """注册分区进化运行器，供演示/E2E 流程使用"""
+        try:
+            from zservices.autogen.zoned_evolution_runner import ZonedEvolutionRunner
+        except ImportError:
+            ZonedEvolutionRunner = None
+
+        def create_runner():
+            if ZonedEvolutionRunner is None:
+                return None
+            try:
+                return ZonedEvolutionRunner()
+            except Exception:
+                # 保持 fail-fast：实例化失败时返回 None，交由调用方感知
+                return None
+
+        self.container.register(
+            "zoned_evolution_runner",
+            create_runner,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )
 
     def _register_system_services(self) -> None:
         """Register system services."""

@@ -33,8 +33,8 @@ from .i_service_registry import (
     ISystemStatus,
     IUnifiedDataDownloader,
 )
-from .i_unified_service_registry import IUnifiedServiceRegistry
 from .i_unified_data_validation_service import IUnifiedDataValidationService
+from .i_unified_service_registry import IUnifiedServiceRegistry
 from .i_validation_cache_manager import (
     CacheScope,
     IValidationCacheManager,

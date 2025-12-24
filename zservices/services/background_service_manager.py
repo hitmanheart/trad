@@ -282,6 +282,13 @@ class BackgroundServiceManager:
             service_info.last_start_time = time.time()
             service_info.error_message = ""
 
+            # 创建/缓存具体服务实例（可在子类/扩展中覆盖）
+            try:
+                service_info._service_instance = self._create_service_instance(service_info)
+            except AttributeError:
+                # 默认情况下可能未实现，保持 None
+                service_info._service_instance = None
+
             # Create stop event
             service_info._stop_event = threading.Event()
 
@@ -327,6 +334,10 @@ class BackgroundServiceManager:
             logger.error(f"Error in service {service_id} thread: {e}")
             service_info.status = ServiceLifecycleState.ERROR
             service_info.error_message = str(e)
+
+    def _create_service_instance(self, service_info: ServiceInfo) -> Any:
+        """Create underlying service instance（可被 patch/覆盖，默认占位返回 None）"""
+        return None
 
     def stop_service(self, service_id: str) -> bool:
         """Stop a service"""
@@ -434,9 +445,9 @@ class BackgroundServiceManager:
         """Stop all running services"""
         try:
             results = {}
-            for service_id, service_info in self._services.items():
-                if service_info.status == ServiceLifecycleState.RUNNING:
-                    results[service_id] = self.stop_service(service_id)
+            for service_id in self._services:
+                # stop_service 本身对非运行状态返回 True，保证返回结构包含所有已注册服务
+                results[service_id] = self.stop_service(service_id)
             return results
 
         except Exception as e:

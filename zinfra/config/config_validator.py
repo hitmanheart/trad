@@ -3,10 +3,14 @@
 提供配置验证功能，确保配置数据的完整性和正确性。
 """
 
+import json
 import logging
+import os
 from typing import Any
 
 logger = logging.getLogger(__name__)
+REQUIRED_SECTIONS = ["cache", "data", "services"]
+VALID_CACHE_TYPES = {"memory", "redis", "file"}
 
 
 class ConfigValidator:
@@ -18,6 +22,7 @@ class ConfigValidator:
     def __init__(self):
         """初始化配置验证器"""
         self.validators = {}
+        self.errors: list[str] = []
         self._setup_default_validators()
 
     def _setup_default_validators(self) -> None:
@@ -30,7 +35,7 @@ class ConfigValidator:
             'pattern': self._validate_pattern
         }
 
-    def validate(self, config: dict[str, Any], rules: dict[str, Any] | None = None) -> list[str]:
+    def validate(self, config: dict[str, Any], rules: dict[str, Any] | None = None) -> bool:
         """验证配置
 
         Args:
@@ -38,18 +43,25 @@ class ConfigValidator:
             rules: 验证规则（可选；未提供时不执行规则校验，返回空错误列表）
 
         Returns:
-            错误消息列表
+            bool: 是否通过校验
         """
-        if rules is None:
-            logger.warning("ConfigValidator.validate 未提供 rules，跳过规则校验")
-            return []
+        self.errors = []
 
-        errors: list[str] = []
+        if not isinstance(config, dict):
+            self.errors.append("配置必须为字典类型")
+            return False
+
+        if rules is None:
+            # 基础结构校验：保底检查配置段是否存在
+            self.errors.extend(_collect_basic_structure_errors(config))
+            if not self.errors:
+                logger.warning("ConfigValidator.validate 未提供 rules，跳过规则校验")
+            return len(self.errors) == 0
 
         for key, rule in rules.items():
             if key not in config:
                 if rule.get('required', False):
-                    errors.append(f"缺少必需配置项: {key}")
+                    self.errors.append(f"缺少必需配置项: {key}")
                 continue
 
             value = config[key]
@@ -59,9 +71,9 @@ class ConfigValidator:
                 if validator_name in self.validators:
                     error = self.validators[validator_name](key, value, validator_config)
                     if error:
-                        errors.append(error)
+                        self.errors.append(error)
 
-        return errors
+        return len(self.errors) == 0
 
     def _validate_required(self, key: str, value: Any, config: Any) -> str:
         """验证必需字段"""
@@ -141,6 +153,10 @@ class ConfigValidator:
         if name in self.validators:
             del self.validators[name]
 
+    def get_errors(self) -> list[str]:
+        """获取最近一次校验的错误列表"""
+        return list(self.errors)
+
 
 def create_config_validator() -> ConfigValidator:
     """创建配置验证器实例
@@ -182,3 +198,115 @@ def reset_global_config_validator() -> None:
     """
     global _global_config_validator
     _global_config_validator = None
+
+
+def _collect_basic_structure_errors(config: Any) -> list[str]:
+    """基础结构校验（无规则时使用）"""
+    errors: list[str] = []
+    if not isinstance(config, dict):
+        errors.append("Configuration must be a dictionary type")
+        return errors
+
+    for section in REQUIRED_SECTIONS:
+        if section not in config:
+            errors.append(f"Missing required configuration section: {section}")
+    return errors
+
+
+def validate_config_structure(config: Any) -> bool:
+    """验证配置顶层结构"""
+    errors = _collect_basic_structure_errors(config)
+    return len(errors) == 0
+
+
+def validate_cache_config(config: Any) -> bool:
+    """验证缓存配置"""
+    if not isinstance(config, dict):
+        raise AssertionError("Cache config must be a dictionary")
+    if "type" not in config:
+        raise AssertionError("Cache config must have 'type' field")
+    if config["type"] not in VALID_CACHE_TYPES:
+        raise AssertionError(f"Invalid cache type: {config['type']}")
+    if "size" in config and isinstance(config["size"], (int, float)) and config["size"] < 0:
+        raise AssertionError(f"Invalid cache size: {config['size']}")
+    return True
+
+
+def validate_data_config(config: Any) -> bool:
+    """验证数据配置"""
+    if not isinstance(config, dict):
+        raise AssertionError("Data config must be a dictionary")
+    if "batch_size" not in config:
+        raise AssertionError("Data config must have 'batch_size' field")
+    if config["batch_size"] <= 0:
+        raise AssertionError(f"Invalid batch_size: {config['batch_size']}")
+    if "timeout" in config and config["timeout"] is not None and config["timeout"] < 0:
+        raise AssertionError(f"Invalid timeout: {config['timeout']}")
+    return True
+
+
+def validate_services_config(config: Any) -> bool:
+    """验证服务配置"""
+    if not isinstance(config, dict):
+        raise AssertionError("Services config must be a dictionary")
+    if "enabled" not in config:
+        raise AssertionError("Services config must have 'enabled' field")
+    if "port" not in config:
+        raise AssertionError("Services config must have 'port' field")
+    if config["port"] < 1 or config["port"] > 65535:
+        raise AssertionError(f"Invalid port: {config['port']}")
+    return True
+
+
+def load_and_validate_config(file_path: str) -> dict[str, Any]:
+    """从文件加载并验证配置"""
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(file_path)
+
+    with open(file_path, encoding="utf-8") as f:
+        config = json.load(f)
+
+    if not isinstance(config, dict):
+        raise ValueError("Configuration must be in dictionary format")
+
+    if not validate_config_structure(config):
+        raise AssertionError("Configuration structure invalid")
+
+    return config
+
+
+def validate_config_with_schema(config: Any, schema: dict[str, Any]) -> bool:
+    """使用 schema 验证配置"""
+    if not isinstance(config, dict):
+        raise AssertionError("Config must be a dictionary")
+
+    required = schema.get("required", [])
+    missing_keys = [key for key in required if key not in config]
+    if missing_keys:
+        raise AssertionError(f"Missing required keys: {missing_keys}")
+
+    return True
+
+
+def get_validation_errors(config: Any) -> list[str]:
+    """收集配置错误详情（不抛异常）"""
+    errors = _collect_basic_structure_errors(config)
+    if errors:
+        return errors
+
+    try:
+        validate_cache_config(config.get("cache", {}))
+    except AssertionError as exc:
+        errors.append(str(exc))
+
+    try:
+        validate_data_config(config.get("data", {}))
+    except AssertionError as exc:
+        errors.append(str(exc))
+
+    try:
+        validate_services_config(config.get("services", {}))
+    except AssertionError as exc:
+        errors.append(str(exc))
+
+    return errors

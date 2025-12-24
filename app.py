@@ -59,9 +59,8 @@ def start_cli_mode(args):
     session = None  # Initialize session variable
 
     try:
-        from zservices.session_manager import session_manager
-
         from quant_cli import run_cli
+        from zservices.session_manager import session_manager
 
         # Create new trading session
         session = session_manager.create_session(

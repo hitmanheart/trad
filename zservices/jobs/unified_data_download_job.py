@@ -8,8 +8,8 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
 from share.types import AuditLevel
+from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
 
 logger = logging.getLogger(__name__)
 

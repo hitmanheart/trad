@@ -20,15 +20,14 @@ jobs:
 
     - name: 导入守则检查（容器内，唯一官方路径）
       run: |
-        docker compose run --rm --no-deps app sh -lc 'lint-imports --config tools/importlinter/contracts_blocking.ini'
+        docker compose run --rm --no-deps app sh -lc 'lint-imports --config pyproject.toml'
 
     - name: 检查结果
       if: failure()
       run: |
-        echo "❌ 发现导入守则违规，请修复后重新提交"
-        echo "💡 修复方法："
-        echo "  1. 表示层应通过应用层接口访问领域功能"
-        echo "  2. 应用层应通过接口访问基础设施"
-        echo "  3. 遵循依赖倒置原则，高层不依赖低层实现"
-        echo "  4. 参考 chonggou.md 中的四层架构定义"
+        echo "❌ 发现导入守则（Import Linter）违规，请修复后重新提交"
+        echo "💡 本仓库权威口径：pyproject.toml 的 [tool.importlinter]"
+        echo "💡 本地复现（推荐）：make governance"
+        echo "💡 等价命令（容器内）：docker compose exec app sh -lc \"cd /app && lint-imports --config pyproject.toml\""
+        echo "📘 修复方向与评估口径：jiagou.md"
         exit 1

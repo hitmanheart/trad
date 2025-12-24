@@ -5,9 +5,10 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from share.types import CacheLevel
 from share.types.business.data_types import CachePriority
@@ -69,7 +70,7 @@ class ICacheManager(ABC):
 
     @abstractmethod
     def set(
-        self, key: str, value: Any, ttl: int | None = None, strategy: str | None = None,
+        self, key: str, value: Any, ttl: int | None = 0, strategy: str | None = None,
     ) -> bool:
         """设置缓存值
 

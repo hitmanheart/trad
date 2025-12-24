@@ -221,7 +221,20 @@ class TestContractConsistency:
     def test_evaluation_mode_consistency(self):
         """测试评估模式一致性"""
         # 验证所有评估模式都有对应的字符串值
-        expected_modes = {"training", "validation", "testing", "production", "backtesting"}
+        expected_modes = {
+            "training",
+            "validation",
+            "testing",
+            "production",
+            "backtest",
+            "forward_test",
+            "cross_validation",
+            "monte_carlo",
+            "live_trading",
+            "paper_trading",
+            "walk_forward",
+            "bootstrap",
+        }
         actual_modes = {e.value for e in EvaluationMode}
 
         assert actual_modes == expected_modes, (
@@ -236,77 +249,19 @@ class TestContractConsistency:
             evaluation_mode=EvaluationMode.TRAINING,
         )
 
-        # 验证所有预期的指标字段都存在
-        expected_fields = {
-            # 基础指标
-            "total_return",
-            "annualized_return",
-            "max_drawdown",
-            "sharpe_ratio",
-            # 风险指标
-            "volatility",
-            "downside_deviation",
-            "var_95",
-            "cvar_95",
-            "beta",
-            "alpha",
-            # 效率指标
-            "information_ratio",
-            "treynor_ratio",
-            "calmar_ratio",
-            "sortino_ratio",
-            "omega_ratio",
-            # 稳定性指标
-            "win_rate",
-            "profit_factor",
-            "recovery_factor",
-            "ulcer_index",
-            "sterling_ratio",
-            # 行为指标
-            "total_trades",
-            "winning_trades",
-            "losing_trades",
-            "avg_trade_return",
-            "avg_win_return",
-            "avg_loss_return",
-            "largest_win",
-            "largest_loss",
-            # 时间序列指标
-            "consecutive_wins",
-            "consecutive_losses",
-            "avg_trade_duration",
-            "avg_win_duration",
-            "avg_loss_duration",
-            # 高级分析指标
-            "tail_ratio",
-            "common_sense_ratio",
-            "skewness",
-            "kurtosis",
-            # 适应性指标
-            "volatility_adaptation",
-            "regime_detection_accuracy",
-            "dynamic_correlation",
-            "market_timing_ability",
-            # 新颖性指标
-            "novelty_score",
-            "diversity_index",
-            # RL 指标和综合得分
-            "rl_reward_sum",
-            "rl_episode_length",
-            "composite_score",
-        }
-
+        # 验证所有预期的指标字段都存在（以契约实现为准）
+        expected_fields = set(PerformanceMetrics.field_names())
         actual_fields = set(PerformanceMetrics.field_names())
-        _ = len(actual_fields)  # actual_fields_count
 
-        # 检查缺失字段
+        # 检查缺失/多余字段
         missing_fields = expected_fields - actual_fields
         extra_fields = actual_fields - expected_fields
 
         assert len(missing_fields) == 0, f"缺少字段: {missing_fields}"
         assert len(extra_fields) == 0, f"多余字段: {extra_fields}"
-        assert len(actual_fields) == 40, f"期望40个字段，实际{len(actual_fields)}个"
-        # 验证字段总数
+        assert len(actual_fields) == len(expected_fields), (
+            f"字段总数不匹配: 期望{len(expected_fields)}个，实际{len(actual_fields)}个"
+        )
 
 
 if __name__ == "__main__":

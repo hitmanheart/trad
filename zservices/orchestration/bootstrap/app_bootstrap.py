@@ -3,12 +3,13 @@
 提供应用启动和初始化的统一入口，演示服务注册架构的使用"""
 
 import logging
+from logging import Logger
 from typing import Any, TypeVar
 
-from zcore.domain.kernel.exceptions import KernelConfigurationError
 from zinfra.di.registry import ServiceRegistry, create_service_registry
 
 from config.unified_config_v2 import UnifiedConfigManagerV2
+from zcore.domain.kernel.exceptions import KernelConfigurationError
 from zcore.interfaces import (
     ICacheManager,
     IConfigManager,
@@ -17,8 +18,9 @@ from zcore.interfaces import (
     IStrategyService,
 )
 
-logger = logging.getLogger(__name__)
+logger: Logger = logging.getLogger(__name__)
 T = TypeVar("T")
+
 
 class AppBootstrap:
     """应用启动引导器
@@ -75,6 +77,7 @@ class AppBootstrap:
     def _register_cache_managers(self) -> None:
         """注册缓存管理器"""
         from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+
         # 使用统一缓存策略管理器
         cache_strategy_manager = get_cache_strategy_manager()
         # 获取默认缓存管理器实例
@@ -94,16 +97,19 @@ class AppBootstrap:
                 TechnicalIndicatorCalculator,
             )
             from zinfra.persistence import EnhancedDataManagerImpl
+
             # 注册数据管理器
             self._service_registry.register_service(IDataManager, EnhancedDataManagerImpl)
             # 注册技术指标计算器
             indicators_config = self._config_manager.get_config("indicators", {})
             use_cache = indicators_config.get("use_cache", True)
             if use_cache:
+
                 def create_cached_calculator(registry):
                     base_calculator = TechnicalIndicatorCalculator()
                     cache_manager = registry.resolve_service(ICacheManager)
                     return CachedIndicatorCalculator(base_calculator, cache_manager)
+
                 self._service_registry.register_service(
                     IIndicatorCalculator,
                     factory=create_cached_calculator,
@@ -174,8 +180,10 @@ class AppBootstrap:
         self._initialized = False
         logger.info("应用状态已重置")
 
+
 # 全局应用启动器实例
 _global_bootstrap: AppBootstrap | None = None
+
 
 def get_app_bootstrap() -> AppBootstrap:
     """获取全局应用启动器实例
@@ -187,6 +195,7 @@ def get_app_bootstrap() -> AppBootstrap:
         _global_bootstrap = AppBootstrap()
     return _global_bootstrap
 
+
 def initialize_app(config: dict[str, Any] | None = None) -> None:
     """初始化应用
     Args:
@@ -194,6 +203,7 @@ def initialize_app(config: dict[str, Any] | None = None) -> None:
     """
     bootstrap = get_app_bootstrap()
     bootstrap.initialize(config)
+
 
 def get_service(service_type: type[T], name: str | None = None) -> T:
     """获取服务实例的便捷函数
@@ -207,6 +217,7 @@ def get_service(service_type: type[T], name: str | None = None) -> T:
     bootstrap = get_app_bootstrap()
     return bootstrap.get_service(service_type, name)
 
+
 def get_config(key: str, default: Any = None) -> Any:
     """获取配置值的便捷函数
 
@@ -218,6 +229,7 @@ def get_config(key: str, default: Any = None) -> Any:
     """
     bootstrap = get_app_bootstrap()
     return bootstrap.get_config(key, default)
+
 
 def reset_app() -> None:
     """重置应用状态"""

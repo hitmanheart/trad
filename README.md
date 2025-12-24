@@ -184,7 +184,7 @@ def _trigger_dependent_tasks(self, completed_task):
 - ✅ 任务类型枚举: 所有5个业务类型已定义
 - ✅ DAG依赖结构: 完整的6任务依赖链验证通过
 
-**运行命令**: `docker compose exec app python scripts/testing/smoke_daily_workflow.py`
+**运行命令**: `docker compose exec app python tools/pytest/testing/smoke_daily_workflow.py`
 
 #### 核心优势
 
@@ -2396,13 +2396,13 @@ ________________________________________
 目标：保证开发/CI/CD 链路环境绝对一致，消除本地与远程的差异，避免低级错误中断。
 
 工作项：
-0.6.1.  ✅ 创建统一开发脚本: 创建统一开发脚本 `scripts/dev.sh`，在 Docker 容器内执行，集成代码格式化 (`ruff format`)、静态检查 (`ruff check --fix`) 和单元测试 (`pytest`)，作为本地开发和 CI 的唯一入口。
+0.6.1.  ✅ 创建统一开发脚本: 创建统一开发脚本 `tools/dev/dev.sh`，在 Docker 容器内执行，集成代码格式化 (`ruff format`)、静态检查 (`ruff check --fix`) 和单元测试 (`pytest`)，作为本地开发和 CI 的唯一入口。
 0.6.2.  ✅ 建立 Ruff 基线并增量改进: 已生成初始的 Ruff 问题基线 `ruff_baseline.txt`，CI 规则设定为不允许引入新的问题，现有问题则逐步修复。
-0.6.3.  ✅ 统一本地与 CI 的检查环境: 将 `pre-commit` 的核心检查逻辑整合进 `scripts/dev.sh`，本地和 CI 都通过 Docker 调用此脚本，根除环境不一致的问题。
+0.6.3.  ✅ 统一本地与 CI 的检查环境: 将 `pre-commit` 的核心检查逻辑整合进 `tools/dev/dev.sh`，本地和 CI 都通过 Docker 调用此脚本，根除环境不一致的问题。
 0.6.4.  ✅ 务实地引入 Mypy: 保留 Mypy，但初期仅针对关键接口进行检查，并配置为非阻塞的警告模式。
 
 验收标准：
-- 本地开发与 CI 均通过 `docker compose exec app sh scripts/dev.sh` 执行检查；
+- 本地开发与 CI 均通过 `docker compose exec app sh tools/dev/dev.sh` 执行检查；
 - Ruff 新增问题为 0（基线问题允许存在）；
 - Mypy 作为警告存在，不阻塞合并；
 - 最小回测样例能跑通。
@@ -4565,6 +4565,20 @@ python app.py --help
 # 旧方式（仍然兼容）
 python dashboard.py
 ```
+
+### 架构治理评估（推荐）
+- 一键入口脚本：`tools/architecture/governance_runner.py`
+- 推荐命令（完整模式，生成单文件治理报告；退出码跟随 `lint-imports`）：
+```bash
+make governance
+```
+- 等价命令（容器内）：
+```bash
+docker compose exec app sh -lc "cd /app && python tools/architecture/governance_runner.py"
+```
+- 产物位置（分钟级时间戳）：
+  - 目录：`reports/governance/`
+  - 文件：`governance_report_YYYYMMDD_HHMM.json`（同分钟重复执行自动追加 `_01/_02...`）
 
 ## 系统改进与优化
 ### 近期改进

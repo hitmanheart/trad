@@ -11,7 +11,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from zinfra.exceptions import ServiceRegistrationError
 from zservices.interfaces.i_unified_service_registry import (
     ServiceLifecycleState,
     ServiceMetadata,

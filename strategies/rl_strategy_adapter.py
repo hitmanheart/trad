@@ -37,7 +37,11 @@ class RLStrategyAdapter(BaseTrader):
         logger.info("强化学习策略适配器初始化完成")
 
     def _core_decision_logic(
-        self, data: Any, market_data: Any = None, portfolio: Any = None,
+        self,
+        data: Any,
+        market_data: Any = None,
+        portfolio: Any = None,
+        custom_params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """核心决策逻辑：使用强化学习模型生成交易信号
 

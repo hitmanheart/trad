@@ -191,7 +191,6 @@ def execute_unified_data_download(data_adapter=None) -> None:
 
     try:
         # ✅ 【关键修复】强制清除旧的session_state缓存
-        import logging
         _module_logger.info("=== 开始缺口分析流程 ===")
 
         # 检查并清除旧缓存
@@ -219,6 +218,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
         _module_logger.info("开始新的缺口分析...")
         with st.spinner("🔍 正在分析9种数据类型的缺口..."):
             from datetime import datetime, timedelta
+
             from zservices.data.data_operation_service import DataOperationService
 
             # ✅ 计算近3年日期范围（从今日往前推3年）
@@ -598,6 +598,7 @@ def execute_today_data_update() -> None:
     """
     try:
         from datetime import datetime
+
         from zservices.data.data_download_web_service import get_web_service
 
         _module_logger.info("=== 开始当日数据更新 ===")
@@ -634,7 +635,7 @@ def execute_today_data_update() -> None:
         )
 
         # 开始下载
-        with st.spinner(f"🔄 正在下载今日数据..."):
+        with st.spinner("🔄 正在下载今日数据..."):
             result = web_service.trigger_daily_update()
 
         # 显示下载结果

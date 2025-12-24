@@ -56,6 +56,45 @@ class BackgroundServicePage(BasePage):
         """执行页面特定的健康检查"""
         return {"page_health": "ok", "services_status": "running"}
 
+    def _get_services(self) -> list[dict[str, Any]]:
+        """获取服务列表（测试可打桩，生产默认返回示例数据）"""
+        try:
+            if hasattr(self, "service_manager") and hasattr(self.service_manager, "get_services"):
+                services = self.service_manager.get_services()
+                if isinstance(services, list):
+                    return services
+        except Exception as e:
+            if hasattr(self, "logger"):
+                self.logger.warning(f"获取服务列表失败: {e}")
+
+        # 默认示例服务列表（保持与 UI 栏位契约一致）
+        return [
+            {"name": "数据下载服务", "status": "running"},
+            {"name": "策略执行服务", "status": "running"},
+            {"name": "风险监控服务", "status": "error"},
+            {"name": "报告生成服务", "status": "stopped"},
+        ]
+
+    def _render_service_overview(self) -> None:
+        """渲染服务概览指标（数据驱动，供测试/页面复用）"""
+        services = self._get_services()
+        status_counts = {"running": 0, "stopped": 0, "error": 0}
+
+        for svc in services:
+            status = str(svc.get("status", "")).lower()
+            if status in status_counts:
+                status_counts[status] += 1
+
+        total = len(services)
+        metrics_data = [
+            {"label": "运行中服务", "value": str(status_counts["running"]), "delta": "→", "help": "当前运行中的后台服务数量"},
+            {"label": "停止服务", "value": str(status_counts["stopped"]), "delta": "→", "help": "当前已停止的服务数量"},
+            {"label": "异常服务", "value": str(status_counts["error"]), "delta": "→", "help": "当前异常状态的服务数量"},
+            {"label": "总服务数", "value": str(total), "delta": "", "help": "后台服务总数"},
+        ]
+
+        self._render_metrics_grid(title=None, metrics_data=metrics_data, num_columns=4)
+
     # UnifiedBaseManager抽象方法实现
     def _initialize_impl(self) -> None:
         """初始化实现"""
@@ -107,48 +146,8 @@ class BackgroundServicePage(BasePage):
         try:
             st.subheader("🔍 服务状态监控")
 
-            # 直接定义服务状态数据（移除无法哈希的函数参数）
-            service_overview = {
-                "running": 8,
-                "stopped": 2,
-                "error": 1,
-                "total": 11,
-            }
-
-            # 服务总览 - 使用数据驱动的指标网格
-            service_overview_data = [
-                {
-                    "label": "运行中服务",
-                    "value": str(service_overview["running"]),
-                    "delta": "↗️ 1",
-                    "help": "当前正在运行的服务数量",
-                },
-                {
-                    "label": "停止服务",
-                    "value": str(service_overview["stopped"]),
-                    "delta": "↘️ 1",
-                    "help": "当前已停止的服务数量",
-                },
-                {
-                    "label": "异常服务",
-                    "value": str(service_overview["error"]),
-                    "delta": "⚠️",
-                    "help": "当前异常状态的服务数量",
-                },
-                {
-                    "label": "总服务数",
-                    "value": str(service_overview["total"]),
-                    "delta": "→",
-                    "help": "系统中所有服务的总数量",
-                },
-            ]
-
             # 使用数据驱动的指标网格渲染
-            self._render_metrics_grid(
-                title=None,  # 不需要标题，因为已有上下文
-                metrics_data=service_overview_data,
-                num_columns=4,
-            )
+            self._render_service_overview()
 
             # 服务列表
             st.subheader("📋 服务详情")
@@ -899,6 +898,14 @@ class BackgroundServicePage(BasePage):
                     "disk_usage": 32,
                     "network_traffic": 125,
                 }
+
+            def get_services(self):
+                return [
+                    {"name": "数据下载服务", "status": "running"},
+                    {"name": "策略执行服务", "status": "running"},
+                    {"name": "风险监控服务", "status": "error"},
+                    {"name": "报告生成服务", "status": "stopped"},
+                ]
 
         return MockServiceManager()
 

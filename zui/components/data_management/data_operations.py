@@ -2,6 +2,7 @@
 支持统一架构（qianyi-2迁移）
 """
 
+from contextlib import nullcontext
 from typing import Any
 
 import streamlit as st
@@ -30,6 +31,16 @@ class DataOperationsComponent(BaseUIComponent):
         )
 
         # 使用父类的logger属性，不需要重新赋值
+
+    def _safe_columns(self, count: int) -> list[Any]:
+        """在非 Streamlit 环境下提供可迭代的列占位，避免打桩时解包异常。"""
+        cols = st.columns(count)
+        if not isinstance(cols, (list, tuple)):
+            cols = list(cols) if hasattr(cols, "__iter__") else []
+        cols = list(cols)
+        if len(cols) < count:
+            cols.extend([nullcontext()] * (count - len(cols)))
+        return cols[:count]
 
     def _get_default_config(self) -> dict:
         """获取默认配置"""
@@ -95,12 +106,25 @@ class DataOperationsComponent(BaseUIComponent):
         st.subheader("🔧 数据操作管理")
 
         # 创建标签页
-        tab1, tab2, tab3, tab4 = st.tabs([
-            "📥 数据导入",
-            "📤 数据导出",
-            "🧹 数据清理",
-            "⚙️ 批量操作",
-        ])
+        tabs = st.tabs(
+            [
+                "📥 数据导入",
+                "📤 数据导出",
+                "🧹 数据清理",
+                "⚙️ 批量操作",
+            ]
+        )
+        # 测试/空环境下 tabs 可能返回空/不可迭代对象，做降级填充
+        if not isinstance(tabs, (list, tuple)):
+            tabs = list(tabs) if hasattr(tabs, "__iter__") else []
+        tabs = list(tabs)
+        if len(tabs) < 4:
+            tabs.extend([nullcontext()] * (4 - len(tabs)))
+        # 确保每个 tab 可用作上下文管理器
+        for idx in range(4):
+            if idx >= len(tabs) or not hasattr(tabs[idx], "__enter__"):
+                tabs[idx] = nullcontext()
+        tab1, tab2, tab3, tab4 = tabs[:4]
 
         with tab1:
             self._render_data_import()
@@ -138,7 +162,7 @@ class DataOperationsComponent(BaseUIComponent):
             st.info(f"文件大小: {uploaded_file.size} bytes")
 
             # 导入选项
-            col1, col2 = st.columns(2)
+            col1, col2 = self._safe_columns(2)
 
             with col1:
                 overwrite_existing = st.checkbox("覆盖已存在的数据", value=False)
@@ -209,7 +233,7 @@ class DataOperationsComponent(BaseUIComponent):
         )
 
         # 时间范围选择
-        col1, col2 = st.columns(2)
+        col1, col2 = self._safe_columns(2)
 
         with col1:
             start_date = st.date_input("开始日期")
@@ -350,7 +374,7 @@ class DataOperationsComponent(BaseUIComponent):
             # 显示清理结果
             st.subheader("清理结果")
 
-            col1, col2, col3 = st.columns(3)
+            col1, col2, col3 = self._safe_columns(3)
             with col1:
                 st.metric("处理记录数", "10,000")
             with col2:
@@ -439,7 +463,7 @@ class DataOperationsComponent(BaseUIComponent):
             st.success(f"{operation_type} 执行完成")
 
             # 显示操作结果
-            col1, col2, col3 = st.columns(3)
+            col1, col2, col3 = self._safe_columns(3)
             with col1:
                 st.metric("处理项目数", total_items)
             with col2:
@@ -449,3 +473,30 @@ class DataOperationsComponent(BaseUIComponent):
 
         except Exception as e:
             st.error(f"批量操作失败: {e}")
+
+    def _query_single_stock(self, symbol: str) -> None:
+        """查询单只股票的基础信息（用于 E2E/统一契约）"""
+        try:
+            data_adapter = self.get_service("data_adapter")
+        except Exception as e:
+            st.error(f"未找到数据适配器: {e}")
+            return
+
+        try:
+            with st.spinner(f"正在查询 {symbol} ..."):
+                result = data_adapter.query_stock_data(symbol)
+
+            if result:
+                st.success(f"查询成功: {symbol}")
+                st.json(result)
+                # 可选刷新通知
+                refresh_mgr = self._services.get("refresh_manager")
+                if refresh_mgr and hasattr(refresh_mgr, "refresh_data"):
+                    try:
+                        refresh_mgr.refresh_data(symbol)
+                    except Exception:
+                        pass
+            else:
+                st.info(f"未找到 {symbol} 的数据")
+        except Exception as e:
+            st.error(f"查询失败: {e}")

@@ -265,7 +265,7 @@ class TestMoETrainingIntegration:
                 )
 
                 # 执行训练
-                result = engine.train(pd.DataFrame())
+                result = engine.run_training_flow(pd.DataFrame())
 
                 # 验证训练结果
                 assert isinstance(result, MoETrainingResult), "应该返回MoETrainingResult实例"
@@ -285,11 +285,10 @@ class TestMoETrainingIntegration:
         engine = MoETrainingEngine(config=sample_config, trader_id="test_trader")
 
         # 测试数据准备失败的恢复
-        with patch.object(engine, "_get_market_features") as mock_market:
-            mock_market.side_effect = ValueError("数据加载失败")
+        engine._get_market_features = Mock(side_effect=ValueError("数据加载失败"))
 
-            with pytest.raises(ValueError):
-                engine.prepare_training_data()
+        with pytest.raises(ValueError):
+            engine.run_training_flow()
 
         # 测试模型创建失败的恢复
         with (

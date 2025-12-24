@@ -3,10 +3,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from zservices.jobs.data_update_scheduler.context_utils import dedup_keep_order
-from zservices.jobs.data_update_scheduler.snapshot_utils import get_runtime_dir
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
-    _normalize_trader_types,
     _normalize_max_candidates_by_trader,
+    _normalize_trader_types,
     _resolve_top_k,
 )
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
@@ -14,6 +13,7 @@ from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _build_plan_inputs_default,
     _resolve_trader_type_label,
 )
+from zservices.jobs.data_update_scheduler.snapshot_utils import get_runtime_dir
 
 
 def test_normalize_trader_types_defaults_to_stable() -> None:

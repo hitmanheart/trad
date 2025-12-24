@@ -40,7 +40,11 @@ class MovingAverageTrader(BaseTrader):
         )
 
     def _core_decision_logic(
-        self, data: pd.DataFrame, market_data: Any = None, portfolio: Any = None,
+        self,
+        data: pd.DataFrame,
+        market_data: Any = None,
+        portfolio: Any = None,
+        custom_params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """核心决策逻辑：基于移动平均线交叉生成交易信号
 

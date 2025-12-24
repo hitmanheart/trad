@@ -370,6 +370,12 @@ class ParameterConverter:
         """提取强化学习参数"""
         rl_params = {}
 
+        # 通用 RL 参数（所有强化学习算法共享）
+        for key in ["n_steps", "gamma"]:
+            if key in config and key not in rl_params:
+                rl_params[key] = config[key]
+                migration_info.migrated_fields.append(f"rl_params.{key}")
+
         # PPO特定参数
         if algorithm == TrainingAlgorithm.PPO:
             ppo_keys = [
@@ -452,20 +458,51 @@ class ParameterConverter:
         rl_algorithms = [
             TrainingAlgorithm.PPO, TrainingAlgorithm.SAC, TrainingAlgorithm.DQN,
         ]
+        rl_default_params = {
+            TrainingAlgorithm.PPO: {
+                "n_steps": 2048,
+                "gamma": 0.99,
+                "gae_lambda": 0.95,
+                "clip_range": 0.2,
+                "ent_coef": 0.0,
+                "vf_coef": 0.5,
+                "max_grad_norm": 0.5,
+            },
+            TrainingAlgorithm.SAC: {
+                "buffer_size": 1000000,
+                "learning_starts": 100,
+                "batch_size": 256,
+                "tau": 0.005,
+                "gamma": 0.99,
+                "train_freq": 1,
+                "gradient_steps": 1,
+            },
+        }
+        rl_known_keys = {
+            "n_steps", "gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef",
+            "max_grad_norm", "buffer_size", "learning_starts", "tau", "train_freq",
+            "gradient_steps", "target_update_interval", "exploration_fraction",
+            "exploration_initial_eps", "exploration_final_eps",
+        }
         if config.algorithm in rl_algorithms:
             expected_msg = (
                 f"Algorithm {config.algorithm.value} missing reinforcement learning parameters"
             )
-            if not config.rl_params:
+            legacy_params = getattr(config, "legacy_params", None)
+            legacy_keys = set(legacy_params.keys()) if isinstance(legacy_params, dict) else set()
+            rl_params = config.rl_params or {}
+            rl_keys = set(rl_params.keys()) if isinstance(rl_params, dict) else set()
+
+            # 判定是否为“自动填充”的默认 RL 参数（没有调用方输入）
+            default_params = rl_default_params.get(config.algorithm)
+            is_auto_filled = bool(
+                default_params
+                and rl_params == default_params
+                and not (legacy_keys & rl_keys)
+            )
+
+            if not rl_params or is_auto_filled:
                 warnings.append(expected_msg)
-            else:
-                legacy_params = getattr(config, "legacy_params", None)
-                legacy_keys = set(legacy_params.keys()) if isinstance(legacy_params, dict) else set()
-                rl_keys = set(config.rl_params.keys()) if isinstance(config.rl_params, dict) else set()
-                # 迁移期兼容：如果 rl_params 主要来自默认填充且 legacy_params 未提供任何 RL 键，
-                # 仍然需要给出告警（避免“静默默认化”）。
-                if legacy_keys and rl_keys and not (legacy_keys & rl_keys):
-                    warnings.append(expected_msg)
 
         if config.algorithm == TrainingAlgorithm.SUPERVISED:
             if not config.sl_params:

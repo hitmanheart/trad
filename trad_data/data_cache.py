@@ -6,6 +6,7 @@ from threading import Lock
 from typing import Any, ClassVar
 
 import psutil
+
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI_SLASH,
     mongo_db_name_from_env,

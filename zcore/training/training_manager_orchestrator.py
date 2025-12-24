@@ -167,4 +167,3 @@ class TrainingManagerOrchestrator:
 
     def _legacy_stage_two_training(self, recent_days: int, training_rounds: int) -> dict[str, Any]:
         raise NotImplementedError
-

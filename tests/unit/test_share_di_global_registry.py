@@ -72,4 +72,3 @@ def test_get_service_raises_when_missing() -> None:
 
     with pytest.raises(ServiceNotFoundError):
         registry.get_service("missing_service")
-

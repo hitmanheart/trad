@@ -28,6 +28,17 @@ from zinfra.base.audit import AuditLevel, AuditLogger, generate_trace_id
 logger = logging.getLogger(__name__)
 audit_logger = AuditLogger()
 
+def get_unified_config(key: str | None = None) -> dict[str, Any]:
+    """Compatibility shim for tests that patch config access."""
+    try:
+        manager = getattr(UnifiedConfigManagerV2, "get_instance", None)
+        config = manager().get_config() if callable(manager) else {}
+        if key is None:
+            return config or {}
+        return config.get(key, {})
+    except Exception:
+        return {}
+
 
 class GatingStrategy(Enum):
     """门控策略枚举"""
@@ -240,17 +251,18 @@ class GatingNetwork(nn.Module):
         features: torch.Tensor,
         market_env: dict[str, Any] | None = None,
         trace_id: str | None = None,
-    ) -> tuple[torch.Tensor, dict[str, Any]]:
+        return_info: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, dict[str, Any]]:
         """前向传播
 
         Args:
             features: 输入特征张量 [batch_size, input_dim]
             market_env: 市场环境信息
             trace_id: 审计追踪ID
+            return_info: 是否返回决策信息
 
         Returns:
-            weights: 专家权重 [batch_size, num_experts]
-            decision_info: 决策信息字典
+            weights: 专家权重 [batch_size, num_experts]；如 return_info=True 同时返回决策信息字典
 
         """
         if trace_id is None:
@@ -291,7 +303,9 @@ class GatingNetwork(nn.Module):
             if self.enable_audit:
                 self._audit_decision(decision_info, trace_id)
 
-            return weights, decision_info
+            if return_info:
+                return weights, decision_info
+            return weights
 
         except Exception as e:
             if self.enable_audit:
@@ -375,10 +389,10 @@ class GatingNetwork(nn.Module):
 
     def make_gating_decision(
         self,
-        market_env: dict[str, Any],
-        stock_features: dict[str, Any],
-        trace_id: str | None = None,
-    ) -> GatingDecision:
+            market_env: dict[str, Any],
+            stock_features: dict[str, Any],
+            trace_id: str | None = None,
+        ) -> GatingDecision:
         """做出门控决策
 
         Args:
@@ -398,8 +412,10 @@ class GatingNetwork(nn.Module):
 
         # 前向传播
         with torch.no_grad():
-            logits = self.forward(input_tensor.unsqueeze(0))  # 添加batch维度
-            weights = self.compute_gating_weights(logits)
+            weights, decision_info = self.forward(
+                input_tensor.unsqueeze(0), market_env=market_env, trace_id=trace_id,
+                return_info=True,
+            )
 
             # 计算特征重要性
             feature_importance = self._compute_feature_importance(input_tensor)

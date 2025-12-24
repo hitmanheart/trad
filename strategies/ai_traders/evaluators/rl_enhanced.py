@@ -56,6 +56,11 @@ def evaluate_rl_enhanced(
     if enhanced_config is None:
         enhanced_config = {}
 
+    # 环境健壮性检查
+    if test_env is None or not hasattr(test_env, "reset") or not hasattr(test_env, "step"):
+        logger.warning("测试环境缺失或不符合 Gym 接口，返回失败结果")
+        return _create_fallback_result(config, model_or_engine, "invalid evaluation environment")
+
     # 检查依赖
     if not GYM_AVAILABLE:
         logger.warning("gym未安装，RL评估功能受限")

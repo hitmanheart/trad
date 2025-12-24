@@ -255,7 +255,9 @@ class AppConfig:
     def get_container(self) -> Container:
         """获取依赖注入容器"""
         if not self._initialized:
-            raise RuntimeError("应用程序未初始化时调用get_container")
+            # 兼容旧口径：在未显式初始化时自动进行最小初始化，确保返回容器而非直接抛错
+            logger.info("应用程序未初始化，触发默认初始化以返回容器（兼容口径）")
+            self.initialize({})
         return self._container
 
     def is_initialized(self) -> bool:

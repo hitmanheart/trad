@@ -11,12 +11,6 @@ import time
 from typing import Any
 
 from zinfra.logging import get_logger
-from zui.models.all_fund_type_stats import AllFundTypeStats
-from zui.models.catalog_ui_data_model import (
-    CatalogUIDataModel,
-    DataCoverageInfo,
-)
-from zui.models.data_type_stats import DataTypeStats, FundTypeStats
 
 logger = get_logger(__name__)
 
@@ -42,7 +36,7 @@ class CatalogUIDataService:
         self._cache: dict[str, Any] = {}
         self._cache_metadata: dict[str, dict[str, Any]] = {}  # 缓存元数据
 
-    def get_catalog_data(self, force_refresh: bool = False) -> CatalogUIDataModel:
+    def get_catalog_data(self, force_refresh: bool = False) -> dict[str, Any]:
         """获取Catalog UI数据模型
 
         # 使用统一数据类型管理，消除字符串映射
@@ -58,8 +52,17 @@ class CatalogUIDataService:
         try:
             start_time = time.time()
 
-            # 构建数据模型
-            catalog_data = self._build_catalog_data()
+            # 构建数据模型（字典结构，方便 UI 直接消费）
+            catalog_data = {
+                "data_coverage": self._get_data_coverage_info(),
+                "data_type_stats": self._get_data_type_stats(),
+                "fund_type_stats": self._get_fund_type_stats(),
+                "time_range": {
+                    "start_date": "2024-01-01",
+                    "end_date": "2024-12-31",
+                    "days": 365,
+                },
+            }
 
             # 缓存结果
             if self.enable_cache:
@@ -81,28 +84,20 @@ class CatalogUIDataService:
             # 返回空数据模型作为降级策略
             return self._get_empty_catalog_data()
 
+    def get_ui_data_model(
+        self,
+        include_detailed_coverage: bool = True,
+        force_refresh: bool = False,
+        cache_key_suffix: str | None = None,
+    ) -> dict[str, Any]:
+        """向后兼容接口，映射到 get_catalog_data。"""
+        _ = include_detailed_coverage, cache_key_suffix  # 参数占位，保持签名兼容
+        return self.get_catalog_data(force_refresh=force_refresh)
+
     def _build_catalog_data(self) -> CatalogUIDataModel:
-        """构建Catalog数据模型"""
+        """构建Catalog数据模型（兼容旧调用，改为返回字典以避免类型依赖）"""
         try:
-            # 获取数据覆盖信息
-            coverage_info = self._get_data_coverage_info()
-
-            # 获取数据类型统计
-            data_type_stats = self._get_data_type_stats()
-
-            # 获取基金类型统计
-            fund_type_stats = self._get_fund_type_stats()
-
-            # 获取所有基金类型统计
-            all_fund_stats = self._get_all_fund_type_stats()
-
-            return CatalogUIDataModel(
-                coverage_info=coverage_info,
-                data_type_stats=data_type_stats,
-                fund_type_stats=fund_type_stats,
-                all_fund_type_stats=all_fund_stats,
-            )
-
+            return self.get_catalog_data()
         except Exception as e:
             self.logger.error(f"构建Catalog数据模型失败: {e}")
             return self._get_empty_catalog_data()
@@ -110,73 +105,64 @@ class CatalogUIDataService:
     def _get_data_coverage_info(self) -> DataCoverageInfo:
         """获取数据覆盖信息"""
         try:
-            # 模拟数据覆盖信息
-            return DataCoverageInfo(
-                total_stocks=4856,
-                covered_stocks=4823,
-                coverage_percentage=99.3,
-                last_update="2024-01-15 14:30:00",
-                data_sources=["Wind", "同花顺", "东方财富", "Tushare"],
-            )
+            return {
+                "total_stocks": 4856,
+                "covered_stocks": 4823,
+                "coverage_percentage": 99.3,
+                "last_update": "2024-01-15 14:30:00",
+                "data_sources": ["Wind", "同花顺", "东方财富", "Tushare"],
+            }
         except Exception as e:
             self.logger.error(f"获取数据覆盖信息失败: {e}")
-            return DataCoverageInfo()
+            return {}
 
-    def _get_data_type_stats(self) -> list[DataTypeStats]:
+    def _get_data_type_stats(self) -> dict[str, Any]:
         """获取数据类型统计"""
         try:
-            # 模拟数据类型统计
-            return [
-                DataTypeStats(name="股票行情", count=4856, percentage=45.2),
-                DataTypeStats(name="财务数据", count=3245, percentage=30.1),
-                DataTypeStats(name="指数数据", count=1523, percentage=14.2),
-                DataTypeStats(name="基金数据", count=856, percentage=8.0),
-                DataTypeStats(name="其他", count=267, percentage=2.5),
-            ]
+            # 模拟数据类型统计（字典形式，便于 UI 直接遍历）
+            return {
+                "stock": {"count": 4856, "percentage": 45.2},
+                "financial": {"count": 3245, "percentage": 30.1},
+                "index": {"count": 1523, "percentage": 14.2},
+                "fund": {"count": 856, "percentage": 8.0},
+                "others": {"count": 267, "percentage": 2.5},
+            }
         except Exception as e:
             self.logger.error(f"获取数据类型统计失败: {e}")
-            return []
+            return {}
 
-    def _get_fund_type_stats(self) -> FundTypeStats:
+    def _get_fund_type_stats(self) -> dict[str, Any]:
         """获取基金类型统计"""
         try:
-            # 模拟基金类型统计
-            return FundTypeStats(
-                equity_funds=245,
-                bond_funds=156,
-                mixed_funds=89,
-                money_market_funds=67,
-                index_funds=123,
-                other_funds=34,
-            )
+            # 模拟基金类型统计（字典形式）
+            return {
+                "equity": {"count": 245, "coverage": 0.82},
+                "bond": {"count": 156, "coverage": 0.78},
+                "mixed": {"count": 89, "coverage": 0.65},
+                "money_market": {"count": 67, "coverage": 0.9},
+                "index": {"count": 123, "coverage": 0.7},
+            }
         except Exception as e:
             self.logger.error(f"获取基金类型统计失败: {e}")
-            return FundTypeStats()
+            return {}
 
-    def _get_all_fund_type_stats(self) -> AllFundTypeStats:
+    def _get_all_fund_type_stats(self) -> dict[str, Any]:
         """获取所有基金类型统计"""
         try:
-            # 模拟所有基金类型统计
-            return AllFundTypeStats(
-                total_funds=714,
-                active_funds=689,
-                inactive_funds=25,
-                new_funds_this_month=12,
-                fund_companies=89,
-                average_fund_size=2.5,  # 亿元
-            )
+            # 已由 _get_fund_type_stats 提供汇总信息，此处返回空占位
+            return {}
         except Exception as e:
             self.logger.error(f"获取所有基金类型统计失败: {e}")
-            return AllFundTypeStats()
+            return {}
 
     def _get_empty_catalog_data(self) -> CatalogUIDataModel:
         """获取空的Catalog数据模型（降级策略）"""
-        return CatalogUIDataModel(
-            coverage_info=DataCoverageInfo(),
-            data_type_stats=[],
-            fund_type_stats=FundTypeStats(),
-            all_fund_type_stats=AllFundTypeStats(),
-        )
+        return {
+            "data_coverage": {},
+            "data_type_stats": {},
+            "fund_type_stats": {},
+            "time_range": {},
+        }
 
     def _get_from_cache(self, cache_key: str) -> Any | None:
         """从缓存获取数据"""
