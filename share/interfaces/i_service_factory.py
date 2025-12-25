@@ -27,20 +27,16 @@ class ServiceFactoryError(Exception):
     """服务工厂异常基类"""
 
 
-
 class ServiceCreationError(ServiceFactoryError):
     """服务创建异常"""
-
 
 
 class ServiceRegistrationError(ServiceFactoryError):
     """服务注册异常"""
 
 
-
 class ServiceNotFoundError(ServiceFactoryError):
     """服务未找到异常"""
-
 
 
 class IServiceFactory(Protocol[T]):

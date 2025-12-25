@@ -31,10 +31,7 @@ def cleanup_zombie_tasks(timeout_minutes: int = 120):
 
         # 查找超时的running任务
         zombie_tasks = list(
-            task_manager.tasks.find({
-                "status": "running",
-                "started_at": {"$lt": timeout_threshold}
-            })
+            task_manager.tasks.find({"status": "running", "started_at": {"$lt": timeout_threshold}})
         )
 
         if not zombie_tasks:
@@ -65,7 +62,7 @@ def cleanup_zombie_tasks(timeout_minutes: int = 120):
             task_manager.update_task_status(
                 task_id=task_id,
                 status="failed",
-                error=f"任务超时（运行超过{timeout_minutes}分钟），已自动清理"
+                error=f"任务超时（运行超过{timeout_minutes}分钟），已自动清理",
             )
 
             cleaned_count += 1

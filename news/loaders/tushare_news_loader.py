@@ -44,8 +44,7 @@ class TushareNewsLoader(BaseNewsLoader):
         self._initialize_api()
 
     def _initialize_api(self):
-        """初始化Tushare Pro API客户端
-        """
+        """初始化Tushare Pro API客户端"""
         try:
             if self.token:
                 ts.set_token(self.token)
@@ -56,7 +55,10 @@ class TushareNewsLoader(BaseNewsLoader):
             self.pro = None
 
     def fetch_latest_news(
-        self, start_date: str | None = None, end_date: str | None = None, **kwargs,
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
     ) -> list[dict[str, Any]]:
         """从Tushare Pro获取新闻数据
         :param start_date: 开始时间，格式 YYYY-MM-DD HH:MM:SS
@@ -164,7 +166,9 @@ class TushareNewsLoader(BaseNewsLoader):
         try:
             # 尝试获取少量新闻数据测试连接
             test_df = self.pro.news(
-                src="sina", start_date="2024-01-01 00:00:00", end_date="2024-01-01 23:59:59",
+                src="sina",
+                start_date="2024-01-01 00:00:00",
+                end_date="2024-01-01 23:59:59",
             )
             return test_df is not None
         except Exception as e:

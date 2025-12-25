@@ -1,6 +1,7 @@
 """统一数据访问服务
 提供统一的数据访问接口。
 """
+
 import hashlib
 import uuid
 from pathlib import Path
@@ -40,6 +41,7 @@ class SymbolDataStatus:
             "error": self.error,
         }
 
+
 class UnifiedDataEntry:
     """统一数据条目类"""
 
@@ -69,6 +71,7 @@ class UnifiedDataEntry:
             "file_path": self.file_path,
             "file_size": self.file_size,
         }
+
 
 class UnifiedDataAccessService:
     """统一数据访问服务"""
@@ -180,8 +183,8 @@ class UnifiedDataAccessService:
             consumer_info = [
                 {
                     "consumer_id": consumer.consumer.consumer_id,
-                "consumer_name": consumer.consumer.consumer_name,
-                "consumer_type": consumer.consumer.consumer_type.value,
+                    "consumer_name": consumer.consumer.consumer_name,
+                    "consumer_type": consumer.consumer.consumer_type.value,
                     "priority": consumer.consumer.data_requirements.get(dt, "unknown").value
                     if hasattr(consumer.consumer.data_requirements.get(dt, "unknown"), "value")
                     else str(consumer.consumer.data_requirements.get(dt, "unknown")),
@@ -257,14 +260,16 @@ class UnifiedDataAccessService:
             registered_data_types = governance_manager.get_registered_data_types()
             registered_consumers = governance_manager.get_all_consumers()
 
-            ai_role_count = len([
-                c for c in registered_consumers
-                if c.consumer.consumer_type.value == "ai_role"
-            ])
-            system_component_count = len([
-                c for c in registered_consumers
-                if c.consumer.consumer_type.value == "system_component"
-            ])
+            ai_role_count = len(
+                [c for c in registered_consumers if c.consumer.consumer_type.value == "ai_role"]
+            )
+            system_component_count = len(
+                [
+                    c
+                    for c in registered_consumers
+                    if c.consumer.consumer_type.value == "system_component"
+                ]
+            )
 
             result = {
                 "status": "success",
@@ -275,9 +280,9 @@ class UnifiedDataAccessService:
                 "system_components": system_component_count,
                 "consumer_details": [
                     {
-                    "id": c.consumer.consumer_id,
-                    "name": c.consumer.consumer_name,
-                    "type": c.consumer.consumer_type.value,
+                        "id": c.consumer.consumer_id,
+                        "name": c.consumer.consumer_name,
+                        "type": c.consumer.consumer_type.value,
                         "data_requirements_count": len(c.consumer.data_requirements),
                     }
                     for c in registered_consumers
@@ -325,13 +330,9 @@ class UnifiedDataAccessService:
             all_consumers = governance_manager.get_all_consumers()
 
             # 按类型分组消费者
-            ai_roles = [
-                c for c in all_consumers
-                if c.consumer.consumer_type.value == "ai_role"
-            ]
+            ai_roles = [c for c in all_consumers if c.consumer.consumer_type.value == "ai_role"]
             system_components = [
-                c for c in all_consumers
-                if c.consumer.consumer_type.value == "system_component"
+                c for c in all_consumers if c.consumer.consumer_type.value == "system_component"
             ]
 
             # 统计数据需求优先级分布
@@ -346,8 +347,9 @@ class UnifiedDataAccessService:
             data_type_usage = {}
             for consumer in all_consumers:
                 for data_type in consumer.consumer.data_requirements.keys():
-                    data_type_value = data_type.value \
-                        if hasattr(data_type, "value") else str(data_type)
+                    data_type_value = (
+                        data_type.value if hasattr(data_type, "value") else str(data_type)
+                    )
                     data_type_usage[data_type_value] = data_type_usage.get(data_type_value, 0) + 1
 
             # 排序获取Top 5

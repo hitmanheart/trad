@@ -99,21 +99,25 @@ class AdaptiveMutationStrategy:
         # 5. 综合计算变异强度
         mutation_strength = self.base_mutation_strength * generation_factor * diversity_factor
         mutation_strength = np.clip(
-            mutation_strength, self.min_mutation_strength, self.max_mutation_strength,
+            mutation_strength,
+            self.min_mutation_strength,
+            self.max_mutation_strength,
         )
 
         # 记录历史
-        self.mutation_history.append({
-            "generation": generation,
-            "population_diversity": population_diversity,
-            "fitness_improvement": fitness_improvement,
-            "diversity_factor": diversity_factor,
-            "improvement_factor": improvement_factor,
-            "generation_factor": generation_factor,
-            "mutation_rate": mutation_rate,
-            "mutation_strength": mutation_strength,
-            "best_fitness": current_best_fitness,
-        })
+        self.mutation_history.append(
+            {
+                "generation": generation,
+                "population_diversity": population_diversity,
+                "fitness_improvement": fitness_improvement,
+                "diversity_factor": diversity_factor,
+                "improvement_factor": improvement_factor,
+                "generation_factor": generation_factor,
+                "mutation_rate": mutation_rate,
+                "mutation_strength": mutation_strength,
+                "best_fitness": current_best_fitness,
+            }
+        )
 
         return float(mutation_rate), float(mutation_strength)
 
@@ -231,8 +235,12 @@ class AdaptiveMutationStrategy:
             "max_mutation_strength": float(np.max(mutation_strengths)),
             "avg_diversity": float(np.mean(diversities)),
             "avg_improvement": float(np.mean(improvements)),
-            "diversity_trend": "increasing" if len(diversities) > 1 and diversities[-1] > diversities[0] else "decreasing",
-            "improvement_trend": "increasing" if len(improvements) > 1 and improvements[-1] > improvements[0] else "decreasing",
+            "diversity_trend": "increasing"
+            if len(diversities) > 1 and diversities[-1] > diversities[0]
+            else "decreasing",
+            "improvement_trend": "increasing"
+            if len(improvements) > 1 and improvements[-1] > improvements[0]
+            else "decreasing",
             "current_generation": self.mutation_history[-1]["generation"],
         }
 

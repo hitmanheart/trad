@@ -69,10 +69,14 @@ class IValidationCacheManager(ABC):
     """
 
     @abstractmethod
-    def cache_validation_result(self, validation_id: str, result: Any,
-                              ttl: int | None = None,
-                              scope: CacheScope = CacheScope.SESSION,
-                              tags: list[str] | None = None) -> str:
+    def cache_validation_result(
+        self,
+        validation_id: str,
+        result: Any,
+        ttl: int | None = None,
+        scope: CacheScope = CacheScope.SESSION,
+        tags: list[str] | None = None,
+    ) -> str:
         """缓存验证结果
 
         Args:
@@ -178,10 +182,13 @@ class IValidationCacheManager(ABC):
         """
 
     @abstractmethod
-    def list_cached_validations(self, status: ValidationStatus | None = None,
-                              scope: CacheScope | None = None,
-                              tags: list[str] | None = None,
-                              limit: int = 100) -> list[ValidationCacheEntry]:
+    def list_cached_validations(
+        self,
+        status: ValidationStatus | None = None,
+        scope: CacheScope | None = None,
+        tags: list[str] | None = None,
+        limit: int = 100,
+    ) -> list[ValidationCacheEntry]:
         """列出缓存的验证结果
 
         Args:

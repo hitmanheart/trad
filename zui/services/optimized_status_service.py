@@ -205,10 +205,7 @@ class OptimizedStatusService:
             return self._status_cache[cache_key]
 
         # 从存储中获取
-        statuses = [
-            status for status in self._status_store.values()
-            if status.type == status_type
-        ]
+        statuses = [status for status in self._status_store.values() if status.type == status_type]
 
         # 按时间戳排序（最新的在前）
         statuses.sort(key=lambda s: s.timestamp or 0, reverse=True)
@@ -243,10 +240,7 @@ class OptimizedStatusService:
             return self._status_cache[cache_key]
 
         # 从存储中获取
-        statuses = [
-            status for status in self._status_store.values()
-            if status.level == level
-        ]
+        statuses = [status for status in self._status_store.values() if status.level == level]
 
         # 按时间戳排序
         statuses.sort(key=lambda s: s.timestamp or 0, reverse=True)
@@ -285,7 +279,8 @@ class OptimizedStatusService:
 
         # 从存储中获取
         statuses = [
-            status for status in self._status_store.values()
+            status
+            for status in self._status_store.values()
             if status.tags and tags.intersection(status.tags)
         ]
 
@@ -357,7 +352,8 @@ class OptimizedStatusService:
         """
         removed_count = 0
         status_ids_to_remove = [
-            status_id for status_id, status in self._status_store.items()
+            status_id
+            for status_id, status in self._status_store.items()
             if status.type == status_type
         ]
 
@@ -385,6 +381,7 @@ class OptimizedStatusService:
 
         """
         import uuid
+
         subscription_id = str(uuid.uuid4())
 
         if status_id:
@@ -453,7 +450,7 @@ class OptimizedStatusService:
 
         # 限制历史记录大小
         if len(self._status_history) > self.max_status_history:
-            self._status_history = self._status_history[:self.max_status_history]
+            self._status_history = self._status_history[: self.max_status_history]
 
     def _is_cache_valid(self, cache_key: str) -> bool:
         """检查缓存是否有效"""
@@ -500,6 +497,7 @@ class OptimizedStatusService:
 
     def _start_background_worker(self) -> None:
         """启动后台工作线程"""
+
         async def worker():
             while True:
                 try:
@@ -523,6 +521,7 @@ class OptimizedStatusService:
 # 全局优化状态服务实例
 optimized_status_service = OptimizedStatusService()
 
+
 # 便捷函数
 def update_status(
     status_id: str,
@@ -536,12 +535,21 @@ def update_status(
 ) -> None:
     """便捷的状态更新函数"""
     return optimized_status_service.update_status(
-        status_id, status_type, level, title, message, progress, details, tags,
+        status_id,
+        status_type,
+        level,
+        title,
+        message,
+        progress,
+        details,
+        tags,
     )
+
 
 def get_status(status_id: str) -> StatusInfo | None:
     """便捷的获取状态函数"""
     return optimized_status_service.get_status(status_id)
+
 
 def get_statuses_by_type(status_type: StatusType) -> list[StatusInfo]:
     """便捷的按类型获取状态函数"""

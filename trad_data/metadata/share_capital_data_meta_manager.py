@@ -36,7 +36,8 @@ class ShareCapitalDataMetaManager(DataMetaManager):
         # 股本数据特定配置
         self.data_root = Path(
             share_capital_config.get(
-                "data_directory", "/app/trad_data/unified/raw/stock/fundamental",
+                "data_directory",
+                "/app/trad_data/unified/raw/stock/fundamental",
             ),
         )
         # 为了兼容性，同时设置data_directory属性

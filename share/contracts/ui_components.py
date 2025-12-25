@@ -25,7 +25,7 @@ class ComponentMetadata:
     display_name: str
     description: str
     version: str = "1.0.0"
-    dependencies: list[str] = None
+    dependencies: list[str] | None = None
 
     def __post_init__(self):
         if self.dependencies is None:
@@ -38,8 +38,8 @@ class RenderContext:
 
     page_name: str
     tab_name: str | None = None
-    user_permissions: list[str] = None
-    session_data: dict[str, Any] = None
+    user_permissions: list[str] | None = None
+    session_data: dict[str, Any] | None = None
 
     def __post_init__(self):
         if self.user_permissions is None:
@@ -145,6 +145,7 @@ class ExtendedPageFactory:
             bool: 注册是否成功
 
         """
+        raise NotImplementedError
 
     def get_sub_components(self, page_name: str) -> list[SubPageComponent]:
         """获取指定页面的所有子组件
@@ -156,6 +157,7 @@ class ExtendedPageFactory:
             List[SubPageComponent]: 子组件列表
 
         """
+        raise NotImplementedError
 
     def render_with_sub_components(
         self,
@@ -169,6 +171,7 @@ class ExtendedPageFactory:
             context: 渲染上下文
 
         """
+        raise NotImplementedError
 
 
 # I/O 对齐矩阵类型定义

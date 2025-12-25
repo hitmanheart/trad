@@ -12,11 +12,15 @@ from .base_adapter import BaseAdapter, PersistenceError
 
 
 class MongoPersistenceAdapter(BaseAdapter):
-    """用于将进化算法的结果持久化到 MongoDB 的适配器。
-    """
+    """用于将进化算法的结果持久化到 MongoDB 的适配器。"""
 
-    def __init__(self, connection_string=None, database_name="autogen_results",
-                 collection_name="generations", db_name=None):
+    def __init__(
+        self,
+        connection_string=None,
+        database_name="autogen_results",
+        collection_name="generations",
+        db_name=None,
+    ):
         """初始化 MongoDB 连接。
         Args:
             connection_string (str, optional): MongoDB连接字符串，如果提供则使用此连接
@@ -159,8 +163,13 @@ class MongoPersistenceAdapter(BaseAdapter):
         pipeline = [
             {"$match": {"run_id": {"$ne": None}}},
             {"$sort": {"saved_at": 1}},  # 按时间排序，以确定首次运行时间
-            {"$group": {"_id": "$run_id", "start_time": {"$first": "$saved_at"},
-                          "generation_count": {"$sum": 1}}},
+            {
+                "$group": {
+                    "_id": "$run_id",
+                    "start_time": {"$first": "$saved_at"},
+                    "generation_count": {"$sum": 1},
+                }
+            },
             {
                 "$project": {
                     "run_id": "$_id",
@@ -174,13 +183,11 @@ class MongoPersistenceAdapter(BaseAdapter):
         return runs
 
     def get_generations_by_run_id(self, run_id):
-        """根据 run_id 获取所有代。
-        """
+        """根据 run_id 获取所有代。"""
         return list(self.collection.find({"run_id": run_id}))
 
     def get_best_strategy_by_generation_id(self, generation_id):
-        """根据 generation_id 获取最佳策略。
-        """
+        """根据 generation_id 获取最佳策略。"""
         try:
             object_id = ObjectId(generation_id)
         except Exception:
@@ -214,8 +221,7 @@ class MongoPersistenceAdapter(BaseAdapter):
             return str(data)
 
     def close(self) -> None:
-        """关闭 MongoDB 连接。
-        """
+        """关闭 MongoDB 连接。"""
         try:
             self.client.close()
         except Exception as e:

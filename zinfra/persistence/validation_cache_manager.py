@@ -1,4 +1,5 @@
 """验证缓存管理器"""
+
 import hashlib
 import threading
 from typing import Any
@@ -8,6 +9,7 @@ class ValidationCacheManager:
     def __init__(self, cache_manager=None, performance_monitor=None, default_ttl=3600):
         if cache_manager is None:
             from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+
             cache_strategy_manager = get_cache_strategy_manager()
             self.cache_manager = cache_strategy_manager.get_cache_manager()
         else:
@@ -40,6 +42,7 @@ class ValidationCacheManager:
     def _generate_file_identifier(self, file_path: str, pattern: str = None) -> str:
         """生成文件标识符"""
         import os
+
         if os.path.exists(file_path):
             mtime = os.path.getmtime(file_path)
             size = os.path.getsize(file_path)
@@ -47,7 +50,10 @@ class ValidationCacheManager:
         return file_path
 
     def get_cached_validation_result(
-        self, file_path: str, data_type: str, rules: list[Any],
+        self,
+        file_path: str,
+        data_type: str,
+        rules: list[Any],
     ) -> Any | None:
         """获取缓存的验证结果
 
@@ -63,7 +69,10 @@ class ValidationCacheManager:
         return self.get_cached_file_validation_result(file_path, data_type, rules)
 
     def get_cached_file_validation_result(
-        self, file_path: str, data_type: str, rules: list[Any],
+        self,
+        file_path: str,
+        data_type: str,
+        rules: list[Any],
     ) -> Any | None:
         """获取缓存的文件验证结果
         Args:
@@ -85,14 +94,16 @@ class ValidationCacheManager:
                     self._cache_hits += 1
                     if self.performance_monitor:
                         self.performance_monitor.update_cache_metrics(
-                            self._cache_hits, self._cache_misses,
+                            self._cache_hits,
+                            self._cache_misses,
                         )
                     # 假设有ValidationResult类
                     return cached_data  # ValidationResult.from_dict(cached_data)
                 self._cache_misses += 1
                 if self.performance_monitor:
                     self.performance_monitor.update_cache_metrics(
-                        self._cache_hits, self._cache_misses,
+                        self._cache_hits,
+                        self._cache_misses,
                     )
                 return None
         except Exception:

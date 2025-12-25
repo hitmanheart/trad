@@ -99,7 +99,9 @@ class TestEvolutionEnhancementConfig:
         for section_name, section_config in full_config.items():
             if isinstance(section_config, dict):
                 assert "enabled" in section_config, f"配置节{section_name} 缺少 enabled 字段"
-                assert isinstance(section_config["enabled"], bool), f"配置节{section_name} 的enabled 字段不是布尔类型"
+                assert isinstance(section_config["enabled"], bool), (
+                    f"配置节{section_name} 的enabled 字段不是布尔类型"
+                )
 
     def test_config_manager_singleton(self):
         """测试配置管理器单例模式"""

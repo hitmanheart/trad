@@ -63,10 +63,10 @@ class TestDownloadMixin(unittest.TestCase):
 
     def test_is_any_download_running_true(self):
         """Test scenario when download tasks are running"""
-        with patch('zui.mixins.download_mixin.unified_status_query_service') as mock_service:
+        with patch("zui.mixins.download_mixin.unified_status_query_service") as mock_service:
             mock_result = MagicMock()
             mock_result.success = True
-            mock_result.data = {'has_running_downloads': True}
+            mock_result.data = {"has_running_downloads": True}
             mock_service.query_system_status.return_value = mock_result
 
             result = self.mixin._is_any_download_running()
@@ -75,10 +75,10 @@ class TestDownloadMixin(unittest.TestCase):
 
     def test_is_any_download_running_false(self):
         """Test scenario when no download tasks are running"""
-        with patch('zui.mixins.download_mixin.unified_status_query_service') as mock_service:
+        with patch("zui.mixins.download_mixin.unified_status_query_service") as mock_service:
             mock_result = MagicMock()
             mock_result.success = True
-            mock_result.data = {'has_running_downloads': False}
+            mock_result.data = {"has_running_downloads": False}
             mock_service.query_system_status.return_value = mock_result
 
             result = self.mixin._is_any_download_running()
@@ -87,7 +87,7 @@ class TestDownloadMixin(unittest.TestCase):
 
     def test_is_any_download_running_exception(self):
         """Test scenario when checking download status throws exception"""
-        with patch('zui.mixins.download_mixin.unified_status_query_service') as mock_service:
+        with patch("zui.mixins.download_mixin.unified_status_query_service") as mock_service:
             mock_service.query_system_status.side_effect = Exception("Test exception")
 
             result = self.mixin._is_any_download_running()
@@ -96,9 +96,10 @@ class TestDownloadMixin(unittest.TestCase):
 
     def test_refresh_download_caches_success(self):
         """Test successful download cache refresh scenario"""
-        with patch('zui.mixins.download_mixin.unified_data_status_service') as mock_data_service, \
-             patch('zui.mixins.download_mixin.unified_status_query_service') as mock_query_service:
-
+        with (
+            patch("zui.mixins.download_mixin.unified_data_status_service") as mock_data_service,
+            patch("zui.mixins.download_mixin.unified_status_query_service") as mock_query_service,
+        ):
             # Simulate successful cache refresh
             mock_data_service.invalidate_all_caches.return_value = None
             mock_query_service.invalidate_cache.return_value = None
@@ -110,25 +111,28 @@ class TestDownloadMixin(unittest.TestCase):
 
     def test_refresh_download_caches_partial_failure(self):
         """Test download cache refresh with partial failure scenario"""
-        with patch('zui.mixins.download_mixin.unified_data_status_service') as mock_data_service, \
-             patch('zui.mixins.download_mixin.unified_status_query_service') as mock_query_service:
-
+        with (
+            patch("zui.mixins.download_mixin.unified_data_status_service") as mock_data_service,
+            patch("zui.mixins.download_mixin.unified_status_query_service") as mock_query_service,
+        ):
             # Simulate first service failure, second success
-            mock_data_service.invalidate_all_caches.side_effect = Exception("Data service exception")
+            mock_data_service.invalidate_all_caches.side_effect = Exception(
+                "Data service exception"
+            )
             mock_query_service.invalidate_cache.return_value = None
 
             results = self.mixin._refresh_download_caches()
 
             self.assertEqual(len(results), 2)
             self.assertFalse(results[0])  # First failed
-            self.assertTrue(results[1])   # Second succeeded
+            self.assertTrue(results[1])  # Second succeeded
 
     def test_prepare_download_success(self):
         """Test successful download preparation scenario"""
         # Set valid adapter
         self.mixin.data_adapter = MagicMock()
 
-        with patch.object(self.mixin, '_is_any_download_running', return_value=False):
+        with patch.object(self.mixin, "_is_any_download_running", return_value=False):
             result = self.mixin._prepare_download("Test download")
 
             self.assertTrue(result.success)
@@ -148,7 +152,7 @@ class TestDownloadMixin(unittest.TestCase):
         # Set valid adapter
         self.mixin.data_adapter = MagicMock()
 
-        with patch.object(self.mixin, '_is_any_download_running', return_value=True):
+        with patch.object(self.mixin, "_is_any_download_running", return_value=True):
             result = self.mixin._prepare_download("Test download")
 
             self.assertFalse(result.success)
@@ -156,5 +160,5 @@ class TestDownloadMixin(unittest.TestCase):
             self.assertIn("Test download tasks are already running", result.message)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

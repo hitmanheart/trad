@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# mypy: ignore-errors
 """
 测试 core.config.config_validator 模块
 =====================================

@@ -2,6 +2,7 @@
 策略搜索空间定义
 定义了可用于自动生成策略的指标和参数范围
 """
+
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -9,6 +10,7 @@ from typing import Any
 @dataclass
 class ParameterSpace:
     """定义一个参数的搜索空间 包含参数名、类型和取值范围"""
+
     name: str
     param_type: str  # 'int', 'float', 'str', 'bool'
     range: list[Any]
@@ -17,6 +19,7 @@ class ParameterSpace:
 @dataclass
 class IndicatorSpace:
     """定义一个技术指标的搜索空间 包含指标类路径和参数范围"""
+
     name: str
     indicator_class: str  # 指标完整类路径，例如'core.indicators.sma.SMACrossover'
     parameters: list[ParameterSpace] = field(default_factory=list)
@@ -25,6 +28,7 @@ class IndicatorSpace:
 @dataclass
 class StrategySearchSpace:
     """定义整个策略的搜索空间"""
+
     entry_signals: list[IndicatorSpace] = field(default_factory=list)
     exit_signals: list[IndicatorSpace] = field(default_factory=list)
     stop_loss_rules: list[IndicatorSpace] = field(default_factory=list)

@@ -27,7 +27,7 @@ class TestTrainingContractsStructure:
 
     def test_training_algorithm_enum_completeness(self):
         """测试训练算法枚举的完整性"""
-        expected_algorithms = {'ppo', 'sac', 'dqn', 'supervised', 'hybrid'}
+        expected_algorithms = {"ppo", "sac", "dqn", "supervised", "hybrid"}
         actual_algorithms = {algo.value for algo in TrainingAlgorithm}
 
         assert actual_algorithms == expected_algorithms, (
@@ -37,8 +37,10 @@ class TestTrainingContractsStructure:
     def test_training_mode_enum_completeness(self):
         """测试训练模式枚举的完整性"""
         expected_modes = {
-            'reinforcement_learning', 'supervised_learning',
-            'hybrid_learning', 'transfer_learning'
+            "reinforcement_learning",
+            "supervised_learning",
+            "hybrid_learning",
+            "transfer_learning",
         }
         actual_modes = {mode.value for mode in TrainingMode}
 
@@ -111,81 +113,88 @@ class TestTrainingConfigValidation:
     def test_rl_params_auto_generation_ppo(self):
         """测试PPO算法的RL参数自动生成"""
         config = TrainingConfig(
-            algorithm=TrainingAlgorithm.PPO,
-            training_mode=TrainingMode.REINFORCEMENT_LEARNING
+            algorithm=TrainingAlgorithm.PPO, training_mode=TrainingMode.REINFORCEMENT_LEARNING
         )
 
         # 验证PPO默认参数
         assert config.rl_params is not None
         expected_keys = {
-            'n_steps', 'gamma', 'gae_lambda', 'clip_range',
-            'ent_coef', 'vf_coef', 'max_grad_norm'
+            "n_steps",
+            "gamma",
+            "gae_lambda",
+            "clip_range",
+            "ent_coef",
+            "vf_coef",
+            "max_grad_norm",
         }
         assert set(config.rl_params.keys()) == expected_keys
 
         # 验证具体值
-        assert config.rl_params['n_steps'] == 2048
-        assert config.rl_params['gamma'] == 0.99
-        assert config.rl_params['clip_range'] == 0.2
+        assert config.rl_params["n_steps"] == 2048
+        assert config.rl_params["gamma"] == 0.99
+        assert config.rl_params["clip_range"] == 0.2
 
     def test_rl_params_auto_generation_sac(self):
         """测试SAC算法的RL参数自动生成"""
         config = TrainingConfig(
-            algorithm=TrainingAlgorithm.SAC,
-            training_mode=TrainingMode.REINFORCEMENT_LEARNING
+            algorithm=TrainingAlgorithm.SAC, training_mode=TrainingMode.REINFORCEMENT_LEARNING
         )
 
         # 验证SAC默认参数
         assert config.rl_params is not None
         expected_keys = {
-            'buffer_size', 'learning_starts', 'batch_size', 'tau',
-            'gamma', 'train_freq', 'gradient_steps'
+            "buffer_size",
+            "learning_starts",
+            "batch_size",
+            "tau",
+            "gamma",
+            "train_freq",
+            "gradient_steps",
         }
         assert set(config.rl_params.keys()) == expected_keys
 
         # 验证具体值
-        assert config.rl_params['buffer_size'] == 1000000
-        assert config.rl_params['tau'] == 0.005
-        assert config.rl_params['train_freq'] == 1
+        assert config.rl_params["buffer_size"] == 1000000
+        assert config.rl_params["tau"] == 0.005
+        assert config.rl_params["train_freq"] == 1
 
     def test_sl_params_auto_generation(self):
         """测试监督学习参数自动生成"""
         config = TrainingConfig(
-            algorithm=TrainingAlgorithm.SUPERVISED,
-            training_mode=TrainingMode.SUPERVISED_LEARNING
+            algorithm=TrainingAlgorithm.SUPERVISED, training_mode=TrainingMode.SUPERVISED_LEARNING
         )
 
         # 验证监督学习默认参数
         assert config.sl_params is not None
         expected_keys = {
-            'optimizer', 'loss_function', 'early_stopping',
-            'patience', 'min_delta', 'monitor'
+            "optimizer",
+            "loss_function",
+            "early_stopping",
+            "patience",
+            "min_delta",
+            "monitor",
         }
         assert set(config.sl_params.keys()) == expected_keys
 
         # 验证具体值
-        assert config.sl_params['optimizer'] == 'adam'
-        assert config.sl_params['loss_function'] == 'mse'
-        assert config.sl_params['early_stopping'] is True
+        assert config.sl_params["optimizer"] == "adam"
+        assert config.sl_params["loss_function"] == "mse"
+        assert config.sl_params["early_stopping"] is True
 
     def test_custom_params_override_defaults(self):
         """测试自定义参数覆盖默认值"""
-        custom_rl_params = {
-            'n_steps': 1024,
-            'gamma': 0.95,
-            'clip_range': 0.1
-        }
+        custom_rl_params = {"n_steps": 1024, "gamma": 0.95, "clip_range": 0.1}
 
         config = TrainingConfig(
             algorithm=TrainingAlgorithm.PPO,
             training_mode=TrainingMode.REINFORCEMENT_LEARNING,
-            rl_params=custom_rl_params
+            rl_params=custom_rl_params,
         )
 
         # 验证自定义参数生成
         assert config.rl_params is not None
-        assert config.rl_params['n_steps'] == 1024
-        assert config.rl_params['gamma'] == 0.95
+        assert config.rl_params["n_steps"] == 1024
+        assert config.rl_params["gamma"] == 0.95
 
 
 class TestParameterMigrationInfo:
@@ -194,8 +203,7 @@ class TestParameterMigrationInfo:
     def test_migration_info_structure(self):
         """测试迁移信息结构完整性"""
         migration_info = ParameterMigrationInfo(
-            source_format="legacy_dict",
-            target_format="TrainingConfig"
+            source_format="legacy_dict", target_format="TrainingConfig"
         )
 
         # 验证必需字段
@@ -217,7 +225,7 @@ class TestParameterMigrationInfo:
             conversion_rules={"lr": "learning_rate", "epochs": "epochs"},
             migrated_fields=["lr -> learning_rate", "epochs -> epochs"],
             skipped_fields=["unknown_param"],
-            warnings=["参数类型不匹配"]
+            warnings=["参数类型不匹配"],
         )
 
         # 验证字段跟踪
@@ -238,19 +246,20 @@ class TestContractCompatibility:
             "algorithm": "ppo",
             "epochs": 200,
             "custom_field": "custom_value",  # 额外字段
-            "another_custom": 42
+            "another_custom": 42,
         }
 
         config = TrainingConfig(**config_data)
 
         # 验证额外字段被保留
-        assert hasattr(config, 'custom_field')
+        assert hasattr(config, "custom_field")
         assert config.custom_field == "custom_value"
-        assert hasattr(config, 'another_custom')
+        assert hasattr(config, "another_custom")
         assert config.another_custom == 42
 
     def test_training_result_arbitrary_types(self):
         """测试TrainingResult支持任意类型的model字段"""
+
         # 模拟不同类型的模型对象
         class MockModel:
             def __init__(self, name):
@@ -258,11 +267,7 @@ class TestContractCompatibility:
 
         mock_model = MockModel("test_model")
 
-        result = TrainingResult(
-            success=True,
-            model=mock_model,
-            metrics={"accuracy": 0.95}
-        )
+        result = TrainingResult(success=True, model=mock_model, metrics={"accuracy": 0.95})
 
         # 验证任意类型模型被接受
         assert result.model is not None
@@ -275,16 +280,16 @@ class TestContractCompatibility:
             "accuracy": 0.95,
             "loss": 0.05,
             "custom_metric": 0.88,  # 自定义指标
-            "domain_specific_score": 42.5
+            "domain_specific_score": 42.5,
         }
 
         metrics = EvaluationMetrics(**metrics_data)
 
         # 验证额外指标被保留
         assert metrics.accuracy == 0.95
-        assert hasattr(metrics, 'custom_metric')
+        assert hasattr(metrics, "custom_metric")
         assert metrics.custom_metric == 0.88
-        assert hasattr(metrics, 'domain_specific_score')
+        assert hasattr(metrics, "domain_specific_score")
         assert metrics.domain_specific_score == 42.5
 
 
@@ -299,7 +304,7 @@ class TestContractIntegration:
             epochs=50,
             batch_size=64,
             learning_rate=0.0003,
-            evaluation_episodes=50
+            evaluation_episodes=50,
         )
 
         # 2. 创建评估指标
@@ -308,7 +313,7 @@ class TestContractIntegration:
             mean_reward=150.5,
             std_reward=25.3,
             training_time=3600.0,
-            sample_count=1000
+            sample_count=1000,
         )
 
         # 3. 创建训练结果
@@ -317,7 +322,7 @@ class TestContractIntegration:
             metrics={"final_reward": 150.5, "convergence_loss": 0.01},
             evaluation=evaluation,
             training_time=3600.0,
-            metadata={"algorithm_version": "1.2.0", "environment": "test"}
+            metadata={"algorithm_version": "1.2.0", "environment": "test"},
         )
 
         # 4. 验证完整工作流
@@ -338,14 +343,14 @@ class TestContractIntegration:
         config = TrainingConfig(
             algorithm=TrainingAlgorithm.SAC,
             epochs=100,
-            rl_params={"buffer_size": 500000, "tau": 0.01}
+            rl_params={"buffer_size": 500000, "tau": 0.01},
         )
 
         # 测试序列化
         config_dict = config.model_dump()
         assert isinstance(config_dict, dict)
-        assert config_dict['algorithm'] == TrainingAlgorithm.SAC  # 枚举对象保持不变
-        assert config_dict['epochs'] == 100
+        assert config_dict["algorithm"] == TrainingAlgorithm.SAC  # 枚举对象保持不变
+        assert config_dict["epochs"] == 100
 
         # 测试反序列化
         restored_config = TrainingConfig(**config_dict)

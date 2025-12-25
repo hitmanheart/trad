@@ -128,7 +128,9 @@ class ServiceGovernanceConfigValidator:
             if not isinstance(config["enabled"], bool):
                 self.errors.append(
                     ValidationError(
-                        "service_orchestration.enabled", "必须是布尔值", config["enabled"],
+                        "service_orchestration.enabled",
+                        "必须是布尔值",
+                        config["enabled"],
                     ),
                 )
 
@@ -145,7 +147,9 @@ class ServiceGovernanceConfigValidator:
             timeout = config["shutdown_timeout"]
             if not isinstance(timeout, int | float) or timeout <= 0:
                 self.errors.append(
-                    ValidationError("service_orchestration.shutdown_timeout", "必须是正数", timeout),
+                    ValidationError(
+                        "service_orchestration.shutdown_timeout", "必须是正数", timeout
+                    ),
                 )
 
         # 验证依赖超时
@@ -154,7 +158,9 @@ class ServiceGovernanceConfigValidator:
             if not isinstance(timeout, int | float) or timeout <= 0:
                 self.errors.append(
                     ValidationError(
-                        "service_orchestration.dependency_timeout", "必须是正数", timeout,
+                        "service_orchestration.dependency_timeout",
+                        "必须是正数",
+                        timeout,
                     ),
                 )
 
@@ -164,7 +170,9 @@ class ServiceGovernanceConfigValidator:
             if not isinstance(max_ops, int) or max_ops <= 0:
                 self.errors.append(
                     ValidationError(
-                        "service_orchestration.max_concurrent_operations", "必须是正整数", max_ops,
+                        "service_orchestration.max_concurrent_operations",
+                        "必须是正整数",
+                        max_ops,
                     ),
                 )
 
@@ -222,7 +230,9 @@ class ServiceGovernanceConfigValidator:
             if not isinstance(adapter_config, dict):
                 self.errors.append(
                     ValidationError(
-                        f"service_adapters.{adapter_name}", "适配器配置必须是字典", adapter_config,
+                        f"service_adapters.{adapter_name}",
+                        "适配器配置必须是字典",
+                        adapter_config,
                     ),
                 )
                 continue
@@ -244,7 +254,9 @@ class ServiceGovernanceConfigValidator:
                 if not isinstance(timeout, int | float) or timeout <= 0:
                     self.errors.append(
                         ValidationError(
-                            f"service_adapters.{adapter_name}.timeout", "必须是正数", timeout,
+                            f"service_adapters.{adapter_name}.timeout",
+                            "必须是正数",
+                            timeout,
                         ),
                     )
 

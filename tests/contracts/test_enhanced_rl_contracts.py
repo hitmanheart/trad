@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """增强RL契约测试"""
 
-
 import pytest
 
 from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
@@ -30,7 +29,7 @@ class TestEnhancedRLModelConfig:
             n_epochs=10,
             verbose=0,
             seed=42,
-            device="auto"
+            device="auto",
         )
 
         assert config.algorithm == RLAlgorithmType.PPO
@@ -42,10 +41,7 @@ class TestEnhancedRLModelConfig:
         from share.contracts.rl_environment_contracts import RLAlgorithmType
 
         # 测试正常创建
-        config = EnhancedRLModelConfig(
-            algorithm=RLAlgorithmType.PPO,
-            policy="MlpPolicy"
-        )
+        config = EnhancedRLModelConfig(algorithm=RLAlgorithmType.PPO, policy="MlpPolicy")
         assert config.algorithm == RLAlgorithmType.PPO
 
         # 测试无效学习率
@@ -53,15 +49,12 @@ class TestEnhancedRLModelConfig:
             EnhancedRLModelConfig(
                 algorithm=RLAlgorithmType.PPO,
                 policy="MlpPolicy",
-                learning_rate=2.0  # 超过1.0
+                learning_rate=2.0,  # 超过1.0
             )
 
         # 测试有效配置
         config = EnhancedRLModelConfig(
-            algorithm=RLAlgorithmType.DQN,
-            policy="MlpPolicy",
-            learning_rate=1e-4,
-            batch_size=32
+            algorithm=RLAlgorithmType.DQN, policy="MlpPolicy", learning_rate=1e-4, batch_size=32
         )
 
         assert config.algorithm == RLAlgorithmType.DQN
@@ -79,7 +72,7 @@ class TestRLEvaluationConfig:
             start_date="2023-01-01",
             end_date="2023-12-31",
             n_eval_episodes=10,
-            deterministic=True
+            deterministic=True,
         )
 
         assert config.evaluation_mode == EvaluationMode.BACKTEST
@@ -104,7 +97,7 @@ class TestRLEvaluationConfig:
             symbol="AAPL",
             start_date="2023-01-01",
             end_date="2023-12-31",
-            n_eval_episodes=5
+            n_eval_episodes=5,
         )
         assert config.evaluation_mode == EvaluationMode.PAPER_TRADING
 
@@ -116,22 +109,18 @@ class TestRLModelManagerContracts:
         """测试模型管理器初始化"""
         manager = RLModelManager()
         assert manager is not None
-        assert hasattr(manager, 'create_enhanced_model')
-        assert hasattr(manager, 'create_model_comparison')
+        assert hasattr(manager, "create_enhanced_model")
+        assert hasattr(manager, "create_model_comparison")
 
     def test_create_enhanced_model_signature(self):
         """测试create_enhanced_model方法签名"""
         manager = RLModelManager()
 
         # 测试方法存在性
-        assert callable(getattr(manager, 'create_enhanced_model', None))
+        assert callable(getattr(manager, "create_enhanced_model", None))
 
         # 测试基本调用（不需要实际创建模型）
-        config = EnhancedRLModelConfig(
-            algorithm="PPO",
-            policy="MlpPolicy",
-            learning_rate=3e-4
-        )
+        config = EnhancedRLModelConfig(algorithm="PPO", policy="MlpPolicy", learning_rate=3e-4)
 
         try:
             # 这里可能会因为缺少环境而失败，但至少验证了方法签名
@@ -147,12 +136,12 @@ class TestRLModelManagerContracts:
         manager = RLModelManager()
 
         # 测试方法存在性
-        assert callable(getattr(manager, 'create_model_comparison', None))
+        assert callable(getattr(manager, "create_model_comparison", None))
 
         # 测试基本调用
         configs = [
             EnhancedRLModelConfig(algorithm="PPO", policy="MlpPolicy"),
-            EnhancedRLModelConfig(algorithm="SAC", policy="MlpPolicy")
+            EnhancedRLModelConfig(algorithm="SAC", policy="MlpPolicy"),
         ]
 
         try:
@@ -169,14 +158,14 @@ class TestUnifiedTrainingEvaluatorContracts:
         """测试评估器初始化"""
         evaluator = UnifiedTrainingEvaluator()
         assert evaluator is not None
-        assert hasattr(evaluator, 'evaluate_rl_model_enhanced')
+        assert hasattr(evaluator, "evaluate_rl_model_enhanced")
 
     def test_evaluate_rl_model_enhanced_signature(self):
         """测试evaluate_rl_model_enhanced方法签名"""
         evaluator = UnifiedTrainingEvaluator()
 
         # 测试方法存在性
-        assert callable(getattr(evaluator, 'evaluate_rl_model_enhanced', None))
+        assert callable(getattr(evaluator, "evaluate_rl_model_enhanced", None))
 
         # 创建测试配置
         from share.contracts.training_contracts import (
@@ -192,7 +181,7 @@ class TestUnifiedTrainingEvaluatorContracts:
             start_date="2023-01-01",
             end_date="2023-12-31",
             epochs=1,
-            learning_rate=3e-4
+            learning_rate=3e-4,
         )
 
         # 测试方法调用（使用模拟模型和环境）
@@ -204,11 +193,11 @@ class TestUnifiedTrainingEvaluatorContracts:
 
             # 验证返回结果结构
             assert isinstance(result, dict)
-            assert 'success' in result
-            assert 'evaluator_type' in result
-            assert 'evaluation_mode' in result
-            assert 'performance_metrics' in result
-            assert 'metadata' in result
+            assert "success" in result
+            assert "evaluator_type" in result
+            assert "evaluation_mode" in result
+            assert "performance_metrics" in result
+            assert "metadata" in result
 
         except Exception as e:
             # 允许的异常类型
@@ -225,63 +214,53 @@ class TestPerformanceMetricsContracts:
             total_return=0.15,
             annualized_return=0.12,
             cumulative_return=0.15,
-
             # 风险指标
             volatility=0.18,
             max_drawdown=0.05,
             var_95=0.03,
             cvar_95=0.04,
             downside_deviation=0.12,
-
             # 效率指标
             sharpe_ratio=0.8,
             sortino_ratio=1.2,
             calmar_ratio=2.4,
             information_ratio=0.5,
-
             # 稳定性指标
             win_rate=0.65,
             profit_factor=1.5,
             recovery_factor=2.0,
             stability_score=0.85,
             consistency_score=0.90,
-
             # 行为指标
             trade_frequency=0.1,
             avg_holding_period=10.0,
             turnover_rate=0.5,
-
             # 相对指标
             alpha=0.04,
             beta=1.1,
             tracking_error=0.02,
-
             # 交易统计
             total_trades=100,
             winning_trades=65,
             losing_trades=35,
             avg_trade_duration=5.0,
-
             # 适应性指标
             volatility_adaptation=0.7,
             trend_adaptation=0.8,
             trade_efficiency=0.75,
             position_efficiency=0.80,
-
             # 新颖性指标
             novelty_score=0.6,
             diversity_score=0.7,
             innovation_index=0.5,
-
             # RL指标
             mean_reward=100.0,
             std_reward=20.0,
             policy_entropy=1.5,
             value_loss=0.1,
             policy_loss=0.05,
-
             # 整体适应度
-            overall_fitness=0.85
+            overall_fitness=0.85,
         )
 
         # 验证关键字段存在

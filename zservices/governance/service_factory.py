@@ -37,7 +37,9 @@ class ServiceRegistry:
         self.logger = logging.getLogger("ServiceRegistry")
 
     def register_service(
-        self, service: ServiceGovernanceBase, config: dict[str, Any] | None = None,
+        self,
+        service: ServiceGovernanceBase,
+        config: dict[str, Any] | None = None,
     ):
         """注册服务实例
 
@@ -153,8 +155,7 @@ class ServiceRegistry:
             return summary
 
     def shutdown_all_services(self):
-        """关闭所有已注册的服务
-        """
+        """关闭所有已注册的服务"""
         with self._lock:
             for name, service in self._services.items():
                 try:
@@ -218,7 +219,9 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
 
             # 创建服务实例
             service = service_class(
-                service_name=service_name, config_manager=self.config_manager, **kwargs,
+                service_name=service_name,
+                config_manager=self.config_manager,
+                **kwargs,
             )
 
             # 自动注册
@@ -257,7 +260,9 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
             raise
 
     def register_service(
-        self, service: ServiceGovernanceBase, config: dict[str, Any] | None = None,
+        self,
+        service: ServiceGovernanceBase,
+        config: dict[str, Any] | None = None,
     ):
         """注册服务实例到工厂注册表
 
@@ -281,7 +286,9 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
         return self.registry.unregister_service(service_name)
 
     def _merge_service_config(
-        self, service_name: str, service_config: dict[str, Any] | None,
+        self,
+        service_name: str,
+        service_config: dict[str, Any] | None,
     ) -> dict[str, Any]:
         """合并服务配置
 
@@ -436,8 +443,7 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
         )
 
     def shutdown(self):
-        """关闭工厂和所有服务
-        """
+        """关闭工厂和所有服务"""
         try:
             self.logger.info("正在关闭服务治理工厂...")
 
@@ -483,8 +489,7 @@ def get_service_factory() -> ServiceGovernanceFactory:
 
 
 def reset_service_factory():
-    """重置全局服务工厂（主要用于测试）
-    """
+    """重置全局服务工厂（主要用于测试）"""
     global _global_service_factory
 
     if _global_service_factory:

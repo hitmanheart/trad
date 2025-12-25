@@ -4,7 +4,6 @@
 融合111目录的优秀设计，支持时序数据的深度特征提取。
 """
 
-
 import torch
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 from torch import nn

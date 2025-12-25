@@ -27,16 +27,16 @@ class TestTrainingManagerOrchestrator:
     def test_initialization(self):
         """Test orchestrator initialization."""
         # Verify basic attributes
-        assert hasattr(self.training_manager, 'active_tasks')
-        assert hasattr(self.training_manager, 'task_queue')
-        assert hasattr(self.training_manager, 'orchestrator_config')
+        assert hasattr(self.training_manager, "active_tasks")
+        assert hasattr(self.training_manager, "task_queue")
+        assert hasattr(self.training_manager, "orchestrator_config")
 
         # Verify default configuration
         config = self.training_manager.orchestrator_config
         assert isinstance(config, dict)
-        assert 'max_concurrent_tasks' in config
-        assert 'task_timeout_seconds' in config
-        assert 'enable_legacy_mode' in config
+        assert "max_concurrent_tasks" in config
+        assert "task_timeout_seconds" in config
+        assert "enable_legacy_mode" in config
 
     def test_submit_task_success(self):
         """Test successful task submission."""
@@ -46,7 +46,7 @@ class TestTrainingManagerOrchestrator:
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.MEDIUM,
             parameters={"epochs": 10, "batch_size": 32},
-            dependencies=[]
+            dependencies=[],
         )
 
         # Submit task
@@ -69,7 +69,7 @@ class TestTrainingManagerOrchestrator:
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.MEDIUM,
             parameters={},
-            dependencies=[]
+            dependencies=[],
         )
         self.training_manager.submit_task(task_config_1)
 
@@ -79,7 +79,7 @@ class TestTrainingManagerOrchestrator:
             task_type=TrainingTaskType.STAGE_TWO,
             priority=TrainingTaskPriority.HIGH,
             parameters={},
-            dependencies=[]
+            dependencies=[],
         )
 
         with pytest.raises(ValueError, match="Task ID already exists"):
@@ -93,7 +93,7 @@ class TestTrainingManagerOrchestrator:
             task_type=TrainingTaskType.MODEL_TRAINING,
             priority=TrainingTaskPriority.MEDIUM,
             parameters={},
-            dependencies=[]
+            dependencies=[],
         )
         self.training_manager.submit_task(task_config)
 
@@ -118,7 +118,7 @@ class TestTrainingManagerOrchestrator:
             task_type=TrainingTaskType.STAGE_ONE,
             priority=TrainingTaskPriority.MEDIUM,
             parameters={},
-            dependencies=[]
+            dependencies=[],
         )
         self.training_manager.submit_task(task_config)
 
@@ -439,7 +439,9 @@ class TestTrainingManagerOrchestrator:
             )
             self.training_manager.submit_task(config)
             # Mark as completed
-            self.training_manager.active_tasks[f"cleanup_test_{i}"].status = TrainingTaskStatus.COMPLETED
+            self.training_manager.active_tasks[
+                f"cleanup_test_{i}"
+            ].status = TrainingTaskStatus.COMPLETED
 
         # Cleanup completed tasks
         cleanup_count = self.training_manager.cleanup_completed_tasks()

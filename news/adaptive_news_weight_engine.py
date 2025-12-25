@@ -146,7 +146,9 @@ class AdaptiveNewsWeightEngine:
                 "smoothing_factor"
             ] * new_weight
             final_weight = np.clip(
-                smoothed_weight, self.config["min_weight"], self.config["max_weight"],
+                smoothed_weight,
+                self.config["min_weight"],
+                self.config["max_weight"],
             )
 
             # Anomaly detection
@@ -160,7 +162,9 @@ class AdaptiveNewsWeightEngine:
                     + np.sign(final_weight - old_weight) * self.config["anomaly_threshold"]
                 )
                 final_weight = np.clip(
-                    final_weight, self.config["min_weight"], self.config["max_weight"],
+                    final_weight,
+                    self.config["min_weight"],
+                    self.config["max_weight"],
                 )
 
             if final_weight != old_weight:
@@ -190,10 +194,11 @@ class AdaptiveNewsWeightEngine:
             logger.error(f"记录权重更新历史失败: {e}")
 
     def trigger_training(self, trigger_type: str, details: dict | None = None):
-        """触发一次训练和评估
-        """
+        """触发一次训练和评估"""
         trigger_record = TrainingTrigger(
-            trigger_time=datetime.utcnow(), trigger_type=trigger_type, details=details or {},
+            trigger_time=datetime.utcnow(),
+            trigger_type=trigger_type,
+            details=details or {},
         )
         logger.info(f"训练已触发: {trigger_record}")
         # In a real scenario, this would publish an event or call another service

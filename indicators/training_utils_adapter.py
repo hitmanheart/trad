@@ -15,12 +15,14 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 logger = logging.getLogger(__name__)
 
+
 class TechnicalIndicators:
     """技术指标工具（training_utils 口径）
 
     注意：
     - 该类用于 `indicators.training_utils_adapter` 的测试/兼容口径；
-    - 与 `indicators.training_adapter.TechnicalIndicators`（特征工程口径）相互独立，避免一处变更影响另一处。
+    - 与 indicators.training_adapter.TechnicalIndicators（特征工程口径）相互独立，
+      避免一处变更影响另一处。
     """
 
     @staticmethod
@@ -84,7 +86,9 @@ class FeatureEngineering:
 
     @staticmethod
     def create_lag_features(
-        data: pd.DataFrame, columns: list[str], lags: list[int],
+        data: pd.DataFrame,
+        columns: list[str],
+        lags: list[int],
     ) -> pd.DataFrame:
         """创建滞后特征
 
@@ -178,7 +182,8 @@ class FeatureEngineering:
 
     @staticmethod
     def create_interaction_features(
-        data: pd.DataFrame, column_pairs: list[tuple[str, str]],
+        data: pd.DataFrame,
+        column_pairs: list[tuple[str, str]],
     ) -> pd.DataFrame:
         """创建交互特征
 
@@ -279,8 +284,8 @@ class FeatureEngineering:
             for window in [5, 10, 20]:
                 rolling_min = prices.rolling(window=window).min()
                 rolling_max = prices.rolling(window=window).max()
-                result_data[f"price_position_{window}"] = (
-                    (prices - rolling_min) / (rolling_max - rolling_min + 1e-8)
+                result_data[f"price_position_{window}"] = (prices - rolling_min) / (
+                    rolling_max - rolling_min + 1e-8
                 )
 
             return result_data
@@ -335,9 +340,7 @@ class FeatureEngineering:
             # 处理 DataFrame 输入
             result_data = data.copy()
             target_columns = (
-                columns
-                if columns is not None
-                else data.select_dtypes(include=[np.number]).columns
+                columns if columns is not None else data.select_dtypes(include=[np.number]).columns
             )
 
             for col in target_columns:
@@ -359,8 +362,8 @@ class FeatureEngineering:
                     IQR = Q3 - Q1
                     lower_bound = Q1 - 1.5 * IQR
                     upper_bound = Q3 + 1.5 * IQR
-                    result_data[f"{col}_anomaly"] = (
-                        (data[col] < lower_bound) | (data[col] > upper_bound)
+                    result_data[f"{col}_anomaly"] = (data[col] < lower_bound) | (
+                        data[col] > upper_bound
                     )
 
             return result_data
@@ -377,7 +380,9 @@ class DataPreprocessing:
 
     @staticmethod
     def handle_missing_values(
-        data: pd.DataFrame, method: str = "forward_fill", columns: list[str] = None,
+        data: pd.DataFrame,
+        method: str = "forward_fill",
+        columns: list[str] = None,
     ) -> pd.DataFrame:
         """处理缺失值
 
@@ -419,7 +424,9 @@ class DataPreprocessing:
 
     @staticmethod
     def normalize_data(
-        data: pd.DataFrame, method: str = "standard", columns: list[str] = None,
+        data: pd.DataFrame,
+        method: str = "standard",
+        columns: list[str] = None,
     ) -> tuple[pd.DataFrame, Any]:
         """数据标准化
 
@@ -435,8 +442,7 @@ class DataPreprocessing:
         try:
             result_data = data.copy()
             target_columns = (
-                columns if columns is not None
-                else data.select_dtypes(include=[np.number]).columns
+                columns if columns is not None else data.select_dtypes(include=[np.number]).columns
             )
 
             if method == "standard":
@@ -479,7 +485,10 @@ class DataPreprocessing:
             y = data[target_column]
 
             X_train, X_test, y_train, y_test = train_test_split(
-                X, y, test_size=test_size, random_state=random_state,
+                X,
+                y,
+                test_size=test_size,
+                random_state=random_state,
             )
 
             return X_train, X_test, y_train, y_test
@@ -493,7 +502,9 @@ class DataPreprocessing:
 
     @staticmethod
     def normalize_features(
-        data: pd.DataFrame, columns: list[str], method: str = "zscore",
+        data: pd.DataFrame,
+        columns: list[str],
+        method: str = "zscore",
     ) -> tuple[pd.DataFrame, dict]:
         """特征标准化（测试兼容方法）
 
@@ -665,7 +676,9 @@ class RiskMetrics:
             return pd.Series(dtype=float, index=prices.index)
 
     @staticmethod
-    def calculate_downside_risk(returns: pd.Series, window: int = 60, mar: float = 0.0) -> pd.Series:
+    def calculate_downside_risk(
+        returns: pd.Series, window: int = 60, mar: float = 0.0
+    ) -> pd.Series:
         """计算滚动下行风险（Downside Risk）"""
         try:
             downside = returns.where(returns < mar, 0.0)
@@ -841,8 +854,9 @@ class ModelUtils:
         return len(errors) == 0, errors
 
     @staticmethod
-    def format_training_result(success: bool, metrics: dict = None,
-                             model_path: str = None, training_time: float = None) -> dict:
+    def format_training_result(
+        success: bool, metrics: dict = None, model_path: str = None, training_time: float = None
+    ) -> dict:
         """格式化训练结果
 
         Args:

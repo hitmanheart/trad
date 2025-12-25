@@ -75,7 +75,10 @@ class UnifiedMapper:
     # ==================== 数据字段映射接口 ====================
 
     def map_data_fields(
-        self, df: pd.DataFrame, source: str, mapping_type: str = "default",
+        self,
+        df: pd.DataFrame,
+        source: str,
+        mapping_type: str = "default",
     ) -> pd.DataFrame:
         """映射数据字段
 
@@ -200,7 +203,9 @@ class UnifiedMapper:
     # ==================== 阈值映射接口 ====================
 
     def map_environment_to_threshold(
-        self, env_indicators: dict[str, float], strategy: str = "default",
+        self,
+        env_indicators: dict[str, float],
+        strategy: str = "default",
     ) -> dict[str, float]:
         """映射环境指标到策略阈值
 

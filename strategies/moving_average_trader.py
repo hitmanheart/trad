@@ -88,8 +88,7 @@ class MovingAverageTrader(BaseTrader):
                     "position": self.position_size,
                     "confidence": 0.8,
                     "reason": (
-                        f"金叉信号：短期MA({current_short:.2f})上穿"
-                        f"长期MA({current_long:.2f})"
+                        f"金叉信号：短期MA({current_short:.2f})上穿长期MA({current_long:.2f})"
                     ),
                 }
             if previous_short >= previous_long and current_short < current_long:
@@ -99,8 +98,7 @@ class MovingAverageTrader(BaseTrader):
                     "position": -self.position_size,
                     "confidence": 0.8,
                     "reason": (
-                        f"死叉信号：短期MA({current_short:.2f})下穿"
-                        f"长期MA({current_long:.2f})"
+                        f"死叉信号：短期MA({current_short:.2f})下穿长期MA({current_long:.2f})"
                     ),
                 }
             # 持有信号

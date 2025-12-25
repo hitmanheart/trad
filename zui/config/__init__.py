@@ -7,7 +7,4 @@ Configuration management for the ZUI framework
 
 from .metrics_config import MetricConfig, MetricsConfigManager
 
-__all__ = [
-    'MetricsConfigManager',
-    'MetricConfig'
-]
+__all__ = ["MetricsConfigManager", "MetricConfig"]

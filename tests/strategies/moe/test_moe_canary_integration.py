@@ -25,8 +25,8 @@ class TestMoECanaryIntegration:
     def setup_method(self):
         """Canary test setup"""
         # Create stable test dataset for canary testing
-        self.canary_stocks = ['000001', '000002', '600000', '600036', '000858']
-        dates = pd.date_range('2023-01-01', periods=50, freq='D')
+        self.canary_stocks = ["000001", "000002", "600000", "600036", "000858"]
+        dates = pd.date_range("2023-01-01", periods=50, freq="D")
 
         # Generate consistent test data
         np.random.seed(42)  # Fixed seed for reproducibility
@@ -38,28 +38,30 @@ class TestMoECanaryIntegration:
             for date in dates:
                 price_change = np.random.randn() * 0.02
 
-                self.canary_data.append({
-                    'stock_code': stock_code,
-                    'date': date,
-                    'open': base_price * (1 + price_change),
-                    'high': base_price * (1 + price_change + abs(np.random.randn() * 0.01)),
-                    'low': base_price * (1 + price_change - abs(np.random.randn() * 0.01)),
-                    'close': base_price * (1 + price_change),
-                    'volume': np.random.randint(10000, 100000),
-                    'pe_ratio': np.random.uniform(8, 40),
-                    'pb_ratio': np.random.uniform(0.8, 4.0),
-                    'roe': np.random.uniform(0.05, 0.25),
-                    'debt_ratio': np.random.uniform(0.1, 0.7)
-                })
+                self.canary_data.append(
+                    {
+                        "stock_code": stock_code,
+                        "date": date,
+                        "open": base_price * (1 + price_change),
+                        "high": base_price * (1 + price_change + abs(np.random.randn() * 0.01)),
+                        "low": base_price * (1 + price_change - abs(np.random.randn() * 0.01)),
+                        "close": base_price * (1 + price_change),
+                        "volume": np.random.randint(10000, 100000),
+                        "pe_ratio": np.random.uniform(8, 40),
+                        "pb_ratio": np.random.uniform(0.8, 4.0),
+                        "roe": np.random.uniform(0.05, 0.25),
+                        "debt_ratio": np.random.uniform(0.1, 0.7),
+                    }
+                )
 
         self.test_df = pd.DataFrame(self.canary_data)
 
         # Baseline performance thresholds
         self.performance_thresholds = {
-            'max_processing_time': 5.0,  # seconds
-            'max_memory_growth': 50,     # MB
-            'min_selection_count': 1,
-            'max_error_rate': 0.05       # 5%
+            "max_processing_time": 5.0,  # seconds
+            "max_memory_growth": 50,  # MB
+            "min_selection_count": 1,
+            "max_error_rate": 0.05,  # 5%
         }
 
     def test_performance_regression_detection(self):
@@ -67,10 +69,10 @@ class TestMoECanaryIntegration:
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = {
             "experts": {"enabled_types": ["trend", "value"], "num_experts": 2},
-            "selection": {"max_selections": 3, "min_confidence": 0.5}
+            "selection": {"max_selections": 3, "min_confidence": 0.5},
         }
 
-        with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
             mock_get_config.return_value = mock_config_manager
 
             coordinator = create_moe_coordinator()
@@ -81,24 +83,24 @@ class TestMoECanaryIntegration:
             processing_time = (datetime.now() - start_time).total_seconds()
 
             # Validate performance against threshold
-            assert processing_time < self.performance_thresholds['max_processing_time'], (
+            assert processing_time < self.performance_thresholds["max_processing_time"], (
                 f"Performance regression detected: {processing_time:.2f}s exceeds "
                 f"threshold {self.performance_thresholds['max_processing_time']}s"
             )
 
             # Validate basic functionality
             assert result is not None
-            assert len(result.selected_stocks) >= self.performance_thresholds['min_selection_count']
+            assert len(result.selected_stocks) >= self.performance_thresholds["min_selection_count"]
 
     def test_memory_usage_monitoring(self):
         """Test memory usage monitoring"""
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = {
             "experts": {"enabled_types": ["trend"], "num_experts": 1},
-            "performance": {"memory_limit_mb": 512}
+            "performance": {"memory_limit_mb": 512},
         }
 
-        with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
             mock_get_config.return_value = mock_config_manager
 
             coordinator = create_moe_coordinator()
@@ -120,7 +122,7 @@ class TestMoECanaryIntegration:
                 memory_growth = (final_memory - initial_memory) / (1024 * 1024)  # MB
 
                 # Validate memory growth
-                assert memory_growth < self.performance_thresholds['max_memory_growth'], (
+                assert memory_growth < self.performance_thresholds["max_memory_growth"], (
                     f"Memory leak detected: {memory_growth:.1f}MB growth exceeds "
                     f"threshold {self.performance_thresholds['max_memory_growth']}MB"
                 )
@@ -130,10 +132,10 @@ class TestMoECanaryIntegration:
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = {
             "experts": {"enabled_types": ["trend", "value"], "num_experts": 2},
-            "selection": {"max_selections": 3}
+            "selection": {"max_selections": 3},
         }
 
-        with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
             mock_get_config.return_value = mock_config_manager
 
             coordinator = create_moe_coordinator()
@@ -164,7 +166,7 @@ class TestMoECanaryIntegration:
             "experts": {"enabled_types": ["trend", "value"], "num_experts": 2}
         }
 
-        with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
             mock_get_config.return_value = mock_config_manager
 
             coordinator = create_moe_coordinator()
@@ -194,7 +196,7 @@ class TestMoECanaryIntegration:
             error_rate = error_count / total_cases
 
             # Validate error rate
-            assert error_rate <= self.performance_thresholds['max_error_rate'], (
+            assert error_rate <= self.performance_thresholds["max_error_rate"], (
                 f"High error rate detected: {error_rate:.2%} exceeds "
                 f"threshold {self.performance_thresholds['max_error_rate']:.2%}"
             )
@@ -203,14 +205,10 @@ class TestMoECanaryIntegration:
         """Test resource utilization monitoring"""
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = {
-            "performance": {
-                "batch_size": 16,
-                "enable_gpu": False,
-                "memory_limit_mb": 256
-            }
+            "performance": {"batch_size": 16, "enable_gpu": False, "memory_limit_mb": 256}
         }
 
-        with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
             mock_get_config.return_value = mock_config_manager
 
             coordinator = create_moe_coordinator()
@@ -228,7 +226,7 @@ class TestMoECanaryIntegration:
             assert processing_time < 10.0  # Should complete within 10 seconds
 
             # Check if performance metrics are captured
-            if hasattr(result, 'performance_metrics'):
+            if hasattr(result, "performance_metrics"):
                 metrics = result.performance_metrics
                 if metrics:
                     assert isinstance(metrics, dict)
@@ -238,10 +236,10 @@ class TestMoECanaryIntegration:
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = {
             "experts": {"enabled_types": ["trend"], "num_experts": 1},
-            "selection": {"max_selections": 2}
+            "selection": {"max_selections": 2},
         }
 
-        with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
             mock_get_config.return_value = mock_config_manager
 
             coordinator = create_moe_coordinator()
@@ -270,23 +268,23 @@ class TestMoECanaryIntegration:
         config_scenarios = [
             {
                 "experts": {"enabled_types": ["trend"], "num_experts": 1},
-                "selection": {"max_selections": 1}
+                "selection": {"max_selections": 1},
             },
             {
                 "experts": {"enabled_types": ["trend", "value"], "num_experts": 2},
-                "selection": {"max_selections": 3}
+                "selection": {"max_selections": 3},
             },
             {
                 "experts": {"enabled_types": ["trend", "value", "momentum"], "num_experts": 3},
-                "selection": {"max_selections": 5}
-            }
+                "selection": {"max_selections": 5},
+            },
         ]
 
         for config in config_scenarios:
             mock_config_manager = Mock()
             mock_config_manager.get_config.return_value = config
 
-            with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+            with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
                 mock_get_config.return_value = mock_config_manager
 
                 coordinator = create_moe_coordinator()
@@ -303,7 +301,7 @@ class TestMoECanaryIntegration:
             "experts": {"enabled_types": ["trend"], "num_experts": 1}
         }
 
-        with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
             mock_get_config.return_value = mock_config_manager
 
             coordinator = create_moe_coordinator()
@@ -311,11 +309,11 @@ class TestMoECanaryIntegration:
             # Test edge cases
             edge_cases = [
                 # Single stock
-                (['000001'], self.test_df),
+                (["000001"], self.test_df),
                 # Duplicate stocks
-                (['000001', '000001'], self.test_df),
+                (["000001", "000001"], self.test_df),
                 # Stocks with limited data
-                (['000001'], self.test_df[self.test_df['stock_code'] == '000001']),
+                (["000001"], self.test_df[self.test_df["stock_code"] == "000001"]),
             ]
 
             for stocks, data in edge_cases:
@@ -333,10 +331,10 @@ class TestMoECanaryIntegration:
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = {
             "experts": {"enabled_types": ["trend", "value"], "num_experts": 2},
-            "selection": {"max_selections": 3}
+            "selection": {"max_selections": 3},
         }
 
-        with patch('strategies.moe.moe_coordinator.get_unified_config') as mock_get_config:
+        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
             mock_get_config.return_value = mock_config_manager
 
             coordinator = create_moe_coordinator()

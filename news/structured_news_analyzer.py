@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""结构化新闻分析器
-"""
+"""结构化新闻分析器"""
 
 
 class StructuredNewsAnalyzer:

@@ -89,7 +89,10 @@ def get_filtered_alerts_mock(
             "title": ["价格异常", "成交量异常", "涨停监测", "资金流向", "技术指标"][i % 5],
             "severity": ["high", "medium", "info"][i % 3],
             "type": ["price", "volume", "limit_up", "money_flow", "indicator"][i % 5],
-            "symbol": f"{['600519', '000001', '300750', '601318', '000858'][i % 5]}.{'SH' if i % 2 == 0 else 'SZ'}",
+            "symbol": (
+                f"{['600519', '000001', '300750', '601318', '000858'][i % 5]}"
+                f".{'SH' if i % 2 == 0 else 'SZ'}"
+            ),
             "message": f"告警消息 {i}",
             "timestamp": datetime.now() - timedelta(hours=i),
             "status": "resolved" if i % 3 == 0 else "active",
@@ -115,9 +118,7 @@ def get_filtered_alerts_mock(
     if date_filter:
         start_date, end_date = date_filter
         filtered = [
-            alert
-            for alert in filtered
-            if start_date <= alert["timestamp"].date() <= end_date
+            alert for alert in filtered if start_date <= alert["timestamp"].date() <= end_date
         ]
 
     return filtered

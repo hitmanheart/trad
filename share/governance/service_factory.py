@@ -26,6 +26,7 @@ class ServiceGovernanceBase:
         # 如果没有传入 config_manager，则创建默认的 UnifiedConfigManager
         if config_manager is None:
             from config.unified_config_v2 import UnifiedConfigManagerV2
+
             self.config_manager = UnifiedConfigManagerV2()
         else:
             self.config_manager = config_manager

@@ -216,7 +216,8 @@ class RLStrategyAdapter(BaseTrader):
 
 
 def create_rl_strategy_adapter(
-    model: Any, config: dict[str, Any] | None = None,
+    model: Any,
+    config: dict[str, Any] | None = None,
 ) -> RLStrategyAdapter:
     """创建强化学习策略适配器实例的工厂函数
 
@@ -270,9 +271,14 @@ def create_enhanced_rl_strategy_adapter(
             if "net_arch" in enhanced_config.policy_kwargs:
                 net_arch = enhanced_config.policy_kwargs["net_arch"]
                 if isinstance(net_arch, list) and len(net_arch) > 0:
-                    adapter_config["state_dim"] = net_arch[0] if isinstance(
-                        net_arch[0], int,
-                    ) else 10
+                    adapter_config["state_dim"] = (
+                        net_arch[0]
+                        if isinstance(
+                            net_arch[0],
+                            int,
+                        )
+                        else 10
+                    )
 
         # 设置默认参数
         adapter_config.setdefault("state_dim", 10)

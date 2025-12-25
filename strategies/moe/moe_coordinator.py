@@ -47,6 +47,7 @@ class MoEMode(Enum):
     FULL_MOE = "full_moe"  # 完整MoE模式
     SINGLE_EXPERT = "single_expert"  # 单专家模式
     ENSEMBLE = "ensemble"  # 集成模式（均等权重）
+    WEIGHTED_ENSEMBLE = "weighted_ensemble"  # 加权集成模式
     ADAPTIVE = "adaptive"  # 自适应模式
 
 
@@ -124,6 +125,7 @@ class MoESelectionResult:
     trace_id: str
     timestamp: datetime
     debug_info: dict[str, Any] = field(default_factory=dict)
+    performance_metrics: dict[str, Any] = field(default_factory=dict)
 
 
 class MoECoordinator:
@@ -161,7 +163,9 @@ class MoECoordinator:
 
         # 选择聚合策略（用于契约测试与配置管理）
         try:
-            selection_cfg = self.config.get("selection", {}) if isinstance(self.config, dict) else {}
+            selection_cfg = (
+                self.config.get("selection", {}) if isinstance(self.config, dict) else {}
+            )
             agg = selection_cfg.get("aggregation_strategy", "weighted_average")
             self.aggregation_strategy = AggregationStrategy(str(agg))
         except Exception:
@@ -233,6 +237,7 @@ class MoECoordinator:
                 trace_id=trace_id,
                 timestamp=datetime.now(),
                 debug_info={"reason": "empty_candidates"},
+                stock_scores={},
             )
 
         # De-duplicate while preserving order.
@@ -269,6 +274,7 @@ class MoECoordinator:
                 "unique_candidate_count": len(unique_candidates),
                 "data_rows": int(len(market_data)) if hasattr(market_data, "__len__") else None,
             },
+            performance_metrics={"selection_latency_ms": None},
         )
 
     def make_decision(

@@ -233,9 +233,7 @@ class IDataOrchestrationService(ABC):
         pass
 
     @abstractmethod
-    def get_orchestration_history(
-        self, limit: int = 100, offset: int = 0
-    ) -> list[dict[str, Any]]:
+    def get_orchestration_history(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
         """获取编排任务历史
         Args:
             limit: 返回记录数限制

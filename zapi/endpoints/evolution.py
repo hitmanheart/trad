@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,26 +10,46 @@ from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 
 router = APIRouter(prefix="/api/v1", tags=["evolution"])
 
-# 创建依赖注入类型名
-DbDependency = Annotated["EvolutionDatabaseAdapter", Depends(lambda: get_db_adapter())]
-
 
 class EvolutionDatabaseAdapter(_MongoPersistenceAdapter):
     """Compatibility alias for legacy tests and patch points."""
 
 
+_DB_ADAPTER_SINGLETON: EvolutionDatabaseAdapter | None = None
+
+
+def _create_db_adapter() -> EvolutionDatabaseAdapter:
+    """内部工厂，便于单元测试 patch。"""
+    return EvolutionDatabaseAdapter()
+
+
 def get_db_adapter() -> EvolutionDatabaseAdapter:
-    """获取 DB 适配器（兼容旧 patch 路径）。
-
-    - 旧测试 patch `api.endpoints.get_db_adapter`；这里每次运行期从该模块获取，确保 patch 生效。
-    - 默认保持 legacy 单例逻辑，由 `api.endpoints.get_db_adapter` 内部控制。
-    """
+    """获取 DB 适配器（本地单例，优先尊重 api.endpoints 的 patch）。"""
+    global _DB_ADAPTER_SINGLETON
+    # 若外部通过 api.endpoints.get_db_adapter 做了 patch，则优先使用
     try:
-        from api import endpoints as legacy_endpoints
+        legacy_endpoints = import_module("api.endpoints")
+        legacy_func = getattr(legacy_endpoints, "get_db_adapter", None)
+        if legacy_func is not None and legacy_func is not get_db_adapter:
+            return legacy_func()
+    except HTTPException:
+        raise
+    except ModuleNotFoundError:
+        # 兼容缺少 legacy 模块的场景，继续走本地单例
+        pass
+    except Exception as exc:  # pragma: no cover - 保持接口一致的错误口径
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-        return legacy_endpoints.get_db_adapter()  # 委托给兼容层，避免重复单例与 patch 失效
+    try:
+        if _DB_ADAPTER_SINGLETON is None:
+            _DB_ADAPTER_SINGLETON = _create_db_adapter()
+        return _DB_ADAPTER_SINGLETON
     except Exception as exc:  # pragma: no cover - 保护性转换为 HTTP 异常
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+# 创建依赖注入类型名（在函数定义后注册，便于依赖覆盖）
+DbDependency = Annotated["EvolutionDatabaseAdapter", Depends(get_db_adapter)]
 
 
 @router.get("/", response_model=dict)

@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 
 class ArchitectureGuidanceChecker:
@@ -22,7 +22,11 @@ class ArchitectureGuidanceChecker:
 
     def extract_tech_stack_from_readme(self) -> dict[str, list[str]]:
         """Extract technology stack from README.md"""
-        tech_stack = {"required_services": [], "cache": [], "database": []}
+        tech_stack: dict[str, list[str]] = {
+            "required_services": [],
+            "cache": [],
+            "database": [],
+        }
         try:
             with open(self.readme_path, encoding="utf-8") as f:
                 content = f.read()

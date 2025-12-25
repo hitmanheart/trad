@@ -73,7 +73,9 @@ ErrorCode.BIZ_TRADER_001 = ErrorCode(ErrorCategory.BUSINESS, "BIZ_TRADER_001", "
 ErrorCode.BIZ_FUNDS_001 = ErrorCode(ErrorCategory.BUSINESS, "BIZ_FUNDS_001", "资金不足")
 
 ErrorCode.VALIDATION_INVALID_PARAM = ErrorCode(
-    ErrorCategory.VALIDATION, "VALIDATION_001", "参数验证失败",
+    ErrorCategory.VALIDATION,
+    "VALIDATION_001",
+    "参数验证失败",
 )
 ErrorCode.VAL_FORMAT_001 = ErrorCode(ErrorCategory.VALIDATION, "VAL_FORMAT_001", "格式验证失败")
 ErrorCode.VAL_RANGE_001 = ErrorCode(ErrorCategory.VALIDATION, "VAL_RANGE_001", "范围验证失败")

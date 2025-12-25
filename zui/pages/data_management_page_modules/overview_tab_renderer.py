@@ -100,9 +100,7 @@ def render_overview_tab(page_instance) -> None:
                 # Pad or truncate to match dates length
                 if len(update_counts) < len(dates):
                     # Extend with last value
-                    update_counts.extend(
-                        [update_counts[-1]] * (len(dates) - len(update_counts))
-                    )
+                    update_counts.extend([update_counts[-1]] * (len(dates) - len(update_counts)))
                 else:
                     # Truncate to match dates length
                     update_counts = update_counts[: len(dates)]

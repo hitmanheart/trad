@@ -135,18 +135,18 @@ class UnifiedTrainingEngine(ABC):
         if not isinstance(config, TrainingConfig):
             # Compatibility shim: accept contract-style TrainingConfig (share.contracts)
             # and coerce to the local TrainingConfig dataclass used by training engines.
-            mode_value = getattr(config, 'mode', None)
+            mode_value = getattr(config, "mode", None)
             if mode_value is None:
-                mode_value = getattr(config, 'training_mode', None)
-            raw_mode = str(getattr(mode_value, 'value', mode_value)).lower()
-            if 'reinforcement' in raw_mode or raw_mode in ('rl',):
+                mode_value = getattr(config, "training_mode", None)
+            raw_mode = str(getattr(mode_value, "value", mode_value)).lower()
+            if "reinforcement" in raw_mode or raw_mode in ("rl",):
                 mode = TrainingMode.REINFORCEMENT_LEARNING
-            elif 'supervised' in raw_mode or raw_mode in ('sl',):
+            elif "supervised" in raw_mode or raw_mode in ("sl",):
                 mode = TrainingMode.SUPERVISED_LEARNING
             else:
                 mode = TrainingMode.HYBRID
 
-            model_type = getattr(config, 'model_type', None)
+            model_type = getattr(config, "model_type", None)
             if model_type is None:
                 model_type = ModelType.NEURAL_NETWORK
             elif isinstance(model_type, str):
@@ -155,25 +155,24 @@ class UnifiedTrainingEngine(ABC):
                 except Exception:
                     model_type = ModelType.NEURAL_NETWORK
 
-            random_seed = getattr(config, 'random_seed', None)
+            random_seed = getattr(config, "random_seed", None)
             if random_seed is None:
-                random_seed = getattr(config, 'seed', None)
+                random_seed = getattr(config, "seed", None)
 
             config = TrainingConfig(
                 mode=mode,
                 model_type=model_type,
-                epochs=int(getattr(config, 'epochs', 100) or 100),
-                batch_size=int(getattr(config, 'batch_size', 32) or 32),
-                learning_rate=float(getattr(config, 'learning_rate', 0.001) or 0.001),
-                validation_split=float(getattr(config, 'validation_split', 0.2) or 0.2),
-                device=str(getattr(config, 'device', 'cpu') or 'cpu'),
+                epochs=int(getattr(config, "epochs", 100) or 100),
+                batch_size=int(getattr(config, "batch_size", 32) or 32),
+                learning_rate=float(getattr(config, "learning_rate", 0.001) or 0.001),
+                validation_split=float(getattr(config, "validation_split", 0.2) or 0.2),
+                device=str(getattr(config, "device", "cpu") or "cpu"),
                 random_seed=int(random_seed) if random_seed is not None else None,
-                custom_params=dict(getattr(config, 'custom_params', {}) or {}),
+                custom_params=dict(getattr(config, "custom_params", {}) or {}),
             )
 
         if not isinstance(config, TrainingConfig):
             raise TypeError(f"config参数必须是TrainingConfig类型，实际类型: {type(config)}")
-
 
         self.config = config
         self.trader_id = trader_id or self.__class__.__name__
@@ -193,7 +192,6 @@ class UnifiedTrainingEngine(ABC):
     def _set_random_seed(self, seed: int):
         """设置随机种子以确保结果可重现"""
         import random
-
 
         random.seed(seed)
         np.random.seed(seed)

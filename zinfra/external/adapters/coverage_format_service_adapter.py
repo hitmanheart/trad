@@ -19,7 +19,9 @@ except (ImportError, AttributeError):
     # 创建占位符异常类
     class KernelValidationError(Exception):
         """占位符异常类，用于保持兼容性"""
+
         pass
+
 
 from zinfra.base.audit import generate_trace_id
 

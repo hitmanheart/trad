@@ -4,6 +4,7 @@
 文件名：monitor_simple.py
 主要职责：从 MongoDB 任务队列读取运行中任务，循环输出下载/任务进度信息（运维/排障用）。
 """
+
 import sys
 import time
 from datetime import datetime
@@ -36,7 +37,7 @@ def monitor_download():
             break
 
         task = running_tasks[0]
-        task_id = str(task['_id'])[:8]
+        task_id = str(task["_id"])[:8]
 
         print(f"\n{'=' * 80}")
         print(f"📈 进度报告 #{iteration} - {current_time}")
@@ -53,6 +54,7 @@ def monitor_download():
     tm.close()
     print("\n✅ 监控结束")
 
+
 if __name__ == "__main__":
     try:
         monitor_download()
@@ -61,4 +63,5 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"\n\n❌ 监控失败: {e}")
         import traceback
+
         traceback.print_exc()

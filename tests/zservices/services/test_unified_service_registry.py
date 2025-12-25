@@ -122,15 +122,21 @@ class TestUnifiedServiceRegistry:
         )
         self.registry.register_service(reg)
 
-        assert self.registry.update_service_state("test_service", ServiceLifecycleState.RUNNING) is True
+        assert (
+            self.registry.update_service_state("test_service", ServiceLifecycleState.RUNNING)
+            is True
+        )
         assert self.registry.get_service("test_service").state == ServiceLifecycleState.RUNNING
 
     def test_update_service_state_not_found(self):
         """update_service_state returns False for missing service."""
-        assert self.registry.update_service_state(
-            "non_existent_service",
-            ServiceLifecycleState.RUNNING,
-        ) is False
+        assert (
+            self.registry.update_service_state(
+                "non_existent_service",
+                ServiceLifecycleState.RUNNING,
+            )
+            is False
+        )
 
     def test_health_check_default_and_custom_checker(self):
         """health_check uses default state check or a registered custom checker."""

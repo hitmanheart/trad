@@ -340,7 +340,9 @@ class ServiceContractTester:
             )
 
     def _check_performance_requirements(
-        self, test_case: TestCase, execution_time_ms: float,
+        self,
+        test_case: TestCase,
+        execution_time_ms: float,
     ) -> bool:
         """检查性能要求"""
         if test_case.test_type == ContractTestType.PERFORMANCE_CONTRACT:
@@ -348,7 +350,9 @@ class ServiceContractTester:
         return True
 
     def _check_expected_errors(
-        self, test_case: TestCase, actual_output: dict[str, Any],
+        self,
+        test_case: TestCase,
+        actual_output: dict[str, Any],
     ) -> bool:
         """检查错误"""
         if test_case.expected_errors:

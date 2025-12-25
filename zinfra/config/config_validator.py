@@ -28,11 +28,11 @@ class ConfigValidator:
     def _setup_default_validators(self) -> None:
         """设置默认验证器"""
         self.validators = {
-            'required': self._validate_required,
-            'type': self._validate_type,
-            'range': self._validate_range,
-            'enum': self._validate_enum,
-            'pattern': self._validate_pattern
+            "required": self._validate_required,
+            "type": self._validate_type,
+            "range": self._validate_range,
+            "enum": self._validate_enum,
+            "pattern": self._validate_pattern,
         }
 
     def validate(self, config: dict[str, Any], rules: dict[str, Any] | None = None) -> bool:
@@ -60,7 +60,7 @@ class ConfigValidator:
 
         for key, rule in rules.items():
             if key not in config:
-                if rule.get('required', False):
+                if rule.get("required", False):
                     self.errors.append(f"缺少必需配置项: {key}")
                 continue
 
@@ -87,12 +87,12 @@ class ConfigValidator:
         actual_type = type(value).__name__.lower()
 
         type_mapping = {
-            'str': ['str', 'string'],
-            'int': ['int', 'integer'],
-            'float': ['float', 'double'],
-            'bool': ['bool', 'boolean'],
-            'list': ['list', 'array'],
-            'dict': ['dict', 'object']
+            "str": ["str", "string"],
+            "int": ["int", "integer"],
+            "float": ["float", "double"],
+            "bool": ["bool", "boolean"],
+            "list": ["list", "array"],
+            "dict": ["dict", "object"],
         }
 
         if expected_type in type_mapping:
@@ -106,8 +106,8 @@ class ConfigValidator:
         if not isinstance(value, (int, float)):
             return ""
 
-        min_val = config.get('min')
-        max_val = config.get('max')
+        min_val = config.get("min")
+        max_val = config.get("max")
 
         if min_val is not None and value < min_val:
             return f"配置项 {key} 值 {value} 小于最小值 {min_val}"
@@ -194,8 +194,7 @@ def set_global_config_validator(validator: ConfigValidator) -> None:
 
 
 def reset_global_config_validator() -> None:
-    """重置全局配置验证器
-    """
+    """重置全局配置验证器"""
     global _global_config_validator
     _global_config_validator = None
 

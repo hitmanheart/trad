@@ -35,9 +35,9 @@ class TestCoreServicesMigrationIntegration:
 
         # Set service registry return values
         service_map = {
-            'data_manager': self.mock_data_manager,
-            'cache_manager': self.mock_cache_manager,
-            'config_manager': self.mock_config_manager
+            "data_manager": self.mock_data_manager,
+            "cache_manager": self.mock_cache_manager,
+            "config_manager": self.mock_config_manager,
         }
         self.mock_service_registry.get_service.side_effect = lambda name: service_map.get(name)
 
@@ -48,7 +48,7 @@ class TestCoreServicesMigrationIntegration:
         self.mock_cache_manager.set.return_value = True
 
         # Set data manager behavior
-        test_data = pd.DataFrame({'symbol': ['000001'], 'price': [10.0]})
+        test_data = pd.DataFrame({"symbol": ["000001"], "price": [10.0]})
         self.mock_data_manager.get_data.return_value = test_data
 
         # Simulate data retrieval with cache
@@ -70,12 +70,12 @@ class TestCoreServicesMigrationIntegration:
             return data
 
         # Execute test
-        result = get_data_with_cache('stock', '000001')
+        result = get_data_with_cache("stock", "000001")
 
         # Verify call sequence
-        self.mock_cache_manager.get.assert_called_once_with('stock:000001')
-        self.mock_data_manager.get_data.assert_called_once_with(data_type='stock', symbol='000001')
-        self.mock_cache_manager.set.assert_called_once_with('stock:000001', test_data, ttl=3600)
+        self.mock_cache_manager.get.assert_called_once_with("stock:000001")
+        self.mock_data_manager.get_data.assert_called_once_with(data_type="stock", symbol="000001")
+        self.mock_cache_manager.set.assert_called_once_with("stock:000001", test_data, ttl=3600)
 
         # Verify return result
         assert result is not None
@@ -83,19 +83,20 @@ class TestCoreServicesMigrationIntegration:
 
     def test_service_registry_dependency_injection_integration(self):
         """Test service registry dependency injection integration"""
+
         # Simulate service initialization process
         class MockBusinessService:
             def __init__(self, service_registry):
-                self.data_manager = service_registry.get_service('data_manager')
-                self.cache_manager = service_registry.get_service('cache_manager')
-                self.config_manager = service_registry.get_service('config_manager')
+                self.data_manager = service_registry.get_service("data_manager")
+                self.cache_manager = service_registry.get_service("cache_manager")
+                self.config_manager = service_registry.get_service("config_manager")
 
             def process_data(self, symbol):
                 # Get configuration (only verify config retrieval, not save result)
-                self.config_manager.get_config('data_processing')
+                self.config_manager.get_config("data_processing")
 
                 # Get data
-                data = self.data_manager.get_data('stock', symbol)
+                data = self.data_manager.get_data("stock", symbol)
 
                 # Cache result
                 cache_key = f"processed:{symbol}"
@@ -104,10 +105,10 @@ class TestCoreServicesMigrationIntegration:
                 return data
 
         # Set configuration manager behavior
-        self.mock_config_manager.get_config.return_value = {'batch_size': 100}
+        self.mock_config_manager.get_config.return_value = {"batch_size": 100}
 
         # Set data manager behavior
-        test_data = pd.DataFrame({'symbol': ['000001'], 'price': [10.0]})
+        test_data = pd.DataFrame({"symbol": ["000001"], "price": [10.0]})
         self.mock_data_manager.get_data.return_value = test_data
 
         # Set cache manager behavior
@@ -117,7 +118,7 @@ class TestCoreServicesMigrationIntegration:
         business_service = MockBusinessService(self.mock_service_registry)
 
         # Execute business logic (only verify process execution, not save result)
-        business_service.process_data('000001')
+        business_service.process_data("000001")
 
         # Verify dependency injection correct
         assert business_service.data_manager is self.mock_data_manager
@@ -125,24 +126,16 @@ class TestCoreServicesMigrationIntegration:
         assert business_service.config_manager is self.mock_config_manager
 
         # Verify business process calls
-        self.mock_config_manager.get_config.assert_called_once_with('data_processing')
-        self.mock_data_manager.get_data.assert_called_once_with('stock', '000001')
-        self.mock_cache_manager.set.assert_called_once_with('processed:000001', test_data)
+        self.mock_config_manager.get_config.assert_called_once_with("data_processing")
+        self.mock_data_manager.get_data.assert_called_once_with("stock", "000001")
+        self.mock_cache_manager.set.assert_called_once_with("processed:000001", test_data)
 
     def test_configuration_driven_service_behavior_integration(self):
         """Test configuration-driven service behavior integration"""
         # Set different configuration scenarios
         config_scenarios = [
-            {
-                'cache_enabled': True,
-                'cache_ttl': 3600,
-                'data_source': 'mongodb'
-            },
-            {
-                'cache_enabled': False,
-                'cache_ttl': 0,
-                'data_source': 'redis'
-            }
+            {"cache_enabled": True, "cache_ttl": 3600, "data_source": "mongodb"},
+            {"cache_enabled": False, "cache_ttl": 0, "data_source": "redis"},
         ]
 
         for config in config_scenarios:
@@ -151,35 +144,35 @@ class TestCoreServicesMigrationIntegration:
 
             # Simulate configuration-driven data retrieval
             def get_data_with_config(symbol):
-                config = self.mock_config_manager.get_config('data_service')
+                config = self.mock_config_manager.get_config("data_service")
 
-                if config['cache_enabled']:
+                if config["cache_enabled"]:
                     # Cache-enabled flow
                     cache_key = f"data:{symbol}"
                     cached_data = self.mock_cache_manager.get(cache_key)
                     if cached_data:
                         return cached_data
 
-                    data = self.mock_data_manager.get_data('stock', symbol)
-                    self.mock_cache_manager.set(cache_key, data, ttl=config['cache_ttl'])
+                    data = self.mock_data_manager.get_data("stock", symbol)
+                    self.mock_cache_manager.set(cache_key, data, ttl=config["cache_ttl"])
                     return data
                 else:
                     # No-cache flow
-                    return self.mock_data_manager.get_data('stock', symbol)
+                    return self.mock_data_manager.get_data("stock", symbol)
 
             # Set mock return values
             self.mock_cache_manager.get.return_value = None
             self.mock_cache_manager.set.return_value = True
-            test_data = pd.DataFrame({'symbol': ['000001'], 'price': [10.0]})
+            test_data = pd.DataFrame({"symbol": ["000001"], "price": [10.0]})
             self.mock_data_manager.get_data.return_value = test_data
 
             # Execute test (only verify process execution, not save result)
-            get_data_with_config('000001')
+            get_data_with_config("000001")
 
             # Verify configuration-driven behavior
-            self.mock_config_manager.get_config.assert_called_with('data_service')
+            self.mock_config_manager.get_config.assert_called_with("data_service")
 
-            if config['cache_enabled']:
+            if config["cache_enabled"]:
                 self.mock_cache_manager.get.assert_called()
                 self.mock_cache_manager.set.assert_called()
 
@@ -195,7 +188,7 @@ class TestCoreServicesMigrationIntegration:
 
         def get_data_with_error_handling(symbol):
             try:
-                return self.mock_data_manager.get_data('stock', symbol)
+                return self.mock_data_manager.get_data("stock", symbol)
             except ConnectionError as e:
                 # Record error to cache
                 error_key = f"error:data:{symbol}"
@@ -207,13 +200,11 @@ class TestCoreServicesMigrationIntegration:
 
         # Execute test
         with pytest.raises(ConnectionError):
-            get_data_with_error_handling('000001')
+            get_data_with_error_handling("000001")
 
         # Verify error recorded to cache
         self.mock_cache_manager.set.assert_called_once_with(
-            'error:data:000001',
-            'Database connection failed',
-            ttl=300
+            "error:data:000001", "Database connection failed", ttl=300
         )
 
     def test_concurrent_service_access_integration(self):
@@ -221,7 +212,7 @@ class TestCoreServicesMigrationIntegration:
         # Set service behavior
         self.mock_cache_manager.get.return_value = None
         self.mock_cache_manager.set.return_value = True
-        test_data = pd.DataFrame({'symbol': ['000001'], 'price': [10.0]})
+        test_data = pd.DataFrame({"symbol": ["000001"], "price": [10.0]})
         self.mock_data_manager.get_data.return_value = test_data
 
         def concurrent_data_access(symbol, results_list):
@@ -233,7 +224,7 @@ class TestCoreServicesMigrationIntegration:
                 cached = self.mock_cache_manager.get(cache_key)
                 if cached is None:
                     # Get data
-                    data = self.mock_data_manager.get_data('stock', symbol)
+                    data = self.mock_data_manager.get_data("stock", symbol)
                     # Set cache
                     self.mock_cache_manager.set(cache_key, data)
                     results_list.append(data)
@@ -247,10 +238,7 @@ class TestCoreServicesMigrationIntegration:
         results = []
 
         for i in range(5):
-            thread = threading.Thread(
-                target=concurrent_data_access,
-                args=(f'00000{i}', results)
-            )
+            thread = threading.Thread(target=concurrent_data_access, args=(f"00000{i}", results))
             threads.append(thread)
             thread.start()
 
@@ -266,19 +254,19 @@ class TestCoreServicesMigrationIntegration:
         """Test service health monitoring integration"""
         # Set health check return values
         health_statuses = {
-            'data_manager': {'status': 'healthy', 'response_time': 0.005},
-            'cache_manager': {'status': 'healthy', 'response_time': 0.002},
-            'config_manager': {'status': 'healthy', 'response_time': 0.001}
+            "data_manager": {"status": "healthy", "response_time": 0.005},
+            "cache_manager": {"status": "healthy", "response_time": 0.002},
+            "config_manager": {"status": "healthy", "response_time": 0.001},
         }
 
         def health_check_side_effect(service_name):
-            return health_statuses.get(service_name, {'status': 'unknown'})
+            return health_statuses.get(service_name, {"status": "unknown"})
 
         self.mock_service_registry.health_check.side_effect = health_check_side_effect
 
         # Simulate health monitoring service
         def monitor_services():
-            services = ['data_manager', 'cache_manager', 'config_manager']
+            services = ["data_manager", "cache_manager", "config_manager"]
             health_report = {}
 
             for service in services:
@@ -292,14 +280,16 @@ class TestCoreServicesMigrationIntegration:
 
         # Verify health report
         assert len(report) == 3
-        assert all(service in report for service in ['data_manager', 'cache_manager', 'config_manager'])
-        assert all(report[service]['status'] == 'healthy' for service in report)
+        assert all(
+            service in report for service in ["data_manager", "cache_manager", "config_manager"]
+        )
+        assert all(report[service]["status"] == "healthy" for service in report)
 
     def test_data_consistency_across_services_integration(self):
         """Test data consistency across services integration"""
         # Simulate data update scenario
-        original_data = pd.DataFrame({'symbol': ['000001'], 'price': [10.0]})
-        updated_data = pd.DataFrame({'symbol': ['000001'], 'price': [12.0]})
+        original_data = pd.DataFrame({"symbol": ["000001"], "price": [10.0]})
+        updated_data = pd.DataFrame({"symbol": ["000001"], "price": [12.0]})
 
         # Set initial state
         self.mock_data_manager.get_data.return_value = original_data
@@ -307,15 +297,15 @@ class TestCoreServicesMigrationIntegration:
 
         def update_data_with_consistency(symbol, new_data):
             # 1. Update data manager
-            self.mock_data_manager.save_data('stock', symbol, new_data)
+            self.mock_data_manager.save_data("stock", symbol, new_data)
 
             # 2. Invalidate related caches
-            cache_keys = [f'stock:{symbol}', f'processed:{symbol}', f'stats:{symbol}']
+            cache_keys = [f"stock:{symbol}", f"processed:{symbol}", f"stats:{symbol}"]
             for key in cache_keys:
                 self.mock_cache_manager.delete(key)
 
             # 3. Warm up cache
-            self.mock_cache_manager.set(f'stock:{symbol}', new_data, ttl=3600)
+            self.mock_cache_manager.set(f"stock:{symbol}", new_data, ttl=3600)
 
         # Set mock behavior
         self.mock_data_manager.save_data.return_value = True
@@ -323,31 +313,26 @@ class TestCoreServicesMigrationIntegration:
         self.mock_cache_manager.set.return_value = True
 
         # Execute data update
-        update_data_with_consistency('000001', updated_data)
+        update_data_with_consistency("000001", updated_data)
 
         # Verify data consistency operations
-        self.mock_data_manager.save_data.assert_called_once_with('stock', '000001', updated_data)
+        self.mock_data_manager.save_data.assert_called_once_with("stock", "000001", updated_data)
 
         # Verify cache invalidation calls
         expected_delete_calls = [
-            call('stock:000001'),
-            call('processed:000001'),
-            call('stats:000001')
+            call("stock:000001"),
+            call("processed:000001"),
+            call("stats:000001"),
         ]
         self.mock_cache_manager.delete.assert_has_calls(expected_delete_calls, any_order=True)
 
         # Verify cache warm-up
-        self.mock_cache_manager.set.assert_called_with('stock:000001', updated_data, ttl=3600)
+        self.mock_cache_manager.set.assert_called_with("stock:000001", updated_data, ttl=3600)
 
     def test_service_lifecycle_integration(self):
         """Test service lifecycle integration"""
         # Simulate service startup sequence
-        startup_sequence = [
-            'config_manager',
-            'cache_manager',
-            'data_manager',
-            'business_services'
-        ]
+        startup_sequence = ["config_manager", "cache_manager", "data_manager", "business_services"]
 
         # Set service startup behavior
         self.mock_service_registry.start_service.return_value = True
@@ -384,8 +369,8 @@ class TestCoreServicesMigrationIntegration:
     def test_configuration_hot_reload_integration(self):
         """Test configuration hot reload integration"""
         # Initial configuration
-        initial_config = {'cache_ttl': 3600, 'batch_size': 100}
-        updated_config = {'cache_ttl': 7200, 'batch_size': 200}
+        initial_config = {"cache_ttl": 3600, "batch_size": 100}
+        updated_config = {"cache_ttl": 7200, "batch_size": 200}
 
         # Set configuration manager behavior
         config_versions = [initial_config, updated_config]
@@ -402,11 +387,11 @@ class TestCoreServicesMigrationIntegration:
         # Simulate configuration hot reload scenario
         def service_with_hot_reload():
             # First config retrieval
-            config1 = self.mock_config_manager.get_config('service_config')
+            config1 = self.mock_config_manager.get_config("service_config")
 
             # Simulate config update notification
             # Second config retrieval
-            config2 = self.mock_config_manager.get_config('service_config')
+            config2 = self.mock_config_manager.get_config("service_config")
 
             return config1, config2
 
@@ -414,10 +399,10 @@ class TestCoreServicesMigrationIntegration:
         config1, config2 = service_with_hot_reload()
 
         # Verify configuration changes
-        assert config1['cache_ttl'] == 3600
-        assert config2['cache_ttl'] == 7200
-        assert config1['batch_size'] == 100
-        assert config2['batch_size'] == 200
+        assert config1["cache_ttl"] == 3600
+        assert config2["cache_ttl"] == 7200
+        assert config1["batch_size"] == 100
+        assert config2["batch_size"] == 200
 
 
 class TestMigrationRegressionIntegration:
@@ -426,26 +411,26 @@ class TestMigrationRegressionIntegration:
     def setup_method(self):
         """Test setup"""
         self.mock_services = {
-            'data_manager': Mock(spec=IDataManager),
-            'cache_manager': Mock(spec=ICacheManager),
-            'service_registry': Mock(spec=IServiceRegistry),
-            'config_manager': Mock(spec=IConfigManager)
+            "data_manager": Mock(spec=IDataManager),
+            "cache_manager": Mock(spec=ICacheManager),
+            "service_registry": Mock(spec=IServiceRegistry),
+            "config_manager": Mock(spec=IConfigManager),
         }
 
     def test_backward_compatibility_integration(self):
         """Test backward compatibility integration"""
         # Test old version API calls
-        legacy_data_manager = self.mock_services['data_manager']
+        legacy_data_manager = self.mock_services["data_manager"]
 
         # Set old version compatible behavior
-        legacy_data_manager.get_data.return_value = pd.DataFrame({'data': [1, 2, 3]})
+        legacy_data_manager.get_data.return_value = pd.DataFrame({"data": [1, 2, 3]})
 
         # Simulate old version caller
         def legacy_api_call():
             # Old version might use different parameter names
             return legacy_data_manager.get_data(
-                type='stock',  # Old version parameter name
-                code='000001'  # Old version parameter name
+                type="stock",  # Old version parameter name
+                code="000001",  # Old version parameter name
             )
 
         # Execute test
@@ -457,31 +442,29 @@ class TestMigrationRegressionIntegration:
 
     def test_performance_regression_integration(self):
         """Test performance regression integration"""
+
         # Simulate performance test
         def measure_performance():
             start_time = time.time()
 
             # Simulate data access
-            self.mock_services['data_manager'].get_data('stock', '000001')
+            self.mock_services["data_manager"].get_data("stock", "000001")
             data_time = time.time() - start_time
 
             # Simulate cache access
             start_time = time.time()
-            self.mock_services['cache_manager'].get('test_key')
+            self.mock_services["cache_manager"].get("test_key")
             cache_time = time.time() - start_time
 
-            return {
-                'data_access_time': data_time,
-                'cache_access_time': cache_time
-            }
+            return {"data_access_time": data_time, "cache_access_time": cache_time}
 
         # Set mock return values
-        self.mock_services['data_manager'].get_data.return_value = pd.DataFrame()
-        self.mock_services['cache_manager'].get.return_value = 'cached_value'
+        self.mock_services["data_manager"].get_data.return_value = pd.DataFrame()
+        self.mock_services["cache_manager"].get.return_value = "cached_value"
 
         # Execute performance test
         performance = measure_performance()
 
         # Verify no performance regression (in test environment, actual time might be very small)
-        assert 'data_access_time' in performance
-        assert 'cache_access_time' in performance
+        assert "data_access_time" in performance
+        assert "cache_access_time" in performance

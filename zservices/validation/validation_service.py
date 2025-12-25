@@ -25,7 +25,8 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
     """统一数据验证服务(迁移期实现)。
 
     说明:
-    - zservices 的各 data handlers 期望 ValidationReport 具备 has_errors/has_warnings/is_valid/quality_score/summary 等属性
+    - zservices 的各 data handlers 期望 ValidationReport 具备
+      has_errors/has_warnings/is_valid/quality_score/summary 等属性
     - 这里以 share.types.business.data_types.ValidationReport 作为返回类型, 以保持契约一致
     - 迁移期先提供基础的存在性/空文件检查, 避免因验证服务缺失导致端到端链路直接崩溃
     """
@@ -48,19 +49,37 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         issues: list[ValidationIssue] = []
         try:
             if data is None:
-                issues.append(ValidationIssue(level=ValidationSeverity.ERROR.value, category="data", message="data is None"))
+                issues.append(
+                    ValidationIssue(
+                        level=ValidationSeverity.ERROR.value,
+                        category="data",
+                        message="data is None",
+                    )
+                )
                 return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type})
 
             is_empty = getattr(data, "empty", False)
             if bool(is_empty):
-                issues.append(ValidationIssue(level=ValidationSeverity.ERROR.value, category="data", message="dataframe is empty"))
+                issues.append(
+                    ValidationIssue(
+                        level=ValidationSeverity.ERROR.value,
+                        category="data",
+                        message="dataframe is empty",
+                    )
+                )
                 return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type})
 
             return ValidationReport(1, 1, 0, 0, issues, summary={"data_type": data_type})
         except Exception as e:
             self._logger.error("validate_dataframe failed: %s", e)
-            issues.append(ValidationIssue(level=ValidationSeverity.ERROR.value, category="exception", message=str(e)))
-            return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)})
+            issues.append(
+                ValidationIssue(
+                    level=ValidationSeverity.ERROR.value, category="exception", message=str(e)
+                )
+            )
+            return ValidationReport(
+                1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)}
+            )
 
     def validate_file(
         self,
@@ -73,12 +92,26 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         issues: list[ValidationIssue] = []
         try:
             if not path.exists() or not path.is_file():
-                issues.append(ValidationIssue(level=ValidationSeverity.ERROR.value, category="io", message="file not found", file_path=str(path)))
+                issues.append(
+                    ValidationIssue(
+                        level=ValidationSeverity.ERROR.value,
+                        category="io",
+                        message="file not found",
+                        file_path=str(path),
+                    )
+                )
                 return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type})
 
             try:
                 if path.stat().st_size <= 0:
-                    issues.append(ValidationIssue(level=ValidationSeverity.WARNING.value, category="io", message="empty file", file_path=str(path)))
+                    issues.append(
+                        ValidationIssue(
+                            level=ValidationSeverity.WARNING.value,
+                            category="io",
+                            message="empty file",
+                            file_path=str(path),
+                        )
+                    )
                     return ValidationReport(1, 0, 1, 0, issues, summary={"data_type": data_type})
             except OSError:
                 pass
@@ -86,8 +119,17 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
             return ValidationReport(1, 1, 0, 0, issues, summary={"data_type": data_type})
         except Exception as e:
             self._logger.error("validate_file failed: %s", e)
-            issues.append(ValidationIssue(level=ValidationSeverity.ERROR.value, category="exception", message=str(e), file_path=str(path)))
-            return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)})
+            issues.append(
+                ValidationIssue(
+                    level=ValidationSeverity.ERROR.value,
+                    category="exception",
+                    message=str(e),
+                    file_path=str(path),
+                )
+            )
+            return ValidationReport(
+                1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)}
+            )
 
     def validate_directory(
         self,
@@ -101,7 +143,14 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         issues: list[ValidationIssue] = []
         try:
             if not directory.exists() or not directory.is_dir():
-                issues.append(ValidationIssue(level=ValidationSeverity.ERROR.value, category="io", message="directory not found", file_path=str(directory)))
+                issues.append(
+                    ValidationIssue(
+                        level=ValidationSeverity.ERROR.value,
+                        category="io",
+                        message="directory not found",
+                        file_path=str(directory),
+                    )
+                )
                 return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type})
 
             files = [p for p in directory.glob("**/*") if p.is_file()]
@@ -110,7 +159,14 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 files = [p for p in files if any(sym in p.name for sym in symbol_set)]
 
             if not files:
-                issues.append(ValidationIssue(level=ValidationSeverity.WARNING.value, category="io", message="no files to validate", file_path=str(directory)))
+                issues.append(
+                    ValidationIssue(
+                        level=ValidationSeverity.WARNING.value,
+                        category="io",
+                        message="no files to validate",
+                        file_path=str(directory),
+                    )
+                )
                 return ValidationReport(1, 0, 1, 0, issues, summary={"data_type": data_type})
 
             passed = 0
@@ -127,18 +183,35 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
             return ValidationReport(len(files), passed, warnings, errors, issues, summary=summary)
         except Exception as e:
             self._logger.error("validate_directory failed: %s", e)
-            issues.append(ValidationIssue(level=ValidationSeverity.ERROR.value, category="exception", message=str(e), file_path=str(directory)))
-            return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)})
+            issues.append(
+                ValidationIssue(
+                    level=ValidationSeverity.ERROR.value,
+                    category="exception",
+                    message=str(e),
+                    file_path=str(directory),
+                )
+            )
+            return ValidationReport(
+                1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)}
+            )
 
-    def register_validation_rule(self, rule: ValidationRule, data_types: list[str], priority: int = 100) -> None:
+    def register_validation_rule(
+        self, rule: ValidationRule, data_types: list[str], priority: int = 100
+    ) -> None:
         for dt in data_types:
             self._rules[str(dt)].append((int(priority), rule))
             self._rules[str(dt)].sort(key=lambda x: x[0])
 
-    def unregister_validation_rule(self, rule_name: str, data_types: list[str] | None = None) -> None:
+    def unregister_validation_rule(
+        self, rule_name: str, data_types: list[str] | None = None
+    ) -> None:
         targets = data_types or list(self._rules.keys())
         for dt in targets:
-            self._rules[str(dt)] = [pair for pair in self._rules.get(str(dt), []) if pair[1].get_rule_name() != rule_name]
+            self._rules[str(dt)] = [
+                pair
+                for pair in self._rules.get(str(dt), [])
+                if pair[1].get_rule_name() != rule_name
+            ]
 
     def get_registered_rules(self, data_type: str | None = None) -> dict[str, Any]:
         if data_type is None:

@@ -38,8 +38,7 @@ _module_mapping = {
 
 
 def __getattr__(name: str) -> Any:
-    """PEP 562: module-level __getattr__ for lazy loading.
-    """
+    """PEP 562: module-level __getattr__ for lazy loading."""
     if name in _module_mapping:
         module = import_module(f".{_module_mapping[name]}", __name__)
         return getattr(module, name)

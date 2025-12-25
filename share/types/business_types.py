@@ -35,6 +35,7 @@ __all__ = [
     "ContractStatus",
 ]
 
+
 # ===== 策略相关枚举 =====
 class StrategyStatus(Enum):
     """策略状态枚举 - 统一版本，合并所有状态"""
@@ -111,11 +112,11 @@ class OrderStatus(Enum):
 class MarketEnvironment(Enum):
     """市场环境类型"""
 
-    BULL_MARKET = "bull_market"      # 牛市 - 持续上涨趋势
-    BEAR_MARKET = "bear_market"      # 熊市 - 持续下跌趋势
-    SIDEWAYS_MARKET = "sideways"     # 震荡市 - 横盘整理
-    HIGH_VOLATILITY = "high_vol"     # 高波动 - 价格剧烈波动
-    LOW_VOLATILITY = "low_vol"       # 低波动 - 价格相对稳定
+    BULL_MARKET = "bull_market"  # 牛市 - 持续上涨趋势
+    BEAR_MARKET = "bear_market"  # 熊市 - 持续下跌趋势
+    SIDEWAYS_MARKET = "sideways"  # 震荡市 - 横盘整理
+    HIGH_VOLATILITY = "high_vol"  # 高波动 - 价格剧烈波动
+    LOW_VOLATILITY = "low_vol"  # 低波动 - 价格相对稳定
 
     def __str__(self) -> str:
         return self.value

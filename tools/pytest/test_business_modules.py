@@ -143,7 +143,7 @@ def main():
     passed = sum(results)
     total = len(results)
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"测试结果汇总: {passed}/{total} 通过")
 
     if passed == total:

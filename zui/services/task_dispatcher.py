@@ -9,8 +9,30 @@ from typing import Any
 
 import streamlit as st
 
+_cache_resource = getattr(st, "cache_resource", None) or getattr(st, "cache_data", None)
 
-@st.cache_resource(show_spinner=False)
+
+def _noop_cache_decorator(*_args, **_kwargs):
+    def decorator(func):
+        def wrapper(*args, **kwargs):
+            return func(*args, **kwargs)
+
+        def clear():
+            return None
+
+        wrapper.clear = clear
+        return wrapper
+
+    return decorator
+
+
+cache_resource = _cache_resource or _noop_cache_decorator
+
+if not hasattr(st, "session_state"):
+    st.session_state = {}
+
+
+@cache_resource(show_spinner=False)
 def get_task_executor(max_workers: int = 4) -> ThreadPoolExecutor:
     """Return a process-wide thread pool for background tasks."""
     return ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ui-task")

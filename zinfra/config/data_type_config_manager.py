@@ -25,7 +25,7 @@ class DataTypeMapping:
         display_name: str,
         description: str = "",
         ui_icon: str = "📊",
-        is_active: bool = True
+        is_active: bool = True,
     ):
         self.enum_type = enum_type
         self.catalog_string = catalog_string
@@ -61,14 +61,14 @@ class DataTypeConfigManager:
                 "stock",
                 "股票数据",
                 description="股票相关数据（通用类型）",
-                ui_icon="📈"
+                ui_icon="📈",
             ),
             DataTypeMapping(
                 DataType.STOCK_BASIC,
                 "stock_basic",
                 "股票基本信息",
                 description="股票基本信息和上市状态",
-                ui_icon="🏢"
+                ui_icon="🏢",
             ),
             # STOCK_MINUTE已删除 - 数据量巨大(60GB/年)且无消费者
             DataTypeMapping(
@@ -76,14 +76,14 @@ class DataTypeConfigManager:
                 "stock_fundamental",
                 "股票基本面数据",
                 description="股票财务指标、估值等基本面数据",
-                ui_icon="📊"
+                ui_icon="📊",
             ),
             DataTypeMapping(
                 DataType.STOCK_TECHNICAL,
                 "stock_technical",
                 "股票技术指标数据",
                 description="股票技术分析指标数据",
-                ui_icon="📉"
+                ui_icon="📉",
             ),
         ]
 
@@ -94,53 +94,49 @@ class DataTypeConfigManager:
                 "fund",
                 "基金数据",
                 description="基金相关数据（包含净值、持仓等）",
-                ui_icon="💰"
+                ui_icon="💰",
             ),
             DataTypeMapping(
                 DataType.FUND_BASIC,
                 "fund_basic",
                 "基金基本信息",
                 description="基金基本信息和分类",
-                ui_icon="🏦"
+                ui_icon="🏦",
             ),
             DataTypeMapping(
                 DataType.FUND_DAILY,
                 "fund_daily",
                 "基金日频数据",
                 description="基金净值、收益率等日频数据",
-                ui_icon="📅"
+                ui_icon="📅",
             ),
             DataTypeMapping(
                 DataType.FUND_PORTFOLIO,
                 "fund_portfolio",
                 "基金持仓数据",
                 description="基金持仓组合和权重数据",
-                ui_icon="📋"
+                ui_icon="📋",
             ),
         ]
 
         # 新闻相关
         news_mappings = [
             DataTypeMapping(
-                DataType.NEWS,
-                "news",
-                "新闻数据",
-                description="财经新闻和公告数据",
-                ui_icon="📰"
+                DataType.NEWS, "news", "新闻数据", description="财经新闻和公告数据", ui_icon="📰"
             ),
             DataTypeMapping(
                 DataType.NEWS_ANNOUNCEMENT,
                 "news_announcement",
                 "公告数据",
                 description="公司公告和重要通知",
-                ui_icon="📢"
+                ui_icon="📢",
             ),
             DataTypeMapping(
                 DataType.NEWS_SENTIMENT,
                 "news_sentiment",
                 "新闻情感数据",
                 description="新闻情感分析和舆情数据",
-                ui_icon="😊"
+                ui_icon="😊",
             ),
         ]
 
@@ -241,10 +237,7 @@ class DataTypeConfigManager:
         Returns:
             激活的数据类型列表
         """
-        return [
-            data_type for data_type, mapping in self._mappings.items()
-            if mapping.is_active
-        ]
+        return [data_type for data_type, mapping in self._mappings.items() if mapping.is_active]
 
     def get_all_catalog_strings(self) -> list[str]:
         """获取所有Catalog字符串
@@ -270,7 +263,9 @@ class DataTypeConfigManager:
             # 检查字符串到枚举的映射是否完整
             for catalog_string, data_type in self._catalog_string_to_enum.items():
                 if data_type not in self._mappings:
-                    self.logger.warning(f"Catalog字符串{catalog_string}映射到无效的数据类型{data_type}")
+                    self.logger.warning(
+                        f"Catalog字符串{catalog_string}映射到无效的数据类型{data_type}"
+                    )
                     return False
 
             # 检查双向映射的一致性

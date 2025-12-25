@@ -87,9 +87,24 @@ class BackgroundServicePage(BasePage):
 
         total = len(services)
         metrics_data = [
-            {"label": "运行中服务", "value": str(status_counts["running"]), "delta": "→", "help": "当前运行中的后台服务数量"},
-            {"label": "停止服务", "value": str(status_counts["stopped"]), "delta": "→", "help": "当前已停止的服务数量"},
-            {"label": "异常服务", "value": str(status_counts["error"]), "delta": "→", "help": "当前异常状态的服务数量"},
+            {
+                "label": "运行中服务",
+                "value": str(status_counts["running"]),
+                "delta": "→",
+                "help": "当前运行中的后台服务数量",
+            },
+            {
+                "label": "停止服务",
+                "value": str(status_counts["stopped"]),
+                "delta": "→",
+                "help": "当前已停止的服务数量",
+            },
+            {
+                "label": "异常服务",
+                "value": str(status_counts["error"]),
+                "delta": "→",
+                "help": "当前异常状态的服务数量",
+            },
             {"label": "总服务数", "value": str(total), "delta": "", "help": "后台服务总数"},
         ]
 

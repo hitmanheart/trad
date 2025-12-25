@@ -26,6 +26,7 @@ class ServiceLocator:
             import importlib
 
             from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
+
             cache_module = importlib.import_module("zinfra.persistence.cache_strategy_manager")
             get_cache_strategy_manager = cache_module.get_cache_strategy_manager
 

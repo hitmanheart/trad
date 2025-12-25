@@ -1,6 +1,4 @@
-"""StrategyGenerator 单元测试
-"""
-
+"""StrategyGenerator 单元测试"""
 
 import pandas as pd
 import pytest

@@ -5,15 +5,16 @@ import pandas as pd
 
 
 class FeatureBus:
-    """特征总线类，负责特征对齐和日期处理
-    """
+    """特征总线类，负责特征对齐和日期处理"""
 
     def __init__(self):
         """初始化特征总线"""
         self.feature_cache: dict[str, pd.DataFrame] = {}
 
     def align_features_to_dates(
-        self, features: list[dict[str, Any]], target_dates: list[date],
+        self,
+        features: list[dict[str, Any]],
+        target_dates: list[date],
     ) -> pd.DataFrame:
         """将特征对齐到指定日期
         :param features: 特征列表
@@ -63,7 +64,9 @@ class FeatureBus:
         # 如果有日期列，需要进行日期对齐
         if "date" in features.columns:
             date_range = pd.date_range(
-                start=features["date"].min(), end=features["date"].max(), freq="D",
+                start=features["date"].min(),
+                end=features["date"].max(),
+                freq="D",
             )
             aligned_df = pd.DataFrame(index=date_range)
             features.set_index(pd.to_datetime(features["date"]), inplace=True)

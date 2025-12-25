@@ -339,8 +339,7 @@ class UnifiedStatusQueryService:
         if query_type:
             removed_count = 0
             keys_to_remove = [
-                key for key, result in self._query_cache.items()
-                if key.startswith(query_type.value)
+                key for key, result in self._query_cache.items() if key.startswith(query_type.value)
             ]
             for key in keys_to_remove:
                 del self._query_cache[key]
@@ -450,8 +449,7 @@ class UnifiedStatusQueryService:
         if not self._cache_timestamps:
             return
 
-        oldest_key = min(self._cache_timestamps.keys(),
-                        key=lambda k: self._cache_timestamps[k])
+        oldest_key = min(self._cache_timestamps.keys(), key=lambda k: self._cache_timestamps[k])
 
         del self._query_cache[oldest_key]
         del self._cache_timestamps[oldest_key]
@@ -466,11 +464,12 @@ class UnifiedStatusQueryService:
         else:
             # 计算移动平均
             self._metrics["average_response_time"] = (
-                (current_avg * (total_queries - 1) + response_time) / total_queries
-            )
+                current_avg * (total_queries - 1) + response_time
+            ) / total_queries
 
     def _init_default_handlers(self) -> None:
         """初始化默认查询处理器"""
+
         def handle_task_status(request: QueryRequest) -> dict[str, Any]:
             """处理任务状态查询"""
             task_id = request.parameters.get("task_id")
@@ -525,18 +524,22 @@ class UnifiedStatusQueryService:
 # 全局统一状态查询服务实例
 unified_status_query_service = UnifiedStatusQueryService()
 
+
 # 便捷函数
 def query_task_status(task_id: str, use_cache: bool = True) -> QueryResult:
     """便捷的任务状态查询函数"""
     return unified_status_query_service.query_task_status(task_id, use_cache)
 
+
 def query_download_progress(data_type: str, use_cache: bool = True) -> QueryResult:
     """便捷的下载进度查询函数"""
     return unified_status_query_service.query_download_progress(data_type, use_cache)
 
+
 def query_service_status(service_name: str, use_cache: bool = True) -> QueryResult:
     """便捷的服务状态查询函数"""
     return unified_status_query_service.query_service_status(service_name, use_cache)
+
 
 def get_status_query_service() -> UnifiedStatusQueryService:
     """获取统一状态查询服务实例"""

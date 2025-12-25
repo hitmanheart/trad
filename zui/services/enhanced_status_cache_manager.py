@@ -320,10 +320,7 @@ class EnhancedStatusCacheManager:
         current_size = sum(entry.size for entry in self._memory_cache.values())
 
         # 如果超过内存限制或条目数限制，进行清理
-        while (
-            current_size > self.max_memory_size
-            or len(self._memory_cache) >= self.max_entries
-        ):
+        while current_size > self.max_memory_size or len(self._memory_cache) >= self.max_entries:
             # 选择要清理的条目（LRU + 优先级）
             victim_key = self._select_eviction_victim()
             if victim_key:
@@ -369,6 +366,7 @@ class EnhancedStatusCacheManager:
         """获取磁盘缓存文件路径"""
         # 使用键的哈希值作为文件名，避免特殊字符问题
         import hashlib
+
         key_hash = hashlib.md5(key.encode()).hexdigest()
         return self.disk_cache_dir / f"{key_hash}.cache"
 
@@ -403,6 +401,7 @@ class EnhancedStatusCacheManager:
 
     def _start_background_worker(self) -> None:
         """启动后台工作线程"""
+
         async def worker():
             while True:
                 try:
@@ -426,10 +425,12 @@ class EnhancedStatusCacheManager:
 # 全局缓存管理器实例
 enhanced_cache_manager = EnhancedStatusCacheManager()
 
+
 # 便捷函数
 def get_cache(key: str, default: Any = None) -> Any:
     """便捷的获取缓存函数"""
     return enhanced_cache_manager.get(key, default)
+
 
 def set_cache(
     key: str,
@@ -439,6 +440,7 @@ def set_cache(
 ) -> None:
     """便捷的设置缓存函数"""
     return enhanced_cache_manager.set(key, value, ttl=ttl, tags=tags)
+
 
 def clear_cache_by_tags(tags: str | set[str]) -> int:
     """便捷的按标签清理缓存函数"""

@@ -54,8 +54,12 @@ class IDataIntegrityService(ABC):
     """
 
     @abstractmethod
-    def check_integrity(self, data: Any, config: dict[str, Any] | None = None,
-                       level: IntegrityLevel = IntegrityLevel.STANDARD) -> IntegrityReport:
+    def check_integrity(
+        self,
+        data: Any,
+        config: dict[str, Any] | None = None,
+        level: IntegrityLevel = IntegrityLevel.STANDARD,
+    ) -> IntegrityReport:
         """检查数据完整性
 
         Args:
@@ -70,7 +74,9 @@ class IDataIntegrityService(ABC):
 
     @abstractmethod
     def check_file_integrity(
-        self, file_path: Path, expected_checksum: str | None = None,
+        self,
+        file_path: Path,
+        expected_checksum: str | None = None,
     ) -> IntegrityReport:
         """检查文件完整性
 
@@ -122,8 +128,9 @@ class IDataIntegrityService(ABC):
         """
 
     @abstractmethod
-    def list_reports(self, status: IntegrityStatus | None = None,
-                    limit: int = 100) -> list[IntegrityReport]:
+    def list_reports(
+        self, status: IntegrityStatus | None = None, limit: int = 100
+    ) -> list[IntegrityReport]:
         """列出检查报告
 
         Args:

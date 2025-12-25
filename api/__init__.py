@@ -5,3 +5,6 @@
 """
 
 __all__ = ["endpoints"]
+
+# 确保 `api.endpoints` 子模块在包导入时可用，便于 patch/兼容路径解析
+from . import endpoints  # noqa: F401,E402

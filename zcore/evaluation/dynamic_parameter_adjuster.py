@@ -14,12 +14,12 @@ except ImportError:
     class MarketEnvJudge:
         pass
 
+
 logger = get_logger(__name__)
 
 
 class DynamicParameterAdjuster:
-    """动态参数调整器, 根据市场环境和策略表现反馈, 动态调整策略参数.
-    """
+    """动态参数调整器, 根据市场环境和策略表现反馈, 动态调整策略参数."""
 
     def __init__(
         self,
@@ -67,8 +67,7 @@ class DynamicParameterAdjuster:
             return {}
 
     def _load_gating_rules(self, file_path: str | None) -> list:
-        """加载门控规则.
-        """
+        """加载门控规则."""
         if file_path:
             try:
                 with open(file_path) as f:
@@ -82,8 +81,7 @@ class DynamicParameterAdjuster:
             return []
 
     def _save_gating_rules(self):
-        """将当前门控规则保存回文件.
-        """
+        """将当前门控规则保存回文件."""
         if not self.gating_rules_path:
             logger.warning("No gating rules path provided. Cannot save gating rules.")
             return
@@ -96,8 +94,7 @@ class DynamicParameterAdjuster:
             logger.error(f"Failed to save gating rules to {self.gating_rules_path}: {e}")
 
     def _save_adjustment_rules(self):
-        """将当前调整规则保存回文件.
-        """
+        """将当前调整规则保存回文件."""
         if not self.adjustment_rules_path:
             logger.warning("No adjustment rules path provided. Cannot save adjustment rules.")
             return
@@ -133,7 +130,8 @@ class DynamicParameterAdjuster:
 
         for rule_name, rule in self.adjustment_rules.items():
             if rule.get("market_state") == market_state and confidence >= rule.get(
-                "confidence_threshold", 0.7,
+                "confidence_threshold",
+                0.7,
             ):
                 adjustments = rule.get("adjustments", {})
                 for param, adjustment in adjustments.items():
@@ -153,8 +151,7 @@ class DynamicParameterAdjuster:
         return suggested_params
 
     def incorporate_feedback(self, insights: dict[str, Any]):
-        """吸收来自反馈分析的见解, 并调整内部规则.
-        """
+        """吸收来自反馈分析的见解, 并调整内部规则."""
         logger.info(f"Incorporating feedback insights: {insights}")
         adjustment_rules_updated = self._adjust_rebalance_rules(
             insights.get("rebalance_feedback", {}),
@@ -175,8 +172,7 @@ class DynamicParameterAdjuster:
         logger.info("Feedback insights processed.")
 
     def _adjust_rebalance_rules(self, rebalance_feedback: dict[str, Any]) -> bool:
-        """根据再平衡反馈调整相关规则.
-        """
+        """根据再平衡反馈调整相关规则."""
         trend = rebalance_feedback.get("trend")
         if not trend:
             logger.info("No significant rebalance trend detected. No rule adjustments made.")
@@ -203,8 +199,7 @@ class DynamicParameterAdjuster:
         return rules_updated
 
     def _adjust_gating_rules(self, gating_feedback: dict[str, Any]) -> bool:
-        """根据门控决策反馈调整相关规则.
-        """
+        """根据门控决策反馈调整相关规则."""
         warn_frequency = gating_feedback.get("warn_frequency", 0.0)
         if warn_frequency < 0.5:
             logger.info("No significant gating warnings detected. No rule adjustments made.")
@@ -225,10 +220,13 @@ class DynamicParameterAdjuster:
         return rules_updated
 
     def record_adjustment(
-        self, market_state: str, confidence: float, rule_name: str, adjusted_params: dict[str, Any],
+        self,
+        market_state: str,
+        confidence: float,
+        rule_name: str,
+        adjusted_params: dict[str, Any],
     ):
-        """记录一次参数调整事件.
-        """
+        """记录一次参数调整事件."""
         adjustment_event = {
             "timestamp": "placeholder_timestamp",  # In a real scenario, use actual timestamp
             "market_state": market_state,
@@ -241,6 +239,5 @@ class DynamicParameterAdjuster:
         logger.debug(f"Recorded parameter adjustment: {adjustment_event}")
 
     def get_adjustment_history(self) -> list:
-        """获取参数调整历史.
-        """
+        """获取参数调整历史."""
         return self.adjustment_history

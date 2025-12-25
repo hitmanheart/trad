@@ -25,7 +25,10 @@ class IIndicatorCalculator(ABC):
 
     @abstractmethod
     def calculate_indicator(
-        self, data: pd.DataFrame, indicator_name: str, **params,
+        self,
+        data: pd.DataFrame,
+        indicator_name: str,
+        **params,
     ) -> pd.DataFrame:
         """计算单个技术指标
         Args:
@@ -43,7 +46,9 @@ class IIndicatorCalculator(ABC):
 
     @abstractmethod
     def calculate_indicators(
-        self, data: pd.DataFrame, indicators: dict[str, dict[str, Any]],
+        self,
+        data: pd.DataFrame,
+        indicators: dict[str, dict[str, Any]],
     ) -> pd.DataFrame:
         """批量计算多个技术指标
         Args:

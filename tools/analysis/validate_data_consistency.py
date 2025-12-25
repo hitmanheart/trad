@@ -89,7 +89,9 @@ def validate_stock_data_consistency():
         # 使用UnifiedDataStatusService分析
         print("\n系统口径分析 (UnifiedDataStatusService):")
         analysis_result = status_service.analyze_data_status_and_gaps(
-            symbols=sample_symbols, data_type="stock", use_cache=False,
+            symbols=sample_symbols,
+            data_type="stock",
+            use_cache=False,
         )
 
         print(f"  - 状态级别: {analysis_result.status_info.status_level.name}")
@@ -170,7 +172,9 @@ def validate_fund_data_consistency():
         print(f"测试样本: {test_symbols}")
 
         analysis_result = status_service.analyze_data_status_and_gaps(
-            symbols=test_symbols, data_type="fund_daily", use_cache=False,
+            symbols=test_symbols,
+            data_type="fund_daily",
+            use_cache=False,
         )
 
         print("\n系统口径分析:")
@@ -258,9 +262,9 @@ def generate_consistency_report(stock_result, fund_result, path_consistent):
 
     # 总体结论
     overall_success = (
-        path_consistent and
-        (stock_result and stock_result["consistency"]) and
-        fund_result is not None
+        path_consistent
+        and (stock_result and stock_result["consistency"])
+        and fund_result is not None
     )
 
     print(f"\n🎯 总体结论: {'✅ 数据一致性验证通过' if overall_success else '❌ 存在一致性问题'}")

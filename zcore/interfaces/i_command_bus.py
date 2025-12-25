@@ -209,10 +209,8 @@ class CommandBusError(Exception):
     """命令总线错误"""
 
 
-
 class CommandHandlerError(Exception):
     """命令处理器错误"""
-
 
 
 class AsyncCommandBus(ICommandBus):

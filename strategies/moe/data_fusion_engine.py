@@ -31,11 +31,9 @@ class DataFusionEngine:
         self.news_monitor = NewsDataQualityMonitor(config.get("news_monitor", {}))
 
         # 融合权重配置
-        self.fusion_weights = config.get("fusion_weights", {
-            "technical": 0.5,
-            "fundamental": 0.3,
-            "news": 0.2,
-        })
+        default_weights = {"technical": 0.5, "fundamental": 0.3, "news": 0.2}
+        weights_cfg = config.get("data_source_weights") or config.get("fusion_weights", {})
+        self.fusion_weights = weights_cfg if weights_cfg else default_weights
 
         # 数据源优先级
         self.source_priority = config.get("source_priority", ["technical", "fundamental", "news"])
@@ -46,10 +44,12 @@ class DataFusionEngine:
 
         logger.info(f"数据融合引擎初始化完成，融合权重: {self.fusion_weights}")
 
-    def fuse_features(self,
-                     technical_features: dict[str, Any],
-                     fundamental_features: dict[str, Any],
-                     news_features: dict[str, Any] = None) -> dict[str, Any]:
+    def fuse_features(
+        self,
+        technical_features: dict[str, Any],
+        fundamental_features: dict[str, Any],
+        news_features: dict[str, Any] = None,
+    ) -> dict[str, Any]:
         """融合多源特征数据
 
         Args:
@@ -99,26 +99,50 @@ class DataFusionEngine:
             if len(available_sources) < self.min_sources_required:
                 if self.fallback_enabled:
                     logger.warning(
-                f"可用数据源不足 ({len(available_sources)} < "
-                f"{self.min_sources_required})，启用降级策略",
-            )
+                        f"可用数据源不足 ({len(available_sources)} < "
+                        f"{self.min_sources_required})，启用降级策略",
+                    )
                     return self._apply_fallback_strategy(fused_features, available_sources)
                 raise ValueError(
                     f"可用数据源不足，需要至少 {self.min_sources_required} 个数据源",
                 )
 
             # 执行特征融合
-            fused_features.update(self._perform_feature_fusion(
-                technical_features, fundamental_features,
-                news_features if news_quality_passed else None,
-                available_sources,
-            ))
+            fused_features.update(
+                self._perform_feature_fusion(
+                    technical_features,
+                    fundamental_features,
+                    news_features if news_quality_passed else None,
+                    available_sources,
+                )
+            )
 
             # 添加融合统计信息
             fused_features["fusion_stats"] = self._calculate_fusion_stats(
-                technical_features, fundamental_features,
+                technical_features,
+                fundamental_features,
                 news_features if news_quality_passed else None,
             )
+
+            fused_features["quality_metrics"] = {
+                "technical_quality": float(technical_features.get("quality_score", 1.0))
+                if isinstance(technical_features, dict)
+                else 1.0,
+                "fundamental_quality": float(fundamental_features.get("quality_score", 1.0))
+                if isinstance(fundamental_features, dict)
+                else 1.0,
+                "news_quality": float(news_features.get("quality_score", 0.0))
+                if isinstance(news_features, dict)
+                else 0.0,
+                "news_quality_passed": news_quality_passed,
+            }
+            quality_values = [
+                fused_features["quality_metrics"]["technical_quality"],
+                fused_features["quality_metrics"]["fundamental_quality"],
+            ]
+            if news_features is not None:
+                quality_values.append(fused_features["quality_metrics"]["news_quality"])
+            fused_features["quality_metrics"]["overall_quality"] = float(np.mean(quality_values))
 
             logger.info(f"特征融合完成，使用数据源: {available_sources}")
             return fused_features
@@ -128,11 +152,13 @@ class DataFusionEngine:
             # 返回降级结果
             return self._create_emergency_fallback(technical_features, fundamental_features)
 
-    def _perform_feature_fusion(self,
-                               technical_features: dict[str, Any],
-                               fundamental_features: dict[str, Any],
-                               news_features: dict[str, Any] | None,
-                               available_sources: list[str]) -> dict[str, Any]:
+    def _perform_feature_fusion(
+        self,
+        technical_features: dict[str, Any],
+        fundamental_features: dict[str, Any],
+        news_features: dict[str, Any] | None,
+        available_sources: list[str],
+    ) -> dict[str, Any]:
         """执行实际的特征融合计算
 
         Args:
@@ -150,21 +176,21 @@ class DataFusionEngine:
         # 动态调整权重
         adjusted_weights = self._adjust_fusion_weights(available_sources)
         fusion_result["adjusted_weights"] = adjusted_weights
+        fusion_result["source_weights"] = adjusted_weights.copy()
 
         # 提取数值特征进行融合
         technical_signals = self._extract_numerical_features(technical_features, "technical")
         fundamental_signals = self._extract_numerical_features(fundamental_features, "fundamental")
         news_signals = (
-            self._extract_numerical_features(news_features, "news")
-            if news_features else {}
+            self._extract_numerical_features(news_features, "news") if news_features else {}
         )
 
         # 执行加权融合
         fused_signals = {}
         all_signal_keys = (
-            set(technical_signals.keys()) |
-            set(fundamental_signals.keys()) |
-            set(news_signals.keys())
+            set(technical_signals.keys())
+            | set(fundamental_signals.keys())
+            | set(news_signals.keys())
         )
 
         for signal_key in all_signal_keys:
@@ -206,7 +232,9 @@ class DataFusionEngine:
         return fusion_result
 
     def _extract_numerical_features(
-        self, features: dict[str, Any] | None, source_type: str,
+        self,
+        features: dict[str, Any] | None,
+        source_type: str,
     ) -> dict[str, float]:
         """从特征字典中提取数值特征
 
@@ -287,10 +315,12 @@ class DataFusionEngine:
         logger.debug(f"权重调整: 原始={self.fusion_weights}, 调整后={adjusted_weights}")
         return adjusted_weights
 
-    def _calculate_fusion_stats(self,
-                               technical_features: dict[str, Any],
-                               fundamental_features: dict[str, Any],
-                               news_features: dict[str, Any] | None) -> dict[str, Any]:
+    def _calculate_fusion_stats(
+        self,
+        technical_features: dict[str, Any],
+        fundamental_features: dict[str, Any],
+        news_features: dict[str, Any] | None,
+    ) -> dict[str, Any]:
         """计算融合统计信息
 
         Args:
@@ -310,26 +340,30 @@ class DataFusionEngine:
         }
 
         stats["total_feature_count"] = (
-            stats["technical_feature_count"] +
-            stats["fundamental_feature_count"] +
-            stats["news_feature_count"]
+            stats["technical_feature_count"]
+            + stats["fundamental_feature_count"]
+            + stats["news_feature_count"]
         )
 
         # 计算数据源覆盖率
         total_possible_sources = 3
-        actual_sources = sum(1 for count in [
-            stats["technical_feature_count"],
-            stats["fundamental_feature_count"],
-            stats["news_feature_count"],
-        ] if count > 0)
+        actual_sources = sum(
+            1
+            for count in [
+                stats["technical_feature_count"],
+                stats["fundamental_feature_count"],
+                stats["news_feature_count"],
+            ]
+            if count > 0
+        )
 
         stats["source_coverage_rate"] = actual_sources / total_possible_sources
 
         return stats
 
-    def _apply_fallback_strategy(self,
-                                fused_features: dict[str, Any],
-                                available_sources: list[str]) -> dict[str, Any]:
+    def _apply_fallback_strategy(
+        self, fused_features: dict[str, Any], available_sources: list[str]
+    ) -> dict[str, Any]:
         """应用降级策略
 
         Args:
@@ -356,15 +390,26 @@ class DataFusionEngine:
             fundamental_features = fused_features.get("fundamental", {})
 
             fusion_result = self._perform_feature_fusion(
-                technical_features, fundamental_features, None, available_sources,
+                technical_features,
+                fundamental_features,
+                None,
+                available_sources,
             )
             fused_features.update(fusion_result)
 
+        metrics = fused_features.setdefault("quality_metrics", {})
+        metrics.setdefault("news_quality_passed", False)
+        qualities = [
+            metrics.get("technical_quality", 1.0),
+            metrics.get("fundamental_quality", 1.0),
+        ]
+        metrics["overall_quality"] = float(np.mean(qualities))
+
         return fused_features
 
-    def _create_emergency_fallback(self,
-                                  technical_features: dict[str, Any],
-                                  fundamental_features: dict[str, Any]) -> dict[str, Any]:
+    def _create_emergency_fallback(
+        self, technical_features: dict[str, Any], fundamental_features: dict[str, Any]
+    ) -> dict[str, Any]:
         """创建紧急降级结果
 
         Args:
@@ -381,6 +426,7 @@ class DataFusionEngine:
             "technical": technical_features,
             "fundamental": fundamental_features,
             "data_sources": ["technical", "fundamental"],
+            "source_weights": {"technical": 0.5, "fundamental": 0.5},
             "emergency_fallback": True,
             "fusion_timestamp": datetime.now().isoformat(),
             "fusion_metadata": {
@@ -391,6 +437,28 @@ class DataFusionEngine:
             "composite_signal_strength": 0.0,
             "signal_volatility": 0.0,
             "signal_count": 0,
+            "quality_metrics": {
+                "technical_quality": float(technical_features.get("quality_score", 1.0))
+                if isinstance(technical_features, dict)
+                else 1.0,
+                "fundamental_quality": float(fundamental_features.get("quality_score", 1.0))
+                if isinstance(fundamental_features, dict)
+                else 1.0,
+                "news_quality": 0.0,
+                "news_quality_passed": False,
+                "overall_quality": float(
+                    np.mean(
+                        [
+                            float(technical_features.get("quality_score", 1.0))
+                            if isinstance(technical_features, dict)
+                            else 1.0,
+                            float(fundamental_features.get("quality_score", 1.0))
+                            if isinstance(fundamental_features, dict)
+                            else 1.0,
+                        ]
+                    )
+                ),
+            },
         }
 
     def get_fusion_health_report(self) -> dict[str, Any]:

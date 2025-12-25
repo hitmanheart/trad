@@ -40,10 +40,15 @@ class TestDataDownloadFacadeContract(unittest.TestCase):
         fake_gaps.estimated_volume_mb = 1.0
         fake_gaps.diagnosis = {"status": "ok"}
 
-        with patch("zservices.data.unified_download_service.UnifiedDataDownloadService.analyze_gaps") as mock_analyze:
+        with patch(
+            "zservices.data.unified_download_service.UnifiedDataDownloadService.analyze_gaps"
+        ) as mock_analyze:
             mock_analyze.return_value = fake_gaps
             result = self.facade.download_stock_data(
-                symbols=["000001.SZ"], use_full_market=False, dry_run=True, trace_id="t1",
+                symbols=["000001.SZ"],
+                use_full_market=False,
+                dry_run=True,
+                trace_id="t1",
             )
 
         self.assertEqual(result["status"], "dry_run")
@@ -69,7 +74,9 @@ class TestDataDownloadFacadeContract(unittest.TestCase):
         fake_gaps.diagnosis = {"status": "ok"}
         fake_gaps.trace_id = "t2"
 
-        with patch("zservices.data.unified_download_service.UnifiedDataDownloadService.analyze_gaps") as mock_analyze:
+        with patch(
+            "zservices.data.unified_download_service.UnifiedDataDownloadService.analyze_gaps"
+        ) as mock_analyze:
             mock_analyze.return_value = fake_gaps
             result = self.facade.analyze_data_gaps(
                 data_type=DataType.STOCK,

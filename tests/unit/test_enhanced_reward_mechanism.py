@@ -271,6 +271,7 @@ class TestEnhancedRewardMechanism:
 
     def test_get_reward_breakdown_with_traditional_functions(self, mechanism, sample_data):
         """Test getting reward breakdown with traditional functions"""
+
         # Add traditional function
         def simple_reward(data):
             return 0.5

@@ -5,6 +5,4 @@ Web性能管理适配器模块
 
 from .web_performance_manager_adapter import WebPerformanceManagerAdapter
 
-__all__ = [
-    'WebPerformanceManagerAdapter'
-]
+__all__ = ["WebPerformanceManagerAdapter"]

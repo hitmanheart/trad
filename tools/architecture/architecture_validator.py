@@ -17,6 +17,7 @@ from pathlib import Path
 @dataclass
 class DependencyViolation:
     """Represents a dependency violation"""
+
     source_module: str
     target_module: str
     violation_type: str
@@ -28,6 +29,7 @@ class DependencyViolation:
 @dataclass
 class ArchitectureMetrics:
     """Architecture health metrics"""
+
     total_modules: int
     total_dependencies: int
     circular_dependencies: int
@@ -41,11 +43,11 @@ class LayerDefinition:
     """Defines the architectural layers and their constraints"""
 
     LAYERS = {
-        'zui': 0,        # UI Layer (highest)
-        'zservices': 1,  # Service Layer
-        'zcore': 2,      # Core Layer
-        'zinfra': 3,     # Infrastructure Layer
-        'share': 4,      # Shared Layer (lowest, zero dependencies)
+        "zui": 0,  # UI Layer (highest)
+        "zservices": 1,  # Service Layer
+        "zcore": 2,  # Core Layer
+        "zinfra": 3,  # Infrastructure Layer
+        "share": 4,  # Shared Layer (lowest, zero dependencies)
     }
 
     @classmethod
@@ -76,7 +78,7 @@ class DependencyAnalyzer:
     def analyze_file(self, file_path: Path) -> None:
         """Analyze dependencies in a single Python file"""
         try:
-            with open(file_path, encoding='utf-8') as f:
+            with open(file_path, encoding="utf-8") as f:
                 content = f.read()
 
             tree = ast.parse(content)
@@ -94,10 +96,10 @@ class DependencyAnalyzer:
         rel_path = file_path.relative_to(self.project_root)
         parts = list(rel_path.parts[:-1])  # Remove filename
 
-        if rel_path.name != '__init__.py':
+        if rel_path.name != "__init__.py":
             parts.append(rel_path.stem)
 
-        return '.'.join(parts) if parts else ''
+        return ".".join(parts) if parts else ""
 
     def _process_import(self, node: ast.AST, source_module: str, file_path: Path) -> None:
         """Process an import statement"""
@@ -123,35 +125,48 @@ class DependencyAnalyzer:
 
         if source_layer and target_layer:
             if not LayerDefinition.can_depend_on(source_layer, target_layer):
-                self.violations.append(DependencyViolation(
-                    source_module=source,
-                    target_module=target,
-                    violation_type='layer_violation',
-                    file_path=str(file_path),
-                    line_number=line_no,
-                    description=f"Layer {source_layer} cannot depend on {target_layer}"
-                ))
+                self.violations.append(
+                    DependencyViolation(
+                        source_module=source,
+                        target_module=target,
+                        violation_type="layer_violation",
+                        file_path=str(file_path),
+                        line_number=line_no,
+                        description=f"Layer {source_layer} cannot depend on {target_layer}",
+                    )
+                )
 
         # Check for Share layer violations
-        if source.startswith('share.') and self._is_business_module(target):
-            self.violations.append(DependencyViolation(
-                source_module=source,
-                target_module=target,
-                violation_type='share_violation',
-                file_path=str(file_path),
-                line_number=line_no,
-                description="Share layer cannot depend on business modules"
-            ))
+        if source.startswith("share.") and self._is_business_module(target):
+            self.violations.append(
+                DependencyViolation(
+                    source_module=source,
+                    target_module=target,
+                    violation_type="share_violation",
+                    file_path=str(file_path),
+                    line_number=line_no,
+                    description="Share layer cannot depend on business modules",
+                )
+            )
 
     def _is_project_module(self, module_name: str) -> bool:
         """Check if module is part of the project"""
-        project_modules = ['zui', 'zservices', 'zcore', 'zinfra', 'share',
-                          'strategies', 'indicators', 'models', 'tests']
+        project_modules = [
+            "zui",
+            "zservices",
+            "zcore",
+            "zinfra",
+            "share",
+            "strategies",
+            "indicators",
+            "models",
+            "tests",
+        ]
         return any(module_name.startswith(mod) for mod in project_modules)
 
     def _is_business_module(self, module_name: str) -> bool:
         """Check if module is a business module"""
-        business_modules = ['zui', 'zservices', 'zcore', 'zinfra']
+        business_modules = ["zui", "zservices", "zcore", "zinfra"]
         return any(module_name.startswith(mod) for mod in business_modules)
 
     def find_circular_dependencies(self) -> list[list[str]]:
@@ -189,7 +204,7 @@ class DependencyAnalyzer:
 class ArchitectureValidator:
     """Main architecture validation class"""
 
-    def __init__(self, project_root: str = '.'):
+    def __init__(self, project_root: str = "."):
         self.project_root = Path(project_root).resolve()
         self.analyzer = DependencyAnalyzer(self.project_root)
 
@@ -198,7 +213,7 @@ class ArchitectureValidator:
         print("🔍 Analyzing project architecture...")
 
         # Analyze all Python files
-        python_files = list(self.project_root.rglob('*.py'))
+        python_files = list(self.project_root.rglob("*.py"))
         for file_path in python_files:
             if self._should_analyze_file(file_path):
                 self.analyzer.analyze_file(file_path)
@@ -217,8 +232,16 @@ class ArchitectureValidator:
     def _should_analyze_file(self, file_path: Path) -> bool:
         """Check if file should be analyzed"""
         # Skip certain directories
-        skip_dirs = {'.git', '__pycache__', '.pytest_cache', 'node_modules',
-                    'venv', '.venv', 'env', '.env'}
+        skip_dirs = {
+            ".git",
+            "__pycache__",
+            ".pytest_cache",
+            "node_modules",
+            "venv",
+            ".venv",
+            "env",
+            ".env",
+        }
 
         for part in file_path.parts:
             if part in skip_dirs:
@@ -231,10 +254,12 @@ class ArchitectureValidator:
         total_modules = len(self.analyzer.dependencies)
         total_deps = sum(len(deps) for deps in self.analyzer.dependencies.values())
 
-        layer_violations = sum(1 for v in self.analyzer.violations
-                             if v.violation_type == 'layer_violation')
-        share_violations = sum(1 for v in self.analyzer.violations
-                             if v.violation_type == 'share_violation')
+        layer_violations = sum(
+            1 for v in self.analyzer.violations if v.violation_type == "layer_violation"
+        )
+        share_violations = sum(
+            1 for v in self.analyzer.violations if v.violation_type == "share_violation"
+        )
 
         # Calculate coupling score (lower is better)
         coupling_score = total_deps / max(total_modules, 1)
@@ -249,18 +274,24 @@ class ArchitectureValidator:
             layer_violations=layer_violations,
             share_layer_violations=share_violations,
             coupling_score=coupling_score,
-            abstraction_score=abstraction_score
+            abstraction_score=abstraction_score,
         )
 
     def _generate_report(self, metrics: ArchitectureMetrics, cycles: list[list[str]]) -> None:
         """Generate architecture validation report"""
-        print("\n" + "="*60)
+        print("\n" + "=" * 60)
         print("🏗️  ARCHITECTURE VALIDATION REPORT")
-        print("="*60)
+        print("=" * 60)
 
         # Overall health
         health_score = self._calculate_health_score(metrics)
-        health_status = "🟢 HEALTHY" if health_score >= 0.8 else "🟡 NEEDS ATTENTION" if health_score >= 0.6 else "🔴 CRITICAL"
+        health_status = (
+            "🟢 HEALTHY"
+            if health_score >= 0.8
+            else "🟡 NEEDS ATTENTION"
+            if health_score >= 0.6
+            else "🔴 CRITICAL"
+        )
 
         print(f"\n📊 Overall Health: {health_status} ({health_score:.2f}/1.00)")
 
@@ -278,7 +309,10 @@ class ArchitectureValidator:
         if self.analyzer.violations:
             print(f"\n🚨 Architecture Violations ({len(self.analyzer.violations)}):")
             for violation in self.analyzer.violations[:10]:  # Show first 10
-                print(f"   • {violation.violation_type.upper()}: {violation.source_module} -> {violation.target_module}")
+                print(
+                    f"   • {violation.violation_type.upper()}: "
+                    f"{violation.source_module} -> {violation.target_module}"
+                )
                 print(f"     File: {violation.file_path}:{violation.line_number}")
                 print(f"     Reason: {violation.description}")
 
@@ -299,7 +333,7 @@ class ArchitectureValidator:
         if metrics.coupling_score > 5.0:
             print("   • Reduce coupling by introducing more abstractions")
 
-        print("\n" + "="*60)
+        print("\n" + "=" * 60)
 
     def _calculate_health_score(self, metrics: ArchitectureMetrics) -> float:
         """Calculate overall architecture health score"""
@@ -327,31 +361,31 @@ class ArchitectureValidator:
         metrics = self._calculate_metrics(cycles)
 
         data = {
-            'timestamp': str(Path().cwd()),
-            'metrics': {
-                'total_modules': metrics.total_modules,
-                'total_dependencies': metrics.total_dependencies,
-                'circular_dependencies': metrics.circular_dependencies,
-                'layer_violations': metrics.layer_violations,
-                'share_layer_violations': metrics.share_layer_violations,
-                'coupling_score': metrics.coupling_score,
-                'abstraction_score': metrics.abstraction_score,
+            "timestamp": str(Path().cwd()),
+            "metrics": {
+                "total_modules": metrics.total_modules,
+                "total_dependencies": metrics.total_dependencies,
+                "circular_dependencies": metrics.circular_dependencies,
+                "layer_violations": metrics.layer_violations,
+                "share_layer_violations": metrics.share_layer_violations,
+                "coupling_score": metrics.coupling_score,
+                "abstraction_score": metrics.abstraction_score,
             },
-            'violations': [
+            "violations": [
                 {
-                    'source': v.source_module,
-                    'target': v.target_module,
-                    'type': v.violation_type,
-                    'file': v.file_path,
-                    'line': v.line_number,
-                    'description': v.description,
+                    "source": v.source_module,
+                    "target": v.target_module,
+                    "type": v.violation_type,
+                    "file": v.file_path,
+                    "line": v.line_number,
+                    "description": v.description,
                 }
                 for v in self.analyzer.violations
             ],
-            'circular_dependencies': cycles,
+            "circular_dependencies": cycles,
         }
 
-        with open(output_file, 'w') as f:
+        with open(output_file, "w") as f:
             json.dump(data, f, indent=2)
 
         print(f"📄 Metrics exported to {output_file}")
@@ -361,11 +395,12 @@ def main():
     """Main entry point"""
     import argparse
 
-    parser = argparse.ArgumentParser(description='Validate project architecture')
-    parser.add_argument('--project-root', default='.', help='Project root directory')
-    parser.add_argument('--export', help='Export metrics to JSON file')
-    parser.add_argument('--fail-on-violations', action='store_true',
-                       help='Exit with error code if violations found')
+    parser = argparse.ArgumentParser(description="Validate project architecture")
+    parser.add_argument("--project-root", default=".", help="Project root directory")
+    parser.add_argument("--export", help="Export metrics to JSON file")
+    parser.add_argument(
+        "--fail-on-violations", action="store_true", help="Exit with error code if violations found"
+    )
 
     args = parser.parse_args()
 
@@ -377,9 +412,11 @@ def main():
 
     # Exit with error if violations found and --fail-on-violations is set
     if args.fail_on_violations:
-        has_violations = (metrics.circular_dependencies > 0 or
-                         metrics.layer_violations > 0 or
-                         metrics.share_layer_violations > 0)
+        has_violations = (
+            metrics.circular_dependencies > 0
+            or metrics.layer_violations > 0
+            or metrics.share_layer_violations > 0
+        )
         if has_violations:
             print("\n❌ Architecture validation failed!")
             sys.exit(1)
@@ -387,5 +424,5 @@ def main():
     print("\n✅ Architecture validation completed!")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

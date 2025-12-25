@@ -16,24 +16,24 @@ from typing import Any
 class ExpertType(Enum):
     """专家类型枚举"""
 
-    STABLE = "stable"                    # 稳健型专家
-    OPPORTUNISTIC = "opportunistic"      # 机会型专家
-    TREND = "trend"                     # 趋势型专家
-    VALUE = "value"                     # 价值型专家
-    MOMENTUM = "momentum"               # 动量型专家
-    VOLATILITY = "volatility"           # 波动率专家
-    EXPLORER = "explorer"               # 探索型专家
-    CUSTOM = "custom"                   # 自定义专家
+    STABLE = "stable"  # 稳健型专家
+    OPPORTUNISTIC = "opportunistic"  # 机会型专家
+    TREND = "trend"  # 趋势型专家
+    VALUE = "value"  # 价值型专家
+    MOMENTUM = "momentum"  # 动量型专家
+    VOLATILITY = "volatility"  # 波动率专家
+    EXPLORER = "explorer"  # 探索型专家
+    CUSTOM = "custom"  # 自定义专家
 
 
 class ActionType(Enum):
     """交易动作类型"""
 
-    BUY = "buy"                         # 买入
-    SELL = "sell"                       # 卖出
-    HOLD = "hold"                       # 持有
-    STRONG_BUY = "strong_buy"           # 强烈买入
-    STRONG_SELL = "strong_sell"         # 强烈卖出
+    BUY = "buy"  # 买入
+    SELL = "sell"  # 卖出
+    HOLD = "hold"  # 持有
+    STRONG_BUY = "strong_buy"  # 强烈买入
+    STRONG_SELL = "strong_sell"  # 强烈卖出
 
 
 @dataclass
@@ -44,15 +44,15 @@ class ExpertPrediction:
     """
 
     # 核心预测信息
-    action: ActionType | str       # 预测动作
-    confidence: float                    # 置信度 (0-1)
-    expected_return: float               # 预期收益率
-    risk_score: float                   # 风险评分 (0-1)
+    action: ActionType | str  # 预测动作
+    confidence: float  # 置信度 (0-1)
+    expected_return: float  # 预期收益率
+    risk_score: float  # 风险评分 (0-1)
 
     # 扩展信息
-    reasoning: str = ""                  # 决策理由
+    reasoning: str = ""  # 决策理由
     probability_distribution: dict[str, float] = field(default_factory=dict)  # 动作概率分布
-    feature_importance: dict[str, float] = field(default_factory=dict)        # 特征重要性
+    feature_importance: dict[str, float] = field(default_factory=dict)  # 特征重要性
 
     # 元数据
     expert_id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -68,8 +68,8 @@ class ExpertPrediction:
     volatility_forecast: float | None = None
 
     # 质量控制
-    prediction_quality: float = 1.0     # 预测质量评分 (0-1)
-    uncertainty: float = 0.0            # 不确定性 (0-1)
+    prediction_quality: float = 1.0  # 预测质量评分 (0-1)
+    uncertainty: float = 0.0  # 不确定性 (0-1)
 
     def __post_init__(self):
         """后处理验证"""
@@ -90,9 +90,7 @@ class ExpertPrediction:
         """转换为字典格式"""
         return {
             "action": (
-                self.action.value
-                if isinstance(self.action, ActionType)
-                else str(self.action)
+                self.action.value if isinstance(self.action, ActionType) else str(self.action)
             ),
             "confidence": self.confidence,
             "expected_return": self.expected_return,
@@ -153,8 +151,8 @@ class PerformanceFeedback:
 
     prediction_id: str
     actual_return: float
-    prediction_accuracy: float          # 预测准确性 (0-1)
-    risk_adjusted_return: float         # 风险调整收益
+    prediction_accuracy: float  # 预测准确性 (0-1)
+    risk_adjusted_return: float  # 风险调整收益
     sharpe_ratio: float | None = None
     max_drawdown: float | None = None
     feedback_timestamp: datetime = field(default_factory=datetime.now)
@@ -373,11 +371,10 @@ class IExpertEnsemble(ABC):
 
 # 工厂函数和实用工具
 
-def create_expert_prediction(action: ActionType | str,
-                           confidence: float,
-                           expected_return: float,
-                           risk_score: float,
-                           **kwargs) -> ExpertPrediction:
+
+def create_expert_prediction(
+    action: ActionType | str, confidence: float, expected_return: float, risk_score: float, **kwargs
+) -> ExpertPrediction:
     """创建专家预测结果的便捷函数
 
     Args:
@@ -410,8 +407,13 @@ def validate_expert_interface(expert: Any) -> bool:
         是否实现了接口
 
     """
-    required_methods = ["predict", "get_model_info", "update_weights",
-                       "get_confidence_threshold", "is_ready"]
+    required_methods = [
+        "predict",
+        "get_model_info",
+        "update_weights",
+        "get_confidence_threshold",
+        "is_ready",
+    ]
 
     for method in required_methods:
         if not hasattr(expert, method) or not callable(getattr(expert, method)):
@@ -420,8 +422,9 @@ def validate_expert_interface(expert: Any) -> bool:
     return True
 
 
-def merge_predictions(predictions: list[ExpertPrediction],
-                     weights: list[float] | None = None) -> ExpertPrediction:
+def merge_predictions(
+    predictions: list[ExpertPrediction], weights: list[float] | None = None
+) -> ExpertPrediction:
     """合并多个专家预测结果
 
     Args:
@@ -451,8 +454,7 @@ def merge_predictions(predictions: list[ExpertPrediction],
     # 计算加权平均
     weighted_confidence = sum(p.confidence * w for p, w in zip(predictions, weights, strict=False))
     weighted_expected_return = sum(
-        p.expected_return * w
-        for p, w in zip(predictions, weights, strict=False)
+        p.expected_return * w for p, w in zip(predictions, weights, strict=False)
     )
     weighted_risk_score = sum(p.risk_score * w for p, w in zip(predictions, weights, strict=False))
 

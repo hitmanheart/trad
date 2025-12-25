@@ -1,6 +1,7 @@
 """Tushare股票日线数据加载器子模块
 主脚本模式：只与tushare_loader.py交互，不与其他模块直接交互
 """
+
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -17,6 +18,7 @@ class StockDataFetcher:
         self.pro_api = pro_api
         self.rate_limiter = rate_limiter
         self.max_attempts = max_attempts
+        self.last_empty = False
 
     def fetch_daily_data(self, ts_code: str, start_date: str, end_date: str) -> pd.DataFrame | None:
         """获取日线数据，包含重试逻辑
@@ -42,7 +44,9 @@ class StockDataFetcher:
 
                 self.rate_limiter()  # 频率控制
                 df = self.pro_api.daily(
-                    ts_code=ts_code, start_date=start_date, end_date=end_date,
+                    ts_code=ts_code,
+                    start_date=start_date,
+                    end_date=end_date,
                 )
 
                 if df.empty:
@@ -50,12 +54,14 @@ class StockDataFetcher:
                         f"No daily stock data returned from Tushare "
                         f"for {ts_code} in range {start_date}-{end_date}.",
                     )
+                    self.last_empty = True
                     return None
 
                 logger.info(
                     f"Successfully fetched {len(df)} rows of daily stock "
                     f"data for {ts_code} from Tushare.",
                 )
+                self.last_empty = False
                 return df
 
             except Exception as e:
@@ -145,13 +151,13 @@ class DataProcessor:
         return df
 
 
-
 def load_stock_daily_impl(*args, **kwargs) -> pd.DataFrame | None:
     """股票日线数据加载实现（兼容 wrapper）。
 
     兼容两种调用方式：
         1) 生产/脚本：关键字参数（symbol/start_date/end_date/adjust/pro_api/...）
-        2) 旧测试/旧调用：位置参数（pro_api, rate_limiter, mapper, schema_validator, symbol_converter, symbol, start_date, end_date, ...）
+        2) 旧测试/旧调用：位置参数（pro_api, rate_limiter, mapper, schema_validator,
+           symbol_converter, symbol, start_date, end_date, ...）
 
     """
     if kwargs:
@@ -167,15 +173,38 @@ def load_stock_daily_impl(*args, **kwargs) -> pd.DataFrame | None:
             schema_validator=kwargs.get("schema_validator"),
             symbol_converter=kwargs.get("symbol_converter"),
             rate_limit_retry_count=int(kwargs.get("rate_limit_retry_count", 3)),
-            **{k: v for k, v in kwargs.items() if k not in {
-                "symbol", "start_date", "end_date", "adjust", "pro_api", "rate_limiter", "mapper",
-                "schema_validator", "symbol_converter", "rate_limit_retry_count"
-            }},
+            **{
+                k: v
+                for k, v in kwargs.items()
+                if k
+                not in {
+                    "symbol",
+                    "start_date",
+                    "end_date",
+                    "adjust",
+                    "pro_api",
+                    "rate_limiter",
+                    "mapper",
+                    "schema_validator",
+                    "symbol_converter",
+                    "rate_limit_retry_count",
+                }
+            },
         )
 
     # 旧位置参数兼容
     if len(args) >= 8 and hasattr(args[0], "daily"):
-        pro_api, rate_limiter, mapper, schema_validator, symbol_converter, symbol, start_date, end_date, *rest = args
+        (
+            pro_api,
+            rate_limiter,
+            mapper,
+            schema_validator,
+            symbol_converter,
+            symbol,
+            start_date,
+            end_date,
+            *rest,
+        ) = args
         adjust = rest[0] if len(rest) >= 1 else "qfq"
         rate_limit_retry_count = int(rest[1]) if len(rest) >= 2 else 3
         return _load_stock_daily_impl_kwargs(
@@ -192,6 +221,7 @@ def load_stock_daily_impl(*args, **kwargs) -> pd.DataFrame | None:
         )
 
     raise TypeError("load_stock_daily_impl: unsupported call signature")
+
 
 def _load_stock_daily_impl_kwargs(
     symbol: str,
@@ -243,9 +273,11 @@ def _load_stock_daily_impl_kwargs(
     df = fetcher.fetch_daily_data(ts_code, formatted_start_date, formatted_end_date)
 
     # 处理空数据情况
-    if df is None or df.empty:
-        # 尝试获取最近数据验证股票是否存在
-        fallback_handler.try_recent_data(ts_code)
+    if df is None:
+        if fetcher.last_empty:
+            # 尝试获取最近数据验证股票是否存在
+            fallback_handler.try_recent_data(ts_code)
+            return pd.DataFrame()
         return None
 
     # 处理和验证数据

@@ -49,11 +49,13 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         )
 
         # 创建测试数据
-        self.test_data = pd.DataFrame({
-            "timestamp": pd.date_range("2023-01-01", periods=100, freq="1H"),
-            "price": np.random.randn(100).cumsum() + 100,
-            "volume": np.random.randint(1000, 10000, 100),
-        })
+        self.test_data = pd.DataFrame(
+            {
+                "timestamp": pd.date_range("2023-01-01", periods=100, freq="1H"),
+                "price": np.random.randn(100).cumsum() + 100,
+                "volume": np.random.randint(1000, 10000, 100),
+            }
+        )
 
     def test_base_env_trader_enhanced_methods(self):
         """测试 BaseEnvTrader 新增方法的契约"""
@@ -72,9 +74,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert hasattr(BaseEnvTrader, "coordinate_training"), (
             "BaseEnvTrader 应该有 coordinate_training 方法"
         )
-        assert callable(BaseEnvTrader.coordinate_training), (
-            "coordinate_training 方法应该可调用"
-        )
+        assert callable(BaseEnvTrader.coordinate_training), "coordinate_training 方法应该可调用"
 
         # 验证方法签名
         coord_sig = inspect.signature(BaseEnvTrader.coordinate_training)
@@ -95,9 +95,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
             assert hasattr(evaluator, method_name), (
                 f"UnifiedTrainingEvaluator 缺少方法: {method_name}"
             )
-            assert callable(getattr(evaluator, method_name)), (
-                f"方法 {method_name} 应该可调用"
-            )
+            assert callable(getattr(evaluator, method_name)), f"方法 {method_name} 应该可调用"
 
         # 验证 evaluate 方法签名
         eval_sig = inspect.signature(evaluator.evaluate)
@@ -116,9 +114,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
     def test_training_engine_real_implementation(self):
         """测试训练引擎真实实现的契约"""
         # 验证 UnifiedTrainingEngine 抽象基类
-        assert inspect.isabstract(UnifiedTrainingEngine), (
-            "UnifiedTrainingEngine 应该是抽象基类"
-        )
+        assert inspect.isabstract(UnifiedTrainingEngine), "UnifiedTrainingEngine 应该是抽象基类"
 
         # 验证抽象方法（基于实际代码结构）
         abstract_methods = UnifiedTrainingEngine.__abstractmethods__
@@ -295,8 +291,8 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         # 测试遗留参数格式的兼容性
         legacy_params = {
             "n_episodes": 100,  # 旧参数名
-            "lr": 0.001,       # 旧参数名
-            "batch": 32,        # 旧参数名
+            "lr": 0.001,  # 旧参数名
+            "batch": 32,  # 旧参数名
         }
 
         # 创建包含遗留参数的配置
@@ -371,10 +367,24 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         # 验证 TrainingConfig 的所有必需字段
         config_fields = set(TrainingConfig.model_fields.keys())
         expected_fields = {
-            "algorithm", "training_mode", "epochs", "batch_size", "learning_rate",
-            "rl_params", "sl_params", "evaluation_episodes", "validation_split",
-            "model_params", "env_params", "device", "seed", "save_path",
-            "legacy_params", "trace_id", "created_at", "created_by",
+            "algorithm",
+            "training_mode",
+            "epochs",
+            "batch_size",
+            "learning_rate",
+            "rl_params",
+            "sl_params",
+            "evaluation_episodes",
+            "validation_split",
+            "model_params",
+            "env_params",
+            "device",
+            "seed",
+            "save_path",
+            "legacy_params",
+            "trace_id",
+            "created_at",
+            "created_by",
         }
 
         assert expected_fields.issubset(config_fields), (
@@ -384,9 +394,20 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         # 验证 EvaluationMetrics 的字段
         metrics_fields = set(EvaluationMetrics.model_fields.keys())
         expected_metrics_fields = {
-            "accuracy", "loss", "mean_reward", "std_reward", "episode_length",
-            "precision", "recall", "f1_score", "training_time", "convergence_epoch",
-            "sample_count", "validation_score", "evaluated_at", "evaluator_version",
+            "accuracy",
+            "loss",
+            "mean_reward",
+            "std_reward",
+            "episode_length",
+            "precision",
+            "recall",
+            "f1_score",
+            "training_time",
+            "convergence_epoch",
+            "sample_count",
+            "validation_score",
+            "evaluated_at",
+            "evaluator_version",
         }
 
         assert expected_metrics_fields.issubset(metrics_fields), (
@@ -396,9 +417,17 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         # 验证 TrainingResult 的字段
         result_fields = set(TrainingResult.model_fields.keys())
         expected_result_fields = {
-            "success", "model", "model_path", "metrics", "evaluation",
-            "history", "metadata", "error_message", "training_time",
-            "trace_id", "completed_at",
+            "success",
+            "model",
+            "model_path",
+            "metrics",
+            "evaluation",
+            "history",
+            "metadata",
+            "error_message",
+            "training_time",
+            "trace_id",
+            "completed_at",
         }
 
         assert expected_result_fields.issubset(result_fields), (

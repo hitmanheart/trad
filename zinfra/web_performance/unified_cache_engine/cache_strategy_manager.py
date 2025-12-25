@@ -16,19 +16,20 @@ from zinfra.logging import get_logger
 class CacheLevel(Enum):
     """缓存级别"""
 
-    MEMORY = "memory"           # 内存缓存
-    SESSION = "session"         # 会话缓存
-    PERSISTENT = "persistent"   # 持久化缓存
-    DISTRIBUTED = "distributed" # 分布式缓存
+    MEMORY = "memory"  # 内存缓存
+    SESSION = "session"  # 会话缓存
+    PERSISTENT = "persistent"  # 持久化缓存
+    DISTRIBUTED = "distributed"  # 分布式缓存
+
 
 class CacheStrategy(Enum):
     """缓存策略"""
 
-    LRU = "lru"                # 最近最少使用
-    LFU = "lfu"                # 最少使用频率
-    FIFO = "fifo"              # 先进先出
-    TTL = "ttl"                # 基于时间
-    ADAPTIVE = "adaptive"       # 自适应
+    LRU = "lru"  # 最近最少使用
+    LFU = "lfu"  # 最少使用频率
+    FIFO = "fifo"  # 先进先出
+    TTL = "ttl"  # 基于时间
+    ADAPTIVE = "adaptive"  # 自适应
 
 
 class CachePriority(Enum):
@@ -256,8 +257,10 @@ class AdaptiveStrategy(CacheStrategyBase):
     def _should_switch_strategy(self) -> bool:
         """判断是否应该切换策略"""
         # 简单的切换逻辑，实际可以更复杂
-        return len(self.hit_rate_window) > self.window_size and \
-               sum(self.hit_rate_window[-10:]) / 10 < self.config.adaptive_threshold
+        return (
+            len(self.hit_rate_window) > self.window_size
+            and sum(self.hit_rate_window[-10:]) / 10 < self.config.adaptive_threshold
+        )
 
     def _switch_strategy(self):
         """切换策略"""
@@ -335,10 +338,7 @@ class CacheStrategyManager:
     def get_configs_by_tags(self, tags: set[str]) -> list[CacheConfig]:
         """按标签获取配置"""
         with self._lock:
-            return [
-                config for config in self._configs.values()
-                if config.tags.intersection(tags)
-            ]
+            return [config for config in self._configs.values() if config.tags.intersection(tags)]
 
     def create_default_configs(self) -> None:
         """创建默认配置"""
@@ -375,7 +375,6 @@ class CacheStrategyManager:
                 tags={"ui", "chart", "data"},
                 description="UI图表数据缓存",
             ),
-
             # 数据相关缓存
             CacheConfig(
                 name="market_data",
@@ -399,7 +398,6 @@ class CacheStrategyManager:
                 tags={"indicators", "calculation"},
                 description="技术指标计算缓存",
             ),
-
             # 会话相关缓存
             CacheConfig(
                 name="user_session",

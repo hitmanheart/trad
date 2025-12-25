@@ -180,11 +180,7 @@ class AtomicFileWriter:
             df.to_csv(writer.temp_file, **csv_kwargs)
 
     def write_atomic(
-        self,
-        file_path: str,
-        content: str,
-        encoding: str = 'utf-8',
-        backup: bool = True
+        self, file_path: str, content: str, encoding: str = "utf-8", backup: bool = True
     ) -> bool:
         """原子性写入文件
 
@@ -226,11 +222,7 @@ class AtomicFileWriter:
             raise ValidationError(f"原子写入失败: {file_path}: {e}") from e
 
     def write_json_atomic(
-        self,
-        file_path: str,
-        data: dict[str, Any],
-        indent: int = 2,
-        backup: bool = True
+        self, file_path: str, data: dict[str, Any], indent: int = 2, backup: bool = True
     ) -> bool:
         """原子性写入JSON文件
 
@@ -250,7 +242,7 @@ class AtomicFileWriter:
             json_content = json.dumps(data, indent=indent, ensure_ascii=False)
 
             # 原子性写入
-            return self.write_atomic(file_path, json_content, 'utf-8', backup)
+            return self.write_atomic(file_path, json_content, "utf-8", backup)
 
         except Exception as e:
             raise ValidationError(f"JSON原子写入失败: {file_path}: {e}") from e
@@ -293,9 +285,7 @@ class AtomicFileWriter:
 
         # 创建临时文件
         temp_fd, temp_path = tempfile.mkstemp(
-            suffix='.tmp',
-            prefix='atomic_',
-            dir=file_dir if file_dir else None
+            suffix=".tmp", prefix="atomic_", dir=file_dir if file_dir else None
         )
         os.close(temp_fd)
 
@@ -309,7 +299,7 @@ class AtomicFileWriter:
             content: 文件内容
             encoding: 文件编码
         """
-        with open(file_path, 'w', encoding=encoding) as f:
+        with open(file_path, "w", encoding=encoding) as f:
             f.write(content)
 
     def _backup_original(self, file_path: str):
@@ -331,7 +321,7 @@ class AtomicFileWriter:
             target_path: 目标文件路径
         """
         # 在Windows上使用替换操作
-        if os.name == 'nt':  # Windows
+        if os.name == "nt":  # Windows
             # 先删除目标文件（如果存在）
             if os.path.exists(target_path):
                 os.remove(target_path)
@@ -371,7 +361,7 @@ class AtomicFileWriter:
             "exists": True,
             "size": stat_info.st_size,
             "modified_time": stat_info.st_mtime,
-            "created_time": stat_info.st_ctime
+            "created_time": stat_info.st_ctime,
         }
 
     def validate_file_integrity(self, file_path: str, expected_content: str = None) -> bool:
@@ -395,7 +385,7 @@ class AtomicFileWriter:
         # 检查内容（如果提供了期望内容）
         if expected_content is not None:
             try:
-                with open(file_path, encoding='utf-8') as f:
+                with open(file_path, encoding="utf-8") as f:
                     actual_content = f.read()
                 return actual_content == expected_content
             except Exception:

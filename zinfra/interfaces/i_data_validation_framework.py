@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""数据验证框架接口
-"""
+"""数据验证框架接口"""
 
 from abc import ABC, abstractmethod
 

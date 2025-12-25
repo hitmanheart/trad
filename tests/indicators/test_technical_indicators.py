@@ -209,7 +209,9 @@ class TestMACD:
         expected_histogram = (macd_line.iloc[-len(histogram) :] - signal_line) * 2
 
         # Allow for small numerical differences
-        np.testing.assert_array_almost_equal(histogram.values, expected_histogram.values, decimal=10)
+        np.testing.assert_array_almost_equal(
+            histogram.values, expected_histogram.values, decimal=10
+        )
 
 
 class TestCCI:

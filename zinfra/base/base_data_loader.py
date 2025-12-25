@@ -42,7 +42,12 @@ class BaseDataLoader(ABC):
             elif isinstance(args[0], dict) and config is None:
                 positional_config = args[0]
         elif len(args) == 2:
-            if isinstance(args[0], str) and isinstance(args[1], dict) and config is None and name is None:
+            if (
+                isinstance(args[0], str)
+                and isinstance(args[1], dict)
+                and config is None
+                and name is None
+            ):
                 positional_name = args[0]
                 positional_config = args[1]
         elif len(args) > 2:
@@ -52,7 +57,9 @@ class BaseDataLoader(ABC):
         resolved_config = config if isinstance(config, dict) else positional_config
 
         self._name = resolved_name
-        self._config: dict[str, Any] = dict(resolved_config) if isinstance(resolved_config, dict) else {}
+        self._config: dict[str, Any] = (
+            dict(resolved_config) if isinstance(resolved_config, dict) else {}
+        )
         self._logger = logger or logging.getLogger(self._name)
         self._data: Any = None
         self._loaded = False

@@ -84,11 +84,14 @@ def evaluate_policy(model, env, n_eval_episodes=10):
 
 
 class ParameterOptimizer:
-    """Parameter optimizer using an improved genetic algorithm.
-    """
+    """Parameter optimizer using an improved genetic algorithm."""
 
     def __init__(
-        self, env_creator: Callable, strategy_creator: Callable, param_space: dict, n_jobs: int = 1,
+        self,
+        env_creator: Callable,
+        strategy_creator: Callable,
+        param_space: dict,
+        n_jobs: int = 1,
     ):
         self.env_creator = env_creator
         self.strategy_creator = strategy_creator
@@ -109,21 +112,24 @@ class ParameterOptimizer:
         tournament_size: int = 3,
         evaluate_individual_func: Callable[[dict], float] | None = None,
     ) -> dict | None:
-        """Optimizes parameters using an improved genetic algorithm.
-        """
+        """Optimizes parameters using an improved genetic algorithm."""
         evaluate_func = evaluate_individual_func or self._evaluate_individual
         population = self._initialize_population(population_size)
         elitism_count = int(population_size * elitism_rate)
 
         for generation in range(generations):
             current_mutation_rate = self._adjust_mutation_rate(
-                initial_mutation_rate, generation, generations,
+                initial_mutation_rate,
+                generation,
+                generations,
             )
             scores = self._evaluate_population(population, evaluate_func)
             sorted_population = [
                 x
                 for _, x in sorted(
-                    zip(scores, population, strict=False), key=lambda pair: pair[0], reverse=True,
+                    zip(scores, population, strict=False),
+                    key=lambda pair: pair[0],
+                    reverse=True,
                 )
             ]
             sorted_scores = sorted(scores, reverse=True)
@@ -143,7 +149,9 @@ class ParameterOptimizer:
                 tournament_size,
             )
             offspring = self._crossover_and_mutate(
-                parents, population_size - elitism_count, current_mutation_rate,
+                parents,
+                population_size - elitism_count,
+                current_mutation_rate,
             )
             population = elites + offspring
 
@@ -197,7 +205,9 @@ class ParameterOptimizer:
         return population
 
     def _evaluate_population(
-        self, population: list[dict], evaluate_func: Callable[[dict], float],
+        self,
+        population: list[dict],
+        evaluate_func: Callable[[dict], float],
     ) -> list[float]:
         """Evaluates the fitness of the entire population."""
         results = []
@@ -218,7 +228,8 @@ class ParameterOptimizer:
                         individual_to_fitness[str(individual)] = fitness
                     except Exception as e:
                         logger.error(
-                            f"Error evaluating individual {individual}: {e}", exc_info=True,
+                            f"Error evaluating individual {individual}: {e}",
+                            exc_info=True,
                         )
                         individual_to_fitness[str(individual)] = -float("inf")
 
@@ -276,7 +287,10 @@ class ParameterOptimizer:
         return parents
 
     def _crossover_and_mutate(
-        self, parents: list[dict], population_size: int, mutation_rate: float,
+        self,
+        parents: list[dict],
+        population_size: int,
+        mutation_rate: float,
     ) -> list[dict]:
         """Performs crossover and mutation."""
         offspring = []
@@ -312,7 +326,10 @@ class ParameterOptimizer:
         return mutated
 
     def _adjust_mutation_rate(
-        self, initial_rate: float, generation: int, max_generations: int,
+        self,
+        initial_rate: float,
+        generation: int,
+        max_generations: int,
     ) -> float:
         """Dynamically adjusts the mutation rate."""
         # Linear decay

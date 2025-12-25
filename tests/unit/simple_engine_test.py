@@ -37,7 +37,10 @@ def test_config_creation():
         )
 
         config = TrainingConfig(
-            mode=TrainingMode.REINFORCEMENT_LEARNING, model_type=ModelType.STABLE_BASELINES, epochs=10, batch_size=32
+            mode=TrainingMode.REINFORCEMENT_LEARNING,
+            model_type=ModelType.STABLE_BASELINES,
+            epochs=10,
+            batch_size=32,
         )
 
         assert config.mode == TrainingMode.REINFORCEMENT_LEARNING
@@ -59,9 +62,9 @@ def test_persistence_manager():
         manager = ModelPersistenceManager()
 
         # Verify basic methods exist
-        assert hasattr(manager, 'save_model')
-        assert hasattr(manager, 'load_model')
-        assert hasattr(manager, 'list_models')
+        assert hasattr(manager, "save_model")
+        assert hasattr(manager, "load_model")
+        assert hasattr(manager, "list_models")
 
         logger.info("Model persistence manager creation successful")
         return True
@@ -78,8 +81,8 @@ def test_coordinator():
         coordinator = UnifiedTrainingCoordinator()
 
         # Verify basic methods exist (correction: actual interface is add_task, not add_training_task)
-        assert hasattr(coordinator, 'add_task')
-        assert hasattr(coordinator, 'get_status')
+        assert hasattr(coordinator, "add_task")
+        assert hasattr(coordinator, "get_status")
 
         logger.info("Training coordinator creation successful")
         return True
@@ -99,7 +102,7 @@ def test_evaluator():
         evaluator = UnifiedTrainingEvaluator()
 
         # Verify basic methods exist
-        assert hasattr(evaluator, 'evaluate')
+        assert hasattr(evaluator, "evaluate")
 
         logger.info("Unified evaluator creation successful - based on two-layer architecture")
         return True
@@ -113,7 +116,9 @@ def test_evaluator():
 
 def main():
     """Main test function"""
-    logger.info("Starting unified training engine simplified tests... Based on two-layer architecture")
+    logger.info(
+        "Starting unified training engine simplified tests... Based on two-layer architecture"
+    )
 
     tests = [
         ("Basic imports", test_basic_imports),
@@ -131,15 +136,17 @@ def main():
         if test_func():
             passed += 1
 
-    logger.info(f"\n{'='*50}")
+    logger.info(f"\n{'=' * 50}")
     logger.info(f"Tests completed: {passed}/{total} passed")
-    logger.info(f"Success rate: {passed/total*100:.1f}%")
+    logger.info(f"Success rate: {passed / total * 100:.1f}%")
 
     if passed == total:
-        logger.info("🎉 All tests passed! Unified training engine basic functionality normal (two-layer architecture)")
+        logger.info(
+            "🎉 All tests passed! Unified training engine basic functionality normal (two-layer architecture)"
+        )
         return 0
     else:
-        logger.error(f"{total-passed} tests failed")
+        logger.error(f"{total - passed} tests failed")
         return 1
 
 

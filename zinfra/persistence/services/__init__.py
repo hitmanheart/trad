@@ -11,9 +11,11 @@ def get_unified_data_download_service():
     """获取统一数据下载服务实例"""
     try:
         from zinfra.di import get_container
+
         container = get_container()
         return container.resolve("IUnifiedDataDownloadService")
     except Exception:
         return None
+
 
 __all__ = ["BaseDataDownloadService", "get_unified_data_download_service"]

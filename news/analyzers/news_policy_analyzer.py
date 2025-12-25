@@ -21,8 +21,7 @@ vader_analyzer = SentimentIntensityAnalyzer()
 
 
 class NewsPolicyAnalyzer:
-    """新闻与政策分析器，用于评估新闻和政策对市场的影响。
-    """
+    """新闻与政策分析器，用于评估新闻和政策对市场的影响。"""
 
     def __init__(
         self,
@@ -101,7 +100,9 @@ class NewsPolicyAnalyzer:
             return TfidfVectorizer(), []
 
     def _calculate_keyword_strength(
-        self, text: str, vectorizer: TfidfVectorizer,
+        self,
+        text: str,
+        vectorizer: TfidfVectorizer,
     ) -> dict[str, dict[str, float]]:
         """计算文本中各类关键词的强度。"""
         keyword_strengths: dict[str, dict[str, float]] = {"macro": {}, "events": {}}
@@ -180,7 +181,11 @@ class NewsPolicyAnalyzer:
         return vader_analyzer.polarity_scores(text)["compound"]
 
     def evaluate_news_impact(
-        self, news_date: date, title: str, content: str, source: str,
+        self,
+        news_date: date,
+        title: str,
+        content: str,
+        source: str,
     ) -> dict[str, Any]:
         """评估单条新闻的市场影响。"""
         full_text = title + " " + content
@@ -223,21 +228,25 @@ class NewsPolicyAnalyzer:
 
         # 更新缓存
         new_entry = pd.DataFrame([result])
-        self.news_cache = (
-            pd.concat([self.news_cache, new_entry], ignore_index=True)
-            .drop_duplicates(subset=["date", "title"])
-        )
+        self.news_cache = pd.concat(
+            [self.news_cache, new_entry], ignore_index=True
+        ).drop_duplicates(subset=["date", "title"])
 
         return result
 
     def evaluate_policy_impact(
-        self, policy_date: date, title: str, content: str, source: str = "国家统计局",
+        self,
+        policy_date: date,
+        title: str,
+        content: str,
+        source: str = "国家统计局",
     ) -> dict[str, Any]:
         """评估单条政策的市场影响。"""
         full_text = title + " " + content
         sentiment_score = self.analyze_sentiment(full_text)
         keyword_strengths = self._calculate_keyword_strength(
-            full_text, self.policy_tfidf_vectorizer,
+            full_text,
+            self.policy_tfidf_vectorizer,
         )
 
         total_keyword_strength = sum(
@@ -276,15 +285,17 @@ class NewsPolicyAnalyzer:
 
         # 更新缓存
         new_entry = pd.DataFrame([result])
-        self.policy_cache = (
-            pd.concat([self.policy_cache, new_entry], ignore_index=True)
-            .drop_duplicates(subset=["date", "title"])
-        )
+        self.policy_cache = pd.concat(
+            [self.policy_cache, new_entry], ignore_index=True
+        ).drop_duplicates(subset=["date", "title"])
 
         return result
 
     def fetch_latest_news(
-        self, start_date: str | None = None, end_date: str | None = None, **kwargs,
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
     ) -> list[dict]:
         """通过注入的新闻加载器获取最新新闻。"""
         logger.info(
@@ -299,7 +310,9 @@ class NewsPolicyAnalyzer:
 
         try:
             news_list = self.news_loader.fetch_latest_news(
-                start_date=start_date, end_date=end_date, **kwargs,
+                start_date=start_date,
+                end_date=end_date,
+                **kwargs,
             )
 
             if not news_list:
@@ -327,7 +340,8 @@ class NewsPolicyAnalyzer:
     def _get_source_weight(self, source: str) -> float:
         """获取新闻来源权重。"""
         return self.source_weights.get("sources", {}).get(
-            source, self.source_weights.get("default_weight", 1.0),
+            source,
+            self.source_weights.get("default_weight", 1.0),
         )
 
     def _calculate_decay_factor(self, days_since: int, max_duration: int) -> float:

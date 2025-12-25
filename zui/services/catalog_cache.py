@@ -27,29 +27,35 @@ def get_catalog_ui_model(
     cache_key_suffix: str | None = None,
 ) -> Any:
     """Return catalog UI model leveraging shared cache."""
-    # 为避免依赖外部服务，直接返回安全占位数据，满足 UI 渲染契约
-    return {
-        "data_coverage": {
-            "total_stocks": 0 if not include_detailed else 4856,
-            "covered_stocks": 0 if not include_detailed else 4823,
-            "coverage_percentage": 0.0 if not include_detailed else 99.3,
-            "last_update": "N/A",
-            "data_sources": ["mock"],
-        },
-        "data_type_stats": {
-            "stock": {"count": 0 if not include_detailed else 4856, "percentage": 45.2},
-            "fund": {"count": 0 if not include_detailed else 856, "percentage": 8.0},
-        },
-        "fund_type_stats": {
-            "equity": {"count": 0 if not include_detailed else 245, "coverage": 0.82},
-            "bond": {"count": 0 if not include_detailed else 156, "coverage": 0.78},
-        },
-        "time_range": {
-            "start_date": "2024-01-01",
-            "end_date": "2024-12-31",
-            "days": 365,
-        },
-    }
+    if force_refresh:
+        _load_catalog_ui_model.clear()
+
+    try:
+        return _load_catalog_ui_model(include_detailed, cache_key_suffix)
+    except Exception:
+        # 降级：依旧返回占位数据，保证 UI 契约不破坏
+        return {
+            "data_coverage": {
+                "total_stocks": 0 if not include_detailed else 4856,
+                "covered_stocks": 0 if not include_detailed else 4823,
+                "coverage_percentage": 0.0 if not include_detailed else 99.3,
+                "last_update": "N/A",
+                "data_sources": ["mock"],
+            },
+            "data_type_stats": {
+                "stock": {"count": 0 if not include_detailed else 4856, "percentage": 45.2},
+                "fund": {"count": 0 if not include_detailed else 856, "percentage": 8.0},
+            },
+            "fund_type_stats": {
+                "equity": {"count": 0 if not include_detailed else 245, "coverage": 0.82},
+                "bond": {"count": 0 if not include_detailed else 156, "coverage": 0.78},
+            },
+            "time_range": {
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
+                "days": 365,
+            },
+        }
 
 
 def clear_catalog_ui_model_cache() -> None:

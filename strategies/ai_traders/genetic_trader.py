@@ -45,21 +45,18 @@ class GeneticOptimizer(RLAgent):
             self.adaptive_mutation = None
 
     def act(self, state):
-        """完全基于当前基因（模型权重）做出确定性决策，无探索行为。
-        """
+        """完全基于当前基因（模型权重）做出确定性决策，无探索行为。"""
         # 确保状态是正确的形状(1, state_size)
         state = np.reshape(state, [1, self.state_size])
         q_values = self.model.predict(state)[0]
         return np.argmax(q_values)
 
     def get_gene(self):
-        """获取当前优化器的基因（即模型权重）。
-        """
+        """获取当前优化器的基因（即模型权重）。"""
         return self.model.get_weights()
 
     def set_gene(self, gene):
-        """设置当前优化器的基因（即模型权重）。
-        """
+        """设置当前优化器的基因（即模型权重）。"""
         self.model.set_weights(gene)
 
     def mutate(
@@ -76,8 +73,10 @@ class GeneticOptimizer(RLAgent):
         1. 固定变异 (默认): 使用指定的mutation_rate和mutation_strength
         2. 自适应变异: 根据种群状态动态计算变异参数
 
-        :param mutation_rate: 基因中每个权重发生变异的概率。如果为None且use_adaptive_mutation=True，则自动计算。
-        :param mutation_strength: 变异的强度（噪声的大小）。如果为None且use_adaptive_mutation=True，则自动计算。
+        :param mutation_rate: 基因中每个权重发生变异的概率。如果为None且use_adaptive_mutation=True，
+            则自动计算。
+        :param mutation_strength: 变异的强度（噪声的大小）。如果为None且use_adaptive_mutation=True，
+            则自动计算。
         :param generation: 当前代数 (自适应变异需要)
         :param population_diversity: 种群多样性 (自适应变异需要)
         :param fitness_improvement: 适应度改进幅度 (自适应变异需要)
@@ -86,16 +85,23 @@ class GeneticOptimizer(RLAgent):
         if self.use_adaptive_mutation and self.adaptive_mutation is not None:
             if mutation_rate is None or mutation_strength is None:
                 # 自适应模式: 需要种群状态信息
-                if generation is None or population_diversity is None or fitness_improvement is None:
+                if (
+                    generation is None
+                    or population_diversity is None
+                    or fitness_improvement is None
+                ):
                     raise ValueError(
-                        "使用自适应变异时，必须提供 generation, population_diversity, fitness_improvement 参数",
+                        "使用自适应变异时，必须提供 generation, population_diversity, "
+                        "fitness_improvement 参数",
                     )
 
                 # 计算自适应变异参数
-                mutation_rate, mutation_strength = self.adaptive_mutation.calculate_mutation_parameters(
-                    generation=generation,
-                    population_diversity=population_diversity,
-                    fitness_improvement=fitness_improvement,
+                mutation_rate, mutation_strength = (
+                    self.adaptive_mutation.calculate_mutation_parameters(
+                        generation=generation,
+                        population_diversity=population_diversity,
+                        fitness_improvement=fitness_improvement,
+                    )
                 )
         else:
             # 固定变异模式: 使用默认值或提供的值

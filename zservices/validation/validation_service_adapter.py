@@ -60,13 +60,19 @@ class ValidationServiceAdapter:
             path = Path(data)
             if path.is_file():
                 report = self._validation_service.validate_file(
-                    str(path), data_type, validation_level, **kwargs,
+                    str(path),
+                    data_type,
+                    validation_level,
+                    **kwargs,
                 )
                 # 将ValidationReport转换为ValidationResult
                 return self._convert_validation_report(report)
             if path.is_dir():
                 report = self._validation_service.validate_directory(
-                    str(path), data_type, validation_level, **kwargs,
+                    str(path),
+                    data_type,
+                    validation_level,
+                    **kwargs,
                 )
                 # 将ValidationReport转换为ValidationResult
                 return self._convert_validation_report(report)
@@ -102,7 +108,10 @@ class ValidationServiceAdapter:
         """
         try:
             report = self._validation_service.validate_file(
-                str(data), data_type, ValidationLevel.NORMAL, **kwargs,
+                str(data),
+                data_type,
+                ValidationLevel.NORMAL,
+                **kwargs,
             )
             # 将ValidationReport转换为ValidationResult
             return self._convert_validation_report(report)
@@ -135,7 +144,10 @@ class ValidationServiceAdapter:
         try:
             # 使用现有的验证服务进行验证
             report = self._validation_service.validate_file(
-                str(data), data_type, ValidationLevel.NORMAL, **kwargs,
+                str(data),
+                data_type,
+                ValidationLevel.NORMAL,
+                **kwargs,
             )
 
             # 将ValidationReport转换为ValidationResult
@@ -159,7 +171,8 @@ class ValidationServiceAdapter:
 
         """
         report = self._validation_service.validate_file(
-            str(data), "stock", ValidationLevel.NORMAL, **kwargs)
+            str(data), "stock", ValidationLevel.NORMAL, **kwargs
+        )
         return self._convert_validation_report(report)
 
     def validate_fund_data(self, data: str | Path, **kwargs) -> ValidationResult:
@@ -173,7 +186,8 @@ class ValidationServiceAdapter:
 
         """
         report = self._validation_service.validate_file(
-            str(data), "fund", ValidationLevel.NORMAL, **kwargs)
+            str(data), "fund", ValidationLevel.NORMAL, **kwargs
+        )
         return self._convert_validation_report(report)
 
     def validate_index_data(self, data: str | Path, **kwargs) -> ValidationResult:
@@ -187,11 +201,15 @@ class ValidationServiceAdapter:
 
         """
         report = self._validation_service.validate_file(
-            str(data), "index", ValidationLevel.NORMAL, **kwargs)
+            str(data), "index", ValidationLevel.NORMAL, **kwargs
+        )
         return self._convert_validation_report(report)
 
     def validate_file(
-        self, file_path: str | Path, data_type: str = "generic", **kwargs,
+        self,
+        file_path: str | Path,
+        data_type: str = "generic",
+        **kwargs,
     ) -> ValidationResult:
         """文件验证适配所有文件验证方法
         Args:
@@ -204,11 +222,15 @@ class ValidationServiceAdapter:
 
         """
         report = self._validation_service.validate_file(
-            str(file_path), data_type, ValidationLevel.NORMAL, **kwargs)
+            str(file_path), data_type, ValidationLevel.NORMAL, **kwargs
+        )
         return self._convert_validation_report(report)
 
     def validate_directory(
-        self, directory_path: str | Path, data_type: str = "generic", **kwargs,
+        self,
+        directory_path: str | Path,
+        data_type: str = "generic",
+        **kwargs,
     ) -> ValidationResult:
         """目录结构验证适配所有目录验证方法
         Args:
@@ -221,7 +243,8 @@ class ValidationServiceAdapter:
 
         """
         report = self._validation_service.validate_directory(
-            str(directory_path), data_type, ValidationLevel.NORMAL, **kwargs)
+            str(directory_path), data_type, ValidationLevel.NORMAL, **kwargs
+        )
         return self._convert_validation_report(report)
 
     def get_validation_service(self) -> IUnifiedDataValidationService:
@@ -247,7 +270,8 @@ class ValidationServiceAdapter:
             errors = [f"验证失败，发现 {report.error_files} 个错误文件"]
             if hasattr(report, "issues"):
                 error_messages = [
-                    issue.message for issue in report.issues
+                    issue.message
+                    for issue in report.issues
                     if hasattr(issue.level, "name") and issue.level.name == "ERROR"
                 ]
                 errors.extend(error_messages)

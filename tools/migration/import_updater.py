@@ -71,7 +71,6 @@ class ImportUpdater:
                 new_name="UnifiedDataManager",
                 transformation_type="direct",
             ),
-
             # 缓存管理器映射
             ImportMapping(
                 old_module="share.cache_manager",
@@ -87,7 +86,6 @@ class ImportUpdater:
                 new_name="UnifiedCacheManager",
                 transformation_type="direct",
             ),
-
             # 服务注册表映射
             ImportMapping(
                 old_module="share.service_registry",
@@ -103,7 +101,6 @@ class ImportUpdater:
                 new_name="UnifiedServiceRegistry",
                 transformation_type="direct",
             ),
-
             # 配置管理器映射
             ImportMapping(
                 old_module="share.config_manager",
@@ -148,7 +145,8 @@ class ImportUpdater:
 
             # 更新内容
             updated_content, old_imports, new_imports = self._update_content(
-                original_content, imports_to_update,
+                original_content,
+                imports_to_update,
             )
 
             # 验证语法
@@ -191,8 +189,9 @@ class ImportUpdater:
                 error_message=str(e),
             )
 
-    def update_imports_in_directory(self, directory: str,
-                                  exclude_patterns: list[str] | None = None) -> list[UpdateResult]:
+    def update_imports_in_directory(
+        self, directory: str, exclude_patterns: list[str] | None = None
+    ) -> list[UpdateResult]:
         """更新目录中所有文件的导入语句"""
         directory = Path(directory)
         results = []
@@ -280,9 +279,9 @@ class ImportUpdater:
 
                     # 更新导入的名称
                     if (
-                        mapping.old_name and
-                        mapping.new_name and
-                        mapping.old_name != mapping.new_name
+                        mapping.old_name
+                        and mapping.new_name
+                        and mapping.old_name != mapping.new_name
                     ):
                         if import_info.alias:
                             # from module import old_name as alias

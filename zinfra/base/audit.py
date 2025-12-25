@@ -91,13 +91,10 @@ class AuditRecord:
             str: 字符串格式的审计记录
         """
         # 处理action可能是字符串或枚举的情况
-        action_str = self.action.value if hasattr(self.action, 'value') else str(self.action)
-        level_str = self.level.value if hasattr(self.level, 'value') else str(self.level)
+        action_str = self.action.value if hasattr(self.action, "value") else str(self.action)
+        level_str = self.level.value if hasattr(self.level, "value") else str(self.level)
 
-        return (
-            f"[{self.timestamp}] {level_str}: {action_str} "
-            f"{self.resource} by {self.user_id}"
-        )
+        return f"[{self.timestamp}] {level_str}: {action_str} {self.resource} by {self.user_id}"
 
 
 class AuditLogger:

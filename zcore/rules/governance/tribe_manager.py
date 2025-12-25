@@ -46,7 +46,8 @@ class TribeManager(UnifiedBaseManager):
 
         # 环境性能统计
         self._env_performance_cache: dict[
-            TraderType, dict[MarketEnvironment, dict[str, Any]],
+            TraderType,
+            dict[MarketEnvironment, dict[str, Any]],
         ] = defaultdict(dict)
         self._cache_timestamp: datetime | None = None
 
@@ -130,8 +131,9 @@ class TribeManager(UnifiedBaseManager):
         """执行子类特定的初始化"""
         # 初始化完成，所有数据结构已在__init__中设置
 
-    def create_environment_specific_tribe(self, trader_type: TraderType,
-                                        env_tag: MarketEnvironment) -> str:
+    def create_environment_specific_tribe(
+        self, trader_type: TraderType, env_tag: MarketEnvironment
+    ) -> str:
         """创建环境特定部落
 
         Args:
@@ -145,8 +147,7 @@ class TribeManager(UnifiedBaseManager):
         try:
             # 生成部落ID
             tribe_id = (
-                f"{trader_type.value}_{env_tag.value}_"
-                f"{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+                f"{trader_type.value}_{env_tag.value}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
             )
 
             # 检查是否已存在相同的环境特定部落
@@ -186,8 +187,7 @@ class TribeManager(UnifiedBaseManager):
             }
 
             self.logger.info(
-                f"创建环境特定部落成功: {tribe_id} "
-                f"({trader_type.value} -> {env_tag.value})",
+                f"创建环境特定部落成功: {tribe_id} ({trader_type.value} -> {env_tag.value})",
             )
             return tribe_id
 
@@ -196,7 +196,8 @@ class TribeManager(UnifiedBaseManager):
             raise
 
     def get_tribe_performance_by_environment(
-        self, trader_type: TraderType,
+        self,
+        trader_type: TraderType,
     ) -> dict[MarketEnvironment, dict[str, Any]]:
         """获取按环境分类的部落性能
 
@@ -235,13 +236,15 @@ class TribeManager(UnifiedBaseManager):
                             "stability_score": performance_data.get("stability_score", 0.0),
                             "adaptation_score": performance_data.get("adaptation_score", 0.0),
                             "environment_match_score": performance_data.get(
-                                "environment_match_score", 0.0,
+                                "environment_match_score",
+                                0.0,
                             ),
                             "fitness_trend": self._calculate_fitness_trend(
                                 performance_data.get("fitness_history", []),
                             ),
                             "performance_rank": self._calculate_performance_rank(
-                                trader_type, env_tag,
+                                trader_type,
+                                env_tag,
                             ),
                         },
                         "strategy_count": len(self._tribe_strategies.get(tribe_id, [])),
@@ -273,8 +276,7 @@ class TribeManager(UnifiedBaseManager):
             self._cache_timestamp = datetime.now()
 
             self.logger.info(
-                f"获取部落环境性能完成: {trader_type.value} "
-                f"({len(env_performance)} 个环境)",
+                f"获取部落环境性能完成: {trader_type.value} ({len(env_performance)} 个环境)",
             )
             return env_performance
 
@@ -282,11 +284,13 @@ class TribeManager(UnifiedBaseManager):
             self.logger.error(f"获取部落环境性能失败: {e}")
             return {}
 
-
-
-    def update_tribe_fitness_performance(self, tribe_id: str, fitness_scores: list[float],
-                               generation: int,
-                               additional_metrics: dict[str, Any] | None = None) -> bool:
+    def update_tribe_fitness_performance(
+        self,
+        tribe_id: str,
+        fitness_scores: list[float],
+        generation: int,
+        additional_metrics: dict[str, Any] | None = None,
+    ) -> bool:
         """更新部落适应度性能数据
 
         Args:
@@ -315,13 +319,15 @@ class TribeManager(UnifiedBaseManager):
 
             # 更新性能数据
             performance_data = self._tribe_performance[tribe_id]
-            performance_data["fitness_history"].append({
-                "generation": generation,
-                "best_fitness": best_fitness,
-                "average_fitness": average_fitness,
-                "fitness_std": fitness_std,
-                "timestamp": datetime.now(),
-            })
+            performance_data["fitness_history"].append(
+                {
+                    "generation": generation,
+                    "best_fitness": best_fitness,
+                    "average_fitness": average_fitness,
+                    "fitness_std": fitness_std,
+                    "timestamp": datetime.now(),
+                }
+            )
 
             performance_data["best_fitness"] = max(performance_data["best_fitness"], best_fitness)
             performance_data["average_fitness"] = average_fitness
@@ -349,16 +355,13 @@ class TribeManager(UnifiedBaseManager):
             self.logger.error(f"更新部落性能失败: {e}")
             return False
 
-
-
     def list_tribes_by_trader_type(self, trader_type: TraderType) -> list[str]:
         """获取指定交易员类型的所有部落ID"""
         return [
-            tribe_id for tribe_id, tribe_info in self._tribes.items()
+            tribe_id
+            for tribe_id, tribe_info in self._tribes.items()
             if tribe_info.get("trader_type") == trader_type
         ]
-
-
 
     def _is_performance_cache_valid(self, trader_type: TraderType) -> bool:
         """检查性能缓存是否有效"""
@@ -392,8 +395,9 @@ class TribeManager(UnifiedBaseManager):
             return "declining"
         return "stable"
 
-    def _calculate_performance_rank(self, trader_type: TraderType,
-                                  env_tag: MarketEnvironment) -> str:
+    def _calculate_performance_rank(
+        self, trader_type: TraderType, env_tag: MarketEnvironment
+    ) -> str:
         """计算性能排名"""
         try:
             # 获取同类型所有部落的性能
@@ -409,7 +413,8 @@ class TribeManager(UnifiedBaseManager):
 
             # 计算排名
             better_tribes = sum(
-                1 for tid in all_tribes
+                1
+                for tid in all_tribes
                 if self._tribe_performance.get(tid, {}).get("best_fitness", 0.0) > current_fitness
             )
 
@@ -446,7 +451,7 @@ class TribeManager(UnifiedBaseManager):
                 return 0.0
 
             variance = sum((f - mean_fitness) ** 2 for f in fitness_values) / len(fitness_values)
-            std_dev = variance ** 0.5
+            std_dev = variance**0.5
 
             # 变异系数越小，稳定性越高
             cv = std_dev / mean_fitness
@@ -459,7 +464,9 @@ class TribeManager(UnifiedBaseManager):
             return 0.0
 
     def create_environment_tribe(
-        self, trader_type: TraderType, environment: MarketEnvironment,
+        self,
+        trader_type: TraderType,
+        environment: MarketEnvironment,
     ) -> str:
         """为特定环境创建部落
 
@@ -517,7 +524,8 @@ class TribeManager(UnifiedBaseManager):
             raise
 
     def get_environment_performance(
-        self, trader_type: TraderType,
+        self,
+        trader_type: TraderType,
     ) -> dict[MarketEnvironment, dict[str, Any]]:
         """获取特定交易员类型在所有环境下的性能
 
@@ -588,7 +596,10 @@ class TribeManager(UnifiedBaseManager):
             return False
 
     def update_tribe_performance(
-        self, tribe_id: str, returns: list[float], metrics: dict[str, Any] | None = None,
+        self,
+        tribe_id: str,
+        returns: list[float],
+        metrics: dict[str, Any] | None = None,
     ) -> bool:
         """更新部落性能数据
 
@@ -634,9 +645,9 @@ class TribeManager(UnifiedBaseManager):
             # 限制历史记录数量
             max_history = self._get_default_config().get("max_fitness_history", 100)
             if len(self._performance_history[tribe_id]) > max_history:
-                self._performance_history[tribe_id] = (
-                    self._performance_history[tribe_id][-max_history:]
-                )
+                self._performance_history[tribe_id] = self._performance_history[tribe_id][
+                    -max_history:
+                ]
 
             # 清除相关缓存
             self._env_performance_cache.clear()
@@ -699,7 +710,8 @@ class TribeManager(UnifiedBaseManager):
             return []
 
     def get_best_performing_tribe(
-        self, trader_type: TraderType | None = None,
+        self,
+        trader_type: TraderType | None = None,
         environment: MarketEnvironment | None = None,
         metric: str = "sharpe_ratio",
     ) -> dict[str, Any] | None:

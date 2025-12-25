@@ -201,6 +201,5 @@ class DependencyResolutionError(Exception):
     """依赖解析异常"""
 
 
-
 class CircularDependencyError(DependencyResolutionError):
     """循环依赖异常"""

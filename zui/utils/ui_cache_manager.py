@@ -57,7 +57,9 @@ class UICacheManager:
             return self._unified_cache_manager.get(f"ui_system_metrics:{metrics_key}")
 
     def set_system_metrics(
-        self, data: dict[str, Any], metrics_key: str = "current_metrics",
+        self,
+        data: dict[str, Any],
+        metrics_key: str = "current_metrics",
     ) -> bool:
         """设置系统指标缓存"""
         with self._lock:
@@ -83,8 +85,13 @@ class UICacheManager:
         with self._lock:
             return self._unified_cache_manager.set(f"ui_chart_data:{chart_key}", data, ttl=300)
 
-    def cached_data_loader(self, cache_key: str, data_loader: Callable[[], Any],
-                          cache_type: str = "chart_data", ttl_override: int | None = None) -> Any:
+    def cached_data_loader(
+        self,
+        cache_key: str,
+        data_loader: Callable[[], Any],
+        cache_type: str = "chart_data",
+        ttl_override: int | None = None,
+    ) -> Any:
         """通用缓存数据加载器
 
         Args:
@@ -182,8 +189,7 @@ class UICacheManager:
 
                     # 计算命中率
                     total_requests = (
-                        stats[cache_type]["hit_count"] +
-                        stats[cache_type]["miss_count"]
+                        stats[cache_type]["hit_count"] + stats[cache_type]["miss_count"]
                     )
                     if total_requests > 0:
                         stats[cache_type]["hit_rate"] = (
@@ -218,22 +224,25 @@ def reset_ui_cache_manager():
 
 
 # 便捷函数
-def cached_service_status(data_loader: Callable[[], dict[str, Any]],
-                         service_key: str = "all_services") -> dict[str, Any]:
+def cached_service_status(
+    data_loader: Callable[[], dict[str, Any]], service_key: str = "all_services"
+) -> dict[str, Any]:
     """缓存服务状态数据的便捷函数"""
     cache_manager = get_ui_cache_manager()
     return cache_manager.cached_data_loader(service_key, data_loader, "service_status")
 
 
-def cached_system_metrics(data_loader: Callable[[], dict[str, Any]],
-                         metrics_key: str = "current_metrics") -> dict[str, Any]:
+def cached_system_metrics(
+    data_loader: Callable[[], dict[str, Any]], metrics_key: str = "current_metrics"
+) -> dict[str, Any]:
     """缓存系统指标数据的便捷函数"""
     cache_manager = get_ui_cache_manager()
     return cache_manager.cached_data_loader(metrics_key, data_loader, "system_metrics")
 
 
-def cached_alert_data(data_loader: Callable[[], dict[str, Any]],
-                     alert_key: str = "current_alerts") -> dict[str, Any]:
+def cached_alert_data(
+    data_loader: Callable[[], dict[str, Any]], alert_key: str = "current_alerts"
+) -> dict[str, Any]:
     """缓存警报数据的便捷函数"""
     cache_manager = get_ui_cache_manager()
     return cache_manager.cached_data_loader(alert_key, data_loader, "alert_data")

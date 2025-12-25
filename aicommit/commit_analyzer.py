@@ -114,7 +114,8 @@ class CommitAnalyzer:
             # 获取文件状态
             result = subprocess.run(
                 ["git", "diff", "--cached", "--name-status"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
             )
@@ -196,7 +197,8 @@ class CommitAnalyzer:
         try:
             result = subprocess.run(
                 ["git", "diff", "--cached", "--numstat", path],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
             )
@@ -288,8 +290,10 @@ class CommitAnalyzer:
 
         for file_analysis in file_analyses:
             # 高风险文件
-            if any(re.match(pattern, file_analysis.path, re.IGNORECASE)
-                   for pattern in self.high_risk_patterns):
+            if any(
+                re.match(pattern, file_analysis.path, re.IGNORECASE)
+                for pattern in self.high_risk_patterns
+            ):
                 risk_score += 3
 
             # 核心模块
@@ -352,14 +356,15 @@ class CommitAnalyzer:
         for file_analysis in file_analyses:
             # 检查删除的重要文件
             if file_analysis.status == "D":
-                if any(pattern in file_analysis.path.lower()
-                       for pattern in ["api", "interface", "contract"]):
+                if any(
+                    pattern in file_analysis.path.lower()
+                    for pattern in ["api", "interface", "contract"]
+                ):
                     breaking_changes.append(f"删除重要文件: {file_analysis.path}")
 
             # 检查大量删除
             if file_analysis.deletions > 50:
-                msg = (f"大量代码删除: {file_analysis.path} "
-                       f"(-{file_analysis.deletions})")
+                msg = f"大量代码删除: {file_analysis.path} (-{file_analysis.deletions})"
                 breaking_changes.append(msg)
 
         return breaking_changes

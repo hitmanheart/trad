@@ -2,6 +2,7 @@
 
 为新闻模块和其他下游模块提供标准化的市场状态获取接口
 """
+
 from typing import Any
 
 import numpy as np

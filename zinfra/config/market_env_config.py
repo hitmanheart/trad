@@ -273,8 +273,9 @@ class MarketEnvConfig:
                     "include_turnover": self.feature_config.volume.include_turnover,
                     "normalize": self.feature_config.volume.normalize,
                     "volume_ma_periods": self.feature_config.volume.volume_ma_periods,
-                    "relative_volume_threshold":
-                        self.feature_config.volume.relative_volume_threshold,
+                    "relative_volume_threshold": (
+                        self.feature_config.volume.relative_volume_threshold
+                    ),
                 },
                 "concept_heat": {
                     "top_n_concepts": self.feature_config.concept_heat.top_n_concepts,

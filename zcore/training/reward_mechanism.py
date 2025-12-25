@@ -137,7 +137,8 @@ class RiskAdjustedRewardFunction(BaseRewardFunction):
                 excess_returns = returns_array - self.risk_free_rate / 252
                 sharpe_ratio = (
                     np.mean(excess_returns) / np.std(excess_returns)
-                    if np.std(excess_returns) > 0 else 0.0
+                    if np.std(excess_returns) > 0
+                    else 0.0
                 )
                 return sharpe_ratio * self.weight
         return 0.0
@@ -289,7 +290,7 @@ class RewardMechanism(UnifiedBaseManager):
 
         """
         # 如果是可调用对象但不是 RewardFunction 实例，包装成 RewardFunction
-        if callable(reward_function) and not hasattr(reward_function, 'calculate'):
+        if callable(reward_function) and not hasattr(reward_function, "calculate"):
             # 创建一个简单的包装器
             class CallableRewardFunction(BaseRewardFunction):
                 def __init__(self, func, name, weight=1.0):
@@ -298,8 +299,8 @@ class RewardMechanism(UnifiedBaseManager):
 
                 def calculate(self, state, action, next_state, context=None):
                     # 对于简单的可调用对象，只传递 returns 参数
-                    if context and 'returns' in context:
-                        return self.func(context['returns'])
+                    if context and "returns" in context:
+                        return self.func(context["returns"])
                     return 0.0
 
             reward_function = CallableRewardFunction(reward_function, name, weight or 1.0)
@@ -381,9 +382,8 @@ class RewardMechanism(UnifiedBaseManager):
         if self._reward_smoothing > 0 and self._reward_history:
             last_reward = self._reward_history[-1].reward_value
             total_reward = (
-                (1 - self._reward_smoothing) * total_reward +
-                self._reward_smoothing * last_reward
-            )
+                1 - self._reward_smoothing
+            ) * total_reward + self._reward_smoothing * last_reward
 
         # 应用奖励裁剪
         if self._reward_clipping:
@@ -398,10 +398,9 @@ class RewardMechanism(UnifiedBaseManager):
             metadata={
                 "components": reward_components,
                 "total_functions": len(reward_types),
-                "successful_functions": len([
-                    c for c in reward_components.values()
-                    if "error" not in c
-                ]),
+                "successful_functions": len(
+                    [c for c in reward_components.values() if "error" not in c]
+                ),
             },
             context=context or {},
         )
@@ -499,13 +498,15 @@ class RewardMechanism(UnifiedBaseManager):
 
         if self._reward_history:
             recent_rewards = [signal.reward_value for signal in self._reward_history[-100:]]
-            stats.update({
-                "recent_average": np.mean(recent_rewards),
-                "recent_std": np.std(recent_rewards),
-                "recent_min": np.min(recent_rewards),
-                "recent_max": np.max(recent_rewards),
-                "total_history_length": len(self._reward_history),
-            })
+            stats.update(
+                {
+                    "recent_average": np.mean(recent_rewards),
+                    "recent_std": np.std(recent_rewards),
+                    "recent_min": np.min(recent_rewards),
+                    "recent_max": np.max(recent_rewards),
+                    "total_history_length": len(self._reward_history),
+                }
+            )
 
         # 添加奖励函数信息
         stats["registered_functions"] = {

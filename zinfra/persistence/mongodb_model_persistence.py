@@ -188,7 +188,11 @@ class MongoDBModelPersistence(IModelPersistence):
         return storage_info["data"]
 
     def save_model(
-        self, model: Any, model_id: str, metadata: dict[str, Any] | None = None, **kwargs,
+        self,
+        model: Any,
+        model_id: str,
+        metadata: dict[str, Any] | None = None,
+        **kwargs,
     ) -> str:
         """保存模型"""
         try:
@@ -352,7 +356,8 @@ class MongoDBModelPersistence(IModelPersistence):
             return False
 
     def list_models(
-        self, filter_criteria: dict[str, Any] | None = None,
+        self,
+        filter_criteria: dict[str, Any] | None = None,
     ) -> dict[str, dict[str, Any]]:
         """列出所有模型"""
         try:
@@ -403,7 +408,8 @@ class MongoDBModelPersistence(IModelPersistence):
             pattern = f"^{re.escape(base_model_id)}"
 
             cursor = self._collection.find(
-                {"model_id": {"$regex": pattern}}, {"storage_info.data": 0},
+                {"model_id": {"$regex": pattern}},
+                {"storage_info.data": 0},
             ).sort("saved_at", -1)
 
             versions = {}
@@ -436,7 +442,9 @@ class MongoDBModelPersistence(IModelPersistence):
 
             # 按保存时间排序
             sorted_versions = sorted(
-                versions.items(), key=lambda x: x[1].get("saved_at", ""), reverse=True,
+                versions.items(),
+                key=lambda x: x[1].get("saved_at", ""),
+                reverse=True,
             )
 
             # 删除多余的版本

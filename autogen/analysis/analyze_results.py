@@ -24,8 +24,7 @@ def clear_collection(db_name="autogen_results", collection_name="generations"):
 
 
 def analyze_latest_generation(db_name="autogen_results", collection_name="generations"):
-    """连接到MongoDB，获取最新一代的数据，并进行分析。
-    """
+    """连接到MongoDB，获取最新一代的数据，并进行分析。"""
     try:
         client = pymongo.MongoClient(resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH))
         db = client[db_name]

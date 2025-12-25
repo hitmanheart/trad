@@ -93,7 +93,11 @@ class StockBasicInfoService(IStockBasicInfoService):
         self._file_ttl = timedelta(hours=24)  # 24
 
         self._metrics = CacheMetrics(
-            total_requests=0, cache_hits=0, api_calls=0, avg_response_time=0.0, cache_hit_rate=0.0,
+            total_requests=0,
+            cache_hits=0,
+            api_calls=0,
+            avg_response_time=0.0,
+            cache_hit_rate=0.0,
         )
 
         self.logger.info("")
@@ -249,7 +253,9 @@ class StockBasicInfoService(IStockBasicInfoService):
             self.logger.error(f": {e}")
 
     def _get_from_data_source(
-        self, exchange: str = "", list_status: str = "L",
+        self,
+        exchange: str = "",
+        list_status: str = "L",
     ) -> pd.DataFrame | None:
         """"""
         try:
@@ -258,7 +264,8 @@ class StockBasicInfoService(IStockBasicInfoService):
 
             tushare_loader = TushareLoader()
             stock_basic = tushare_loader.load_stock_basic(
-                exchange=exchange, list_status=list_status,
+                exchange=exchange,
+                list_status=list_status,
             )
 
             if stock_basic is not None and not stock_basic.empty:
@@ -274,7 +281,8 @@ class StockBasicInfoService(IStockBasicInfoService):
 
             baostock_loader = BaostockLoader()
             stock_basic = baostock_loader.load_stock_basic(
-                exchange=exchange, list_status=list_status,
+                exchange=exchange,
+                list_status=list_status,
             )
 
             if stock_basic is not None and not stock_basic.empty:

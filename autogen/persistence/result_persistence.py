@@ -11,11 +11,15 @@ from .mongo_adapter import MongoPersistenceAdapter
 
 
 class ResultPersistence(BaseAdapter):
-    """管理进化结果的持久化，支持多种后端（当前为MongoDB）。
-    """
+    """管理进化结果的持久化，支持多种后端（当前为MongoDB）。"""
 
-    def __init__(self, db_name="autogen_results", collection_name="generations",
-                 connection_string=None, database_name=None):
+    def __init__(
+        self,
+        db_name="autogen_results",
+        collection_name="generations",
+        connection_string=None,
+        database_name=None,
+    ):
         """初始化持久化服务。
 
         Args:
@@ -105,8 +109,7 @@ class ResultPersistence(BaseAdapter):
 
     # 保留原有的便利方法用于向后兼容
     def save_generation_results_legacy(self, generation, best_strategies, population_by_trader):
-        """使用适配器保存一代的结果（向后兼容方法）。
-        """
+        """使用适配器保存一代的结果（向后兼容方法）。"""
         generation_data = {
             "generation": generation,
             "best_strategies_by_trader": self._prepare_data(best_strategies),

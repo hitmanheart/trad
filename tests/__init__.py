@@ -6,6 +6,7 @@ without requiring the project to be installed as a package.
 """
 
 import os
+import sys
 from pathlib import Path
 
 # Add the project root directory to the module search path.
@@ -16,4 +17,4 @@ from pathlib import Path
 # This ensures that all source code is discoverable during test execution.
 project_root = Path(__file__).resolve().parent.parent
 # Insert the project root at the beginning of the path to prioritize it.
-os.sys.path.insert(0, str(project_root))
+sys.path.insert(0, str(project_root))

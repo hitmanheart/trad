@@ -69,7 +69,8 @@ class StockMinuteDataMetaManager(DataMetaManager):
 
         # 关键数据列
         self.key_columns = config.get(
-            "key_columns", ["open", "high", "low", "close", "volume", "amount"],
+            "key_columns",
+            ["open", "high", "low", "close", "volume", "amount"],
         )
 
         self.logger.info("股票分钟数据元信息管理器初始化完成")
@@ -109,7 +110,8 @@ class StockMinuteDataMetaManager(DataMetaManager):
         return data_files
 
     def _extract_date_from_content(
-        self, file_path: Path,
+        self,
+        file_path: Path,
     ) -> tuple[datetime | None, datetime | None]:
         """从文件内容中提取时间范围
 

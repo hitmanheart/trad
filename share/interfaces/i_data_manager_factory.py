@@ -25,10 +25,7 @@ class IDataManagerFactory(ABC):
 
     @abstractmethod
     def get_instance(
-        self,
-        instance_key: str = "default",
-        force_new: bool = False,
-        **kwargs
+        self, instance_key: str = "default", force_new: bool = False, **kwargs
     ) -> IUnifiedDataManager:
         """获取数据管理器实例
 
@@ -48,7 +45,7 @@ class IDataManagerFactory(ABC):
         cache_dir: str | None = None,
         data_loader: Any = None,
         config: dict[str, Any] | None = None,
-        **kwargs
+        **kwargs,
     ) -> IUnifiedDataManager:
         """创建数据管理器实例
 

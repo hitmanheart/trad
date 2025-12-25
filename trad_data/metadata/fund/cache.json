@@ -1,16 +1,84 @@
 {
   "metadata": {
     "data_type": "fund",
-    "last_updated": "2025-09-26T16:23:48.470800",
-    "file_count": 0,
-    "total_size_mb": 0,
+    "last_updated": "2025-12-25T13:21:06.053414",
+    "file_count": 6176,
+    "total_size_mb": 0.0,
     "date_range": {
-      "start_date": null,
-      "end_date": null
+      "start_date": "1970-01-01T00:00:00.020251",
+      "end_date": "2025-11-25T00:00:00"
     },
-    "files": [],
+    "files": [
+      {
+        "path": "dragon_tiger_list/daily/000001.csv",
+        "size_mb": 0.0,
+        "size_bytes": 56,
+        "modified_time": "2025-12-25T13:19:27.860426",
+        "date_range": {
+          "start": "2025-11-25T00:00:00",
+          "end": "2025-11-25T00:00:00"
+        }
+      },
+      {
+        "path": "dragon_tiger_list/daily/000002.csv",
+        "size_mb": 0.0,
+        "size_bytes": 56,
+        "modified_time": "2025-12-25T13:19:27.094988",
+        "date_range": {
+          "start": "2025-11-25T00:00:00",
+          "end": "2025-11-25T00:00:00"
+        }
+      },
+      {
+        "path": "dragon_tiger_list/daily/600000.csv",
+        "size_mb": 0.0,
+        "size_bytes": 56,
+        "modified_time": "2025-12-25T13:19:27.103799",
+        "date_range": {
+          "start": "2025-11-25T00:00:00",
+          "end": "2025-11-25T00:00:00"
+        }
+      },
+      {
+        "path": "flow/600000.SH_flow_test.csv",
+        "size_mb": 0.0,
+        "size_bytes": 723,
+        "modified_time": "2025-12-25T13:17:49.078257",
+        "date_range": {
+          "start": "1970-01-01T00:00:00.020251",
+          "end": "1970-01-01T00:00:00.020251"
+        }
+      }
+    ],
     "quality_issues": [],
-    "summary": {}
+    "summary": {
+      "status": "healthy",
+      "file_count": 6176,
+      "total_size_mb": 0.0,
+      "quality_issues_count": 0,
+      "date_range_days": 20417
+    },
+    "symbol_index": {
+      "600000.SH": [
+        {
+          "path": "flow/600000.SH_flow_test.csv",
+          "size_mb": 0.0,
+          "size_bytes": 723,
+          "modified_time": "2025-12-25T13:17:49.078257",
+          "date_range": {
+            "start": "1970-01-01T00:00:00.020251",
+            "end": "1970-01-01T00:00:00.020251"
+          }
+        }
+      ]
+    },
+    "performance_stats": {
+      "incremental_enabled": true,
+      "parallel_enabled": true,
+      "files_scanned": 4,
+      "files_skipped": 6172,
+      "scan_duration_seconds": 45.53
+    }
   },
-  "last_update_time": "2025-09-26T16:23:48.472460"
+  "last_update_time": "2025-12-25T13:21:51.585687"
 }

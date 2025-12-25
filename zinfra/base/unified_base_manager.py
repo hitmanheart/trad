@@ -393,7 +393,9 @@ class UnifiedManager(BaseManager):
         if name is None:
             name = manager_name or self.__class__.__name__
 
-        effective_config = self._resolve_effective_config(config=config, config_manager=config_manager)
+        effective_config = self._resolve_effective_config(
+            config=config, config_manager=config_manager
+        )
         class_logger = logger or logging.getLogger(
             f"{self.__class__.__module__}.{self.__class__.__name__}",
         )
@@ -417,7 +419,9 @@ class UnifiedManager(BaseManager):
         """获取默认配置（子类可覆盖）"""
         return {}
 
-    def _resolve_effective_config(self, *, config: dict[str, Any] | str | None, config_manager: Any | None) -> dict[str, Any]:
+    def _resolve_effective_config(
+        self, *, config: dict[str, Any] | str | None, config_manager: Any | None
+    ) -> dict[str, Any]:
         """Resolve final config from default + config_manager + explicit config/file."""
         merged: dict[str, Any] = {}
 
@@ -506,7 +510,10 @@ class UnifiedManager(BaseManager):
 
             # Prefer legacy hook if subclass defines it.
             initialize_hook = getattr(self, "_initialize", None)
-            if callable(initialize_hook) and initialize_hook.__func__ is not UnifiedManager._initialize:
+            if (
+                callable(initialize_hook)
+                and initialize_hook.__func__ is not UnifiedManager._initialize
+            ):
                 initialize_hook(**kwargs)
             else:
                 # Fall back to BaseManager-style implementation.

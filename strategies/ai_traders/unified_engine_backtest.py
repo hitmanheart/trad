@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""统一引擎回测模块
-"""
+"""统一引擎回测模块"""
 
 
 class UnifiedEngineBacktest:

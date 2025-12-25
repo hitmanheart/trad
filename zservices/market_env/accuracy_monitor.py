@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 class AccuracyMetricType(Enum):
     """准确性指标类型"""
+
     # 基础准确性指标
     OVERALL_ACCURACY = "market_env_judge_overall_accuracy"
     ENVIRONMENT_ACCURACY = "market_env_judge_environment_accuracy"
@@ -66,6 +67,7 @@ class AccuracyMetricType(Enum):
 @dataclass
 class AccuracyRecord:
     """准确性记录"""
+
     timestamp: datetime
     predicted_environment: MarketEnvironment
     actual_environment: MarketEnvironment
@@ -82,6 +84,7 @@ class AccuracyRecord:
 @dataclass
 class AccuracyReport:
     """准确性报告"""
+
     report_id: str
     period_start: datetime
     period_end: datetime
@@ -96,16 +99,16 @@ class AccuracyReport:
     # 置信度分析
     avg_confidence: float
     high_confidence_accuracy: float  # 高置信度预测的准确率
-    low_confidence_rate: float       # 低置信度预测的比例
+    low_confidence_rate: float  # 低置信度预测的比例
     # 性能指标
     avg_prediction_latency_ms: float
     cache_hit_rate: float
     error_rate: float
 
     # 业务指标
-    market_coverage: float           # 市场覆盖率
-    prediction_stability: float      # 预测稳定性
-    model_drift_score: float         # 模型漂移得分
+    market_coverage: float  # 市场覆盖率
+    prediction_stability: float  # 预测稳定性
+    model_drift_score: float  # 模型漂移得分
 
     # 分环境详细分析
     environment_breakdown: dict[str, dict[str, float]]
@@ -122,7 +125,7 @@ class MarketEnvAccuracyMonitor:
         self,
         performance_monitor: IPerformanceMonitor,
         model_registry: ModelRegistry,
-        config: dict[str, Any] | None = None
+        config: dict[str, Any] | None = None,
     ):
         self.performance_monitor = performance_monitor
         self.model_registry = model_registry
@@ -166,7 +169,7 @@ class MarketEnvAccuracyMonitor:
                 value=1.0,
                 metric_type=MetricType.GAUGE,
                 tags={"status": "started"},
-                unit="boolean"
+                unit="boolean",
             )
 
             logger.info("MarketEnvJudge 准确性监控已启动")
@@ -186,7 +189,7 @@ class MarketEnvAccuracyMonitor:
                 value=0.0,
                 metric_type=MetricType.GAUGE,
                 tags={"status": "stopped"},
-                unit="boolean"
+                unit="boolean",
             )
 
             logger.info("MarketEnvJudge 准确性监控已停止")
@@ -195,7 +198,7 @@ class MarketEnvAccuracyMonitor:
         self,
         prediction: MarketEnvJudgeOutputContract,
         prediction_latency_ms: float,
-        market_session: str = "regular"
+        market_session: str = "regular",
     ) -> None:
         """记录预测结果"""
         if not self.is_monitoring:
@@ -207,7 +210,7 @@ class MarketEnvAccuracyMonitor:
             "prediction": prediction,
             "prediction_latency_ms": prediction_latency_ms,
             "market_session": market_session,
-            "recorded_at": datetime.now()
+            "recorded_at": datetime.now(),
         }
 
         # 记录预测性能指标
@@ -222,7 +225,7 @@ class MarketEnvAccuracyMonitor:
         actual_environment: MarketEnvironment,
         actual_trend: TrendDirection,
         actual_volatility: VolatilityState,
-        market_session: str = "regular"
+        market_session: str = "regular",
     ) -> None:
         """记录实际结果并计算准确性"""
         if not self.is_monitoring:
@@ -249,7 +252,7 @@ class MarketEnvAccuracyMonitor:
             confidence=prediction.confidence,
             prediction_latency_ms=cached_data["prediction_latency_ms"],
             model_version=prediction.model_version or "unknown",
-            market_session=market_session
+            market_session=market_session,
         )
 
         # 存储记录
@@ -266,7 +269,7 @@ class MarketEnvAccuracyMonitor:
         self,
         prediction: MarketEnvJudgeOutputContract,
         prediction_latency_ms: float,
-        market_session: str
+        market_session: str,
     ) -> None:
         """记录预测相关指标"""
         tags = {
@@ -274,27 +277,26 @@ class MarketEnvAccuracyMonitor:
             "market_session": market_session,
             "environment": prediction.environment.value,
             "trend": prediction.trend_direction.value,
-            "volatility": prediction.volatility_state.value
+            "volatility": prediction.volatility_state.value,
         }
 
         # 预测延迟
         self.performance_monitor.record_timer(
             name=AccuracyMetricType.PREDICTION_LATENCY.value,
             duration=prediction_latency_ms,
-            tags=tags
+            tags=tags,
         )
 
         # 置信度分析
         confidence_bucket = self._get_confidence_bucket(prediction.confidence)
         self.performance_monitor.increment_counter(
             name=AccuracyMetricType.CONFIDENCE_DISTRIBUTION.value,
-            tags={**tags, "confidence_bucket": confidence_bucket}
+            tags={**tags, "confidence_bucket": confidence_bucket},
         )
 
         # 预测计数
         self.performance_monitor.increment_counter(
-            name="market_env_judge_prediction_count",
-            tags=tags
+            name="market_env_judge_prediction_count", tags=tags
         )
 
     def _record_accuracy_metrics(self, record: AccuracyRecord) -> None:
@@ -302,45 +304,46 @@ class MarketEnvAccuracyMonitor:
         tags = {
             "model_version": record.model_version,
             "market_session": record.market_session,
-            "confidence_level": self._get_confidence_level(record.confidence)
+            "confidence_level": self._get_confidence_level(record.confidence),
         }
 
         # 计算各维度准确率
-        environment_correct = (1.0 if record.predicted_environment ==
-            record.actual_environment else 0.0)
+        environment_correct = (
+            1.0 if record.predicted_environment == record.actual_environment else 0.0
+        )
         trend_correct = 1.0 if record.predicted_trend == record.actual_trend else 0.0
         volatility_correct = 1.0 if record.predicted_volatility == record.actual_volatility else 0.0
-        overall_correct = 1.0 if (
-            environment_correct and trend_correct and volatility_correct
-        ) else 0.0
+        overall_correct = (
+            1.0 if (environment_correct and trend_correct and volatility_correct) else 0.0
+        )
 
         # 记录准确性指标
         self.performance_monitor.record_metric(
             name=AccuracyMetricType.OVERALL_ACCURACY.value,
             value=overall_correct,
             metric_type=MetricType.GAUGE,
-            tags=tags
+            tags=tags,
         )
 
         self.performance_monitor.record_metric(
             name=AccuracyMetricType.ENVIRONMENT_ACCURACY.value,
             value=environment_correct,
             metric_type=MetricType.GAUGE,
-            tags=tags
+            tags=tags,
         )
 
         self.performance_monitor.record_metric(
             name=AccuracyMetricType.TREND_ACCURACY.value,
             value=trend_correct,
             metric_type=MetricType.GAUGE,
-            tags=tags
+            tags=tags,
         )
 
         self.performance_monitor.record_metric(
             name=AccuracyMetricType.VOLATILITY_ACCURACY.value,
             value=volatility_correct,
             metric_type=MetricType.GAUGE,
-            tags=tags
+            tags=tags,
         )
 
     def _check_accuracy_alerts(self) -> None:
@@ -359,7 +362,7 @@ class MarketEnvAccuracyMonitor:
                 level=AlertLevel.WARNING,
                 current_value=recent_accuracy["overall_accuracy"],
                 threshold=self.accuracy_alert_threshold,
-                message=f"整体准确性下降至 {recent_accuracy['overall_accuracy']:.2%}"
+                message=f"整体准确性下降至 {recent_accuracy['overall_accuracy']:.2%}",
             )
 
         # 检查是否需要自动回滚
@@ -372,7 +375,7 @@ class MarketEnvAccuracyMonitor:
         level: AlertLevel,
         current_value: float,
         threshold: float,
-        message: str
+        message: str,
     ) -> None:
         """触发告警"""
         # 检查告警冷却期
@@ -393,8 +396,8 @@ class MarketEnvAccuracyMonitor:
             tags={
                 "metric": metric_name,
                 "level": level.value,
-                "model_version": self.current_model_version or "unknown"
-            }
+                "model_version": self.current_model_version or "unknown",
+            },
         )
 
         logger.warning(f"MarketEnvJudge 告警: {message}")
@@ -407,9 +410,7 @@ class MarketEnvAccuracyMonitor:
 
         # 查找最佳历史版本
         best_version = self.model_registry.get_best_version(
-            model_type="KMeansTransformer",
-            metric="accuracy",
-            evaluation_type="production"
+            model_type="KMeansTransformer", metric="accuracy", evaluation_type="production"
         )
 
         if not best_version or best_version.version_id == self.current_model_version:
@@ -422,8 +423,8 @@ class MarketEnvAccuracyMonitor:
             tags={
                 "from_version": self.current_model_version,
                 "to_version": best_version.version_id,
-                "trigger_accuracy": str(round(current_accuracy, 3))
-            }
+                "trigger_accuracy": str(round(current_accuracy, 3)),
+            },
         )
 
         logger.critical(
@@ -440,7 +441,8 @@ class MarketEnvAccuracyMonitor:
         """生成指定时间范围的准确性报告"""
         with self.lock:
             filtered_records = [
-                record for record in self.accuracy_records
+                record
+                for record in self.accuracy_records
                 if start_time <= record.timestamp <= end_time
             ]
 
@@ -477,16 +479,14 @@ class MarketEnvAccuracyMonitor:
             model_drift_score=model_drift_score,
             environment_breakdown=environment_breakdown,
             accuracy_trend=accuracy_trend,
-            confidence_distribution=confidence_distribution
+            confidence_distribution=confidence_distribution,
         )
 
         logger.info(f"生成准确性报告 {report.report_id}, 覆盖 {len(filtered_records)} 条记录")
         return report
 
     def generate_accuracy_report(
-        self,
-        start_time: datetime | None = None,
-        end_time: datetime | None = None
+        self, start_time: datetime | None = None, end_time: datetime | None = None
     ) -> AccuracyReport:
         """生成准确性报告"""
         if not start_time:
@@ -514,10 +514,12 @@ class MarketEnvAccuracyMonitor:
             1 for r in records if r.predicted_volatility == r.actual_volatility
         )
         overall_correct = sum(
-            1 for r in records if (
-                r.predicted_environment == r.actual_environment and
-                r.predicted_trend == r.actual_trend and
-                r.predicted_volatility == r.actual_volatility
+            1
+            for r in records
+            if (
+                r.predicted_environment == r.actual_environment
+                and r.predicted_trend == r.actual_trend
+                and r.predicted_volatility == r.actual_volatility
             )
         )
 
@@ -530,10 +532,12 @@ class MarketEnvAccuracyMonitor:
         ]
 
         high_confidence_correct = sum(
-            1 for r in high_confidence_records if (
-                r.predicted_environment == r.actual_environment and
-                r.predicted_trend == r.actual_trend and
-                r.predicted_volatility == r.actual_volatility
+            1
+            for r in high_confidence_records
+            if (
+                r.predicted_environment == r.actual_environment
+                and r.predicted_trend == r.actual_trend
+                and r.predicted_volatility == r.actual_volatility
             )
         )
 
@@ -550,11 +554,13 @@ class MarketEnvAccuracyMonitor:
             "avg_confidence": float(np.mean([r.confidence for r in records])) if records else 0.0,
             "high_confidence_accuracy": float(
                 high_confidence_correct / len(high_confidence_records)
-            ) if high_confidence_records else 0.0,
+            )
+            if high_confidence_records
+            else 0.0,
             "low_confidence_rate": float(len(low_confidence_records) / total),
             "avg_prediction_latency_ms": float(avg_latency),
             "cache_hit_rate": 0.0,  # 需要从其他地方获取
-            "error_rate": 0.0,      # 需要从其他地方获取
+            "error_rate": 0.0,  # 需要从其他地方获取
             "market_coverage": 1.0,  # 假设全覆盖
         }
 
@@ -573,11 +579,7 @@ class MarketEnvAccuracyMonitor:
         for record in records:
             pred_env = record.predicted_environment.value
             if pred_env not in breakdown:
-                breakdown[pred_env] = {
-                    "total": 0,
-                    "correct": 0,
-                    "accuracy": 0.0
-                }
+                breakdown[pred_env] = {"total": 0, "correct": 0, "accuracy": 0.0}
 
             breakdown[pred_env]["total"] += 1
             if record.predicted_environment == record.actual_environment:
@@ -598,12 +600,14 @@ class MarketEnvAccuracyMonitor:
         # 计算连续预测的一致性
         stability_scores = []
         for i in range(1, len(records)):
-            prev_record = records[i-1]
+            prev_record = records[i - 1]
             curr_record = records[i]
 
             # 如果预测结果相同，稳定性高
-            if (prev_record.predicted_environment == curr_record.predicted_environment and
-                prev_record.predicted_trend == curr_record.predicted_trend):
+            if (
+                prev_record.predicted_environment == curr_record.predicted_environment
+                and prev_record.predicted_trend == curr_record.predicted_trend
+            ):
                 stability_scores.append(1.0)
             else:
                 stability_scores.append(0.0)
@@ -617,15 +621,19 @@ class MarketEnvAccuracyMonitor:
             return 0.0
 
         # 计算准确性的时间趋势
-        recent_accuracy = np.mean([
-            1.0 if (r.predicted_environment == r.actual_environment) else 0.0
-            for r in records[-10:]
-        ])
+        recent_accuracy = np.mean(
+            [
+                1.0 if (r.predicted_environment == r.actual_environment) else 0.0
+                for r in records[-10:]
+            ]
+        )
 
-        early_accuracy = np.mean([
-            1.0 if (r.predicted_environment == r.actual_environment) else 0.0
-            for r in records[:10]
-        ])
+        early_accuracy = np.mean(
+            [
+                1.0 if (r.predicted_environment == r.actual_environment) else 0.0
+                for r in records[:10]
+            ]
+        )
 
         # 漂移得分：负值表示性能下降
         drift_score = float(recent_accuracy - early_accuracy)
@@ -644,15 +652,19 @@ class MarketEnvAccuracyMonitor:
 
         trend_data = []
         for hour, hour_records in sorted(hourly_data.items()):
-            accuracy = np.mean([
-                1.0 if (r.predicted_environment == r.actual_environment) else 0.0
-                for r in hour_records
-            ])
-            trend_data.append({
-                "timestamp": hour.isoformat(),
-                "accuracy": float(accuracy),
-                "count": len(hour_records)
-            })
+            accuracy = np.mean(
+                [
+                    1.0 if (r.predicted_environment == r.actual_environment) else 0.0
+                    for r in hour_records
+                ]
+            )
+            trend_data.append(
+                {
+                    "timestamp": hour.isoformat(),
+                    "accuracy": float(accuracy),
+                    "count": len(hour_records),
+                }
+            )
 
         return trend_data
 
@@ -690,8 +702,7 @@ class MarketEnvAccuracyMonitor:
         """清理过期的预测缓存"""
         cutoff_time = datetime.now() - timedelta(hours=24)
         expired_keys = [
-            key for key, data in self.prediction_cache.items()
-            if data["recorded_at"] < cutoff_time
+            key for key, data in self.prediction_cache.items() if data["recorded_at"] < cutoff_time
         ]
 
         for key in expired_keys:
@@ -722,7 +733,7 @@ class MarketEnvAccuracyMonitor:
             model_drift_score=0.0,
             environment_breakdown={},
             accuracy_trend=[],
-            confidence_distribution={}
+            confidence_distribution={},
         )
 
     def get_monitor_status(self) -> dict[str, Any]:
@@ -744,6 +755,7 @@ class MarketEnvAccuracyMonitor:
                 "recent_confidence": recent_metrics.get("avg_confidence", 0.0),
                 "last_record_time": (
                     self.accuracy_records[-1].timestamp.isoformat()
-                    if self.accuracy_records else None
-                )
+                    if self.accuracy_records
+                    else None
+                ),
             }

@@ -14,6 +14,7 @@ from ..core.base_fields import BaseEntity, MetricsFields
 
 class StrategyStatus(Enum):
     """策略状态枚举"""
+
     ACTIVE = "active"
     INACTIVE = "inactive"
     TESTING = "testing"
@@ -22,6 +23,7 @@ class StrategyStatus(Enum):
 
 class StrategyType(Enum):
     """策略类型枚举"""
+
     MOMENTUM = "momentum"
     MEAN_REVERSION = "mean_reversion"
     ARBITRAGE = "arbitrage"
@@ -31,6 +33,7 @@ class StrategyType(Enum):
 
 class TraderType(Enum):
     """交易员类型枚举"""
+
     CONSERVATIVE = "conservative"
     MODERATE = "moderate"
     AGGRESSIVE = "aggressive"
@@ -40,6 +43,7 @@ class TraderType(Enum):
 @dataclass
 class StrategyFields(BaseEntity):
     """策略字段"""
+
     name: str = field(default="")
     strategy_type: StrategyType = field(default=None)
     status: StrategyStatus = StrategyStatus.INACTIVE
@@ -50,6 +54,7 @@ class StrategyFields(BaseEntity):
 @dataclass
 class TradingFields:
     """交易字段"""
+
     trader_type: TraderType
     position_size: float = 0.0
     risk_level: float = 0.5

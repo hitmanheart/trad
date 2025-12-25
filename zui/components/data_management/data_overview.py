@@ -35,15 +35,19 @@ class DataOverviewComponent(BaseUIComponent):
 
     def _safe_columns(self, count: int) -> list[Any]:
         """在无真实 Streamlit 上下文时提供列占位，避免解包错误。"""
-        cols = st.columns(count)
-        if not isinstance(cols, (list, tuple)):
-            cols = list(cols) if hasattr(cols, "__iter__") else []
-        cols = list(cols)
-        if len(cols) < count:
+        cols_raw = st.columns(count)
+        cols_list: list[Any] = (
+            list(cols_raw)
+            if isinstance(cols_raw, (list, tuple))
+            else list(cols_raw)
+            if hasattr(cols_raw, "__iter__")
+            else []
+        )
+        if len(cols_list) < count:
             from contextlib import nullcontext
 
-            cols.extend([nullcontext()] * (count - len(cols)))
-        return cols[:count]
+            cols_list.extend([nullcontext()] * (count - len(cols_list)))
+        return cols_list[:count]
 
     def _get_default_config(self) -> dict:
         """获取默认配置"""
@@ -114,7 +118,9 @@ class DataOverviewComponent(BaseUIComponent):
 
         with col2:
             if st.button(
-                "🔄 强制刷新", key="force_refresh_catalog", help="强制刷新缓存数据",
+                "🔄 强制刷新",
+                key="force_refresh_catalog",
+                help="强制刷新缓存数据",
             ):
                 # 清理缓存并强制刷新
                 try:
@@ -161,8 +167,7 @@ class DataOverviewComponent(BaseUIComponent):
                 st.error("触发增量刷新失败，请检查后台服务")
 
         # 全量刷新按钮
-        if st.button("🔄 全量刷新", key="full_refresh_catalog",
-                     help="触发全量数据刷新"):
+        if st.button("🔄 全量刷新", key="full_refresh_catalog", help="触发全量数据刷新"):
             try:
                 # 这里应该调用全量刷新逻辑
                 # 例如：trigger_full_refresh()

@@ -68,7 +68,6 @@ __all__ = [
     "ErrorResponse",
     "ErrorResponseBuilder",
     "create_error_response",
-
     # 基础异常类
     "BaseError",
     "TradingSystemError",
@@ -90,20 +89,16 @@ __all__ = [
     "CacheError",
     "DatabaseError",
     "NetworkError",
-
     # 策略相关异常
     "StrategyError",
     "StrategyExecutionError",
     "StrategyLoadError",
     "StrategyRegistrationError",
-
     # API和UI异常
     "APIError",
     "UIError",
-
     # 特殊异常
     "GapAnalysisException",
-
     # 工厂函数
     "create_validation_error",
     "create_business_error",
@@ -116,7 +111,8 @@ __all__ = [
     "create_conflict_error",
     "create_rate_limit_error",
     "create_timeout_error",
-
+    # 特殊异常
+    "ServiceRegistrationError",
     # 异常转换
     "convert_exception",
 ]

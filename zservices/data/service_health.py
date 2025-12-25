@@ -3,7 +3,7 @@ import logging
 import os
 import time
 
-import requests
+import requests  # type: ignore[import-untyped]
 
 logger = logging.getLogger(__name__)
 #  导入 Redis

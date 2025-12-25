@@ -121,7 +121,10 @@ class RoleSpecificConfig:
 
         # 验证风险容忍度范围
         if not 0 <= self.risk_tolerance <= 1:
-            raise ValueError(f"Risk tolerance must be between 0 and 1 (风险容忍度必须在0-1范围内)，当前为{self.risk_tolerance}")
+            raise ValueError(
+                f"Risk tolerance must be between 0 and 1 (风险容忍度必须在0-1范围内)，"
+                f"当前为{self.risk_tolerance}"
+            )
 
         # 设置评估指标权重默认值
         if self.evaluation_metrics_weights is None:
@@ -143,7 +146,9 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
         self.service_name = self.__class__.__name__
         logger.info(f"初始化趋势型训练引擎，配置: {config}")
 
-    def prepare_training_data(self, raw_data: pd.DataFrame | None = None, **kwargs) -> tuple[Any, Any]:
+    def prepare_training_data(
+        self, raw_data: pd.DataFrame | None = None, **kwargs
+    ) -> tuple[Any, Any]:
         """准备趋势型训练数据（使用基类统一实现）"""
         if raw_data is None:
             raw_data = self._get_base_training_data(**kwargs)
@@ -503,7 +508,6 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             logger.error(f"趋势型模型预测失败: {e}")
             return {"error": str(e), "signal": "hold", "target_position": 0.0}
 
-
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """Concrete override to satisfy abstract contract; delegates to base implementation."""
         return super()._create_rl_environment(data, **kwargs)
@@ -539,7 +543,9 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
 
         logger.info(f"初始化机会主义训练引擎，配置: {config}")
 
-    def prepare_training_data(self, raw_data: pd.DataFrame | None = None, **kwargs) -> tuple[Any, Any]:
+    def prepare_training_data(
+        self, raw_data: pd.DataFrame | None = None, **kwargs
+    ) -> tuple[Any, Any]:
         """准备机会主义训练数据（使用基类统一实现）"""
         if raw_data is None:
             raw_data = self._get_base_training_data(**kwargs)
@@ -1265,7 +1271,6 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
             logger.error(f"机会主义模型预测失败: {e}")
             return {"error": str(e), "signal": "hold", "target_position": 0.0}
 
-
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """Concrete override to satisfy abstract contract; delegates to base implementation."""
         return super()._create_rl_environment(data, **kwargs)
@@ -1285,7 +1290,9 @@ class StableTrainingEngine(UnifiedTrainingEngine):
         self.role_config = role_config or RoleSpecificConfig()
         logger.info(f"初始化稳健型训练引擎，配置: {config}")
 
-    def prepare_training_data(self, raw_data: pd.DataFrame | None = None, **kwargs) -> tuple[Any, Any]:
+    def prepare_training_data(
+        self, raw_data: pd.DataFrame | None = None, **kwargs
+    ) -> tuple[Any, Any]:
         """准备稳健型训练数据（使用基类统一实现）"""
         if raw_data is None:
             raw_data = self._get_base_training_data(**kwargs)
@@ -1593,13 +1600,13 @@ class StableTrainingEngine(UnifiedTrainingEngine):
             logger.error(f"稳健型模型预测失败: {e}")
             return {"error": str(e), "signal": "hold", "target_position": 0.0}
 
-
-# 工厂函数
-
+    # 工厂函数
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """Concrete override to satisfy abstract contract; delegates to base implementation."""
         return super()._create_rl_environment(data, **kwargs)
+
+
 def create_role_training_engine(
     role_type: RoleType,
     config: TrainingConfig,

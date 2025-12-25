@@ -40,9 +40,9 @@ class EvolutionDataAdapter:
     def get_generation_records(
         self,
         time_range,
-        trader_types = None,
-        start_generation = None,
-        end_generation = None,
+        trader_types=None,
+        start_generation=None,
+        end_generation=None,
     ):
         """获取世代记录
 
@@ -57,9 +57,9 @@ class EvolutionDataAdapter:
 
         """
         cache_key = (
-                f"generation_records_{getattr(time_range, 'value', 'unknown')}_"
-                f"{trader_types}_{start_generation}_{end_generation}"
-            )
+            f"generation_records_{getattr(time_range, 'value', 'unknown')}_"
+            f"{trader_types}_{start_generation}_{end_generation}"
+        )
         # 检查缓存
         if self._is_cache_valid(cache_key):
             return self._cache[cache_key]["data"]
@@ -69,14 +69,14 @@ class EvolutionDataAdapter:
             performance_archive = self.evolution_monitor.performance_archive
             # 确定代数范围
             start_gen, end_gen = self._resolve_generation_range(
-                time_range, start_generation, end_generation,
+                time_range,
+                start_generation,
+                end_generation,
             )
             # 过滤交易员类型
             target_types = trader_types or []
             for trader_type in target_types:
-                trader_type_str = (
-                    getattr(trader_type, "value", str(trader_type))
-                )
+                trader_type_str = getattr(trader_type, "value", str(trader_type))
                 if trader_type_str not in performance_archive:
                     continue
                 tribe_archive = performance_archive[trader_type_str]
@@ -199,6 +199,7 @@ class EvolutionDataAdapter:
                     try:
                         # 尝试导入pandas，如果失败则使用内置方法
                         import pandas as pd
+
                         fitness_std = pd.Series(recent_fitness).std()
                         if fitness_std < 0.01:  # 适应度变化很小
                             convergence_status = "已收敛"
@@ -208,9 +209,9 @@ class EvolutionDataAdapter:
                         # 如果没有pandas，使用简单的标准差计算
                         if len(recent_fitness) > 1:
                             mean = sum(recent_fitness) / len(recent_fitness)
-                            variance = sum(
-                                (x - mean) ** 2 for x in recent_fitness
-                            ) / len(recent_fitness)
+                            variance = sum((x - mean) ** 2 for x in recent_fitness) / len(
+                                recent_fitness
+                            )
                             # 简单估算标准差
                             if variance < 0.0001:  # 适应度变化很小
                                 convergence_status = "已收敛"
@@ -219,9 +220,14 @@ class EvolutionDataAdapter:
 
             # 多样性指数(简单计算)
             # 假设TraderType有10个类型
-            diversity_index = min(
-                1.0, len(active_tribes) / 10,
-            ) if active_tribes else 0.0
+            diversity_index = (
+                min(
+                    1.0,
+                    len(active_tribes) / 10,
+                )
+                if active_tribes
+                else 0.0
+            )
             stats = {
                 "total_generations": total_generations,
                 "active_tribes": active_tribes,

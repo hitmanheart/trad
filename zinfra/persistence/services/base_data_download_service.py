@@ -47,7 +47,11 @@ class BaseDataDownloadService(IDataDownloadService, ABC):
         try:
             # 验证参数
             validation_result = self._validate_download_parameters(
-                data_type, symbols, start_date, end_date, **kwargs,
+                data_type,
+                symbols,
+                start_date,
+                end_date,
+                **kwargs,
             )
             if not validation_result["valid"]:
                 return validation_result
@@ -129,7 +133,9 @@ class BaseDataDownloadService(IDataDownloadService, ABC):
         return False
 
     def validate_symbols(
-        self, symbols: list[str], data_type: DataTypeEnum | None = None,
+        self,
+        symbols: list[str],
+        data_type: DataTypeEnum | None = None,
     ) -> dict[str, list[str]]:
         """验证股票代码"""
         return {"valid": symbols, "invalid": []}

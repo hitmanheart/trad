@@ -11,7 +11,11 @@ from __future__ import annotations
 import os
 
 ENV_MONGO_URI_NAMES: tuple[str, ...] = ("TRAD_MONGO_URI", "MONGODB_URI", "MONGO_URI")
-ENV_MONGO_DB_NAME_NAMES: tuple[str, ...] = ("TRAD_MONGO_DB_NAME", "MONGODB_DATABASE", "MONGO_DB_NAME")
+ENV_MONGO_DB_NAME_NAMES: tuple[str, ...] = (
+    "TRAD_MONGO_DB_NAME",
+    "MONGODB_DATABASE",
+    "MONGO_DB_NAME",
+)
 
 DEFAULT_MONGO_URI = "mongodb://mongo:27017"
 DEFAULT_MONGO_URI_SLASH = "mongodb://mongo:27017/"

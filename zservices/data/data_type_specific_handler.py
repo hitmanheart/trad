@@ -29,7 +29,7 @@ sys.path.insert(0, "/app")
 from share.types import DataType
 from zinfra.base.audit import audit_logger
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zservices.interfaces.i_gap_analysis_service import GateDecision
+from zservices.data.gap_analysis_service import GateDecision
 
 # ===== Enhanced gap analysis related data structures =====
 
@@ -206,8 +206,8 @@ class BaseDataTypeHandler(ABC):
         if estimated_time > self.config.max_gap_days_block * self.config.minutes_per_day:
             return GateDecision.BLOCK, f"Estimated processing time too long ({estimated_time:.1f} minutes)"
         if estimated_time > self.config.max_gap_days_warning * self.config.minutes_per_day:
-            return GateDecision.WARN, f"Estimated processing time long ({estimated_time:.1f} minutes), suggest batch processing"
-        return GateDecision.PASS, "Passed gate check"
+            return GateDecision.WARN, f"Estimated processing time longer ({estimated_time:.1f} minutes), suggest batch processing"
+        return GateDecision.PASS, "pass gate check"
 
     def estimate_processing_time(self, gaps: list[EnhancedGapInfo]) -> float:
         """Estimate processing time"""
@@ -278,19 +278,19 @@ class StockDataTypeHandler(BaseDataTypeHandler):
         # Price continuity check
         if "check_price_continuity" in self.config.special_validation_rules:
             if not self._check_price_continuity(data):
-                errors.append(f"Stock {symbol} price data not continuous")
+                errors.append(f"Stock {symbol} price data discontinuity")
         # Volume consistency validation
         if "validate_volume_consistency" in self.config.special_validation_rules:
             if not self._validate_volume_consistency(data):
-                errors.append(f"Stock {symbol} volume data inconsistent")
+                errors.append(f"Stock {symbol} volume data anomaly")
         # Split adjustment check
         if "check_split_adjustment" in self.config.special_validation_rules:
             if not self._check_split_adjustment(data):
-                errors.append(f"Stock {symbol} split adjustment abnormal")
+                errors.append(f"Stock {symbol} split adjustment anomaly")
         # Trading status validation
         if "validate_trading_status" in self.config.special_validation_rules:
             if not self._validate_trading_status(data, symbol):
-                errors.append(f"Stock {symbol} trading status abnormal")
+                errors.append(f"Stock {symbol} trading status anomaly")
         return errors
 
     def adjust_gap_for_lifecycle(
@@ -634,7 +634,7 @@ class IndexDataTypeHandler(BaseDataTypeHandler):
             multiplier = self.config.priority_adjustment_rules.get(
                 "custom_indices", {}).get("multiplier", 1.0)
             base_score *= multiplier
-        return min(base_score, 2.0)  # Maximum score
+        return min(base_score, 1.0)  # Index优先级不应超过1.0
     def _validate_index_calculation(self, data: dict[str, Any]) -> bool:
         """Validate index calculation"""
         # Actual implementation requires more complex logic

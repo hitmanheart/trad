@@ -3,11 +3,13 @@
 定义新架构下 zinfra.persistence 模块的接口契约和数据结构。
 确保数据加载器、数据管理器、数据完整性服务等组件的接口一致性。
 """
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, TypedDict
 
 # ==================== 数据结构定义 ====================
+
 
 class DataLoaderConfig(TypedDict, total=False):
     """数据加载器配置"""
@@ -60,6 +62,7 @@ class DataLoadResult(TypedDict):
 
 # ==================== 接口契约定义 ====================
 
+
 class DataLoaderContract(Protocol):
     """数据加载器契约接口"""
 
@@ -73,8 +76,9 @@ class DataLoaderContract(Protocol):
         """
         ...
 
-    def load_data(self, symbol: str, start_date: str | None = None,
-                  end_date: str | None = None, **kwargs: Any) -> DataLoadResult:
+    def load_data(
+        self, symbol: str, start_date: str | None = None, end_date: str | None = None, **kwargs: Any
+    ) -> DataLoadResult:
         """加载数据
 
         契约要求:
@@ -193,6 +197,7 @@ class DataIntegrityServiceContract(Protocol):
 
 # ==================== 工厂契约定义 ====================
 
+
 class DataServiceFactoryContract(Protocol):
     """数据服务工厂契约接口"""
 
@@ -215,6 +220,7 @@ class DataServiceFactoryContract(Protocol):
 
 
 # ==================== 注册表契约定义 ====================
+
 
 class DataServiceRegistryContract(Protocol):
     """数据服务注册表契约接口"""
@@ -251,6 +257,7 @@ class DataServiceRegistryContract(Protocol):
 
 # ==================== 编排器契约定义 ====================
 
+
 class DataOrchestratorContract(Protocol):
     """数据编排器契约接口"""
 
@@ -286,6 +293,7 @@ class DataOrchestratorContract(Protocol):
 
 # ==================== I/O 对齐矩阵 ====================
 
+
 @dataclass
 class DataPersistenceIOMatrix:
     """数据持久化层I/O对齐矩阵"""
@@ -311,11 +319,13 @@ class DataPersistenceIOMatrix:
 
 # ==================== 异常定义 ====================
 
+
 class DataPersistenceError(Exception):
     """数据持久化层基础异常"""
 
-    def __init__(self, message: str, trace_id: str | None = None,
-                 original_error: Exception | None = None):
+    def __init__(
+        self, message: str, trace_id: str | None = None, original_error: Exception | None = None
+    ):
         super().__init__(message)
         self.trace_id = trace_id
         self.original_error = original_error
@@ -325,35 +335,38 @@ class DataLoadError(DataPersistenceError):
     """数据加载异常"""
 
 
-
 class DataValidationError(DataPersistenceError):
     """数据验证异常"""
-
 
 
 class DataIntegrityError(DataPersistenceError):
     """数据完整性异常"""
 
 
-
 # ==================== 契约验证函数 ====================
+
 
 def validate_data_loader_contract(loader: Any) -> bool:
     """验证数据加载器是否符合契约"""
     required_methods = ["load_data", "get_available_symbols", "validate_symbol"]
-    return all(hasattr(loader, method) and callable(getattr(loader, method))
-               for method in required_methods)
+    return all(
+        hasattr(loader, method) and callable(getattr(loader, method)) for method in required_methods
+    )
 
 
 def validate_data_manager_contract(manager: Any) -> bool:
     """验证数据管理器是否符合契约"""
     required_methods = ["get_data", "refresh_data", "get_data_status"]
-    return all(hasattr(manager, method) and callable(getattr(manager, method))
-               for method in required_methods)
+    return all(
+        hasattr(manager, method) and callable(getattr(manager, method))
+        for method in required_methods
+    )
 
 
 def validate_integrity_service_contract(service: Any) -> bool:
     """验证数据完整性服务是否符合契约"""
     required_methods = ["validate_data", "check_data_gaps", "repair_data"]
-    return all(hasattr(service, method) and callable(getattr(service, method))
-               for method in required_methods)
+    return all(
+        hasattr(service, method) and callable(getattr(service, method))
+        for method in required_methods
+    )

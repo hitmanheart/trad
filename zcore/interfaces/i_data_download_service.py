@@ -111,7 +111,9 @@ class IDataDownloadService(ABC):
 
     @abstractmethod
     def validate_symbols(
-        self, symbols: list[str], data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        self,
+        symbols: list[str],
+        data_type: DataTypeEnum = DataTypeEnum.STOCK,
     ) -> dict[str, list[str]]:
         """验证标的代码有效性
 

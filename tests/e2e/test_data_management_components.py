@@ -2,6 +2,7 @@
 """
 E2E tests for data management components - verify that fixed components can correctly handle user interactions and dependency injection
 """
+
 from __future__ import annotations
 
 import random
@@ -20,6 +21,7 @@ def _set_seed(seed: int) -> None:
     random.seed(seed)
     try:
         import numpy as np  # type: ignore
+
         np.random.seed(seed)  # noqa: NPY002
     except Exception:
         # numpy is optional, absence doesn't block
@@ -41,7 +43,7 @@ class TestDataManagementComponentsE2E:
             "catalog_ui_service": MagicMock(),
             "catalog_display": MagicMock(),
             "config_manager": MagicMock(),
-            "logger": MagicMock()
+            "logger": MagicMock(),
         }
 
     def create_render_context(self, services: dict[str, MagicMock]) -> RenderContext:
@@ -50,7 +52,7 @@ class TestDataManagementComponentsE2E:
             page_name="data_management",
             tab_name="operations",
             user_permissions=["read", "write"],
-            session_data=services
+            session_data=services,
         )
 
     @pytest.mark.e2e
@@ -72,12 +74,13 @@ class TestDataManagementComponentsE2E:
         assert component.activate() is True
 
         # Simulate rendering process (without actually calling streamlit)
-        with patch('streamlit.subheader'), \
-             patch('streamlit.tabs'), \
-             patch('streamlit.button'), \
-             patch('streamlit.text_input'), \
-             patch('streamlit.selectbox'):
-
+        with (
+            patch("streamlit.subheader"),
+            patch("streamlit.tabs"),
+            patch("streamlit.button"),
+            patch("streamlit.text_input"),
+            patch("streamlit.selectbox"),
+        ):
             # Verify rendering doesn't throw exceptions
             try:
                 component.render(context)
@@ -91,16 +94,17 @@ class TestDataManagementComponentsE2E:
         # Verify service calls (simulate user operations)
         services["data_adapter"].query_stock_data.return_value = {
             "code": "000001",
-            "name": "平安银行"
+            "name": "平安银行",
         }
 
         # Simulate stock query operation
-        with patch('streamlit.success'), \
-             patch('streamlit.error'), \
-             patch('streamlit.info'), \
-             patch('streamlit.json'), \
-             patch('streamlit.spinner'):
-
+        with (
+            patch("streamlit.success"),
+            patch("streamlit.error"),
+            patch("streamlit.info"),
+            patch("streamlit.json"),
+            patch("streamlit.spinner"),
+        ):
             # Call internal method to verify business logic
             component._query_single_stock("000001")
 
@@ -123,10 +127,7 @@ class TestDataManagementComponentsE2E:
         assert component.activate() is True
 
         # Simulate rendering
-        with patch('streamlit.subheader'), \
-             patch('streamlit.columns'), \
-             patch('streamlit.metric'):
-
+        with patch("streamlit.subheader"), patch("streamlit.columns"), patch("streamlit.metric"):
             try:
                 component.render(context)
                 render_success = True
@@ -151,10 +152,7 @@ class TestDataManagementComponentsE2E:
         assert component.activate() is True
 
         # Simulate rendering
-        with patch('streamlit.subheader'), \
-             patch('streamlit.tabs'), \
-             patch('streamlit.plotly_chart'):
-
+        with patch("streamlit.subheader"), patch("streamlit.tabs"), patch("streamlit.plotly_chart"):
             try:
                 component.render(context)
                 render_success = True
@@ -181,13 +179,14 @@ class TestDataManagementComponentsE2E:
             assert component.activate() is True
 
         # Verify all components can be correctly rendered
-        with patch('streamlit.subheader'), \
-             patch('streamlit.tabs'), \
-             patch('streamlit.columns'), \
-             patch('streamlit.button'), \
-             patch('streamlit.metric'), \
-             patch('streamlit.plotly_chart'):
-
+        with (
+            patch("streamlit.subheader"),
+            patch("streamlit.tabs"),
+            patch("streamlit.columns"),
+            patch("streamlit.button"),
+            patch("streamlit.metric"),
+            patch("streamlit.plotly_chart"),
+        ):
             for component in components:
                 try:
                     component.render(context)
@@ -200,6 +199,7 @@ class TestDataManagementComponentsE2E:
 
         # Verify component state consistency
         from share.contracts.ui_components import ComponentStatus
+
         for component in components:
             assert component.status == ComponentStatus.ACTIVE
 
@@ -215,16 +215,15 @@ class TestDataManagementComponentsE2E:
         context = self.create_render_context(services)
 
         # Simulate service exception
-        services["data_adapter"].get_stock_data.side_effect = Exception("Database connection failed")
+        services["data_adapter"].get_stock_data.side_effect = Exception(
+            "Database connection failed"
+        )
 
         component = DataOperationsComponent(context)
         assert component.activate() is True
 
         # Verify component can gracefully handle service exceptions
-        with patch('streamlit.error'), \
-             patch('streamlit.subheader'), \
-             patch('streamlit.tabs'):
-
+        with patch("streamlit.error"), patch("streamlit.subheader"), patch("streamlit.tabs"):
             component.render(context)
 
             # Verify error is correctly handled and displayed
@@ -233,10 +232,7 @@ class TestDataManagementComponentsE2E:
         services["data_adapter"].get_stock_data.side_effect = None
         services["data_adapter"].get_stock_data.return_value = {"code": "000001"}
 
-        with patch('streamlit.success'), \
-             patch('streamlit.subheader'), \
-             patch('streamlit.tabs'):
-
+        with patch("streamlit.success"), patch("streamlit.subheader"), patch("streamlit.tabs"):
             component.render(context)
             # Verify component returns to normal operation
             assert component.status.value == "active"

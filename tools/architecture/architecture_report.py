@@ -5,7 +5,8 @@
 
 变更说明：
 - 默认输出目录调整为 `reports/governance/`（避免再生成旧的 `reports/architecture/`）。
-- 新增 `--no-write`：不落盘，仅输出 JSON（stdout），日志输出到 stderr，便于被治理运行器汇总到单文件。
+- 新增 `--no-write`：不落盘，仅输出 JSON（stdout），
+  日志输出到 stderr，便于被治理运行器汇总到单文件。
 """
 
 from __future__ import annotations
@@ -40,8 +41,12 @@ class ArchitectureReporter:
             "timestamp": datetime.now().isoformat(),
             "project_root": str(self.project_root),
             "import_linter": self._run_import_linter(),
-            "complexity": {"available": False, "skipped": True} if quick else self._analyze_complexity(),
-            "duplicates": {"available": False, "skipped": True} if quick else self._detect_duplicates(),
+            "complexity": {"available": False, "skipped": True}
+            if quick
+            else self._analyze_complexity(),
+            "duplicates": {"available": False, "skipped": True}
+            if quick
+            else self._detect_duplicates(),
             "summary": {},
         }
 
@@ -49,7 +54,10 @@ class ArchitectureReporter:
         return report
 
     def write_report(self, report: dict[str, Any]) -> Path:
-        report_file = self.reports_dir / f"architecture_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        report_file = (
+            self.reports_dir
+            / f"architecture_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        )
         report_file.write_text(
             json.dumps(report, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -149,8 +157,9 @@ class ArchitectureReporter:
                     # 形式 2：链路被换行拆成两行（本行以 "->" 结尾，行号在下一行）
                     if seg.endswith("->"):
                         # 下一行预期形如：target.module (l.123)
-                        # 这里不在循环内前看，因此用一个轻量状态机：把当前 seg 暂存到 current_contract
-                        # 的后续解析逻辑中会在下一行匹配 " (l." 后补齐。
+                        # 这里不在循环内前看，因此用一个轻量状态机：
+                        # 把当前 seg 暂存到 current_contract 的后续解析逻辑中
+                        # 会在下一行匹配 " (l." 后补齐。
                         # 简化实现：临时把 seg 放入 current_contract 的 import 前缀缓存。
                         # 为避免引入更多状态，这里用一个局部变量挂在闭包外部。
                         pass

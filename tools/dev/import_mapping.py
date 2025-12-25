@@ -1,5 +1,5 @@
-"""导入路径映射 - 用于系统性修复core模块导入路径
-"""
+"""导入路径映射 - 用于系统性修复core模块导入路径"""
+
 # 基础设施层(zinfra) 映射
 ZINFRA_MAPPINGS = {
     # 基础设施
@@ -30,8 +30,9 @@ ZCORE_MAPPINGS = {
     "from zcore.algorithms.strategies.": "from zcore.algorithms.strategies.",
     "from zcore.algorithms.indicators.": "from zcore.algorithms.indicators.",
     "from zcore.algorithms.position_sizing.": "from zcore.algorithms.position_sizing.",
-    "from zcore.algorithms.indicators.technical_indicators": \
-        "from zcore.algorithms.indicators.tech_indicators",
+    "from zcore.algorithms.indicators.technical_indicators": (
+        "from zcore.algorithms.indicators.tech_indicators"
+    ),
     # 规则引擎
     "from zcore.rules.market_state.": "from zcore.rules.market_state.",
     "from zcore.rules.market_state.market_env_judge": "from zcore.rules.market_state.env_judge",
@@ -84,24 +85,25 @@ ALL_MAPPINGS = {
     **SPECIAL_MAPPINGS,
 }
 
+
 def get_new_import_path(old_import: str) -> str:
-    """根据映射表获取新的导入路径
-    """
+    """根据映射表获取新的导入路径"""
     for old_pattern, new_pattern in ALL_MAPPINGS.items():
         if old_import.startswith(old_pattern):
             return old_import.replace(old_pattern, new_pattern, 1)
     # 如果没有找到映射,返回原路径(可能需要手动处理)
     return old_import
 
+
 def print_mapping_summary():
-    """打印映射摘要
-    """
+    """打印映射摘要"""
     print("=== 导入路径映射摘要 ===")
     print(f"基础设施层映射: {len(ZINFRA_MAPPINGS)} 条")
     print(f"核心业务层映射: {len(ZCORE_MAPPINGS)} 条")
     print(f"应用服务层映射: {len(ZSERVICES_MAPPINGS)} 条")
     print(f"特殊映射: {len(SPECIAL_MAPPINGS)} 条")
     print(f"总计: {len(ALL_MAPPINGS)} 条映射规则")
+
 
 if __name__ == "__main__":
     print_mapping_summary()

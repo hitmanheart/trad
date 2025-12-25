@@ -20,7 +20,7 @@ class TestMoETrainingEngine:
         self.training_engine = MoETrainingEngine(
             data_manager=self.mock_data_manager,
             model_manager=self.mock_model_manager,
-            config_manager=self.mock_config_manager
+            config_manager=self.mock_config_manager,
         )
 
     def test_initialization(self):
@@ -35,20 +35,17 @@ class TestMoETrainingEngine:
         # Mock config
         self.mock_config_manager.get_moe_config.return_value = {
             "training_batch_size": 32,
-            "learning_rate": 0.001
+            "learning_rate": 0.001,
         }
 
         # Mock data manager
         self.mock_data_manager.get_training_data.return_value = [
             {"features": [1, 2, 3], "target": 0},
-            {"features": [4, 5, 6], "target": 1}
+            {"features": [4, 5, 6], "target": 1},
         ]
 
         # Mock model manager
-        self.mock_model_manager.train_model.return_value = {
-            "loss": 0.1,
-            "accuracy": 0.85
-        }
+        self.mock_model_manager.train_model.return_value = {"loss": 0.1, "accuracy": 0.85}
 
         result = self.training_engine.start_training()
 
@@ -73,7 +70,7 @@ class TestMoETrainingEngine:
         """Test training start with no data."""
         self.mock_config_manager.get_moe_config.return_value = {
             "training_batch_size": 32,
-            "learning_rate": 0.001
+            "learning_rate": 0.001,
         }
 
         self.mock_data_manager.get_training_data.return_value = []
@@ -118,10 +115,7 @@ class TestMoETrainingEngine:
 
     def test_update_training_config(self):
         """Test update training config."""
-        new_config = {
-            "training_batch_size": 64,
-            "learning_rate": 0.002
-        }
+        new_config = {"training_batch_size": 64, "learning_rate": 0.002}
 
         result = self.training_engine.update_training_config(new_config)
 
@@ -130,9 +124,7 @@ class TestMoETrainingEngine:
 
     def test_update_training_config_invalid(self):
         """Test update invalid training config."""
-        invalid_config = {
-            "invalid_key": "invalid_value"
-        }
+        invalid_config = {"invalid_key": "invalid_value"}
 
         result = self.training_engine.update_training_config(invalid_config)
 
@@ -141,11 +133,7 @@ class TestMoETrainingEngine:
     def test_get_training_metrics(self):
         """Test get training metrics."""
         # Mock metrics
-        self.training_engine.training_metrics = {
-            "loss": 0.15,
-            "accuracy": 0.82,
-            "epoch": 10
-        }
+        self.training_engine.training_metrics = {"loss": 0.15, "accuracy": 0.82, "epoch": 10}
 
         metrics = self.training_engine.get_training_metrics()
 
@@ -155,10 +143,7 @@ class TestMoETrainingEngine:
 
     def test_reset_training_metrics(self):
         """Test reset training metrics."""
-        self.training_engine.training_metrics = {
-            "loss": 0.15,
-            "accuracy": 0.82
-        }
+        self.training_engine.training_metrics = {"loss": 0.15, "accuracy": 0.82}
 
         result = self.training_engine.reset_training_metrics()
 
@@ -167,10 +152,7 @@ class TestMoETrainingEngine:
 
     def test_validate_training_data(self):
         """Test validate training data."""
-        valid_data = [
-            {"features": [1, 2, 3], "target": 0},
-            {"features": [4, 5, 6], "target": 1}
-        ]
+        valid_data = [{"features": [1, 2, 3], "target": 0}, {"features": [4, 5, 6], "target": 1}]
 
         result = self.training_engine.validate_training_data(valid_data)
 
@@ -180,7 +162,7 @@ class TestMoETrainingEngine:
         """Test validate invalid training data."""
         invalid_data = [
             {"features": [1, 2, 3]},  # Missing target
-            {"target": 0}  # Missing features
+            {"target": 0},  # Missing features
         ]
 
         result = self.training_engine.validate_training_data(invalid_data)
@@ -189,10 +171,7 @@ class TestMoETrainingEngine:
 
     def test_preprocess_training_data(self):
         """Test preprocess training data."""
-        raw_data = [
-            {"features": [1, 2, 3], "target": 0},
-            {"features": [4, 5, 6], "target": 1}
-        ]
+        raw_data = [{"features": [1, 2, 3], "target": 0}, {"features": [4, 5, 6], "target": 1}]
 
         processed_data = self.training_engine.preprocess_training_data(raw_data)
 
@@ -200,12 +179,12 @@ class TestMoETrainingEngine:
         assert "features" in processed_data[0]
         assert "target" in processed_data[0]
 
-    @patch('strategies.ai_traders.role_training_engines.logger')
+    @patch("strategies.ai_traders.role_training_engines.logger")
     def test_training_exception_handling(self, mock_logger):
         """Test training exception handling."""
         self.mock_config_manager.get_moe_config.return_value = {
             "training_batch_size": 32,
-            "learning_rate": 0.001
+            "learning_rate": 0.001,
         }
 
         self.mock_data_manager.get_training_data.return_value = [
@@ -223,14 +202,11 @@ class TestMoETrainingEngine:
 
     def test_training_progress_callback(self):
         """Test training progress callback."""
-        progress_data = {
-            "epoch": 5,
-            "loss": 0.2,
-            "accuracy": 0.8
-        }
+        progress_data = {"epoch": 5, "loss": 0.2, "accuracy": 0.8}
 
         # Mock callback
         callback_called = False
+
         def progress_callback(data):
             nonlocal callback_called
             callback_called = True

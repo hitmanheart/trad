@@ -4,7 +4,7 @@
 import statistics
 import time
 
-import requests
+import requests  # type: ignore[import-untyped]
 
 
 def test_page_load_performance(url: str = "http://localhost:8502", num_tests: int = 5) -> None:
@@ -23,13 +23,13 @@ def test_page_load_performance(url: str = "http://localhost:8502", num_tests: in
             load_time = (end_time - start_time) * 1000  # Convert to ms
             load_times.append(load_time)
 
-            print(f"Test {i+1}: {load_time:.2f}ms (Status: {response.status_code})")
+            print(f"Test {i + 1}: {load_time:.2f}ms (Status: {response.status_code})")
 
             # Wait between requests
             time.sleep(1)
 
         except requests.exceptions.RequestException as e:
-            print(f"Test {i+1} failed: {e}")
+            print(f"Test {i + 1} failed: {e}")
 
     if load_times:
         avg_time = statistics.mean(load_times)
@@ -53,6 +53,7 @@ def test_page_load_performance(url: str = "http://localhost:8502", num_tests: in
             print("❌ Poor performance (> 5s)")
     else:
         print("❌ All tests failed")
+
 
 if __name__ == "__main__":
     test_page_load_performance()

@@ -6,23 +6,25 @@
 from pathlib import Path
 
 
-def safe_read_file(file_path: str | Path, encoding: str = 'utf-8') -> str:
+def safe_read_file(file_path: str | Path, encoding: str = "utf-8") -> str:
     """安全读取文件"""
     with open(file_path, encoding=encoding) as f:
         return f.read()
 
 
-def safe_write_file(file_path: str | Path, content: str,
-                   encoding: str = 'utf-8', newline: str = '') -> None:
+def safe_write_file(
+    file_path: str | Path, content: str, encoding: str = "utf-8", newline: str = ""
+) -> None:
     """安全写入文件，保持原始行尾"""
-    with open(file_path, 'w', encoding=encoding, newline=newline) as f:
+    with open(file_path, "w", encoding=encoding, newline=newline) as f:
         f.write(content)
 
 
-def safe_append_file(file_path: str | Path, content: str,
-                    encoding: str = 'utf-8', newline: str = '') -> None:
+def safe_append_file(
+    file_path: str | Path, content: str, encoding: str = "utf-8", newline: str = ""
+) -> None:
     """安全追加文件"""
-    with open(file_path, 'a', encoding=encoding, newline=newline) as f:
+    with open(file_path, "a", encoding=encoding, newline=newline) as f:
         f.write(content)
 
 

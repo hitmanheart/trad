@@ -51,16 +51,20 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         # 服务特定配置
         self._service_config = {
             "health_check_interval": self.get_config(
-                "services.unified_data_downloader.health_check_interval", 300,
+                "services.unified_data_downloader.health_check_interval",
+                300,
             ),
             "max_retry_attempts": self.get_config(
-                "services.unified_data_downloader.max_retry_attempts", 3,
+                "services.unified_data_downloader.max_retry_attempts",
+                3,
             ),
             "timeout_seconds": self.get_config(
-                "services.unified_data_downloader.timeout_seconds", 3600,
+                "services.unified_data_downloader.timeout_seconds",
+                3600,
             ),
             "enable_validation": self.get_config(
-                "services.unified_data_downloader.enable_validation", True,
+                "services.unified_data_downloader.enable_validation",
+                True,
             ),
         }
 
@@ -129,7 +133,9 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
     def _get_status_checker(self) -> DataStatusChecker:
         if self._status_checker is None:
             data_dir = resolve_data_dir(default=DEFAULT_DATA_DIR)
-            self._status_checker = DataStatusChecker(data_dir=data_dir, config_manager=self.config_manager)
+            self._status_checker = DataStatusChecker(
+                data_dir=data_dir, config_manager=self.config_manager
+            )
         return self._status_checker
 
     def _perform_health_check(self) -> dict[str, Any]:
@@ -172,7 +178,11 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             }
 
     def download_stock_data(
-        self, symbols: list[str], start_date: datetime = None, end_date: datetime = None, **kwargs,
+        self,
+        symbols: list[str],
+        start_date: datetime = None,
+        end_date: datetime = None,
+        **kwargs,
     ) -> dict[str, Any]:
         """下载股票数据（带治理增强）
         Args:
@@ -269,7 +279,10 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             }
 
     def analyze_data_gaps(
-        self, symbols: list[str] = None, use_full_market: bool = True, data_type: str = "stock",
+        self,
+        symbols: list[str] = None,
+        use_full_market: bool = True,
+        data_type: str = "stock",
     ) -> dict:
         """分析数据缺口（带治理增强）
         Args:
@@ -403,13 +416,11 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         return self._metrics.copy()
 
     def shutdown(self):
-        """关闭服务
-        """
+        """关闭服务"""
         self._perform_shutdown()
 
     def _perform_shutdown(self):
-        """执行具体的关闭逻辑
-        """
+        """执行具体的关闭逻辑"""
         try:
             if self._facade:
                 # facade 不维护可取消任务ID；保留向后兼容行为（无任务可取消）

@@ -7,6 +7,7 @@ Usage:
     python scripts/check_type_authority.py
     或在 Makefile 中: make check-type-authority
 """
+
 import ast
 import sys
 from pathlib import Path

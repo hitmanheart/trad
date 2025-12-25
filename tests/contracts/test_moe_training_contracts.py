@@ -51,19 +51,17 @@ class TestMoETrainingEngineContracts:
             )
 
             method = getattr(MoETrainingEngine, method_name)
-            assert callable(method), (
-                f"Method {method_name} should be callable"
-            )
+            assert callable(method), f"Method {method_name} should be callable"
 
             # Verify method is not abstract
-            assert not getattr(method, '__isabstractmethod__', False), (
+            assert not getattr(method, "__isabstractmethod__", False), (
                 f"Method {method_name} is still abstract in MoETrainingEngine"
             )
 
     def test_method_signatures_compatibility(self):
         """Test method signature compatibility"""
         # Get methods to verify
-        methods_to_check = ['prepare_training_data', 'create_model', 'train']
+        methods_to_check = ["prepare_training_data", "create_model", "train"]
 
         for method_name in methods_to_check:
             if hasattr(UnifiedTrainingEngine, method_name):
@@ -79,7 +77,7 @@ class TestMoETrainingEngineContracts:
 
                 # Check if base parameters exist
                 for param in base_params:
-                    if param != 'self':  # Skip self parameter
+                    if param != "self":  # Skip self parameter
                         assert param in moe_params or any(
                             p.kind == inspect.Parameter.VAR_KEYWORD
                             for p in moe_sig.parameters.values()
@@ -89,19 +87,21 @@ class TestMoETrainingEngineContracts:
         """Test config contract"""
         # Verify MoETrainingConfig inherits or is compatible with TrainingConfig
         from share.contracts.training_contracts import TrainingAlgorithm
+
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
 
         # Verify base config attributes exist
-        base_config_attrs = ['epochs', 'batch_size', 'learning_rate']
+        base_config_attrs = ["epochs", "batch_size", "learning_rate"]
         for attr in base_config_attrs:
-            assert hasattr(config, attr), (
-                f"MoETrainingConfig missing base config attribute: {attr}"
-            )
+            assert hasattr(config, attr), f"MoETrainingConfig missing base config attribute: {attr}"
 
         # Verify MoE-specific config attributes
         moe_config_attrs = [
-            'num_experts', 'expert_capacity', 'load_balancing_weight',
-            'gating_hidden_dims', 'expert_hidden_dims'
+            "num_experts",
+            "expert_capacity",
+            "load_balancing_weight",
+            "gating_hidden_dims",
+            "expert_hidden_dims",
         ]
         for attr in moe_config_attrs:
             assert hasattr(config, attr), (
@@ -118,7 +118,7 @@ class TestMoETrainingEngineContracts:
             epochs_trained=10,
             expert_utilization=[0.2, 0.3, 0.25, 0.25],
             gating_entropy=2.1,
-            load_balancing_loss=0.01
+            load_balancing_loss=0.01,
         )
 
         # Set model_path (this is a parent class field)
@@ -126,16 +126,12 @@ class TestMoETrainingEngineContracts:
         result.training_time = 120.0
 
         # Verify base training result attributes
-        base_result_attrs = ['model_path', 'final_loss', 'training_time']
+        base_result_attrs = ["model_path", "final_loss", "training_time"]
         for attr in base_result_attrs:
-            assert hasattr(result, attr), (
-                f"MoETrainingResult missing base result attribute: {attr}"
-            )
+            assert hasattr(result, attr), f"MoETrainingResult missing base result attribute: {attr}"
 
         # Verify MoE-specific result attributes
-        moe_result_attrs = [
-            'expert_utilization', 'gating_entropy', 'load_balancing_loss'
-        ]
+        moe_result_attrs = ["expert_utilization", "gating_entropy", "load_balancing_loss"]
         for attr in moe_result_attrs:
             assert hasattr(result, attr), (
                 f"MoETrainingResult missing MoE-specific result attribute: {attr}"
@@ -147,26 +143,26 @@ class TestMoETrainingEngineContracts:
 
         # Create MoE training data instance
         training_data = MoETrainingData(
-            market_features=pd.DataFrame({'feature1': [1, 2, 3]}),
-            stock_features=pd.DataFrame({'feature2': [4, 5, 6]}),
+            market_features=pd.DataFrame({"feature1": [1, 2, 3]}),
+            stock_features=pd.DataFrame({"feature2": [4, 5, 6]}),
             labels=pd.Series([0, 1, 0]),  # Add missing labels parameter
-            historical_selections=pd.DataFrame({'selection': [0, 1, 0]}),
-            performance_labels=pd.DataFrame({'performance': [0.1, 0.2, 0.15]}),
-            feature_metadata={'version': '1.0'},
-            data_version='v1.0'
+            historical_selections=pd.DataFrame({"selection": [0, 1, 0]}),
+            performance_labels=pd.DataFrame({"performance": [0.1, 0.2, 0.15]}),
+            feature_metadata={"version": "1.0"},
+            data_version="v1.0",
         )
 
         # Verify data structure
-        assert hasattr(training_data, 'market_features'), (
+        assert hasattr(training_data, "market_features"), (
             "MoETrainingData missing market_features attribute"
         )
-        assert hasattr(training_data, 'stock_features'), (
+        assert hasattr(training_data, "stock_features"), (
             "MoETrainingData missing stock_features attribute"
         )
-        assert hasattr(training_data, 'historical_selections'), (
+        assert hasattr(training_data, "historical_selections"), (
             "MoETrainingData missing historical_selections attribute"
         )
-        assert hasattr(training_data, 'performance_labels'), (
+        assert hasattr(training_data, "performance_labels"), (
             "MoETrainingData missing performance_labels attribute"
         )
 
@@ -187,16 +183,13 @@ class TestMoETrainingEngineContracts:
     def test_model_persistence_contract(self):
         """Test model persistence contract"""
         from share.contracts.training_contracts import TrainingAlgorithm
+
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
         # Verify persistence method exists
-        assert hasattr(engine, 'save_model'), (
-            "MoETrainingEngine missing save_model method"
-        )
-        assert hasattr(engine, 'load_model'), (
-            "MoETrainingEngine missing load_model method"
-        )
+        assert hasattr(engine, "save_model"), "MoETrainingEngine missing save_model method"
+        assert hasattr(engine, "load_model"), "MoETrainingEngine missing load_model method"
 
         # Verify method signatures
         save_sig = inspect.signature(engine.save_model)
@@ -204,28 +197,21 @@ class TestMoETrainingEngineContracts:
 
         # save_model should accept model_name parameter
         save_params = list(save_sig.parameters.keys())
-        assert 'model_name' in save_params, (
-            "save_model method should accept model_name parameter"
-        )
+        assert "model_name" in save_params, "save_model method should accept model_name parameter"
 
         # load_model should accept model_path parameter
         load_params = list(load_sig.parameters.keys())
-        assert 'model_path' in load_params, (
-            "load_model method should accept model_path parameter"
-        )
+        assert "model_path" in load_params, "load_model method should accept model_path parameter"
 
     def test_moe_specific_methods_contract(self):
         """Test MoE specific methods contract"""
         from share.contracts.training_contracts import TrainingAlgorithm
+
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
         # Verify MoE-specific helper methods exist
-        moe_methods = [
-            '_get_gating_config',
-            '_get_expert_configs',
-            '_get_coordinator_config'
-        ]
+        moe_methods = ["_get_gating_config", "_get_expert_configs", "_get_coordinator_config"]
 
         for method_name in moe_methods:
             assert hasattr(engine, method_name), (
@@ -233,24 +219,23 @@ class TestMoETrainingEngineContracts:
             )
 
             method = getattr(engine, method_name)
-            assert callable(method), (
-                f"Method {method_name} should be callable"
-            )
+            assert callable(method), f"Method {method_name} should be callable"
 
     def test_initialization_contract(self):
         """Test initialization contract"""
         from share.contracts.training_contracts import TrainingAlgorithm
+
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test_trader")
 
         # Verify base attributes
-        assert hasattr(engine, 'config'), "Missing config attribute"
-        assert hasattr(engine, 'trader_id'), "Missing trader_id attribute"
+        assert hasattr(engine, "config"), "Missing config attribute"
+        assert hasattr(engine, "trader_id"), "Missing trader_id attribute"
 
         # Verify MoE-specific components
-        assert hasattr(engine, 'gating_network'), "Missing gating_network attribute"
-        assert hasattr(engine, 'expert_models'), "Missing expert_models attribute"
-        assert hasattr(engine, 'moe_coordinator'), "Missing moe_coordinator attribute"
+        assert hasattr(engine, "gating_network"), "Missing gating_network attribute"
+        assert hasattr(engine, "expert_models"), "Missing expert_models attribute"
+        assert hasattr(engine, "moe_coordinator"), "Missing moe_coordinator attribute"
 
         # Verify component types
         assert engine.config == config, "config attribute set incorrectly"
@@ -274,6 +259,7 @@ class TestMoETrainingEngineContracts:
     def test_interface_compatibility(self):
         """Test interface compatibility"""
         from share.contracts.training_contracts import TrainingAlgorithm
+
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
@@ -285,7 +271,7 @@ class TestMoETrainingEngineContracts:
         # Verify polymorphism
         def use_training_engine(training_engine: UnifiedTrainingEngine):
             """Accept UnifiedTrainingEngine function"""
-            return hasattr(training_engine, 'train')
+            return hasattr(training_engine, "train")
 
         # MoETrainingEngine should be passable to functions expecting UnifiedTrainingEngine
         assert use_training_engine(engine), (
@@ -298,9 +284,9 @@ class TestMoETrainingEngineContracts:
 
         # Test various valid config combinations
         valid_configs = [
-            {'algorithm': TrainingAlgorithm.HYBRID, 'num_experts': 4, 'expert_capacity': 16},
-            {'algorithm': TrainingAlgorithm.HYBRID, 'num_experts': 8, 'expert_capacity': 32},
-            {'algorithm': TrainingAlgorithm.HYBRID, 'num_experts': 2, 'expert_capacity': 8}
+            {"algorithm": TrainingAlgorithm.HYBRID, "num_experts": 4, "expert_capacity": 16},
+            {"algorithm": TrainingAlgorithm.HYBRID, "num_experts": 8, "expert_capacity": 32},
+            {"algorithm": TrainingAlgorithm.HYBRID, "num_experts": 2, "expert_capacity": 8},
         ]
 
         for config_dict in valid_configs:
@@ -310,8 +296,16 @@ class TestMoETrainingEngineContracts:
 
         # Test invalid configs
         invalid_configs = [
-            {'algorithm': TrainingAlgorithm.HYBRID, 'num_experts': -1, 'expert_capacity': 16},  # Negative experts
-            {'algorithm': TrainingAlgorithm.HYBRID, 'num_experts': 4, 'expert_capacity': 0},    # Zero capacity
+            {
+                "algorithm": TrainingAlgorithm.HYBRID,
+                "num_experts": -1,
+                "expert_capacity": 16,
+            },  # Negative experts
+            {
+                "algorithm": TrainingAlgorithm.HYBRID,
+                "num_experts": 4,
+                "expert_capacity": 0,
+            },  # Zero capacity
         ]
 
         for config_dict in invalid_configs:
@@ -330,7 +324,7 @@ class TestMoETrainingEngineIntegrationContracts:
 
         try:
             # Try to get MoE training engine service
-            moe_engine = get_service('moe_training_engine')
+            moe_engine = get_service("moe_training_engine")
 
             if moe_engine is not None:
                 assert isinstance(moe_engine, MoETrainingEngine), (
@@ -343,6 +337,7 @@ class TestMoETrainingEngineIntegrationContracts:
     def test_persistence_integration_contract(self):
         """Test persistence integration contract"""
         from share.contracts.training_contracts import TrainingAlgorithm
+
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
@@ -350,7 +345,9 @@ class TestMoETrainingEngineIntegrationContracts:
         engine.moe_coordinator = Mock()
 
         # Verify persistence extension integration
-        with patch('strategies.moe.moe_model_persistence_extension.get_moe_persistence_extension') as mock_get:
+        with patch(
+            "strategies.moe.moe_model_persistence_extension.get_moe_persistence_extension"
+        ) as mock_get:
             mock_persistence = Mock()
             mock_get.return_value = mock_persistence
             mock_persistence.save_moe_coordinator.return_value = "test_path"
@@ -365,15 +362,16 @@ class TestMoETrainingEngineIntegrationContracts:
     def test_training_orchestrator_integration_contract(self):
         """Test training orchestrator integration contract"""
         from share.contracts.training_contracts import TrainingAlgorithm
+
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
         # Verify engine can be managed by training orchestrator
         # Mainly verify interface compatibility
-        assert hasattr(engine, 'train'), "Engine should have train method"
-        assert hasattr(engine, 'config'), "Engine should have config attribute"
-        assert hasattr(engine, 'trader_id'), "Engine should have trader_id attribute"
+        assert hasattr(engine, "train"), "Engine should have train method"
+        assert hasattr(engine, "config"), "Engine should have config attribute"
+        assert hasattr(engine, "trader_id"), "Engine should have trader_id attribute"
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     pytest.main([__file__])

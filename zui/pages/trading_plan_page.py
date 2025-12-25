@@ -220,7 +220,7 @@ class TradingPlanPage(ZBasePage):
         with col2:
             st.metric("当前仓位", f"{current_position_ratio:.1%}")
         with col3:
-            st.metric("现金比例", f"{(available_cash/total_value if total_value > 0 else 0):.1%}")
+            st.metric("现金比例", f"{(available_cash / total_value if total_value > 0 else 0):.1%}")
 
         # 持仓明细输入(可选)
         with st.expander("📊 持仓明细 (可选)", expanded=False):
@@ -286,9 +286,7 @@ class TradingPlanPage(ZBasePage):
                 st.markdown("**当前持仓列表**")
 
                 # 计算总市值
-                total_market_value = sum(
-                    pos.get("market_value", 0) for pos in positions.values()
-                )
+                total_market_value = sum(pos.get("market_value", 0) for pos in positions.values())
 
                 for symbol, pos in positions.items():
                     col1, col2, col3, col4 = st.columns([2, 1, 1, 1])
@@ -454,9 +452,7 @@ class TradingPlanPage(ZBasePage):
                         MarketEnvironment.LOW_VOLATILITY: ("低波动", "价格相对稳定"),
                     }
 
-                    env_label, trend = env_map.get(
-                        market_env, ("未知", "无法判断")
-                    )
+                    env_label, trend = env_map.get(market_env, ("未知", "无法判断"))
 
                     # 判断波动率水平
                     volatility = features.get("volatility", 0)
@@ -1012,7 +1008,9 @@ class TradingPlanPage(ZBasePage):
             if len(st.session_state.trading_plan_history) > 30:
                 st.session_state.trading_plan_history = st.session_state.trading_plan_history[:30]
 
-            logger.info(f"计划已保存到历史记录，当前共{len(st.session_state.trading_plan_history)}条")
+            logger.info(
+                f"计划已保存到历史记录，当前共{len(st.session_state.trading_plan_history)}条"
+            )
 
         except Exception as e:
             logger.error(f"保存计划到历史记录失败: {e}", exc_info=True)
@@ -1037,10 +1035,12 @@ class TradingPlanPage(ZBasePage):
             st.metric("最新计划日期", latest_date)
         with col3:
             # 计算平均操作数
-            avg_orders = sum(
-                len(plan.get("trading_plan", {}).get("orders", []))
-                for plan in history
-            ) / len(history) if history else 0
+            avg_orders = (
+                sum(len(plan.get("trading_plan", {}).get("orders", [])) for plan in history)
+                / len(history)
+                if history
+                else 0
+            )
             st.metric("平均操作数", f"{avg_orders:.1f}只")
 
         st.markdown("---")

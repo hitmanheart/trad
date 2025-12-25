@@ -170,10 +170,10 @@ def _trigger_dependent_tasks(self, completed_task):
 |---------|---------|---------|------|
 | 数据采集 | `_update_stock_price_data` | ✅ 完整实现 | 调用统一数据下载服务 |
 | 股票池更新 | `_execute_stock_pool_update` | ✅ 完整实现 | 调用StockPoolManager |
-| 基本面分析 | `_execute_fundamental_analysis` | ⚠️ 占位实现 | 返回成功，待后续实现 |
-| 对手盘分析 | `_execute_opponent_analysis` | ⚠️ 占位实现 | 返回成功，待后续实现 |
-| 智能选股 | `_execute_stock_selection` | ⚠️ 占位实现 | 返回成功，待后续实现 |
-| 信号生成 | `_execute_signal_generation` | ⚠️ 占位实现 | 返回成功，待后续实现 |
+| 基本面分析 | `_execute_fundamental_analysis` | ✅ 完整实现 | 调用FundamentalAnalyzer和CandidateGenerationService |
+| 对手盘分析 | `_execute_opponent_analysis` | ✅ 完整实现 | 调用OpponentValidatorService进行周度验证 |
+| 智能选股 | `_execute_stock_selection` | ✅ 完整实现 | 调用StockSelector和MoE进行选股 |
+| 信号生成 | `_execute_signal_generation` | ⚠️ 依赖缺失 | 代码完整但OpponentSignalGenerator模块不存在 |
 
 #### 测试验证
 

@@ -97,7 +97,11 @@ class ConfigurationError(BaseError):
     """
 
     def __init__(
-        self, message: str, config_key: str | None = None, config_value: Any = None, **kwargs,
+        self,
+        message: str,
+        config_key: str | None = None,
+        config_value: Any = None,
+        **kwargs,
     ):
         context = kwargs.pop("context", {})
         if config_key:
@@ -203,7 +207,11 @@ class NetworkError(BaseError):
     """
 
     def __init__(
-        self, message: str, url: str | None = None, status_code: int | None = None, **kwargs,
+        self,
+        message: str,
+        url: str | None = None,
+        status_code: int | None = None,
+        **kwargs,
     ):
         context = kwargs.pop("context", {})
         if url:
@@ -362,13 +370,11 @@ class StrategyExecutionError(StrategyError):
     """
 
 
-
 class StrategyLoadError(StrategyError):
     """策略加载错误
 
     策略加载过程中的错误.
     """
-
 
 
 class StrategyRegistrationError(StrategyError):
@@ -410,7 +416,6 @@ class ServiceRegistrationError(ServiceError):
             context["service_type"] = service_type
 
         super().__init__(message, context=context, **kwargs)
-
 
 
 class APIError(BaseError):
@@ -468,25 +473,6 @@ class DataProcessingError(DataError):
 
 class ExternalServiceError(ServiceError):
     """外部服务错误（向后兼容）"""
-
-
-# 特殊异常
-class GapAnalysisException(BaseError):
-    """缺口分析异常
-
-    缺口分析过程中发生的错误。
-    """
-
-    def __init__(
-        self,
-        message: str,
-        analysis_type: str | None = None,
-        **kwargs,
-    ):
-        context = kwargs.pop("context", {})
-        if analysis_type:
-            context["analysis_type"] = analysis_type
-        super().__init__(message, context=context, **kwargs)
 
 
 # 业务异常基类
@@ -592,21 +578,26 @@ class GapAnalysisException(DataError):
 
 # 异常工厂函数
 def create_validation_error(
-    message: str, field_name: str, field_value: Any = None,
+    message: str,
+    field_name: str,
+    field_value: Any = None,
 ) -> ValidationError:
     """创建验证错误"""
     return ValidationError(message=message, field_name=field_name, field_value=field_value)
 
 
 def create_business_error(
-    message: str, business_code: str = None,
+    message: str,
+    business_code: str = None,
 ) -> BusinessError:
     """创建业务错误"""
     return BusinessError(message=message, business_code=business_code)
 
 
 def create_data_error(
-    message: str, data_source: str = None, operation: str = None,
+    message: str,
+    data_source: str = None,
+    operation: str = None,
 ) -> DataError:
     """创建数据错误"""
     return DataError(message=message, data_source=data_source, operation=operation)
@@ -618,49 +609,62 @@ def create_service_error(message: str, service_name: str, operation: str = None)
 
 
 def create_configuration_error(
-    message: str, config_key: str, config_value: Any = None,
+    message: str,
+    config_key: str,
+    config_value: Any = None,
 ) -> ConfigurationError:
     """创建配置错误"""
     return ConfigurationError(message=message, config_key=config_key, config_value=config_value)
 
 
 def create_authentication_error(
-    message: str, user_id: str = None, auth_method: str = None,
+    message: str,
+    user_id: str = None,
+    auth_method: str = None,
 ) -> AuthenticationError:
     """创建认证错误"""
     return AuthenticationError(message=message, user_id=user_id, auth_method=auth_method)
 
 
 def create_authorization_error(
-    message: str, user_id: str = None, resource: str = None, action: str = None,
+    message: str,
+    user_id: str = None,
+    resource: str = None,
+    action: str = None,
 ) -> AuthorizationError:
     """创建授权错误"""
     return AuthorizationError(message=message, user_id=user_id, resource=resource, action=action)
 
 
 def create_resource_not_found_error(
-    message: str, resource_id: str = None,
+    message: str,
+    resource_id: str = None,
 ) -> ResourceNotFoundError:
     """创建资源未找到错误"""
     return ResourceNotFoundError(message=message, resource_id=resource_id)
 
 
 def create_conflict_error(
-    message: str, conflict_type: str = None,
+    message: str,
+    conflict_type: str = None,
 ) -> ConflictError:
     """创建冲突错误"""
     return ConflictError(message=message, conflict_type=conflict_type)
 
 
 def create_rate_limit_error(
-    message: str, limit_type: str = None, retry_after: int = None,
+    message: str,
+    limit_type: str = None,
+    retry_after: int = None,
 ) -> RateLimitError:
     """创建限流错误"""
     return RateLimitError(message=message, limit_type=limit_type, retry_after=retry_after)
 
 
 def create_timeout_error(
-    message: str, timeout_seconds: float, operation: str = None,
+    message: str,
+    timeout_seconds: float,
+    operation: str = None,
 ) -> TimeoutError:
     """创建超时错误"""
     return TimeoutError(message=message, timeout_seconds=timeout_seconds, operation=operation)

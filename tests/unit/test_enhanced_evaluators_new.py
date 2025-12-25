@@ -42,13 +42,15 @@ class TestRLEnhancedEvaluator:
         """Create mock environment"""
         env = Mock()
         env.reset = Mock(return_value=(np.array([1.0, 2.0, 3.0]), {}))
-        env.step = Mock(return_value=(
-            np.array([1.1, 2.1, 3.1]),  # observation
-            10.0,  # reward
-            True,  # done
-            False,  # truncated
-            {"portfolio_value": 10000}  # info
-        ))
+        env.step = Mock(
+            return_value=(
+                np.array([1.1, 2.1, 3.1]),  # observation
+                10.0,  # reward
+                True,  # done
+                False,  # truncated
+                {"portfolio_value": 10000},  # info
+            )
+        )
         return env
 
     def test_evaluate_rl_enhanced_basic_functionality(self, mock_rl_model, mock_env):
@@ -59,20 +61,20 @@ class TestRLEnhancedEvaluator:
             symbol="AAPL",
             start_date="2023-01-01",
             end_date="2023-12-31",
-            evaluator_specific_config={'n_episodes': 5}
+            evaluator_specific_config={"n_episodes": 5},
         )
 
-        enhanced_config = {'detailed_analysis': True}
+        enhanced_config = {"detailed_analysis": True}
 
         # Simulate gym available scenario
-        with patch('strategies.moe.evaluators.rl_enhanced.GYM_AVAILABLE', True):
+        with patch("strategies.moe.evaluators.rl_enhanced.GYM_AVAILABLE", True):
             with patch(
-                'strategies.moe.evaluators.rl_enhanced._evaluate_policy_safe'
+                "strategies.moe.evaluators.rl_enhanced._evaluate_policy_safe"
             ) as mock_eval_policy:
                 mock_eval_policy.return_value = (100.0, 10.0)  # mean_reward, std_reward
 
                 with patch(
-                    'strategies.moe.evaluators.rl_enhanced._collect_episode_data_enhanced'
+                    "strategies.moe.evaluators.rl_enhanced._collect_episode_data_enhanced"
                 ) as mock_collect:
                     # portfolio_history, trade_history
                     mock_collect.return_value = (pd.DataFrame(), [])
@@ -93,7 +95,7 @@ class TestRLEnhancedEvaluator:
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="AAPL",
             start_date="2023-01-01",
-            end_date="2023-12-31"
+            end_date="2023-12-31",
         )
 
         # Pass invalid model
@@ -123,15 +125,14 @@ class TestSupervisedEnhancedEvaluator:
     @pytest.fixture
     def test_data(self):
         """Create test data"""
-        df = pd.DataFrame({
-            'feature1': [1, 2, 3, 4, 5],
-            'feature2': [0.1, 0.2, 0.3, 0.4, 0.5],
-            'target': [0, 1, 0, 1, 0]
-        })
-        return {
-            'X': df[['feature1', 'feature2']].values,
-            'y': df['target'].values
-        }
+        df = pd.DataFrame(
+            {
+                "feature1": [1, 2, 3, 4, 5],
+                "feature2": [0.1, 0.2, 0.3, 0.4, 0.5],
+                "target": [0, 1, 0, 1, 0],
+            }
+        )
+        return {"X": df[["feature1", "feature2"]].values, "y": df["target"].values}
 
     def test_evaluate_supervised_enhanced_basic_functionality(
         self, mock_supervised_model, test_data
@@ -142,10 +143,10 @@ class TestSupervisedEnhancedEvaluator:
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="AAPL",
             start_date="2023-01-01",
-            end_date="2023-12-31"
+            end_date="2023-12-31",
         )
 
-        enhanced_config = {'detailed_analysis': True}
+        enhanced_config = {"detailed_analysis": True}
 
         result = evaluate_supervised_enhanced(
             mock_supervised_model, test_data, config, enhanced_config
@@ -164,7 +165,7 @@ class TestSupervisedEnhancedEvaluator:
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="AAPL",
             start_date="2023-01-01",
-            end_date="2023-12-31"
+            end_date="2023-12-31",
         )
 
         # Pass invalid model
@@ -181,9 +182,7 @@ class TestUnifiedTrainingEvaluatorIntegration:
     @pytest.fixture
     def unified_evaluator(self):
         """Create unified evaluator instance"""
-        config = {
-            'enhanced_config': {'detailed_analysis': True}
-        }
+        config = {"enhanced_config": {"detailed_analysis": True}}
         return UnifiedTrainingEvaluator(config)
 
     def test_unified_evaluator_initialization(self, unified_evaluator):
@@ -192,9 +191,9 @@ class TestUnifiedTrainingEvaluatorIntegration:
 
         # Check health status
         health = unified_evaluator.health_check()
-        assert health['status'] == 'healthy'
-        assert health['components']['rl_enhanced'] is True
-        assert health['components']['supervised_enhanced'] is True
+        assert health["status"] == "healthy"
+        assert health["components"]["rl_enhanced"] is True
+        assert health["components"]["supervised_enhanced"] is True
 
     def test_unified_evaluator_rl_evaluation(self, unified_evaluator):
         """Test unified evaluator RL evaluation functionality"""
@@ -203,7 +202,7 @@ class TestUnifiedTrainingEvaluatorIntegration:
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="AAPL",
             start_date="2023-01-01",
-            end_date="2023-12-31"
+            end_date="2023-12-31",
         )
 
         mock_model = Mock()
@@ -223,11 +222,11 @@ class TestUnifiedTrainingEvaluatorIntegration:
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="AAPL",
             start_date="2023-01-01",
-            end_date="2023-12-31"
+            end_date="2023-12-31",
         )
 
         mock_model = Mock()
-        test_data = {'X': pd.DataFrame({'feature': [1, 2, 3]}), 'y': pd.Series([0, 1, 0])}
+        test_data = {"X": pd.DataFrame({"feature": [1, 2, 3]}), "y": pd.Series([0, 1, 0])}
 
         # Directly call evaluate method without using patch
         result = unified_evaluator.evaluate(config, mock_model, test_data)

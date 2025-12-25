@@ -6,6 +6,7 @@
 3. 生成架构健康度趋势报告
 4. 发送架构健康度预警报告
 """
+
 import json
 import logging
 import subprocess
@@ -86,7 +87,8 @@ class ArchitectureMonitor:
         try:
             result = subprocess.run(
                 ["lint-imports"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 cwd=self.project_root,
             )
@@ -122,7 +124,8 @@ class ArchitectureMonitor:
         try:
             result = subprocess.run(
                 [sys.executable, "scripts/complexity_analyzer.py"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 cwd=self.project_root,
             )
@@ -165,7 +168,8 @@ class ArchitectureMonitor:
         try:
             result = subprocess.run(
                 [sys.executable, "scripts/architecture_report.py"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 cwd=self.project_root,
             )
@@ -197,7 +201,8 @@ class ArchitectureMonitor:
         except Exception as e:
             # 使用统一异常处理
             error_response = self._handle_architecture_exception(
-                e, "architecture_report_generation",
+                e,
+                "architecture_report_generation",
             )
             return {
                 "error": error_response.message,
@@ -250,7 +255,8 @@ class ArchitectureMonitor:
         return max(0, score)  # 确保不低于0
 
     @exception_handler(
-        "handle_architecture_exception", "architecture_monitor",
+        "handle_architecture_exception",
+        "architecture_monitor",
         strategy=ExceptionHandlingStrategy.FALLBACK,
         fallback_value=None,
     )
@@ -566,6 +572,7 @@ class ArchitectureMonitor:
             return "架构质量需要关注"
         return "架构质量保持稳定"
 
+
 def main():
     """主函数"""
     import argparse
@@ -592,6 +599,7 @@ def main():
         print("趋势报告生成成功")
         print(f"总体评估: {trend_report.get('summary', {}).get('overall_assessment', '未知')}")
         return 0
+
 
 if __name__ == "__main__":
     exit_code = main()

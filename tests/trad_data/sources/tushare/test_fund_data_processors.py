@@ -52,14 +52,16 @@ class TestMarginDataProcessor:
     def test_process_success(self):
         """Test successful data processing"""
         # Mock API return data
-        mock_df = pd.DataFrame({
-            'trade_date': ['20240101', '20240102'],
-            'ts_code': ['000001.SZ', '000002.SZ'],
-            'rzye': [1000.0, 2000.0],
-            'rqye': [100.0, 200.0],
-            'rzmre': [50.0, 60.0],
-            'rqmcl': [10.0, 20.0]
-        })
+        mock_df = pd.DataFrame(
+            {
+                "trade_date": ["20240101", "20240102"],
+                "ts_code": ["000001.SZ", "000002.SZ"],
+                "rzye": [1000.0, 2000.0],
+                "rqye": [100.0, 200.0],
+                "rzmre": [50.0, 60.0],
+                "rqmcl": [10.0, 20.0],
+            }
+        )
         self.pro_api.margin.return_value = mock_df
 
         result = self.processor.process("20240101", "20240102")
@@ -67,9 +69,9 @@ class TestMarginDataProcessor:
         # Verify results
         assert not result.empty
         assert len(result) == 2
-        assert 'date' in result.columns
-        assert 'symbol' in result.columns
-        assert 'margin_balance' in result.columns
+        assert "date" in result.columns
+        assert "symbol" in result.columns
+        assert "margin_balance" in result.columns
 
         # Verify API calls
         self.pro_api.margin.assert_called_once_with(start_date="20240101", end_date="20240102")
@@ -83,15 +85,24 @@ class TestMarginDataProcessor:
 
         # Verify returns empty DataFrame with necessary columns
         assert result.empty
-        assert 'date' in result.columns
-        assert 'margin_balance' in result.columns
+        assert "date" in result.columns
+        assert "margin_balance" in result.columns
 
     def test_process_with_error_retry(self):
         """Test error retry mechanism"""
         # First call fails, second call succeeds
         self.pro_api.margin.side_effect = [
             Exception("Rate limit error"),
-            pd.DataFrame({'trade_date': ['20240101'], 'ts_code': ['000001.SZ'], 'rzye': [1000.0], 'rqye': [100.0], 'rzmre': [50.0], 'rqmcl': [10.0]})
+            pd.DataFrame(
+                {
+                    "trade_date": ["20240101"],
+                    "ts_code": ["000001.SZ"],
+                    "rzye": [1000.0],
+                    "rqye": [100.0],
+                    "rzmre": [50.0],
+                    "rqmcl": [10.0],
+                }
+            ),
         ]
 
         result = self.processor.process("20240101", "20240102")
@@ -165,9 +176,7 @@ class TestFundDataProcessorFactory:
         pro_api = Mock()
         rate_limiter = Mock()
 
-        processor = FundDataProcessorFactory.create_processor(
-            "margin", pro_api, rate_limiter
-        )
+        processor = FundDataProcessorFactory.create_processor("margin", pro_api, rate_limiter)
 
         assert isinstance(processor, MarginDataProcessor)
         assert processor.pro_api == pro_api
@@ -176,26 +185,22 @@ class TestFundDataProcessorFactory:
     def test_create_processor_invalid_type(self):
         """Test invalid type processor creation"""
         with pytest.raises(ValueError, match="Unsupported data type"):
-            FundDataProcessorFactory.create_processor(
-                "invalid_type", Mock(), Mock()
-            )
+            FundDataProcessorFactory.create_processor("invalid_type", Mock(), Mock())
 
     def test_get_supported_types(self):
         """Test supported data types retrieval"""
         types = FundDataProcessorFactory.get_supported_types()
 
-        assert "margin" in types
-        assert "block_trade" in types
-        assert "moneyflow" in types
-        assert "hsgt_flow" in types
-        assert len(types) == 4
+        required = {"margin", "block_trade", "moneyflow", "hsgt_flow"}
+        assert required.issubset(set(types))
+        assert len(types) == len(set(types))  # 无重复键
 
 
 class TestTushareLoaderIntegration:
     """TushareLoader integration test class"""
 
-    @patch('trad_data.sources.tushare.tushare_loader.FundDataProcessorFactory')
-    @patch('trad_data.sources.tushare.tushare_loader.RateLimiter')
+    @patch("trad_data.sources.tushare.tushare_loader.FundDataProcessorFactory")
+    @patch("trad_data.sources.tushare.tushare_loader.RateLimiter")
     def test_get_fund_data_integration(self, mock_rate_limiter_class, mock_factory):
         """Test get_fund_data integration"""
         from trad_data.sources.tushare.tushare_config import TushareConfig
@@ -208,35 +213,48 @@ class TestTushareLoaderIntegration:
         # Mock factory and processor
         mock_processor = Mock()
         mock_factory.create_processor.return_value = mock_processor
+        mock_factory.get_supported_types.return_value = ["margin"]
         mock_rate_limiter = Mock()
         mock_rate_limiter_class.return_value = mock_rate_limiter
 
         # Mock processor return data
-        mock_df = pd.DataFrame({
-            'date': ['2024-01-01', '2024-01-02'],
-            'symbol': ['000001.SZ', '000002.SZ'],
-            'margin_balance': [1000.0, 2000.0]
-        })
+        mock_df = pd.DataFrame(
+            {
+                "date": ["2024-01-01", "2024-01-02"],
+                "symbol": ["000001.SZ", "000002.SZ"],
+                "margin_balance": [1000.0, 2000.0],
+            }
+        )
         mock_processor.process.return_value = mock_df
 
         # Execute test
-        result = loader.get_fund_data("margin", "20240101", "20240102")
+        result = loader.get_fund_data(
+            start_date="20240101",
+            end_date="20240102",
+            data_types=["margin"],
+        )
 
         # Verify results
-        assert not result.empty
-        assert len(result) == 2
-        assert 'date' in result.columns
-        assert 'symbol' in result.columns
-        assert 'margin_balance' in result.columns
+        assert isinstance(result, dict)
+        assert "margin" in result
+        margin_df = result["margin"]
+        assert not margin_df.empty
+        assert len(margin_df) == 2
+        assert "date" in margin_df.columns
+        assert "symbol" in margin_df.columns
+        assert "margin_balance" in margin_df.columns
 
         # Verify factory and processor calls
         mock_factory.create_processor.assert_called_once_with(
-            "margin", loader.pro_api, mock_rate_limiter
+            "margin",
+            loader.pro_api,
+            mock_rate_limiter,
+            loader.rate_limit_retry_count,
         )
         mock_processor.process.assert_called_once_with("20240101", "20240102")
 
-    @patch('trad_data.sources.tushare.tushare_loader.FundDataProcessorFactory')
-    @patch('trad_data.sources.tushare.tushare_loader.RateLimiter')
+    @patch("trad_data.sources.tushare.tushare_loader.FundDataProcessorFactory")
+    @patch("trad_data.sources.tushare.tushare_loader.RateLimiter")
     def test_get_fund_data_error_handling(self, mock_rate_limiter_class, mock_factory):
         """Test get_fund_data error handling"""
         from trad_data.sources.tushare.tushare_config import TushareConfig
@@ -248,14 +266,17 @@ class TestTushareLoaderIntegration:
 
         # Mock factory to raise exception
         mock_factory.create_processor.side_effect = ValueError("Unsupported data type")
+        mock_factory.get_supported_types.return_value = ["margin"]
 
         # Execute test with error
-        result = loader.get_fund_data("invalid_type", "20240101", "20240102")
+        result = loader.get_fund_data(
+            start_date="20240101",
+            end_date="20240102",
+            data_types=["invalid_type"],
+        )
 
         # Verify error handling
-        assert result.empty
-        assert 'date' in result.columns
-        assert 'symbol' in result.columns
+        assert result == {}
 
     def test_processor_configuration_consistency(self):
         """Test processor configuration consistency"""
@@ -291,7 +312,7 @@ class TestTushareLoaderIntegration:
 
         # Should handle invalid dates gracefully
         assert result.empty
-        assert 'date' in result.columns
+        assert "date" in result.columns
 
     def test_edge_cases_in_data_processing(self):
         """Test edge cases in data processing"""
@@ -300,14 +321,16 @@ class TestTushareLoaderIntegration:
         processor = MarginDataProcessor(pro_api, rate_limiter)
 
         # Test with same start and end date
-        mock_df = pd.DataFrame({
-            'trade_date': ['20240101'],
-            'ts_code': ['000001.SZ'],
-            'rzye': [1000.0],
-            'rqye': [100.0],
-            'rzmre': [50.0],
-            'rqmcl': [10.0]
-        })
+        mock_df = pd.DataFrame(
+            {
+                "trade_date": ["20240101"],
+                "ts_code": ["000001.SZ"],
+                "rzye": [1000.0],
+                "rqye": [100.0],
+                "rzmre": [50.0],
+                "rqmcl": [10.0],
+            }
+        )
         pro_api.margin.return_value = mock_df
 
         result = processor.process("20240101", "20240101")
@@ -325,14 +348,16 @@ class TestTushareLoaderIntegration:
         # Create large dataset
         large_data = []
         for i in range(1000):
-            large_data.append({
-                'trade_date': f'2024{str(i+1).zfill(2)}01',
-                'ts_code': f'{str(i+1).zfill(6)}.SZ',
-                'rzye': 1000.0 + i,
-                'rqye': 100.0 + i,
-                'rzmre': 50.0 + i,
-                'rqmcl': 10.0 + i
-            })
+            large_data.append(
+                {
+                    "trade_date": f"2024{str(i + 1).zfill(2)}01",
+                    "ts_code": f"{str(i + 1).zfill(6)}.SZ",
+                    "rzye": 1000.0 + i,
+                    "rqye": 100.0 + i,
+                    "rzmre": 50.0 + i,
+                    "rqmcl": 10.0 + i,
+                }
+            )
 
         mock_df = pd.DataFrame(large_data)
         pro_api.margin.return_value = mock_df

@@ -1,6 +1,5 @@
 class EnvPolicy:
-    """环境策略, 根据市场环境提供调整因子.
-    """
+    """环境策略, 根据市场环境提供调整因子."""
 
     def __init__(self, market_data_provider):
         """初始化 EnvPolicy.

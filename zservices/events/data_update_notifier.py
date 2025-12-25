@@ -53,7 +53,9 @@ class DataUpdateNotifier:
         )
 
         self._publisher.publish_event(
-            event_type=EventType.DATA_UPDATED, data=event_data, trace_id=trace_id,
+            event_type=EventType.DATA_UPDATED,
+            data=event_data,
+            trace_id=trace_id,
         )
 
 

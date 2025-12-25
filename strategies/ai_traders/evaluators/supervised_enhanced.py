@@ -21,6 +21,7 @@ try:
         r2_score,
         recall_score,
     )
+
     SKLEARN_AVAILABLE = True
 except ImportError:
     SKLEARN_AVAILABLE = False
@@ -60,8 +61,13 @@ def evaluate_supervised_enhanced(
         model = _extract_model(model_or_engine)
 
         # 获取测试数据
-        X_test = test_data.get("X") or test_data.get("X_test")
-        y_test = test_data.get("y") or test_data.get("y_test")
+        X_test = test_data.get("X")
+        if X_test is None:
+            X_test = test_data.get("X_test")
+
+        y_test = test_data.get("y")
+        if y_test is None:
+            y_test = test_data.get("y_test")
         if X_test is None or y_test is None:
             raise KeyError("test_data must include X/X_test and y/y_test")
 
@@ -73,12 +79,17 @@ def evaluate_supervised_enhanced(
 
         # 执行增强的交易模拟
         portfolio_history, trade_history = _simulate_enhanced_trading(
-            predictions, test_data, enhanced_config,
+            predictions,
+            test_data,
+            enhanced_config,
         )
 
         # 计算增强性能指标
         metrics = _calculate_supervised_enhanced_metrics(
-            portfolio_history, trade_history, accuracy_metrics, enhanced_config,
+            portfolio_history,
+            trade_history,
+            accuracy_metrics,
+            enhanced_config,
         )
 
         # 创建增强评估结果
@@ -124,9 +135,8 @@ def _safe_predict(model: Any, X_test: Any, expected_len: int | None = None) -> N
     """安全的预测执行"""
     try:
         # 检查模型是否为Mock对象
-        is_model_mock = (
-            hasattr(model, "_mock_name") or
-            (hasattr(model, "__class__") and "Mock" in model.__class__.__name__)
+        is_model_mock = hasattr(model, "_mock_name") or (
+            hasattr(model, "__class__") and "Mock" in model.__class__.__name__
         )
 
         if is_model_mock:
@@ -137,9 +147,8 @@ def _safe_predict(model: Any, X_test: Any, expected_len: int | None = None) -> N
             predictions = model.predict(X_test)
 
         # 检查预测结果是否为 Mock 对象
-        is_predictions_mock = (
-            hasattr(predictions, "_mock_name") or
-            (hasattr(predictions, "__class__") and "Mock" in predictions.__class__.__name__)
+        is_predictions_mock = hasattr(predictions, "_mock_name") or (
+            hasattr(predictions, "__class__") and "Mock" in predictions.__class__.__name__
         )
 
         if is_predictions_mock:
@@ -154,7 +163,11 @@ def _safe_predict(model: Any, X_test: Any, expected_len: int | None = None) -> N
                 logger.info(f"Mock 对象成功转换为数组: {predictions}")
             except (TypeError, ValueError) as e:
                 logger.warning(f"Mock 对象无法转换为有效数组: {e}")
-                fallback_len = expected_len if expected_len is not None else (len(X_test) if hasattr(X_test, "__len__") else 1)
+                fallback_len = (
+                    expected_len
+                    if expected_len is not None
+                    else (len(X_test) if hasattr(X_test, "__len__") else 1)
+                )
                 predictions = np.zeros(fallback_len, dtype=float)
                 logger.info(f"使用零填充的预测作为回退，长度={fallback_len}")
 
@@ -204,20 +217,26 @@ def _calculate_enhanced_accuracy(
 
         if is_classification:
             # 分类指标
-            metrics.update({
-                "accuracy": accuracy_score(y_true, y_pred),
-                "precision": precision_score(y_true, y_pred, average="weighted", zero_division=0),
-                "recall": recall_score(y_true, y_pred, average="weighted", zero_division=0),
-                "f1_score": f1_score(y_true, y_pred, average="weighted", zero_division=0),
-            })
+            metrics.update(
+                {
+                    "accuracy": accuracy_score(y_true, y_pred),
+                    "precision": precision_score(
+                        y_true, y_pred, average="weighted", zero_division=0
+                    ),
+                    "recall": recall_score(y_true, y_pred, average="weighted", zero_division=0),
+                    "f1_score": f1_score(y_true, y_pred, average="weighted", zero_division=0),
+                }
+            )
         else:
             # 回归指标
-            metrics.update({
-                "mse": mean_squared_error(y_true, y_pred),
-                "mae": mean_absolute_error(y_true, y_pred),
-                "r2_score": r2_score(y_true, y_pred),
-                "rmse": np.sqrt(mean_squared_error(y_true, y_pred)),
-            })
+            metrics.update(
+                {
+                    "mse": mean_squared_error(y_true, y_pred),
+                    "mae": mean_absolute_error(y_true, y_pred),
+                    "r2_score": r2_score(y_true, y_pred),
+                    "rmse": np.sqrt(mean_squared_error(y_true, y_pred)),
+                }
+            )
 
         # 增强指标
         if enhanced_config.get("include_confidence_intervals", False):
@@ -287,14 +306,16 @@ def _simulate_enhanced_trading(
                         current_position += shares_to_trade
                         current_capital -= abs(trade_size) + cost
 
-                        trades.append({
-                            "date": dates[i] if dates is not None else i,
-                            "action": "buy",
-                            "price": price,
-                            "shares": shares_to_trade,
-                            "value": abs(trade_size),
-                            "cost": cost,
-                        })
+                        trades.append(
+                            {
+                                "date": dates[i] if dates is not None else i,
+                                "action": "buy",
+                                "price": price,
+                                "shares": shares_to_trade,
+                                "value": abs(trade_size),
+                                "cost": cost,
+                            }
+                        )
 
                 elif signal < 0:  # 卖出
                     if current_position > 0:
@@ -304,28 +325,32 @@ def _simulate_enhanced_trading(
                         current_position -= shares_to_sell
                         current_capital += sell_value - cost
 
-                        trades.append({
-                            "date": dates[i] if dates is not None else i,
-                            "action": "sell",
-                            "price": price,
-                            "shares": shares_to_sell,
-                            "value": sell_value,
-                            "cost": cost,
-                        })
+                        trades.append(
+                            {
+                                "date": dates[i] if dates is not None else i,
+                                "action": "sell",
+                                "price": price,
+                                "shares": shares_to_sell,
+                                "value": sell_value,
+                                "cost": cost,
+                            }
+                        )
 
             # 计算当前投资组合价值
             portfolio_value = current_capital + current_position * price
 
-            portfolio_values.append({
-                "date": dates[i] if dates is not None else i,
-                "portfolio_value": portfolio_value,
-                "cash": current_capital,
-                "position_value": current_position * price,
-                "position_shares": current_position,
-                "price": price,
-                "prediction": prediction,
-                "signal": signal,
-            })
+            portfolio_values.append(
+                {
+                    "date": dates[i] if dates is not None else i,
+                    "portfolio_value": portfolio_value,
+                    "cash": current_capital,
+                    "position_value": current_position * price,
+                    "position_shares": current_position,
+                    "price": price,
+                    "prediction": prediction,
+                    "signal": signal,
+                }
+            )
 
     except Exception as e:
         logger.warning(f"交易模拟失败: {e}")
@@ -357,8 +382,7 @@ def _calculate_supervised_enhanced_metrics(
         returns = portfolio_history["portfolio_value"].pct_change().dropna()
         if len(returns) > 1:
             sharpe_ratio = (
-                returns.mean() / returns.std() * np.sqrt(252)
-                if returns.std() > 0 else 0.0
+                returns.mean() / returns.std() * np.sqrt(252) if returns.std() > 0 else 0.0
             )
 
         # 计算最大回撤
@@ -373,8 +397,8 @@ def _calculate_supervised_enhanced_metrics(
         # 计算平均交易收益
         trade_returns = []
         for i in range(1, len(trade_history)):
-            if trade_history[i]["action"] == "sell" and trade_history[i-1]["action"] == "buy":
-                buy_price = trade_history[i-1]["price"]
+            if trade_history[i]["action"] == "sell" and trade_history[i - 1]["action"] == "buy":
+                buy_price = trade_history[i - 1]["price"]
                 sell_price = trade_history[i]["price"]
                 trade_return = (sell_price - buy_price) / buy_price
                 trade_returns.append(trade_return)

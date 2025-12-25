@@ -1,4 +1,3 @@
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -24,7 +23,8 @@ def calculate_returns(data: pd.DataFrame, price_column: str = "close") -> pd.Dat
 
 
 def calculate_cumulative_returns(
-    data: pd.DataFrame, returns_column: str = "returns",
+    data: pd.DataFrame,
+    returns_column: str = "returns",
 ) -> pd.DataFrame:
     """计算累计收益率
 
@@ -66,7 +66,8 @@ def plot_equity_curve(
 
 
 def calculate_max_drawdown(
-    data: pd.DataFrame, cumulative_returns_column: str = "cumulative_returns",
+    data: pd.DataFrame,
+    cumulative_returns_column: str = "cumulative_returns",
 ) -> float:
     """计算最大回撤
 

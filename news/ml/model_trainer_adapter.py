@@ -267,7 +267,9 @@ class ModelTrainerAdapter:
             raise
 
     def load_model(
-        self, model_id: str, device: str | None = None,
+        self,
+        model_id: str,
+        device: str | None = None,
     ) -> tuple[nn.Module, dict[str, Any]]:
         """加载模型及相关元数据。
         Args:
@@ -280,7 +282,9 @@ class ModelTrainerAdapter:
         """
         try:
             model, metadata = self._model_manager.load_model(
-                model_id=model_id, model_class=nn.Module, device=device or self.device,
+                model_id=model_id,
+                model_class=nn.Module,
+                device=device or self.device,
             )
 
             # 更新当前模型
@@ -352,7 +356,9 @@ class ModelTrainerAdapter:
         """
         try:
             return self._model_manager.cleanup_old_models(
-                trainer_id=self.trainer_id, keep_count=keep_count, keep_production=True,
+                trainer_id=self.trainer_id,
+                keep_count=keep_count,
+                keep_production=True,
             )
         except Exception as e:
             logger.error(f"清理旧模型失败: {e}")
@@ -396,5 +402,9 @@ def create_model_trainer_adapter(
 
     """
     return ModelTrainerAdapter(
-        model=model, criterion=criterion, optimizer=optimizer, device=device, trainer_id=trainer_id,
+        model=model,
+        criterion=criterion,
+        optimizer=optimizer,
+        device=device,
+        trainer_id=trainer_id,
     )

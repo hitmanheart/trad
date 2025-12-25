@@ -176,7 +176,11 @@ class MoEModelPersistenceExtension:
             moe_metadata = MoEModelMetadata.from_dict(moe_metadata_dict)
 
             storage_mode = base_metadata.training_config.get("storage_mode")
-            if storage_mode == "separated" or moe_metadata.gating_model_path or moe_metadata.expert_model_paths:
+            if (
+                storage_mode == "separated"
+                or moe_metadata.gating_model_path
+                or moe_metadata.expert_model_paths
+            ):
                 coordinator = self._load_separated_coordinator(model_id, moe_metadata, device)
             else:
                 if isinstance(model_obj, MoECoordinator):

@@ -59,6 +59,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
         try:
             # 注册AkShare加载器
             from trad_data.sources.akshare.akshare_loader import AkshareLoader
+
             self.register_loader_class("akshare", AkshareLoader)  # type: ignore
         except ImportError:
             self.logger.debug("AkshareLoader不可用")
@@ -66,6 +67,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
         try:
             # 注册BaoStock加载器
             from trad_data.sources.baostock.baostock_loader import BaostockLoader
+
             self.register_loader_class("baostock", BaostockLoader)  # type: ignore
         except ImportError:
             self.logger.debug("BaostockLoader不可用")
@@ -73,6 +75,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
         try:
             # 注册Tushare加载器
             from trad_data.sources.tushare.tushare_loader import TushareLoader
+
             self.register_loader_class("tushare", TushareLoader)  # type: ignore
         except ImportError:
             self.logger.debug("TushareLoader不可用")
@@ -98,7 +101,10 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
             self.logger.info(f"注册数据加载器: {name} -> {loader_class.__name__}")
 
     def get_loader(
-        self, name: str, config: dict[str, Any] | None = None, force_new: bool = False,
+        self,
+        name: str,
+        config: dict[str, Any] | None = None,
+        force_new: bool = False,
     ) -> BaseDataLoader | None:
         """获取数据加载器实例
         Args:
@@ -131,6 +137,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
                 if name == "tushare":
                     # TushareLoader需要TushareConfig对象
                     from trad_data.sources.tushare.tushare_config import TushareConfig
+
                     tushare_config = TushareConfig.from_unified_config(final_config)
                     loader = loader_class(tushare_config)
                 elif name == "akshare":
@@ -241,7 +248,9 @@ def get_data_loader_factory() -> DataLoaderFactory:
 
 
 def get_loader(
-    name: str, config: dict[str, Any] | None = None, force_new: bool = False,
+    name: str,
+    config: dict[str, Any] | None = None,
+    force_new: bool = False,
 ) -> BaseDataLoader | None:
     """便捷函数: 获取数据加载器实例
     Args:
@@ -256,7 +265,9 @@ def get_loader(
 
 
 def register_loader(
-    name: str, loader_class: type[BaseDataLoader], default_config: dict[str, Any] | None = None,
+    name: str,
+    loader_class: type[BaseDataLoader],
+    default_config: dict[str, Any] | None = None,
 ) -> None:
     """便捷函数: 注册数据加载器类
 

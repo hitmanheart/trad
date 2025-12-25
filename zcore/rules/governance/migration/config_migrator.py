@@ -335,7 +335,8 @@ class ConfigMigrator:
             return {}
 
     def _convert_legacy_service_config(
-        self, legacy_config: dict[str, Any],
+        self,
+        legacy_config: dict[str, Any],
     ) -> dict[str, Any] | None:
         """转换旧服务配置格式
 
@@ -498,10 +499,8 @@ class ConfigMigrator:
                         if s.get("health_check", {}).get("enabled", False)
                     ),
                     "global_settings": (
-                        config.get("service_governance", {})
-                        .get("health_monitoring", {})
+                        config.get("service_governance", {}).get("health_monitoring", {})
                     ),
-
                 },
                 "migration_metadata": {
                     "migration_time": datetime.now().isoformat(),

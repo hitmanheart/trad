@@ -374,7 +374,9 @@ class ConfigManager:
                     holding_period_preference=role_config["holding_period_preference"],
                     feature_importance_weights=role_config.get("feature_importance_weights", {}),
                     evaluation_metrics_weights=role_config.get("evaluation_metrics_weights", {}),
-                    model_complexity_preference=role_config.get("model_complexity_preference", "medium"),
+                    model_complexity_preference=role_config.get(
+                        "model_complexity_preference", "medium"
+                    ),
                 )
                 # 触发验证
                 temp_config.__post_init__()

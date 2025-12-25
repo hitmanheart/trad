@@ -11,8 +11,7 @@ from .realistic_slippage_model import VolumeBasedSlippageModel
 
 
 class PaperTradingOrder(IOrder):
-    """模拟订单实体, 支持限价/市价（测试中使用限价）, 买/卖方向与基本字段.
-    """
+    """模拟订单实体, 支持限价/市价（测试中使用限价）, 买/卖方向与基本字段."""
 
     def __init__(
         self,
@@ -179,7 +178,11 @@ class PaperTradingPortfolio:
         return float(self.cash)
 
     def add_position_lot(
-        self, asset_id: str, quantity: float, cost_price: float, purchase_date: date,
+        self,
+        asset_id: str,
+        quantity: float,
+        cost_price: float,
+        purchase_date: date,
     ) -> None:
         lots = self.positions.setdefault(asset_id, [])
         lots.append(
@@ -236,7 +239,9 @@ class PaperTradingVenue:
     ) -> "PaperTradingVenue":
         if name not in cls._instances:
             cls._instances[name] = PaperTradingVenue(
-                name=name, config=config or {}, _match_on_send=_match_on_send,
+                name=name,
+                config=config or {},
+                _match_on_send=_match_on_send,
             )
         return cls._instances[name]
 

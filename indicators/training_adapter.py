@@ -58,7 +58,10 @@ class TechnicalIndicators:
 
     @staticmethod
     def calculate_macd(
-        prices: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9,
+        prices: pd.Series,
+        fast: int = 12,
+        slow: int = 26,
+        signal: int = 9,
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """计算MACD指标"""
         try:
@@ -83,7 +86,9 @@ class TechnicalIndicators:
 
     @staticmethod
     def calculate_bollinger_bands(
-        prices: pd.Series, period: int = 20, std_dev: float = 2.0,
+        prices: pd.Series,
+        period: int = 20,
+        std_dev: float = 2.0,
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """计算布林带指标"""
         try:
@@ -129,7 +134,9 @@ class TechnicalIndicators:
 
     @staticmethod
     def calculate_volatility(
-        prices: pd.Series, windows: list[int], method: str = "std",
+        prices: pd.Series,
+        windows: list[int],
+        method: str = "std",
     ) -> dict[str, pd.Series]:
         """计算多周期波动率"""
         try:
@@ -150,10 +157,7 @@ class TechnicalIndicators:
             return result
         except Exception as e:
             logger.error(f"计算波动率失败: {e}")
-            return {
-                f"volatility_{w}": pd.Series(dtype=float, index=prices.index)
-                for w in windows
-            }
+            return {f"volatility_{w}": pd.Series(dtype=float, index=prices.index) for w in windows}
 
     @staticmethod
     def calculate_realized_volatility(prices: pd.Series, window: int = 20) -> pd.Series:
@@ -187,7 +191,9 @@ class TechnicalIndicators:
             sma_indicator = SMA(period=period_val)
             result = sma_indicator.calculate(df)
             key = f"sma_{period_val}"
-            return result.get(key, result.get("sma", pd.Series(dtype=float, index=data.index))).bfill()
+            return result.get(
+                key, result.get("sma", pd.Series(dtype=float, index=data.index))
+            ).bfill()
         except Exception as e:
             logger.error(f"计算SMA失败: {e}")
             return pd.Series(dtype=float, index=data.index)
@@ -344,19 +350,27 @@ class TechnicalIndicators:
             # 根据方法选择计算逻辑
             if method == "direction":
                 consistency = TechnicalIndicators._calculate_direction_consistency(
-                    cleaned_data, window, min_periods,
+                    cleaned_data,
+                    window,
+                    min_periods,
                 )
             elif method == "regression":
                 consistency = TechnicalIndicators._calculate_regression_consistency(
-                    cleaned_data, window, min_periods,
+                    cleaned_data,
+                    window,
+                    min_periods,
                 )
             elif method == "hybrid":
                 # 混合方法：结合方向一致性和回归拟合度
                 dir_consistency = TechnicalIndicators._calculate_direction_consistency(
-                    cleaned_data, window, min_periods,
+                    cleaned_data,
+                    window,
+                    min_periods,
                 )
                 reg_consistency = TechnicalIndicators._calculate_regression_consistency(
-                    cleaned_data, window, min_periods,
+                    cleaned_data,
+                    window,
+                    min_periods,
                 )
                 # 加权平均：方向一致性权重0.6，回归拟合度权重0.4
                 consistency = 0.6 * dir_consistency + 0.4 * reg_consistency
@@ -411,7 +425,9 @@ class TechnicalIndicators:
 
     @staticmethod
     def _calculate_direction_consistency(
-        data: pd.Series, window: int, min_periods: int,
+        data: pd.Series,
+        window: int,
+        min_periods: int,
     ) -> pd.Series:
         """基于价格变化方向计算一致性
 
@@ -448,7 +464,8 @@ class TechnicalIndicators:
 
             # 滚动计算方向一致性
             consistency = price_changes.rolling(
-                window=window, min_periods=min_periods,
+                window=window,
+                min_periods=min_periods,
             ).apply(_rolling_direction_consistency, raw=False)
 
             return consistency
@@ -459,7 +476,9 @@ class TechnicalIndicators:
 
     @staticmethod
     def _calculate_regression_consistency(
-        data: pd.Series, window: int, min_periods: int,
+        data: pd.Series,
+        window: int,
+        min_periods: int,
     ) -> pd.Series:
         """基于线性回归拟合度计算一致性
 
@@ -469,6 +488,7 @@ class TechnicalIndicators:
         3. R²越高，趋势一致性越强
         """
         try:
+
             def _rolling_regression_consistency(window_data):
                 if len(window_data) < min_periods:
                     return np.nan
@@ -507,7 +527,8 @@ class TechnicalIndicators:
 
             # 滚动计算回归一致性
             consistency = data.rolling(
-                window=window, min_periods=min_periods,
+                window=window,
+                min_periods=min_periods,
             ).apply(_rolling_regression_consistency, raw=False)
 
             return consistency
@@ -528,7 +549,9 @@ class TechnicalIndicators:
 
     @staticmethod
     def calculate_roc(
-        data: pd.Series, period: int = 12, periods: list[int] = None,
+        data: pd.Series,
+        period: int = 12,
+        periods: list[int] = None,
     ) -> pd.Series | dict[str, pd.Series]:
         """计算变化率指标"""
         try:
@@ -547,7 +570,9 @@ class TechnicalIndicators:
                 roc_indicator = ROC(period=p)
                 roc_result = roc_indicator.calculate(df)
                 key = f"roc_{p}"
-                result[key] = roc_result.get(key, roc_result.get("roc", pd.Series(dtype=float, index=data.index)))
+                result[key] = roc_result.get(
+                    key, roc_result.get("roc", pd.Series(dtype=float, index=data.index))
+                )
 
             return result
         except Exception as e:
@@ -558,7 +583,9 @@ class TechnicalIndicators:
 
     @staticmethod
     def calculate_support_resistance_strength(
-        *args: pd.Series, window: int = 20, threshold: float = 0.02,
+        *args: pd.Series,
+        window: int = 20,
+        threshold: float = 0.02,
     ) -> dict[str, pd.Series]:
         """计算支撑阻力强度
 
@@ -590,7 +617,10 @@ class TechnicalIndicators:
 
             support_strength = support_strength.clip(0, 1).reindex(index).fillna(0.5)
             resistance_strength = resistance_strength.clip(0, 1).reindex(index).fillna(0.5)
-            return {"support_strength": support_strength, "resistance_strength": resistance_strength}
+            return {
+                "support_strength": support_strength,
+                "resistance_strength": resistance_strength,
+            }
         except Exception as e:
             logger.error(f"计算支撑阻力强度失败: {e}")
             fallback_index = args[0].index if args else None
@@ -602,7 +632,9 @@ class TechnicalIndicators:
 
 # 便捷函数
 def safe_divide(
-    numerator: float | pd.Series, denominator: float | pd.Series, default: float = 0.0,
+    numerator: float | pd.Series,
+    denominator: float | pd.Series,
+    default: float = 0.0,
 ) -> float | pd.Series:
     """安全除法，避免除零错误"""
     try:

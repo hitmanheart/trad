@@ -10,6 +10,7 @@ from typing import Any
 # import numpy as np
 # import pandas as pd
 
+
 class OptimizationLoop:
     """优化循环
 
@@ -58,7 +59,7 @@ class OptimizationLoop:
         param_combinations = self._generate_param_combinations(param_grid)
         results = []
         for i, params in enumerate(param_combinations):
-            self.logger.info(f"测试参数组合 {i+1}/{len(param_combinations)}: {params}")
+            self.logger.info(f"测试参数组合 {i + 1}/{len(param_combinations)}: {params}")
             # 更新配置
             updated_config = self._update_config(config, params)
             # 训练和评估
@@ -69,7 +70,7 @@ class OptimizationLoop:
                     score = self._train_and_evaluate(model, env, updated_config)
                     scores.append(score)
                 except Exception as e:
-                    self.logger.error(f"试验 {trial+1} 失败: {e}")
+                    self.logger.error(f"试验 {trial + 1} 失败: {e}")
                     scores.append(float("-inf"))  # 使用float而不是np.inf
             # 计算平均得分
             # 安全计算平均值和标准差
@@ -78,6 +79,7 @@ class OptimizationLoop:
             if len(scores) > 1:
                 try:
                     import math
+
                     variance = sum((x - mean_score) ** 2 for x in scores) / len(scores)
                     std_score = math.sqrt(variance)
                 except Exception:
@@ -133,7 +135,7 @@ class OptimizationLoop:
         for i in range(n_iter):
             # 随机采样参数
             params = self._sample_params(param_distributions)
-            self.logger.info(f"测试参数组合 {i+1}: {params}")
+            self.logger.info(f"测试参数组合 {i + 1}: {params}")
             # 更新配置
             updated_config = self._update_config(config, params)
             # 训练和评估
@@ -144,7 +146,7 @@ class OptimizationLoop:
                     score = self._train_and_evaluate(model, env, updated_config)
                     scores.append(score)
                 except Exception as e:
-                    self.logger.error(f"试验 {trial+1} 失败: {e}")
+                    self.logger.error(f"试验 {trial + 1} 失败: {e}")
                     scores.append(float("-inf"))  # 使用float而不是np.inf
             # 计算平均得分
             # 安全计算平均值和标准差
@@ -153,6 +155,7 @@ class OptimizationLoop:
             if len(scores) > 1:
                 try:
                     import math
+
                     variance = sum((x - mean_score) ** 2 for x in scores) / len(scores)
                     std_score = math.sqrt(variance)
                 except Exception:
@@ -193,6 +196,7 @@ class OptimizationLoop:
         params = {}
         # 安全导入random模块
         import random
+
         for param_name, distribution in param_distributions.items():
             if isinstance(distribution, list):
                 # 从列表中随机选择
@@ -231,13 +235,15 @@ class OptimizationLoop:
                 return total_reward
             # 如果模型没有predict方法,返回随机得分
             import random
+
             return random.uniform(-100, 100)
         except Exception as e:
             self.logger.error(f"训练评估失败: {e}")
             return float("-inf")  # 使用float而不是np.inf
 
     def _generate_param_combinations(
-        self, param_grid: dict[str, list[Any]],
+        self,
+        param_grid: dict[str, list[Any]],
     ) -> list[dict[str, Any]]:
         """生成参数组合"""
         # 手动实现product功能，避免导入itertools
@@ -246,6 +252,7 @@ class OptimizationLoop:
         param_values = list(param_grid.values())
         # 生成所有组合
         combinations = []
+
         # 使用递归方式生成组合
         def generate_combinations(index, current_combination):
             if index == len(param_names):
@@ -271,6 +278,7 @@ class OptimizationLoop:
             # 安全导入pandas
             try:
                 import pandas as pd
+
                 return pd.DataFrame()
             except Exception:
                 return []
@@ -278,16 +286,19 @@ class OptimizationLoop:
         summary_data = []
         for result in self.optimization_history:
             row = result["params"].copy()
-            row.update({
-                "mean_score": result["mean_score"],
-                "std_score": result["std_score"],
-                "n_trials": result["n_trials"],
-            })
+            row.update(
+                {
+                    "mean_score": result["mean_score"],
+                    "std_score": result["std_score"],
+                    "n_trials": result["n_trials"],
+                }
+            )
             summary_data.append(row)
 
         # 安全导入pandas
         try:
             import pandas as pd
+
             df = pd.DataFrame(summary_data)
             return df.sort_values("mean_score", ascending=False)
         except Exception:
@@ -302,6 +313,7 @@ class OptimizationLoop:
                 "best_score": self.best_score,
             }
             import json
+
             with open(filepath, "w", encoding="utf-8") as f:
                 json.dump(results, f, indent=2, ensure_ascii=False)
             self.logger.info(f"优化结果已保存到: {filepath}")
@@ -314,6 +326,7 @@ class OptimizationLoop:
         """加载优化结果"""
         try:
             import json
+
             with open(filepath, encoding="utf-8") as f:
                 results = json.load(f)
             self.optimization_history = results.get("optimization_history", [])

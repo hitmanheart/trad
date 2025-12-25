@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-import toml
+import toml  # type: ignore[import-untyped]
 
 
 class SmartSyntaxChecker:
@@ -25,9 +25,7 @@ class SmartSyntaxChecker:
         reporting = self.config.get("reporting", {})
         self.cache_file = Path("logs/syntax_check_cache.json")
         self.performance_log = Path(
-            reporting.get(
-                "performance_log", "logs/syntax_check_performance.log"
-            ),
+            reporting.get("performance_log", "logs/syntax_check_performance.log"),
         )
 
         self.cache_file.parent.mkdir(exist_ok=True)
@@ -87,7 +85,8 @@ class SmartSyntaxChecker:
         try:
             result = subprocess.run(
                 ["git", "status", "--porcelain"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 timeout=10,
                 cwd=self.project_root,
@@ -224,8 +223,7 @@ class SmartSyntaxChecker:
             cmd.extend(["--incremental", "--hours", str(alternatives["quick_check_hours"])])
 
         result = subprocess.run(
-            cmd, check=False, capture_output=True,
-            text=True, cwd=self.project_root
+            cmd, check=False, capture_output=True, text=True, cwd=self.project_root
         )
         if result.returncode == 0:
             return True
@@ -250,8 +248,12 @@ class SmartSyntaxChecker:
 
         try:
             result = subprocess.run(
-                cmd, check=False, capture_output=True, text=True,
-                cwd=self.project_root, timeout=60,
+                cmd,
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=self.project_root,
+                timeout=60,
             )
         except Exception as exc:  # pragma: no cover - defensive
             print(f"[warn]  Ruff syntax check failed: {exc}")
@@ -274,8 +276,7 @@ class SmartSyntaxChecker:
 
         cache_data = self._load_cache()
         files_to_check = [
-            path for path in modified_files
-            if not self._is_cache_valid(path, cache_data)
+            path for path in modified_files if not self._is_cache_valid(path, cache_data)
         ]
 
         if not files_to_check:
@@ -315,8 +316,7 @@ class SmartSyntaxChecker:
                 cmd = [sys.executable, "tools/checks/smart_syntax_check.py"]
 
             result = subprocess.run(
-                cmd, check=False, capture_output=True,
-                text=True, cwd=self.project_root
+                cmd, check=False, capture_output=True, text=True, cwd=self.project_root
             )
             if result.returncode == 0:
                 return True
@@ -348,8 +348,12 @@ class SmartSyntaxChecker:
                 cmd = [sys.executable, "-m", "compileall", "-q", "."]
 
             result = subprocess.run(
-                cmd, check=False, capture_output=True, text=True,
-                cwd=self.project_root, timeout=timeout,
+                cmd,
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=self.project_root,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired:
             print("[timeout]  compileall timed out.")
@@ -407,7 +411,8 @@ class SmartSyntaxChecker:
             file_count = -1
         else:
             max_incremental = self.config.get("alternatives", {}).get(
-                "max_files_for_incremental", 10,
+                "max_files_for_incremental",
+                10,
             )
             if len(modified_files) <= max_incremental:
                 success = self._run_incremental_check(modified_files)

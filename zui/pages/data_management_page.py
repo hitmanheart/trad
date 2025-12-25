@@ -89,7 +89,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         base_page.st = st
         self.metadata = metadata or {}
         self.optimizer = get_unified_optimization_engine()
-        self.data_adapter = None
+        self.data_adapter: _UIDataAdapter | None = None
 
         # 初始化状态检查器
         try:
@@ -168,7 +168,8 @@ class DataManagementPage(BasePage, DownloadMixin):
             return
         from zui.pages.data_management_page_modules import execute_unified_data_download
 
-        execute_unified_data_download(data_adapter=self.data_adapter)
+        if self.data_adapter is not None:
+            execute_unified_data_download(data_adapter=self.data_adapter)
 
     def _download_stock_data(self) -> None:
         validation = self._prepare_download("stock")
@@ -178,7 +179,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             streamlit.error(validation.message)
             return
         try:
-            if hasattr(self.data_adapter, "download_stock_data"):
+            if self.data_adapter is not None and hasattr(self.data_adapter, "download_stock_data"):
                 self.data_adapter.download_stock_data()
             else:
                 raise AttributeError("data_adapter does not support download_stock_data")
@@ -188,7 +189,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
     def _get_stock_codes(self) -> list[str]:
         try:
-            if hasattr(self.data_adapter, "get_stock_codes"):
+            if self.data_adapter is not None and hasattr(self.data_adapter, "get_stock_codes"):
                 return self.data_adapter.get_stock_codes()
             raise AttributeError("data_adapter does not support get_stock_codes")
         except Exception as e:
@@ -198,7 +199,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
     def _get_stock_data(self) -> dict[str, Any]:
         try:
-            if hasattr(self.data_adapter, "get_stock_data"):
+            if self.data_adapter is not None and hasattr(self.data_adapter, "get_stock_data"):
                 return self.data_adapter.get_stock_data()
             raise AttributeError("data_adapter does not support get_stock_data")
         except Exception as e:
@@ -216,7 +217,8 @@ class DataManagementPage(BasePage, DownloadMixin):
         # Keep behavior minimal: delegate to unified download entry point for now.
         from zui.pages.data_management_page_modules import execute_unified_data_download
 
-        execute_unified_data_download(data_adapter=self.data_adapter)
+        if self.data_adapter is not None:
+            execute_unified_data_download(data_adapter=self.data_adapter)
 
     def _start_news_download(self, max_articles: int, source_selection: str) -> None:
         validation = self._prepare_download("news")
@@ -225,8 +227,10 @@ class DataManagementPage(BasePage, DownloadMixin):
 
             streamlit.error(validation.message)
             return
-        if hasattr(self.data_adapter, "trigger_news_download"):
-            self.data_adapter.trigger_news_download(max_articles=max_articles, source_selection=source_selection)
+        if self.data_adapter is not None and hasattr(self.data_adapter, "trigger_news_download"):
+            self.data_adapter.trigger_news_download(
+                max_articles=max_articles, source_selection=source_selection
+            )
             return
         raise AttributeError("data_adapter does not support trigger_news_download")
 
@@ -338,8 +342,6 @@ class DataManagementPage(BasePage, DownloadMixin):
                 render_simplified_download_tab,
                 render_statistics_tab,
             )
-
-            st.title(self.title)
 
             # Legacy quick actions (tests and older UI flows expect columns/buttons).
             quick_cols = st.columns(3)

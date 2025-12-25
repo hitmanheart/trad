@@ -29,10 +29,8 @@ class CircularDependencyError(Exception):
     """循环依赖错误"""
 
 
-
 class ServiceNotFoundError(Exception):
     """服务未找到错误"""
-
 
 
 class ServiceRegistry:
@@ -123,7 +121,9 @@ class ServiceRegistry:
         with self._lock:
             # 检查循环依赖
             if service_name in self._dependency_stack:
-                dependency_chain = " -> ".join([str(x) for x in (self._dependency_stack + [service_name])])
+                dependency_chain = " -> ".join(
+                    [str(x) for x in (self._dependency_stack + [service_name])]
+                )
                 raise CircularDependencyError(
                     f"检测到循环依赖: {dependency_chain}",
                 )
@@ -320,7 +320,12 @@ class _StdlibAuditService(IAuditService):
         level: Any = None,
     ) -> str:
         trace = trace_id or self.generate_trace_id()
-        payload = {"stage": stage, "event": event, "trace_id": trace, "level": getattr(level, "value", level)}
+        payload = {
+            "stage": stage,
+            "event": event,
+            "trace_id": trace,
+            "level": getattr(level, "value", level),
+        }
         payload.update(data or {})
         self._logger.info("audit_event", **payload)
         return trace
@@ -437,7 +442,9 @@ def _initialize_core_services(registry: ServiceRegistry) -> None:
 
     logger_instance = _build_core_logger()
     registry.register_service(ILogger, logger_instance, singleton=True)
-    registry.register_service(IAuditService, _build_core_audit_service(logger_instance), singleton=True)
+    registry.register_service(
+        IAuditService, _build_core_audit_service(logger_instance), singleton=True
+    )
 
 
 def reset_global_registry() -> None:

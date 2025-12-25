@@ -68,6 +68,7 @@ class EntityRelationValidator:
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
         # 设置默认Schema路径
+        self._schema_required = schema_path is not None
         if schema_path is None:
             schema_path = "config/news/entity_relation_config_schema.yaml"
 
@@ -88,12 +89,20 @@ class EntityRelationValidator:
         """加载验证Schema"""
         try:
             schema_file = Path(self.schema_path)
-            if schema_file.exists():
-                self.schema = self.config_manager.load_config(str(schema_file))
-                self.logger.info(f"验证Schema加载成功: {self.schema_path}")
-            else:
+            if not schema_file.exists():
+                if self._schema_required:
+                    raise FileNotFoundError(f"Schema文件不存在: {self.schema_path}")
                 self.logger.warning(f"Schema文件不存在: {self.schema_path}，使用默认验证规则")
                 self.schema = {}
+                return
+
+            self.schema = self.config_manager.load_config(str(schema_file))
+            self.logger.info(f"验证Schema加载成功: {self.schema_path}")
+        except FileNotFoundError:
+            if self._schema_required:
+                raise
+            self.logger.error(f"Schema加载失败: {self.schema_path} 不存在")
+            self.schema = {}
         except Exception as e:
             self.logger.error(f"Schema加载失败: {e}")
             self.schema = {}
@@ -153,14 +162,14 @@ class EntityRelationValidator:
 
             # 加载配置文件
             config_data = self.config_manager.load_config(config_path)
-
-            # 验证配置数据
-            return self.validate_config(config_data)
-
+        except FileNotFoundError:
+            raise
         except Exception as e:
-            result = ValidationResult()
-            result.errors.append(ValidationError(f"文件加载失败: {e}", "file"))
-            return result
+            self.logger.error(f"文件加载失败: {e}")
+            raise ValueError(f"YAML parsing error: {e}") from e
+
+        # 验证配置数据
+        return self.validate_config(config_data)
 
     def _validate_structure(self, config_data: dict, result: ValidationResult) -> None:
         """验证配置文件结构"""
@@ -177,7 +186,9 @@ class EntityRelationValidator:
     def _validate_entities(self, entities_config: dict, result: ValidationResult) -> None:
         """验证实体配置"""
         if not entities_config:
-            result.warnings.append(ValidationWarning("实体配置为空", "entities"))
+            result.errors.append(
+                ValidationError("实体配置为空或类型无效（no entities）", "entities")
+            )
             return
 
         expected_entity_types = ["company", "industry", "policy", "event", "person", "location"]
@@ -195,9 +206,10 @@ class EntityRelationValidator:
 
             # 检查是否为空列表
             if not entity_list:
-                result.warnings.append(
-                    ValidationWarning(
-                        f"实体类型 '{entity_type}' 为空列表", f"entities.{entity_type}"
+                result.errors.append(
+                    ValidationError(
+                        f"实体类型 '{entity_type}' 没有实体定义（no entities）",
+                        f"entities.{entity_type}",
                     )
                 )
                 continue
@@ -225,7 +237,11 @@ class EntityRelationValidator:
                 # 检查实体名称是否为空
                 if not entity.strip():
                     result.errors.append(
-                        ValidationError("实体名称不能为空字符串", f"entities.{entity_type}", entity)
+                        ValidationError(
+                            "实体名称为空或仅包含空白（empty or whitespace only）",
+                            f"entities.{entity_type}",
+                            entity,
+                        )
                     )
                     continue
 
@@ -259,7 +275,9 @@ class EntityRelationValidator:
     def _validate_relations(self, relations_config: dict, result: ValidationResult) -> None:
         """验证关系配置"""
         if not relations_config:
-            result.warnings.append(ValidationWarning("关系配置为空", "relations"))
+            result.errors.append(
+                ValidationError("关系配置为空或类型无效（no relations）", "relations")
+            )
             return
 
         expected_relation_types = ["belongs_to", "affects", "triggers", "correlates_with"]
@@ -275,14 +293,15 @@ class EntityRelationValidator:
                 )
                 continue
 
-                # 检查是否为空列表
-                if not pattern_list:
-                    result.errors.append(
-                        ValidationError(
-                            f"关系类型 '{relation_type}' 为空列表", f"relations.{relation_type}"
-                        )
+            # 检查是否为空列表
+            if not pattern_list:
+                result.errors.append(
+                    ValidationError(
+                        f"关系类型 '{relation_type}' 缺少模式定义（no patterns）",
+                        f"relations.{relation_type}",
                     )
-                    continue
+                )
+                continue
 
             # 验证每个关系模式
             for pattern in pattern_list:

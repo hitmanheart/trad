@@ -14,6 +14,7 @@ class IValidationServiceProvider(ABC):
     def get_validation_service(self) -> Any:
         """获取验证服务实例"""
 
+
 class IDataDownloadServiceProvider(ABC):
     """数据下载服务提供者接口"""
 
@@ -25,12 +26,14 @@ class IDataDownloadServiceProvider(ABC):
     def get_download_service(self) -> Any:
         """获取数据下载服务实例"""
 
+
 class IGapAnalysisServiceProvider(ABC):
     """缺口分析服务提供者接口"""
 
     @abstractmethod
     def get_gap_analysis_service(self) -> Any:
         """获取缺口分析服务实例"""
+
 
 class IDataTypeHandlerProvider(ABC):
     """数据类型处理器提供者接口"""

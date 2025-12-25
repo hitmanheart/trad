@@ -2,6 +2,7 @@
 - 提供统一的数据获取接口，屏蔽底层数据源差异
 - 对外暴露空状态安全的结果，便于UI接口使用
 """
+
 from __future__ import annotations
 
 import os
@@ -17,6 +18,7 @@ from zinfra.utils.error_handler import error_handler
 # -----------------------------
 #  数据结构定义
 # -----------------------------
+
 
 @dataclass
 class DashboardMetrics:
@@ -52,15 +54,18 @@ class DashboardMetrics:
             },
         }
 
+
 # -----------------------------
 # 内部工具方法 - 格式化函数
 # -----------------------------
+
 
 def _format_pct(value: float | None, with_sign: bool = False) -> str:
     if value is None:
         return "-"
     sign = "+" if with_sign and value >= 0 else "" if with_sign else ""
     return f"{sign}{value:.1f}%"
+
 
 def _format_currency(value: float | None, with_sign: bool = False) -> str:
     if value is None:
@@ -69,15 +74,18 @@ def _format_currency(value: float | None, with_sign: bool = False) -> str:
     # 以人民币计，千分位展示
     return f"{sign}¥{value:,.0f}"
 
+
 def _format_int(value: int | None, with_sign: bool = False, suffix: str = "") -> str:
     if value is None:
         return "-"
     sign = "+" if with_sign and value >= 0 else "" if with_sign else ""
     return f"{sign}{value}{suffix}"
 
+
 # -----------------------------
 # 对外数据获取接口
 # -----------------------------
+
 
 def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) -> DashboardMetrics:
     """获取仪表板指标
@@ -110,6 +118,7 @@ def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) 
             elif os.path.exists(metrics_json):
                 try:
                     import json
+
                     with open(metrics_json, encoding="utf-8") as f:
                         data = json.load(f)
                 except Exception as e:
@@ -136,6 +145,7 @@ def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) 
             trace_id=trace_id,
         )
         return DashboardMetrics()
+
 
 @error_handler
 def get_stock_pool_overview(
@@ -165,6 +175,7 @@ def get_stock_pool_overview(
             return pd.DataFrame(columns=columns)
     return pd.DataFrame(columns=columns)
 
+
 @error_handler
 def get_recent_trades(
     fetcher: Callable[[], pd.DataFrame] | None = None,
@@ -193,9 +204,11 @@ def get_recent_trades(
             return pd.DataFrame(columns=columns)
     return pd.DataFrame(columns=columns)
 
+
 # -----------------------------
 # 内部工具类与方法 - 安全转换与列确保
 # -----------------------------
+
 
 def _safe_float(v: Any) -> float | None:
     try:
@@ -205,6 +218,7 @@ def _safe_float(v: Any) -> float | None:
     except Exception:
         return None
 
+
 def _safe_int(v: Any) -> int | None:
     try:
         if v is None or (isinstance(v, float) and pd.isna(v)):
@@ -212,6 +226,7 @@ def _safe_int(v: Any) -> int | None:
         return int(v)
     except Exception:
         return None
+
 
 def _ensure_columns(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     # 仅保留需要的列并按顺序排列，缺失列则填充空值

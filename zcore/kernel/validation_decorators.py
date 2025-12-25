@@ -151,6 +151,7 @@ def validate_service_contract(contract: ServiceContract):
             # 类装饰器：验证类是否实现了契约要求的方法
             _validate_class_contract(cls_or_func, contract)
             return cls_or_func
+
         # 函数装饰器：验证函数签名
         @functools.wraps(cls_or_func)
         def wrapper(*args, **kwargs):
@@ -163,7 +164,9 @@ def validate_service_contract(contract: ServiceContract):
 
 
 def _validate_with_timeout(
-    contract: DataContract, data: dict[str, Any], validation_type: str,
+    contract: DataContract,
+    data: dict[str, Any],
+    validation_type: str,
 ) -> ContractValidationResult:
     """带超时的验证执行"""
     start_time = time.time()

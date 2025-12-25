@@ -319,7 +319,9 @@ class TestEndToEndWorkflow:
 
         # Verify concurrent operation results
         assert len(errors) == 0, f"Concurrent operation errors: {errors}"
-        assert len(results) == 5, f"Incorrect number of concurrent operation results: {len(results)}"
+        assert len(results) == 5, (
+            f"Incorrect number of concurrent operation results: {len(results)}"
+        )
 
         # Verify data integrity
         for symbol, data_len in results:

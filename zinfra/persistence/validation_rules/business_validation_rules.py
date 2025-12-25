@@ -47,10 +47,14 @@ class PriceConsistencyRule(ValidationRule):
                     ),
                 )
 
-        return ValidationResult.create_invalid(
-            errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
-            warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
-        ) if issues else ValidationResult.create_valid()
+        return (
+            ValidationResult.create_invalid(
+                errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
+                warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
+            )
+            if issues
+            else ValidationResult.create_valid()
+        )
 
 
 class VolumeValidationRule(ValidationRule):
@@ -73,10 +77,14 @@ class VolumeValidationRule(ValidationRule):
                     ),
                 )
 
-        return ValidationResult.create_invalid(
-            errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
-            warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
-        ) if issues else ValidationResult.create_valid()
+        return (
+            ValidationResult.create_invalid(
+                errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
+                warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
+            )
+            if issues
+            else ValidationResult.create_valid()
+        )
 
 
 class BusinessValidationRules:

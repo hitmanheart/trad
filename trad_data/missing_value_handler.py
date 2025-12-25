@@ -34,7 +34,8 @@ class MissingValueHandler:
             v = per_field[col]
             if isinstance(v, dict):
                 return v.get("method", "fill_forward"), v.get(
-                    "value", self.config.get("default_value", 0),
+                    "value",
+                    self.config.get("default_value", 0),
                 )
             if isinstance(v, str):
                 if v == "constant":

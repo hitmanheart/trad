@@ -53,7 +53,8 @@ class StrategyRegistry:
 
     def __init__(self, registry_path: str | None = None):
         self.registry_path = registry_path or os.path.join(
-            os.path.dirname(__file__), "strategy_registry.json",
+            os.path.dirname(__file__),
+            "strategy_registry.json",
         )
         self._strategies: dict[str, StrategyMetadata] = {}
         self._ensure_registry_exists()
@@ -135,7 +136,9 @@ class StrategyRegistry:
         return False
 
     def list_strategies(
-        self, status: StrategyStatus | None = None, strategy_type: StrategyType | None = None,
+        self,
+        status: StrategyStatus | None = None,
+        strategy_type: StrategyType | None = None,
     ) -> list[StrategyMetadata]:
         """查询策略列表"""
         registry = self._load_registry()

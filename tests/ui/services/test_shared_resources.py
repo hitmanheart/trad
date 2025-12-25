@@ -99,7 +99,9 @@ def shared_resources_module(monkeypatch):
     catalog_display_module = types.ModuleType("zui.components.catalog_data_status_display")
     catalog_display_module.CatalogDataStatusDisplay = DummyCatalogDisplay
     monkeypatch.setitem(
-        sys.modules, "zui.components.catalog_data_status_display", catalog_display_module,
+        sys.modules,
+        "zui.components.catalog_data_status_display",
+        catalog_display_module,
     )
 
     class DummyServiceOrchestrator(_CountingFactory):
@@ -107,7 +109,9 @@ def shared_resources_module(monkeypatch):
 
     service_orchestrator_module = types.ModuleType("zservices.governance.service_orchestrator")
     service_orchestrator_module.ServiceOrchestrator = DummyServiceOrchestrator
-    monkeypatch.setitem(sys.modules, "zservices.governance.service_orchestrator", service_orchestrator_module)
+    monkeypatch.setitem(
+        sys.modules, "zservices.governance.service_orchestrator", service_orchestrator_module
+    )
 
     class DummyStatusChecker(_CountingFactory):
         pass
@@ -121,7 +125,9 @@ def shared_resources_module(monkeypatch):
 
     download_service_module = types.ModuleType("zservices.data.unified_download_service")
     download_service_module.UnifiedDataDownloadService = DummyUnifiedDataDownloadService
-    monkeypatch.setitem(sys.modules, "zservices.data.unified_download_service", download_service_module)
+    monkeypatch.setitem(
+        sys.modules, "zservices.data.unified_download_service", download_service_module
+    )
 
     class DummyRefreshManager:
         instances = 0
@@ -133,7 +139,9 @@ def shared_resources_module(monkeypatch):
         return DummyRefreshManager()
 
     perf_module = types.ModuleType("zinfra.web_performance")
-    perf_module.get_web_performance_manager = lambda: types.SimpleNamespace(refresh_manager=fake_get_unified_refresh_manager())
+    perf_module.get_web_performance_manager = lambda: types.SimpleNamespace(
+        refresh_manager=fake_get_unified_refresh_manager()
+    )
     monkeypatch.setitem(sys.modules, "zinfra.web_performance", perf_module)
 
     # Ensure a clean import each time the fixture is used.
@@ -155,7 +163,8 @@ def shared_resources_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "zui.services", zui_services_pkg)
 
     spec = importlib.util.spec_from_file_location(
-        "zui.services.shared_resources", shared_resources_path,
+        "zui.services.shared_resources",
+        shared_resources_path,
     )
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

@@ -70,7 +70,11 @@ class ICacheManager(ABC):
 
     @abstractmethod
     def set(
-        self, key: str, value: Any, ttl: int | None = 0, strategy: str | None = None,
+        self,
+        key: str,
+        value: Any,
+        ttl: int | None = 0,
+        strategy: str | None = None,
     ) -> bool:
         """设置缓存值
 

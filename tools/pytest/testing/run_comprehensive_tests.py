@@ -27,7 +27,8 @@ class TestRunner:
 
         """
         self.project_root = Path(project_root or os.getcwd())
-        self.test_results = {
+        # 结果字典需要固定结构，避免被推断为 object 导致后续 append/算术报错
+        self.test_results: dict[str, Any] = {
             "total_tests": 0,
             "passed_tests": 0,
             "failed_tests": 0,
@@ -44,7 +45,7 @@ class TestRunner:
             测试文件路径列表
 
         """
-        test_files = []
+        test_files: list[Path] = []
 
         # 搜索测试目录
         test_directories = [
@@ -87,7 +88,7 @@ class TestRunner:
         relative_path = test_file.relative_to(self.project_root)
         module_path = str(relative_path.with_suffix("")).replace(os.sep, ".")
 
-        suite_result = {
+        suite_result: dict[str, Any] = {
             "file": str(relative_path),
             "module": module_path,
             "tests_run": 0,

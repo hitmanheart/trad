@@ -94,7 +94,9 @@ class DataLoader(BaseDataLoader):
         symbol = str(source)
         start_date = kwargs.pop("start_date", None)
         end_date = kwargs.pop("end_date", None)
-        return self._load_from_source(symbol=symbol, start_date=start_date, end_date=end_date, **kwargs)
+        return self._load_from_source(
+            symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
+        )
 
     def _validate_config_impl(self, config: dict[str, Any]) -> dict[str, Any]:
         """验证配置的具体实现"""

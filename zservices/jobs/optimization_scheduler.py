@@ -22,6 +22,7 @@ from zservices.autogen.parameter_optimizer import OptimizationConfig
 
 class OptimizationTaskType(Enum):
     """优化任务类型"""
+
     PARAMETER_OPTIMIZATION = "parameter_optimization"
     HYPERPARAMETER_TUNING = "hyperparameter_tuning"
     STRATEGY_OPTIMIZATION = "strategy_optimization"
@@ -30,6 +31,7 @@ class OptimizationTaskType(Enum):
 
 class OptimizationTaskStatus(Enum):
     """优化任务状态"""
+
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -39,6 +41,7 @@ class OptimizationTaskStatus(Enum):
 
 class OptimizationTaskPriority(Enum):
     """优化任务优先级"""
+
     EMERGENCY = "emergency"
     HIGH = "high"
     NORMAL = "normal"
@@ -48,6 +51,7 @@ class OptimizationTaskPriority(Enum):
 @dataclass
 class OptimizationTask:
     """优化任务数据结构"""
+
     task_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     task_type: OptimizationTaskType = OptimizationTaskType.PARAMETER_OPTIMIZATION
     trader_type: TraderType = TraderType.STABLE
@@ -87,10 +91,12 @@ class OptimizationScheduler:
             if self.ai_framework is None:
                 # 创建模拟的AI框架实例用于测试
                 from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
+
                 self.ai_framework = AIEvolutionaryFramework()
         except Exception:
             # 如果服务获取失败，创建模拟实例
             from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
+
             self.ai_framework = AIEvolutionaryFramework()
 
         # 配置管理
@@ -98,6 +104,7 @@ class OptimizationScheduler:
         # 如果无法获取配置管理器，创建默认实例
         if self.config_manager is None:
             from zinfra.config.config_manager import ConfigManager
+
             self.config_manager = ConfigManager()
         self.scheduler_config = self._load_scheduler_config()
 
@@ -111,7 +118,7 @@ class OptimizationScheduler:
         self.scheduler = BackgroundScheduler()
         self.executor = ThreadPoolExecutor(
             max_workers=self.scheduler_config.get("max_workers", 4),
-            thread_name_prefix="optimization_worker"
+            thread_name_prefix="optimization_worker",
         )
 
         # 启动调度器
@@ -157,7 +164,7 @@ class OptimizationScheduler:
                 trigger=CronTrigger(hour=2, minute=0),  # 每天凌晨2点清理
                 id="cleanup_completed_tasks",
                 name="清理已完成的优化任务",
-                replace_existing=True
+                replace_existing=True,
             )
 
             # 添加任务队列处理
@@ -167,7 +174,7 @@ class OptimizationScheduler:
                 seconds=30,  # 30秒检查一次队列
                 id="process_task_queue",
                 name="处理优化任务队列",
-                replace_existing=True
+                replace_existing=True,
             )
 
             self.scheduler.start()
@@ -184,7 +191,7 @@ class OptimizationScheduler:
         schedule_time: datetime | None = None,
         optimization_config: dict[str, Any] | None = None,
         priority: OptimizationTaskPriority = OptimizationTaskPriority.NORMAL,
-        metadata: dict[str, Any] | None = None
+        metadata: dict[str, Any] | None = None,
     ) -> str:
         """
         调度优化任务
@@ -218,7 +225,7 @@ class OptimizationScheduler:
                 optimization_config=optimization_config,
                 priority=priority,
                 schedule_time=schedule_time,
-                metadata=metadata or {}
+                metadata=metadata or {},
             )
 
             # 存储任务
@@ -240,7 +247,7 @@ class OptimizationScheduler:
                     args=[task.task_id],
                     id=f"schedule_task_{task.task_id}",
                     name=f"调度优化任务 {task.task_id}",
-                    replace_existing=True
+                    replace_existing=True,
                 )
                 self.logger.info(f"优化任务已调度 {task.task_id}, 执行时间: {schedule_time}")
 
@@ -251,8 +258,7 @@ class OptimizationScheduler:
             raise
 
     def run_batch_optimization(
-        self,
-        optimization_configs: list[dict[str, Any]]
+        self, optimization_configs: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """
         批量运行优化
@@ -285,7 +291,7 @@ class OptimizationScheduler:
                         param_space=param_space,
                         optimization_config=opt_config,
                         priority=priority,
-                        metadata={"batch_index": i, "batch_size": len(optimization_configs)}
+                        metadata={"batch_index": i, "batch_size": len(optimization_configs)},
                     )
 
                     task_ids.append(task_id)
@@ -312,8 +318,9 @@ class OptimizationScheduler:
             self.logger.error(f"批量优化失败: {e}")
             raise
 
-    def get_optimization_history(self, trader_type: TraderType,
-                               limit: int = 100) -> list[dict[str, Any]]:
+    def get_optimization_history(
+        self, trader_type: TraderType, limit: int = 100
+    ) -> list[dict[str, Any]]:
         """
         获取优化历史
 
@@ -326,15 +333,11 @@ class OptimizationScheduler:
         try:
             # 筛选指定交易员类型的任务
             filtered_tasks = [
-                task for task in self.completed_tasks.values()
-                if task.trader_type == trader_type
+                task for task in self.completed_tasks.values() if task.trader_type == trader_type
             ]
 
             # 按完成时间排序（最新的在前）
-            filtered_tasks.sort(
-                key=lambda x: x.completed_at or datetime.min,
-                reverse=True
-            )
+            filtered_tasks.sort(key=lambda x: x.completed_at or datetime.min, reverse=True)
 
             # 限制返回数量
             limited_tasks = filtered_tasks[:limit]
@@ -347,8 +350,15 @@ class OptimizationScheduler:
                 for key, value in task_dict.items():
                     if isinstance(value, datetime):
                         task_dict[key] = value.isoformat() if value else None
-                    elif isinstance(value, (TraderType, OptimizationTaskType,
-                                          OptimizationTaskStatus, OptimizationTaskPriority)):
+                    elif isinstance(
+                        value,
+                        (
+                            TraderType,
+                            OptimizationTaskType,
+                            OptimizationTaskStatus,
+                            OptimizationTaskPriority,
+                        ),
+                    ):
                         task_dict[key] = value.value
 
                 history.append(task_dict)
@@ -383,8 +393,15 @@ class OptimizationScheduler:
             for key, value in task_dict.items():
                 if isinstance(value, datetime):
                     task_dict[key] = value.isoformat() if value else None
-                elif isinstance(value, (TraderType, OptimizationTaskType,
-                              OptimizationTaskStatus, OptimizationTaskPriority)):
+                elif isinstance(
+                    value,
+                    (
+                        TraderType,
+                        OptimizationTaskType,
+                        OptimizationTaskStatus,
+                        OptimizationTaskPriority,
+                    ),
+                ):
                     task_dict[key] = value.value
 
             return task_dict
@@ -393,8 +410,9 @@ class OptimizationScheduler:
             self.logger.error(f"获取任务状态失败: {e}")
             return None
 
-    def get_task_result(self, task_id: str, wait_for_completion: bool = False,
-                       timeout: int = 3600) -> dict[str, Any] | None:
+    def get_task_result(
+        self, task_id: str, wait_for_completion: bool = False, timeout: int = 3600
+    ) -> dict[str, Any] | None:
         """
         获取任务结果
 
@@ -413,10 +431,11 @@ class OptimizationScheduler:
             if wait_for_completion and task.status not in [
                 OptimizationTaskStatus.COMPLETED,
                 OptimizationTaskStatus.FAILED,
-                OptimizationTaskStatus.CANCELLED
+                OptimizationTaskStatus.CANCELLED,
             ]:
                 # 等待任务完成
                 import time
+
                 start_time = time.time()
 
                 while (time.time() - start_time) < timeout:
@@ -424,7 +443,7 @@ class OptimizationScheduler:
                     if task and task.status in [
                         OptimizationTaskStatus.COMPLETED,
                         OptimizationTaskStatus.FAILED,
-                        OptimizationTaskStatus.CANCELLED
+                        OptimizationTaskStatus.CANCELLED,
                     ]:
                         break
                     time.sleep(1)
@@ -496,10 +515,7 @@ class OptimizationScheduler:
                 return
 
             # 按优先级排序队列
-            sorted_queue = sorted(
-                self.task_queue,
-                key=lambda x: (x.priority.value, x.created_at)
-            )
+            sorted_queue = sorted(self.task_queue, key=lambda x: (x.priority.value, x.created_at))
 
             # 处理队列中的任务
             while sorted_queue and len(self.running_tasks) < self.executor._max_workers:
@@ -540,16 +556,14 @@ class OptimizationScheduler:
 
             # 执行参数优化
             context = {
-                'ai_framework': self.ai_framework,
-                'trace_id': task.trace_id,
-                'optimization_type': 'parameter_optimization',
-                'task_id': task.task_id
+                "ai_framework": self.ai_framework,
+                "trace_id": task.trace_id,
+                "optimization_type": "parameter_optimization",
+                "task_id": task.task_id,
             }
 
             result = self.ai_framework.run_parameter_optimization(
-                param_space=task.param_space,
-                optimization_config=opt_config,
-                context=context
+                param_space=task.param_space, optimization_config=opt_config, context=context
             )
 
             # 更新任务状态
@@ -584,7 +598,7 @@ class OptimizationScheduler:
                 sorted_tasks = sorted(
                     self.completed_tasks.values(),
                     key=lambda x: x.completed_at or datetime.min,
-                    reverse=True
+                    reverse=True,
                 )
 
                 # 保留最新的任务

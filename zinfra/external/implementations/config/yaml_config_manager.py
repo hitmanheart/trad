@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 
 class YamlConfigManager:
@@ -17,7 +17,7 @@ class YamlConfigManager:
         """加载YAML配置文件"""
         config_file = Path(path)
         if config_file.exists():
-            with open(config_file, encoding='utf-8') as f:
+            with open(config_file, encoding="utf-8") as f:
                 self._config_data = yaml.safe_load(f) or {}
         return self._config_data
 
@@ -33,7 +33,7 @@ class YamlConfigManager:
         """保存配置到文件"""
         save_path = path or self.config_path
         if save_path:
-            with open(save_path, 'w', encoding='utf-8') as f:
-                yaml.dump(self._config_data, f,
-                         default_flow_style=False,
-                         allow_unicode=True, indent=2)
+            with open(save_path, "w", encoding="utf-8") as f:
+                yaml.dump(
+                    self._config_data, f, default_flow_style=False, allow_unicode=True, indent=2
+                )

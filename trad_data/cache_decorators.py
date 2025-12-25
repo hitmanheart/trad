@@ -153,7 +153,8 @@ def cache_operation_context(operation_name: str, key: str = None):
 
     try:
         logger.debug(
-            f"Starting cache {operation_name}", extra={"operation": operation_name, "key": key},
+            f"Starting cache {operation_name}",
+            extra={"operation": operation_name, "key": key},
         )
         yield
 

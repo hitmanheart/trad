@@ -46,7 +46,13 @@ def generate_candidates_by_trader(
         work = work.reset_index().rename(columns={"index": "symbol"})
 
     if score_field not in work.columns:
-        score_field = "amount" if "amount" in work.columns else "float_mv" if "float_mv" in work.columns else ""
+        score_field = (
+            "amount"
+            if "amount" in work.columns
+            else "float_mv"
+            if "float_mv" in work.columns
+            else ""
+        )
 
     if score_field:
         work["_cg_score"] = work[score_field].apply(_safe_float)
@@ -77,7 +83,9 @@ def generate_candidates_by_trader(
                         "symbol": str(row.get("symbol")),
                         "score": _safe_float(row.get("_cg_score")),
                         "rank": int(idx),
-                        "factors": {score_field: _safe_float(row.get(score_field))} if score_field else {},
+                        "factors": {score_field: _safe_float(row.get(score_field))}
+                        if score_field
+                        else {},
                         "meta": {},
                     }
                 )

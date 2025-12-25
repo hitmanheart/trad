@@ -33,23 +33,23 @@ class DataPriority(Enum):
 class DataFrequency(Enum):
     """Data update frequency enumeration"""
 
-    REAL_TIME = "REAL_TIME"      # Real-time data
-    HOURLY = "HOURLY"            # Hourly updates
-    DAILY = "DAILY"              # Daily updates
-    WEEKLY = "WEEKLY"            # Weekly updates
-    MONTHLY = "MONTHLY"          # Monthly updates
-    ON_DEMAND = "ON_DEMAND"      # On-demand updates
+    REAL_TIME = "REAL_TIME"  # Real-time data
+    HOURLY = "HOURLY"  # Hourly updates
+    DAILY = "DAILY"  # Daily updates
+    WEEKLY = "WEEKLY"  # Weekly updates
+    MONTHLY = "MONTHLY"  # Monthly updates
+    ON_DEMAND = "ON_DEMAND"  # On-demand updates
 
 
 class ConsumerType(Enum):
     """Data consumer type enumeration"""
 
-    AI_ROLE = "ai_role"           # AI role/analyst
-    STRATEGY = "strategy"         # Trading strategy
-    INDICATOR = "indicator"       # Technical indicator
-    MONITOR = "monitor"           # Monitoring service
-    REPORT = "report"             # Report generation
-    BACKTEST = "backtest"         # Backtesting engine
+    AI_ROLE = "ai_role"  # AI role/analyst
+    STRATEGY = "strategy"  # Trading strategy
+    INDICATOR = "indicator"  # Technical indicator
+    MONITOR = "monitor"  # Monitoring service
+    REPORT = "report"  # Report generation
+    BACKTEST = "backtest"  # Backtesting engine
     SYSTEM_COMPONENT = "system_component"  # System component
 
 
@@ -57,14 +57,14 @@ class ConsumerType(Enum):
 class TushareApiInfo:
     """Tushare API interface information"""
 
-    api_name: str                    # API interface name, e.g. 'daily'
-    description: str                 # Interface description
-    required_params: list[str]       # Required parameter list
-    optional_params: list[str]       # Optional parameter list
-    output_fields: list[str]         # Output field list
-    field_descriptions: dict[str, str] # Field descriptions
-    rate_limit: int | None = None # Call frequency limit (times/minute)
-    points_cost: int | None = None # Points cost
+    api_name: str  # API interface name, e.g. 'daily'
+    description: str  # Interface description
+    required_params: list[str]  # Required parameter list
+    optional_params: list[str]  # Optional parameter list
+    output_fields: list[str]  # Output field list
+    field_descriptions: dict[str, str]  # Field descriptions
+    rate_limit: int | None = None  # Call frequency limit (times/minute)
+    points_cost: int | None = None  # Points cost
 
     def __post_init__(self):
         """Validate API information completeness"""
@@ -82,13 +82,13 @@ class DataRegistryEntry:
     field mapping, quality rules, etc.
     """
 
-    data_type: DataType              # Data type
-    api_info: TushareApiInfo         # API interface information
-    standard_fields: list[str]       # Standardized field list
-    field_mapping: dict[str, str]    # Original field to standard field mapping
-    priority: DataPriority           # Data priority
-    frequency: DataFrequency         # Update frequency
-    quality_rules: dict[str, Any]    # Data quality rules
+    data_type: DataType  # Data type
+    api_info: TushareApiInfo  # API interface information
+    standard_fields: list[str]  # Standardized field list
+    field_mapping: dict[str, str]  # Original field to standard field mapping
+    priority: DataPriority  # Data priority
+    frequency: DataFrequency  # Update frequency
+    quality_rules: dict[str, Any]  # Data quality rules
 
     def __post_init__(self):
         """Validate registry entry completeness"""
@@ -115,11 +115,11 @@ class DataRegistryEntry:
 class DataConsumerInfo:
     """Data consumer information"""
 
-    consumer_id: str                 # Consumer unique identifier
-    consumer_name: str               # Consumer name
-    consumer_type: ConsumerType      # Consumer type
-    description: str                 # Consumer description
-    required_fields: list[str]       # Required data fields
+    consumer_id: str  # Consumer unique identifier
+    consumer_name: str  # Consumer name
+    consumer_type: ConsumerType  # Consumer type
+    description: str  # Consumer description
+    required_fields: list[str]  # Required data fields
     optional_fields: list[str] = field(default_factory=list)  # Optional data fields
     data_requirements: dict[str, Any] = field(default_factory=dict)  # Data requirements
 
@@ -139,11 +139,11 @@ class DataConsumerMapping:
     including usage patterns, access frequency, performance requirements, etc.
     """
 
-    data_type: DataType              # Data type
-    consumer: DataConsumerInfo       # Consumer information
-    usage_pattern: str               # Usage pattern description
+    data_type: DataType  # Data type
+    consumer: DataConsumerInfo  # Consumer information
+    usage_pattern: str  # Usage pattern description
     access_frequency: DataFrequency  # Access frequency
-    data_volume_estimate: str        # Data volume estimate
+    data_volume_estimate: str  # Data volume estimate
     # Performance requirements
     performance_requirements: dict[str, Any] = field(default_factory=dict)
 
@@ -265,8 +265,7 @@ class DataGovernanceManager:
 
         """
         return [
-            mapping for mapping in self._consumer_mapping.values()
-            if mapping.data_type == data_type
+            mapping for mapping in self._consumer_mapping.values() if mapping.data_type == data_type
         ]
 
     def get_all_consumer_mappings(self) -> list[DataConsumerMapping]:
@@ -354,12 +353,14 @@ class DataGovernanceManager:
         """Initialize access permissions and audit rules for new data types"""
         # Dragon Tiger List data access permission configuration
         self._access_permissions.setdefault("dragon_tiger_consumer", {}).setdefault(
-            DataType.DRAGON_TIGER_LIST, {"read", "analyze"},
+            DataType.DRAGON_TIGER_LIST,
+            {"read", "analyze"},
         )
 
         # Institutional money flow data access permission configuration
         self._access_permissions.setdefault("institutional_analyst", {}).setdefault(
-            DataType.INSTITUTIONAL_FLOW, {"read", "analyze"},
+            DataType.INSTITUTIONAL_FLOW,
+            {"read", "analyze"},
         )
 
         # Audit rule configuration
@@ -459,7 +460,11 @@ class DataGovernanceManager:
         )
 
     def _log_access_denied(
-        self, consumer_id: str, data_type: DataType, operation: str, reason: str,
+        self,
+        consumer_id: str,
+        data_type: DataType,
+        operation: str,
+        reason: str,
     ):
         """Record access denied log"""
         self._log_audit_event(
@@ -528,10 +533,13 @@ class DataGovernanceManager:
         consumer_stats = {}
         for consumer_id in self._consumer_mapping.keys():
             consumer_stats[consumer_id] = {
-                "registered_data_types": len([
-                    mapping for mapping in self._consumer_mapping.values()
-                    if mapping.consumer.consumer_id == consumer_id
-                ]),
+                "registered_data_types": len(
+                    [
+                        mapping
+                        for mapping in self._consumer_mapping.values()
+                        if mapping.consumer.consumer_id == consumer_id
+                    ]
+                ),
             }
 
         # Statistics by data type consumer count

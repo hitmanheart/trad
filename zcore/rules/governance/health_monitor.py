@@ -33,6 +33,7 @@ except ImportError:
         DEGRADED = "degraded"
         UNKNOWN = "unknown"
 
+
 try:
     service_factory_module = importlib.import_module("zservices.governance.service_factory")
     ServiceGovernanceFactory = service_factory_module.ServiceGovernanceFactory
@@ -345,7 +346,9 @@ class ServiceHealthMonitor:
                 self._attempt_recovery(result)
 
     def _determine_recovery_action(
-        self, service_name: str, result: HealthCheckResult,
+        self,
+        service_name: str,
+        result: HealthCheckResult,
     ) -> RecoveryAction:
         """确定恢复动作
 
@@ -614,7 +617,9 @@ class ServiceHealthMonitor:
                     del self._health_history[service_name]
 
     def register_custom_recovery_action(
-        self, service_name: str, recovery_func: Callable[[str], bool],
+        self,
+        service_name: str,
+        recovery_func: Callable[[str], bool],
     ):
         """注册自定义恢复动作
 
@@ -637,9 +642,9 @@ class ServiceHealthMonitor:
             summary = {
                 "monitor_status": "running" if self._running else "stopped",
                 "total_services": len(self._health_history),
-                "services_with_failures": len([
-                    s for s, c in self._failure_counts.items() if c > 0
-                ]),
+                "services_with_failures": len(
+                    [s for s, c in self._failure_counts.items() if c > 0]
+                ),
                 "services_in_recovery": len(self._recovery_attempts),
                 "monitor_metrics": self._monitor_metrics.copy(),
                 "failure_counts": self._failure_counts.copy(),
@@ -648,7 +653,9 @@ class ServiceHealthMonitor:
             return summary
 
     def get_service_health_history(
-        self, service_name: str, limit: int = 100,
+        self,
+        service_name: str,
+        limit: int = 100,
     ) -> list[dict[str, Any]]:
         """获取服务健康历史
 

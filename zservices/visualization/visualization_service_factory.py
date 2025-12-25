@@ -32,6 +32,7 @@ class _HybridGetInstance:
     def __get__(self, obj, objtype=None):
         # class access: VisualizationServiceFactory.get_instance()
         if obj is None:
+
             def _get_factory_singleton():
                 cls = objtype
                 if getattr(cls, "_instance", None) is None:
@@ -41,8 +42,12 @@ class _HybridGetInstance:
             return _get_factory_singleton
 
         # instance access: factory.get_instance()
-        def _get_service_instance(self=None, config: dict[str, Any] | None = None, config_manager=None, **kwargs):
-            return obj._get_or_create_service(config=config, config_manager=config_manager, **kwargs)
+        def _get_service_instance(
+            self=None, config: dict[str, Any] | None = None, config_manager=None, **kwargs
+        ):
+            return obj._get_or_create_service(
+                config=config, config_manager=config_manager, **kwargs
+            )
 
         return _get_service_instance
 
@@ -81,7 +86,9 @@ class VisualizationServiceFactory(SingletonFactory):
     # 注意：这里用 descriptor 覆盖 BaseFactory.get_instance(key, ...) 的含义，满足历史契约测试
     get_instance = _HybridGetInstance()
 
-    def _get_or_create_service(self, config: dict[str, Any] | None = None, config_manager=None, **kwargs):
+    def _get_or_create_service(
+        self, config: dict[str, Any] | None = None, config_manager=None, **kwargs
+    ):
         if self._service_instance is None:
             self._service_instance = self._create_instance(
                 config=config,

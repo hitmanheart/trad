@@ -123,8 +123,7 @@ class TrainingCoordinator(UnifiedBaseManager):
             task_id = f"task_{audit_service.generate_trace_id()}"
 
         # 检查并发限制
-        active_count = len([s for s in self._task_status.values()
-                           if s == TrainingStatus.RUNNING])
+        active_count = len([s for s in self._task_status.values() if s == TrainingStatus.RUNNING])
         if active_count >= self._max_concurrent_tasks:
             self._logger.warning(f"达到最大并发任务数限制: {self._max_concurrent_tasks}")
             self._task_status[task_id] = TrainingStatus.PENDING
@@ -289,7 +288,8 @@ class TrainingCoordinator(UnifiedBaseManager):
 
         """
         completed_tasks = [
-            task_id for task_id, status in self._task_status.items()
+            task_id
+            for task_id, status in self._task_status.items()
             if status in [TrainingStatus.COMPLETED, TrainingStatus.FAILED, TrainingStatus.CANCELLED]
         ]
 
@@ -316,18 +316,15 @@ class TrainingCoordinator(UnifiedBaseManager):
             资源使用统计
 
         """
-        active_count = len([s for s in self._task_status.values()
-                           if s == TrainingStatus.RUNNING])
-        pending_count = len([s for s in self._task_status.values()
-                            if s == TrainingStatus.PENDING])
+        active_count = len([s for s in self._task_status.values() if s == TrainingStatus.RUNNING])
+        pending_count = len([s for s in self._task_status.values() if s == TrainingStatus.PENDING])
 
         return {
             "active_tasks": active_count,
             "pending_tasks": pending_count,
             "max_concurrent": self._max_concurrent_tasks,
             "resource_utilization": (
-                active_count / self._max_concurrent_tasks
-                if self._max_concurrent_tasks > 0 else 0
+                active_count / self._max_concurrent_tasks if self._max_concurrent_tasks > 0 else 0
             ),
             "total_tasks": len(self._active_tasks),
         }

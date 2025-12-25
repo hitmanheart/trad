@@ -47,17 +47,19 @@ class TestMarketEnvJudgeService(BaseTestCase):
         self.test_industry_data = self._create_test_industry_data()
 
         # 创建简单的测试数据用于基本测试
-        self.index_data = pd.DataFrame({
-            'close': [100, 102, 104, 103, 105],
-            'volume': [1000, 1100, 1200, 1050, 1300],
-            'high': [101, 103, 105, 104, 106],
-            'low': [99, 101, 103, 102, 104],
-            'trade_date': pd.date_range('2024-01-01', periods=5)
-        })
+        self.index_data = pd.DataFrame(
+            {
+                "close": [100, 102, 104, 103, 105],
+                "volume": [1000, 1100, 1200, 1050, 1300],
+                "high": [101, 103, 105, 104, 106],
+                "low": [99, 101, 103, 102, 104],
+                "trade_date": pd.date_range("2024-01-01", periods=5),
+            }
+        )
 
     def _create_test_index_data(self) -> pd.DataFrame:
         """创建测试指数数据"""
-        dates = pd.date_range('2024-01-01', periods=30, freq='D')
+        dates = pd.date_range("2024-01-01", periods=30, freq="D")
         np.random.seed(42)  # 固定随机种子
 
         # 创建上涨趋势数据
@@ -65,64 +67,73 @@ class TestMarketEnvJudgeService(BaseTestCase):
         returns = np.random.normal(0.01, 0.02, 30)  # 平均1%日收益率
         prices = base_price * np.cumprod(1 + returns)
 
-        return pd.DataFrame({
-            'close': prices,
-            'open': prices * np.random.uniform(0.99, 1.01, 30),
-            'high': prices * np.random.uniform(1.00, 1.03, 30),
-            'low': prices * np.random.uniform(0.97, 1.00, 30),
-            'volume': np.random.normal(1000000, 200000, 30),
-            'pct_chg': returns * 100,
-        }, index=dates)
+        return pd.DataFrame(
+            {
+                "close": prices,
+                "open": prices * np.random.uniform(0.99, 1.01, 30),
+                "high": prices * np.random.uniform(1.00, 1.03, 30),
+                "low": prices * np.random.uniform(0.97, 1.00, 30),
+                "volume": np.random.normal(1000000, 200000, 30),
+                "pct_chg": returns * 100,
+            },
+            index=dates,
+        )
 
     def _create_test_concept_data(self) -> pd.DataFrame:
         """创建测试概念数据"""
-        dates = pd.date_range('2024-01-01', periods=30, freq='D')
-        concepts = ['AI概念', '新能源', '半导体']
+        dates = pd.date_range("2024-01-01", periods=30, freq="D")
+        concepts = ["AI概念", "新能源", "半导体"]
 
         data = []
         for date in dates:
             for concept in concepts:
-                data.append({
-                    'trade_date': date.strftime('%Y%m%d'),
-                    'concept_name': concept,
-                    'close': np.random.uniform(50, 150),
-                    'pct_chg': np.random.normal(0, 3),
-                    'volume': np.random.normal(500000, 100000),
-                })
+                data.append(
+                    {
+                        "trade_date": date.strftime("%Y%m%d"),
+                        "concept_name": concept,
+                        "close": np.random.uniform(50, 150),
+                        "pct_chg": np.random.normal(0, 3),
+                        "volume": np.random.normal(500000, 100000),
+                    }
+                )
 
         return pd.DataFrame(data)
 
     def _create_test_macro_data(self) -> pd.DataFrame:
         """创建测试宏观数据"""
-        dates = pd.date_range('2024-01-01', periods=30, freq='D')
-        indicators = ['CPI', 'GDP增长率', '利率']
+        dates = pd.date_range("2024-01-01", periods=30, freq="D")
+        indicators = ["CPI", "GDP增长率", "利率"]
 
         data = []
         for date in dates:
             for indicator in indicators:
-                data.append({
-                    'trade_date': date.strftime('%Y%m%d'),
-                    'indicator_name': indicator,
-                    'value': np.random.uniform(1, 10),
-                })
+                data.append(
+                    {
+                        "trade_date": date.strftime("%Y%m%d"),
+                        "indicator_name": indicator,
+                        "value": np.random.uniform(1, 10),
+                    }
+                )
 
         return pd.DataFrame(data)
 
     def _create_test_industry_data(self) -> pd.DataFrame:
         """创建测试行业数据"""
-        dates = pd.date_range('2024-01-01', periods=30, freq='D')
-        industries = ['银行', '地产', '科技']
+        dates = pd.date_range("2024-01-01", periods=30, freq="D")
+        industries = ["银行", "地产", "科技"]
 
         data = []
         for date in dates:
             for industry in industries:
-                data.append({
-                    'trade_date': date.strftime('%Y%m%d'),
-                    'industry_name': industry,
-                    'close': np.random.uniform(80, 120),
-                    'pct_chg': np.random.normal(0, 2),
-                    'volume': np.random.normal(800000, 150000),
-                })
+                data.append(
+                    {
+                        "trade_date": date.strftime("%Y%m%d"),
+                        "industry_name": industry,
+                        "close": np.random.uniform(80, 120),
+                        "pct_chg": np.random.normal(0, 2),
+                        "volume": np.random.normal(800000, 150000),
+                    }
+                )
 
         return pd.DataFrame(data)
 
@@ -195,9 +206,11 @@ class TestMarketEnvJudgeService(BaseTestCase):
     def test_judge_market_state_invalid_data(self):
         """测试无效数据的处理"""
         # 缺少必要列的数据
-        invalid_data = pd.DataFrame({
-            'price': [100, 101, 102],  # 错误的列名
-        })
+        invalid_data = pd.DataFrame(
+            {
+                "price": [100, 101, 102],  # 错误的列名
+            }
+        )
 
         result = self.service.judge_market_state(
             index_data=invalid_data,
@@ -232,7 +245,7 @@ class TestMarketEnvJudgeService(BaseTestCase):
             assert 0.0 <= result.adaptation_score <= 1.0
             assert isinstance(result.performance_expectation, float)
             assert -1.0 <= result.performance_expectation <= 1.0
-            assert result.risk_level in ['low', 'medium', 'high']
+            assert result.risk_level in ["low", "medium", "high"]
             assert isinstance(result.recommended_position_size, float)
             assert 0.0 <= result.recommended_position_size <= 1.0
             assert isinstance(result.timestamp, datetime)
@@ -252,8 +265,7 @@ class TestMarketEnvJudgeService(BaseTestCase):
 
         # 测试稳健型交易员在牛市中的表现
         score = self.service.get_trader_environment_score(
-            trader_type=TraderType.STABLE,
-            market_state=market_state
+            trader_type=TraderType.STABLE, market_state=market_state
         )
         assert isinstance(score, TraderAdaptationContract)
         assert 0.0 <= score.adaptation_score <= 1.0
@@ -271,8 +283,7 @@ class TestMarketEnvJudgeService(BaseTestCase):
 
         # 测试趋势型交易员在震荡市中的表现
         score = self.service.get_trader_environment_score(
-            trader_type=TraderType.TREND,
-            market_state=sideways_state
+            trader_type=TraderType.TREND, market_state=sideways_state
         )
         assert isinstance(score, TraderAdaptationContract)
         assert 0.0 <= score.adaptation_score <= 1.0
@@ -294,8 +305,7 @@ class TestMarketEnvJudgeService(BaseTestCase):
 
             # 验证能正确处理每种环境
             score = self.service.get_trader_environment_score(
-                trader_type=TraderType.STABLE,
-                market_state=market_state
+                trader_type=TraderType.STABLE, market_state=market_state
             )
             assert isinstance(score, TraderAdaptationContract)
             assert score.environment == env
@@ -318,7 +328,7 @@ class TestMarketEnvJudgeService(BaseTestCase):
     def test_caching_functionality(self):
         """测试缓存功能"""
         # 启用缓存
-        with patch.object(self.service.config, 'enable_cache', True):
+        with patch.object(self.service.config, "enable_cache", True):
             # 第一次调用
             result1 = self.service.judge_market_state(
                 index_data=self.test_index_data,
@@ -347,7 +357,7 @@ class TestMarketEnvJudgeService(BaseTestCase):
     def test_model_fallback_strategy(self):
         """测试模型回退策略"""
         # 模拟模型未加载的情况
-        with patch.object(self.service, '_is_model_loaded', False):
+        with patch.object(self.service, "_is_model_loaded", False):
             result = self.service.judge_market_state(
                 index_data=self.test_index_data,
             )
@@ -369,7 +379,7 @@ class TestMarketEnvJudgeService(BaseTestCase):
                 index_data=index_data,
                 concept_data=concept_data,
                 macro_data=macro_data,
-                industry_data=industry_data
+                industry_data=industry_data,
             )
 
             # 所有情况都应该返回有效的默认结果

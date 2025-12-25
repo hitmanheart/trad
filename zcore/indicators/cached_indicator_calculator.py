@@ -72,7 +72,9 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             self._base_calculator.set_data_manager(data_manager)
 
     def calculate_single_indicator(
-        self, data: pd.DataFrame, config: dict[str, Any],
+        self,
+        data: pd.DataFrame,
+        config: dict[str, Any],
     ) -> pd.DataFrame:
         """计算单个技术指标（带缓存）
 
@@ -113,7 +115,9 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             raise
 
     def calculate_multiple_indicators(
-        self, data: pd.DataFrame, configs: list[dict[str, Any]],
+        self,
+        data: pd.DataFrame,
+        configs: list[dict[str, Any]],
     ) -> dict[str, pd.DataFrame]:
         """计算多个技术指标（带缓存）
 
@@ -159,7 +163,11 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
         """
         return self._base_calculator.calculate_batch_indicators(
-            symbols, configs, start_date, end_date, max_workers,
+            symbols,
+            configs,
+            start_date,
+            end_date,
+            max_workers,
         )
 
     def get_available_indicators(self) -> list[str]:
@@ -207,7 +215,10 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         self._cache_stats = {"hits": 0, "misses": 0, "errors": 0, "total_requests": 0}
 
     def calculate_indicator(
-        self, data: pd.DataFrame, indicator_name: str, **params,
+        self,
+        data: pd.DataFrame,
+        indicator_name: str,
+        **params,
     ) -> pd.DataFrame:
         """计算单一技术指标
 
@@ -224,7 +235,9 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         return self.calculate_single_indicator(data, config)
 
     def calculate_indicators(
-        self, data: pd.DataFrame, indicators: dict[str, dict[str, Any]],
+        self,
+        data: pd.DataFrame,
+        indicators: dict[str, dict[str, Any]],
     ) -> pd.DataFrame:
         """批量计算多个技术指标
 
@@ -282,7 +295,10 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
         """
         return self._base_calculator.register_indicator(
-            name, calculator_func, description, default_params,
+            name,
+            calculator_func,
+            description,
+            default_params,
         )
 
     def validate_indicator_params(self, indicator_name: str, params: dict[str, Any]) -> bool:
@@ -342,7 +358,8 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         ]
 
         config_str = json.dumps(
-            {"name": config["name"], "parameters": config.get("parameters", {})}, sort_keys=True,
+            {"name": config["name"], "parameters": config.get("parameters", {})},
+            sort_keys=True,
         )
 
         config_hash = hashlib.sha256(config_str.encode()).hexdigest()[:16]
@@ -497,7 +514,9 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         for symbol in symbols:
             try:
                 data = self.data_manager.get_stock_data(
-                    symbol=symbol, start_date=start_date, end_date=end_date,
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
                 )
 
                 if data is not None and not data.empty:

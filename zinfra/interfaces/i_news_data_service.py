@@ -23,6 +23,7 @@ class NewsType(Enum):
     COMPANY = "company"  # 公司新闻
     INDUSTRY = "industry"  # 行业新闻
 
+
 class INewsDataService(ABC):
     """新闻数据服务接口"""
 
@@ -54,7 +55,8 @@ class INewsDataService(ABC):
 
     @abstractmethod
     def dry_run_analysis_interface(
-        self, news_types: list[NewsType] | None = None,
+        self,
+        news_types: list[NewsType] | None = None,
     ) -> dict[str, Any]:
         """干运行分析"""
         """

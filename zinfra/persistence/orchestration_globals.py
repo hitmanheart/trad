@@ -20,9 +20,11 @@ data_service_registry = None
 data_orchestrator = None
 data_service_coordinator = None
 
+
 def initialize_orchestration_layer() -> dict[str, Any]:
     """Initialize orchestration layer components"""
     return {"status": "Orchestration layer components migrated to trad_backup project"}
+
 
 def _register_core_services():
     """Register core services"""
@@ -33,6 +35,7 @@ def _register_core_services():
     # data_types=news_service.get_supported_data_types(),
     # service_factory=lambda **kwargs: news_service, # Ignore any keyword arguments
     # config={"tools": []})
+
 
 def cleanup_orchestration_layer():
     """Clean up orchestration layer components"""
@@ -45,6 +48,7 @@ def cleanup_orchestration_layer():
         data_service_coordinator = None
     if data_service_registry:
         data_service_registry = None
+
 
 # Auto-initialize on module import
 try:

@@ -15,6 +15,7 @@ except ImportError:
     class MarketEnvJudge:
         pass
 
+
 # 创建占位符logger
 logger = None
 
@@ -26,6 +27,7 @@ try:
 except (ImportError, AttributeError):
     # 如果导入失败，使用标准logging
     import logging
+
     logger = logging.getLogger(__name__)
 
 
@@ -140,9 +142,7 @@ class DynamicParameterAdjuster:
                     market_state, confidence = market_state_result[0], market_state_result[1]
                 else:
                     market_state, confidence = (
-                        market_state_result[0]
-                        if market_state_result
-                        else ("unknown", 0.0)
+                        market_state_result[0] if market_state_result else ("unknown", 0.0)
                     )
             else:
                 logger.error("Market judge does not have judge_market_state method")
@@ -166,9 +166,8 @@ class DynamicParameterAdjuster:
         suggested_params = self.current_strategy_config.copy()
         applied_rule = "none"
         for rule_name, rule in self.adjustment_rules.items():
-            if (
-                rule.get("market_state") == market_state
-                and confidence >= rule.get("confidence_threshold", 0.7)
+            if rule.get("market_state") == market_state and confidence >= rule.get(
+                "confidence_threshold", 0.7
             ):
                 adjustments = rule.get("adjustments", {})
                 for param, adjustment in adjustments.items():

@@ -1,6 +1,5 @@
 """
 共享契约层 (Shared Contracts Layer)
-
 设计原则：
 1. 契约定义的单一真实来源 (SSOT)
 2. 跨模块接口标准化
@@ -16,67 +15,78 @@
 - UI契约：界面组件与交互
 """
 
-# 数据相关契约
-from .coverage_analysis_config import *
-from .coverage_analysis_contract import *
-from .data_management_components_contract import *
-from .data_operation_service_contract import *
-from .data_persistence_contract import *
+from __future__ import annotations
 
-# 评估相关契约
-from .evaluation_contracts import *
-from .evaluation_mode_interface_contract import *
+from share.types.training_types import TrainingMode
 
-# 监控与分析契约
-from .evolution_monitoring_contracts import *
-from .fund_behavior_analysis_contract import *
-from .market_env_contracts import *
-from .opponent_analyzer_contract import *
-from .progress_renderer_contract import *
-
-# 工具契约
-from .refactor_contracts import *
-from .reward_function_contracts import *
-
-# RL相关契约
-from .rl_environment_contracts import *
-from .rl_evaluation_contracts import *
-from .symbol_service_contracts import *
-
-# 训练相关契约
-from .training_contracts import *
-from .training_orchestrator_schema import *
-
-# UI相关契约
-from .ui_components import *
-from .unified_evaluator_schema import *
+from .coverage_analysis_config import CoverageAnalysisConfig
+from .evaluation_contracts import EvaluationConfig, EvaluationResult
+from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
+from .evolution_monitoring_contracts import EvolutionSummaryStats, EvolutionTimeRange
+from .market_env_contracts import (
+    ConceptDataContract,
+    IndexDataContract,
+    MarketEnvJudgeOutputContract,
+)
+from .opponent_analyzer_contract import POSITION_RULES, STOCK_WEIGHT_RULES
+from .progress_renderer_contract import ProgressInfo
+from .reward_function_contracts import RewardFunctionConfig, RewardFunctionType
+from .rl_environment_contracts import (
+    EnhancedRLModelConfig,
+    RLAlgorithmType,
+    RLEnvironmentConfig,
+    RLEnvironmentType,
+)
+from .rl_evaluation_contracts import EnhancedIndividualConfig, RLEvaluationConfig
+from .symbol_service_contracts import SymbolServiceConfig, SymbolSource
+from .training_contracts import EvaluationMetrics, TrainingAlgorithm, TrainingConfig, TrainingResult
+from .training_orchestrator_schema import TrainingOrchestratorConfig, TrainingOrchestratorInterface
+from .ui_components import ComponentStatus, ExtendedPageFactory, RenderContext, SubPageComponent
+from .unified_evaluator_schema import IEvaluator, PerformanceMetrics
 
 __all__ = [
     # 数据契约
-    "IndexDataContract", "ConceptDataContract", "MarketEnvJudgeOutputContract",
-
+    "IndexDataContract",
+    "ConceptDataContract",
+    "MarketEnvJudgeOutputContract",
     # 评估契约
-    "EvaluationConfig", "EvaluationResult", "EvaluationMode", "EvaluatorType",
-    "MetricType", "PerformanceMetrics", "IEvaluator",
-
+    "EvaluationConfig",
+    "EvaluationResult",
+    "EvaluationMode",
+    "EvaluatorType",
+    "MetricType",
+    "PerformanceMetrics",
+    "IEvaluator",
     # 训练契约
-    "TrainingConfig", "TrainingResult", "TrainingAlgorithm", "TrainingMode",
-    "EvaluationMetrics", "TrainingOrchestrator", "TrainingOrchestratorConfig",
-
+    "TrainingConfig",
+    "TrainingResult",
+    "TrainingAlgorithm",
+    "TrainingMode",
+    "EvaluationMetrics",
+    "TrainingOrchestratorInterface",
+    "TrainingOrchestratorConfig",
     # RL契约
-    "RLEnvironmentConfig", "RLEnvironmentType", "RLAlgorithmType",
-    "EnhancedRLModelConfig", "RLEvaluationConfig", "EnhancedIndividualConfig",
-    "RewardFunctionConfig", "RewardFunctionType", "RewardCalculationMode",
-
+    "RLEnvironmentConfig",
+    "RLEnvironmentType",
+    "RLAlgorithmType",
+    "EnhancedRLModelConfig",
+    "RLEvaluationConfig",
+    "EnhancedIndividualConfig",
+    "RewardFunctionConfig",
+    "RewardFunctionType",
     # 监控契约
-    "EvolutionSummaryStats", "EvolutionTimeRange", "CoverageAnalysisConfig",
-    "CoverageAnalysisContract", "FundBehaviorAnalysisContract",
-    "OpponentAnalyzerContract", "STOCK_WEIGHT_RULES", "POSITION_RULES",
-
+    "EvolutionSummaryStats",
+    "EvolutionTimeRange",
+    "CoverageAnalysisConfig",
+    "STOCK_WEIGHT_RULES",
+    "POSITION_RULES",
     # UI契约
-    "RenderContext", "SubPageComponent", "ExtendedPageFactory",
-    "ComponentStatus", "ProgressInfo",
-
-    # 工具契约
-    "RefactorContract", "SymbolServiceConfig", "SymbolSource"
+    "RenderContext",
+    "SubPageComponent",
+    "ExtendedPageFactory",
+    "ComponentStatus",
+    "ProgressInfo",
+    # Symbol契约
+    "SymbolServiceConfig",
+    "SymbolSource",
 ]

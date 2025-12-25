@@ -1,5 +1,4 @@
-"""新闻政策机器学习配置
-"""
+"""新闻政策机器学习配置"""
 
 import os
 from typing import Any

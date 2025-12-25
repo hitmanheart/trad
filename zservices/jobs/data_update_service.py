@@ -32,7 +32,9 @@ class DataUpdateService:
 
     # ---------------------------- 对外接口(核心测试点) ----------------------------
     def execute_plan(
-        self, plan: dict[str, list[dict[str, str]]] | None, trace_id: str | None = None,
+        self,
+        plan: dict[str, list[dict[str, str]]] | None,
+        trace_id: str | None = None,
     ) -> bool:
         """离线下载计划:
         - 输入: symbol -> [{start, end}, ...]

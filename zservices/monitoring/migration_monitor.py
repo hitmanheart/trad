@@ -18,8 +18,10 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+
 class MigrationStage(Enum):
     """迁移阶段枚举"""
+
     PREPARATION = "preparation"  # 准备阶段
     VALIDATION = "validation"  # 验证阶段
     MIGRATION = "migration"  # 迁移阶段
@@ -31,6 +33,7 @@ class MigrationStage(Enum):
 
 class AlertLevel(Enum):
     """告警级别枚举"""
+
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
@@ -40,6 +43,7 @@ class AlertLevel(Enum):
 @dataclass
 class AlertRule:
     """告警规则"""
+
     name: str
     condition: str
     level: AlertLevel
@@ -66,6 +70,7 @@ class AlertRule:
 @dataclass
 class MigrationMetrics:
     """迁移指标"""
+
     total_items: int = 0
     processed_items: int = 0
     failed_items: int = 0
@@ -104,6 +109,7 @@ class MigrationMetrics:
 @dataclass
 class MigrationStatus:
     """迁移状态"""
+
     migration_id: str
     stage: MigrationStage
     status: str
@@ -142,6 +148,7 @@ class MigrationStatus:
 
 class MigrationMonitor:
     """迁移监控器"""
+
     def __init__(self, alert_callback: Callable | None = None):
         """初始化迁移监控器"""
         """
@@ -160,31 +167,36 @@ class MigrationMonitor:
     def _setup_default_alert_rules(self) -> None:
         """设置默认告警规则"""
         self._alert_rules = {
-            "low_success_rate": AlertRule("低成功率告警",
+            "low_success_rate": AlertRule(
+                "低成功率告警",
                 condition="success_rate < threshold",
                 level=AlertLevel.WARNING,
                 threshold=0.95,
                 description="迁移成功率低于95%",
             ),
-            "high_failure_rate": AlertRule("高失败率告警",
+            "high_failure_rate": AlertRule(
+                "高失败率告警",
                 condition="failed_items / processed_items > threshold",
                 level=AlertLevel.ERROR,
                 threshold=0.05,
                 description="迁移失败率高于5%",
             ),
-            "slow_processing": AlertRule("处理速度慢告警",
+            "slow_processing": AlertRule(
+                "处理速度慢告警",
                 condition="processing_rate < threshold",
                 level=AlertLevel.WARNING,
                 threshold=10.0,
                 description="处理速度低于每秒10",
             ),
-            "high_memory_usage": AlertRule("高内存使用告警",
+            "high_memory_usage": AlertRule(
+                "高内存使用告警",
                 condition="memory_usage_mb > threshold",
                 level=AlertLevel.WARNING,
                 threshold=1000.0,
                 description="内存使用超过1GB",
             ),
-            "migration_timeout": AlertRule("迁移超时告警",
+            "migration_timeout": AlertRule(
+                "迁移超时告警",
                 condition="elapsed_time > threshold",
                 level=AlertLevel.ERROR,
                 threshold=3600.0,

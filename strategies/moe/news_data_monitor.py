@@ -31,10 +31,27 @@ class NewsDataQualityMonitor:
         self.required_fields = config.get("required_fields", ["title", "content", "published_at"])
 
         # 相关性关键词（可从配置文件加载）
-        self.relevance_keywords = config.get("relevance_keywords", [
-            "股票", "交易", "投资", "市场", "金融", "证券", "基金", "期货",
-            "涨跌", "收益", "风险", "政策", "监管", "上市", "财报", "业绩",
-        ])
+        self.relevance_keywords = config.get(
+            "relevance_keywords",
+            [
+                "股票",
+                "交易",
+                "投资",
+                "市场",
+                "金融",
+                "证券",
+                "基金",
+                "期货",
+                "涨跌",
+                "收益",
+                "风险",
+                "政策",
+                "监管",
+                "上市",
+                "财报",
+                "业绩",
+            ],
+        )
 
         logger.info(f"新闻数据质量监控器初始化完成，质量阈值: {self.quality_threshold}")
 
@@ -62,11 +79,13 @@ class NewsDataQualityMonitor:
             relevance = self._check_relevance(news_data)
 
             # 综合评分（可调整权重）
-            quality_score = (completeness * 0.4 + timeliness * 0.3 + relevance * 0.3)
+            quality_score = completeness * 0.4 + timeliness * 0.3 + relevance * 0.3
 
-            logger.debug(f"新闻质量评估: 完整性={completeness:.2f}, "
-                        f"时效性={timeliness:.2f}, 相关性={relevance:.2f}, "
-                        f"综合评分={quality_score:.2f}")
+            logger.debug(
+                f"新闻质量评估: 完整性={completeness:.2f}, "
+                f"时效性={timeliness:.2f}, 相关性={relevance:.2f}, "
+                f"综合评分={quality_score:.2f}"
+            )
 
             return quality_score
 
@@ -84,7 +103,13 @@ class NewsDataQualityMonitor:
             是否使用该新闻数据
 
         """
-        quality_score = self.assess_news_quality(news_data)
+        if "quality_score" in news_data:
+            try:
+                quality_score = float(news_data["quality_score"])
+            except Exception:
+                quality_score = 0.0
+        else:
+            quality_score = self.assess_news_quality(news_data)
         should_use = quality_score >= self.quality_threshold
 
         if not should_use:
@@ -139,14 +164,15 @@ class NewsDataQualityMonitor:
                 missing_fields.append(field)
 
         # 基础完整性评分
-        field_completeness = (
-            len(self.required_fields) - len(missing_fields)
-        ) / len(self.required_fields)
+        field_completeness = (len(self.required_fields) - len(missing_fields)) / len(
+            self.required_fields
+        )
 
         # 检查内容长度
         content = news_data.get("content", "")
         content_completeness = (
-            1.0 if len(content) >= self.min_content_length
+            1.0
+            if len(content) >= self.min_content_length
             else len(content) / self.min_content_length
         )
 
@@ -156,9 +182,7 @@ class NewsDataQualityMonitor:
 
         # 综合完整性评分
         completeness = (
-            field_completeness * 0.5 +
-            content_completeness * 0.3 +
-            title_completeness * 0.2
+            field_completeness * 0.5 + content_completeness * 0.3 + title_completeness * 0.2
         )
 
         return min(completeness, 1.0)

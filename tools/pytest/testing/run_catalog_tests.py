@@ -106,7 +106,8 @@ class CatalogTestRunner:
                 # 运行测试
                 result = subprocess.run(
                     cmd,
-                    check=False, cwd=self.project_root,
+                    check=False,
+                    cwd=self.project_root,
                     capture_output=True,
                     text=True,
                     timeout=300,  # 5分钟超时
@@ -166,7 +167,8 @@ class CatalogTestRunner:
         try:
             result = subprocess.run(
                 docker_cmd,
-                check=False, cwd=self.project_root,
+                check=False,
+                cwd=self.project_root,
                 timeout=600,  # 10分钟超时
             )
 

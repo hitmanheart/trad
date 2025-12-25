@@ -7,8 +7,7 @@ logger = get_logger(__name__)
 
 
 class PerformanceRetriever:
-    """负责从性能数据库（如MongoDB）中检索策略的历史表现数据。
-    """
+    """负责从性能数据库（如MongoDB）中检索策略的历史表现数据。"""
 
     def __init__(self, db_config: dict | None):
         """初始化数据库连接。

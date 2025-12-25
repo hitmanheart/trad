@@ -154,7 +154,10 @@ class ValidationRegistry:
         return None
 
     def validate_data_with_cache(
-        self, contract_name: str, data: dict[str, Any], version: str = "latest",
+        self,
+        contract_name: str,
+        data: dict[str, Any],
+        version: str = "latest",
     ) -> ContractValidationResult:
         """带缓存的数据验证"""
         contract = self.get_data_contract(contract_name, version)
@@ -265,7 +268,10 @@ def register_service_contract(contract: ServiceContract) -> None:
 
 
 def validate_data(
-    contract_name: str, data: dict[str, Any], version: str = "latest", use_cache: bool = True,
+    contract_name: str,
+    data: dict[str, Any],
+    version: str = "latest",
+    use_cache: bool = True,
 ) -> ContractValidationResult:
     """验证数据（全局函数）"""
     if use_cache:
@@ -306,9 +312,7 @@ def get_validation_metrics() -> dict[str, Any]:
         "avg_validation_time": metrics.avg_validation_time,
         "max_validation_time": metrics.max_validation_time,
         "min_validation_time": (
-            metrics.min_validation_time
-            if metrics.min_validation_time != float("inf")
-            else 0.0
+            metrics.min_validation_time if metrics.min_validation_time != float("inf") else 0.0
         ),
         "contract_stats": metrics.contract_stats,
         "config": {

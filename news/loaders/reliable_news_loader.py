@@ -7,7 +7,7 @@
 from datetime import datetime
 from typing import Any
 
-import requests
+import requests  # type: ignore[import-untyped]
 
 from news.loaders.base_news_loader import BaseNewsLoader
 from zinfra.logging.log_config import get_logger
@@ -32,7 +32,10 @@ class ReliableNewsLoader(BaseNewsLoader):
         self.category = "综合"
 
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, **kwargs,
+        self,
+        start_date: str = None,
+        end_date: str = None,
+        **kwargs,
     ) -> list[dict[str, Any]]:
         """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 

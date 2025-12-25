@@ -2,6 +2,7 @@
 验证监控系统中持久化适配器的完整集成
 测试数据从监控收集到持久化存储的端到端流程
 """
+
 import os
 import shutil
 import tempfile
@@ -104,7 +105,10 @@ class TestMonitoringPersistenceIntegration:
         }
 
     def test_file_system_integration_complete_workflow(
-        self, temp_dir, sample_traders, sample_generation_data,
+        self,
+        temp_dir,
+        sample_traders,
+        sample_generation_data,
     ):
         """测试文件系统适配器的完整工作流程"""
         # 创建文件系统适配器
@@ -199,7 +203,10 @@ class TestMonitoringPersistenceIntegration:
 
     @patch("autogen.persistence.mongo_adapter.MongoClient")
     def test_mongo_adapter_integration_mock(
-        self, mock_client, sample_traders, sample_generation_data,
+        self,
+        mock_client,
+        sample_traders,
+        sample_generation_data,
     ):
         """测试MongoDB适配器集成（使用Mock）"""
         # 设置Mock
@@ -237,7 +244,9 @@ class TestMonitoringPersistenceIntegration:
 
     @patch("autogen.persistence.mongo_adapter.MongoClient")
     def test_result_persistence_compatibility_integration(
-        self, mock_client, sample_generation_data,
+        self,
+        mock_client,
+        sample_generation_data,
     ):
         """测试ResultPersistence兼容性集成"""
         # 设置Mock
@@ -264,7 +273,9 @@ class TestMonitoringPersistenceIntegration:
         assert result_id == "507f1f77bcf86cd799439012"
 
         # 测试兼容性接口（使用legacy方法）
-        legacy_result = adapter.save_generation_results_legacy(1, {"trader1": "strategy1"}, {"trader1": ["pop1"]})
+        legacy_result = adapter.save_generation_results_legacy(
+            1, {"trader1": "strategy1"}, {"trader1": ["pop1"]}
+        )
         assert legacy_result == "507f1f77bcf86cd799439012"
 
         # 测试监控数据保存

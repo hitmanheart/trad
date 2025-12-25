@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 from ..exceptions import FileSystemError as FileOperationError, ValidationError
 
@@ -25,26 +25,23 @@ class FileUtils:
         self.logger = logging.getLogger(__name__)
 
         # 支持的编码格式
-        self._supported_encodings = [
-            'utf-8', 'utf-8-sig', 'gbk', 'gb2312', 'latin-1', 'ascii'
-        ]
+        self._supported_encodings = ["utf-8", "utf-8-sig", "gbk", "gb2312", "latin-1", "ascii"]
 
         # 支持的文件格式
         self._supported_formats = {
-            'json': ['.json'],
-            'yaml': ['.yaml', '.yml'],
-            'csv': ['.csv'],
-            'txt': ['.txt'],
-            'xml': ['.xml'],
-            'ini': ['.ini', '.cfg', '.conf']
+            "json": [".json"],
+            "yaml": [".yaml", ".yml"],
+            "csv": [".csv"],
+            "txt": [".txt"],
+            "xml": [".xml"],
+            "ini": [".ini", ".cfg", ".conf"],
         }
 
         self.logger.info("文件工具类初始化完成")
 
-    def read_file(self,
-                  file_path: str | Path,
-                  encoding: str = 'utf-8',
-                  as_lines: bool = False) -> str | list[str]:
+    def read_file(
+        self, file_path: str | Path, encoding: str = "utf-8", as_lines: bool = False
+    ) -> str | list[str]:
         """读取文件内容
 
         Args:
@@ -78,11 +75,13 @@ class FileUtils:
             self.logger.error(f"读取文件失败: {file_path}: {e}")
             raise FileOperationError(f"读取文件失败: {file_path}") from e
 
-    def write_file(self,
-                   file_path: str | Path,
-                   content: str | list[str],
-                   encoding: str = 'utf-8',
-                   mode: str = 'w') -> bool:
+    def write_file(
+        self,
+        file_path: str | Path,
+        content: str | list[str],
+        encoding: str = "utf-8",
+        mode: str = "w",
+    ) -> bool:
         """写入文件内容
 
         Args:
@@ -137,11 +136,13 @@ class FileUtils:
             self.logger.error(f"读取JSON文件失败: {file_path}: {e}")
             raise FileOperationError(f"读取JSON文件失败: {file_path}") from e
 
-    def write_json(self,
-                   file_path: str | Path,
-                   data: dict[str, Any],
-                   indent: int = 4,
-                   ensure_ascii: bool = False) -> bool:
+    def write_json(
+        self,
+        file_path: str | Path,
+        data: dict[str, Any],
+        indent: int = 4,
+        ensure_ascii: bool = False,
+    ) -> bool:
         """写入JSON文件
 
         Args:
@@ -181,10 +182,9 @@ class FileUtils:
             self.logger.error(f"读取YAML文件失败: {file_path}: {e}")
             raise FileOperationError(f"读取YAML文件失败: {file_path}") from e
 
-    def write_yaml(self,
-                   file_path: str | Path,
-                   data: dict[str, Any],
-                   default_flow_style: bool = False) -> bool:
+    def write_yaml(
+        self, file_path: str | Path, data: dict[str, Any], default_flow_style: bool = False
+    ) -> bool:
         """写入YAML文件
 
         Args:
@@ -203,9 +203,7 @@ class FileUtils:
             self.logger.error(f"写入YAML文件失败: {file_path}: {e}")
             raise FileOperationError(f"写入YAML文件失败: {file_path}") from e
 
-    def copy_file(self,
-                  source_path: str | Path,
-                  target_path: str | Path) -> bool:
+    def copy_file(self, source_path: str | Path, target_path: str | Path) -> bool:
         """复制文件
 
         Args:
@@ -235,9 +233,7 @@ class FileUtils:
             self.logger.error(f"复制文件失败: {source_path} -> {target_path}: {e}")
             raise FileOperationError(f"复制文件失败: {source_path} -> {target_path}") from e
 
-    def move_file(self,
-                  source_path: str | Path,
-                  target_path: str | Path) -> bool:
+    def move_file(self, source_path: str | Path, target_path: str | Path) -> bool:
         """移动文件
 
         Args:
@@ -294,10 +290,9 @@ class FileUtils:
             self.logger.error(f"删除文件失败: {file_path}: {e}")
             raise FileOperationError(f"删除文件失败: {file_path}") from e
 
-    def create_temp_file(self,
-                         suffix: str = '.tmp',
-                         prefix: str = 'temp_',
-                         content: str | None = None) -> Path:
+    def create_temp_file(
+        self, suffix: str = ".tmp", prefix: str = "temp_", content: str | None = None
+    ) -> Path:
         """创建临时文件
 
         Args:
@@ -311,11 +306,7 @@ class FileUtils:
         try:
             # 创建临时文件
             with tempfile.NamedTemporaryFile(
-                mode='w',
-                suffix=suffix,
-                prefix=prefix,
-                delete=False,
-                encoding='utf-8'
+                mode="w", suffix=suffix, prefix=prefix, delete=False, encoding="utf-8"
             ) as temp_file:
                 temp_path = Path(temp_file.name)
 
@@ -350,16 +341,16 @@ class FileUtils:
 
             # 构建文件信息
             file_info = {
-                'path': str(file_path),
-                'name': file_path.name,
-                'size': stat_info.st_size,
-                'created_time': stat_info.st_ctime,
-                'modified_time': stat_info.st_mtime,
-                'accessed_time': stat_info.st_atime,
-                'is_file': file_path.is_file(),
-                'is_directory': file_path.is_dir(),
-                'extension': file_path.suffix,
-                'parent': str(file_path.parent)
+                "path": str(file_path),
+                "name": file_path.name,
+                "size": stat_info.st_size,
+                "created_time": stat_info.st_ctime,
+                "modified_time": stat_info.st_mtime,
+                "accessed_time": stat_info.st_atime,
+                "is_file": file_path.is_file(),
+                "is_directory": file_path.is_dir(),
+                "extension": file_path.suffix,
+                "parent": str(file_path.parent),
             }
 
             return file_info
@@ -463,9 +454,9 @@ class FileUtils:
 _default_file_utils = FileUtils()
 
 
-def read_file(file_path: str | Path,
-              encoding: str = 'utf-8',
-              as_lines: bool = False) -> str | list[str]:
+def read_file(
+    file_path: str | Path, encoding: str = "utf-8", as_lines: bool = False
+) -> str | list[str]:
     """全局读取文件内容
 
     Args:
@@ -479,10 +470,9 @@ def read_file(file_path: str | Path,
     return _default_file_utils.read_file(file_path, encoding, as_lines)
 
 
-def write_file(file_path: str | Path,
-               content: str | list[str],
-               encoding: str = 'utf-8',
-               mode: str = 'w') -> bool:
+def write_file(
+    file_path: str | Path, content: str | list[str], encoding: str = "utf-8", mode: str = "w"
+) -> bool:
     """全局写入文件内容
 
     Args:
@@ -509,10 +499,9 @@ def read_json(file_path: str | Path) -> dict[str, Any]:
     return _default_file_utils.read_json(file_path)
 
 
-def write_json(file_path: str | Path,
-               data: dict[str, Any],
-               indent: int = 4,
-               ensure_ascii: bool = False) -> bool:
+def write_json(
+    file_path: str | Path, data: dict[str, Any], indent: int = 4, ensure_ascii: bool = False
+) -> bool:
     """全局写入JSON文件
 
     Args:
@@ -539,9 +528,9 @@ def read_yaml(file_path: str | Path) -> dict[str, Any]:
     return _default_file_utils.read_yaml(file_path)
 
 
-def write_yaml(file_path: str | Path,
-                data: dict[str, Any],
-                default_flow_style: bool = False) -> bool:
+def write_yaml(
+    file_path: str | Path, data: dict[str, Any], default_flow_style: bool = False
+) -> bool:
     """全局写入YAML文件
 
     Args:
@@ -593,9 +582,9 @@ def delete_file(file_path: str | Path) -> bool:
     return _default_file_utils.delete_file(file_path)
 
 
-def create_temp_file(suffix: str = '.tmp',
-                    prefix: str = 'temp_',
-                    content: str | None = None) -> Path:
+def create_temp_file(
+    suffix: str = ".tmp", prefix: str = "temp_", content: str | None = None
+) -> Path:
     """全局创建临时文件
 
     Args:

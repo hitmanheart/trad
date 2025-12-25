@@ -10,6 +10,7 @@ from ..exceptions import ValidationError
 # 定义本地异常类，避免对zcore的直接依赖
 class CircularDependencyError(Exception):
     """循环依赖错误"""
+
     pass
 
 
@@ -87,7 +88,7 @@ class ServiceRegistry:
         for service_type in service_types:
             try:
                 service = self.resolve(service_type)
-                if hasattr(service, 'initialize'):
+                if hasattr(service, "initialize"):
                     service.initialize()
             except Exception as e:
                 raise ValidationError(f"服务初始化失败: {service_type.__name__}: {e}") from e
@@ -181,7 +182,7 @@ class ServiceRegistry:
         return service_types
 
     @classmethod
-    def create_service_registry(cls) -> 'ServiceRegistry':
+    def create_service_registry(cls) -> "ServiceRegistry":
         """创建服务注册器实例
 
         Args:

@@ -41,14 +41,14 @@ def render_simplified_download_tab() -> None:
                     "pending": "待更新",
                     "running": "更新中",
                     "completed": "已完成",
-                    "failed": "失败"
+                    "failed": "失败",
                 }.get(status, "未知")
 
                 status_color = {
                     "pending": "⏰",
                     "running": "⏳",
                     "completed": "✅",
-                    "failed": "❌"
+                    "failed": "❌",
                 }.get(status, "❓")
 
                 st.metric("今日状态", f"{status_color} {status_text}")
@@ -64,7 +64,9 @@ def render_simplified_download_tab() -> None:
             with col3:
                 update_time = today_status.get("update_time")
                 if update_time:
-                    st.metric("更新时间", update_time[:10] if len(update_time) > 10 else update_time)
+                    st.metric(
+                        "更新时间", update_time[:10] if len(update_time) > 10 else update_time
+                    )
                 else:
                     st.metric("更新时间", "-")
 
@@ -81,7 +83,7 @@ def render_simplified_download_tab() -> None:
                 use_container_width=True,
                 disabled=button_disabled,
                 help=button_help,
-                key="manual_daily_update"
+                key="manual_daily_update",
             ):
                 with st.spinner("正在触发当日更新..."):
                     result = web_service.trigger_daily_update()
@@ -140,10 +142,10 @@ def render_simplified_download_tab() -> None:
                 years = st.slider(
                     "选择年数",
                     min_value=0.08,  # 1个月
-                    max_value=5.0,   # 5年
+                    max_value=5.0,  # 5年
                     value=3.0,
                     step=0.08,
-                    help="0.08 = 1个月, 0.25 = 3个月, 1.0 = 1年"
+                    help="0.08 = 1个月, 0.25 = 3个月, 1.0 = 1年",
                 )
 
                 # 显示对应的月数
@@ -163,7 +165,7 @@ def render_simplified_download_tab() -> None:
                 f"📥 开始下载近{years:.2f}年数据",
                 type="primary",
                 use_container_width=True,
-                key="initial_download"
+                key="initial_download",
             ):
                 # 显示进度条占位
                 progress_bar = st.progress(0)
@@ -177,8 +179,7 @@ def render_simplified_download_tab() -> None:
 
                 with st.spinner("正在下载数据..."):
                     result = web_service.download_initial_data(
-                        years=years,
-                        progress_callback=progress_callback
+                        years=years, progress_callback=progress_callback
                     )
 
                     if result.get("status") == "success":
@@ -236,18 +237,18 @@ def render_simplified_download_tab() -> None:
                 if missing_count > 0 and missing_count <= 10:
                     st.markdown("---")
 
-                    mode = st.radio(
+                    st.radio(
                         "补充模式",
                         ["missing_only", "redownload_all"],
                         format_func=lambda x: "仅缺失数据" if x == "missing_only" else "全部重下",
-                        key="补充_mode"
+                        key="补充_mode",
                     )
 
                     if st.button(
                         f"🚀 开始补充 ({missing_count} 天)",
                         type="primary",
                         use_container_width=True,
-                        key="start_补充"
+                        key="start_补充",
                     ):
                         # 显示进度
                         progress_bar = st.progress(0)

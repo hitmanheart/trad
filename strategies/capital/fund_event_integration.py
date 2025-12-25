@@ -97,7 +97,8 @@ class FundEventIntegration:
 
         # 触发即时训练
         await self.training_coordinator.schedule_immediate_training(
-            task_name=task_name, parameters=parameters,
+            task_name=task_name,
+            parameters=parameters,
         )
 
     async def _log_event_audit(self, event: dict[str, Any], response_plan: dict[str, Any]):

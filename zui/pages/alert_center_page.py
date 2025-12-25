@@ -119,6 +119,7 @@ class AlertCenterPage(BasePage):
                     delta_color=metric.get("delta_color", "normal"),
                 )
 
+
 # Page Factory兼容的render函数
 def render_alert_center():
     """渲染告警中心页面（Page Factory入口）"""

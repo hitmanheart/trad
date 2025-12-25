@@ -6,14 +6,15 @@ Centralized configuration for all metrics displayed across different pages
 """
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, overload
 
 
 @dataclass
 class MetricConfig:
     """Configuration for a single metric"""
+
     label: str
-    help: str
+    help: str = ""
     help_text: str | None = None
     delta_color: str | None = None
     format_type: str = "default"  # default, percentage, bytes, count
@@ -37,23 +38,19 @@ class MetricsConfigManager:
         MetricConfig(
             label="系统状态",
             help="当前系统整体运行状态，包括核心服务和模块健康度",
-            delta_color="normal"
+            delta_color="normal",
         ),
         MetricConfig(
-            label="运行时间",
-            help="系统连续运行时间，反映系统稳定性",
-            format_type="duration"
+            label="运行时间", help="系统连续运行时间，反映系统稳定性", format_type="duration"
         ),
         MetricConfig(
             label="活跃模块",
             help="当前正在运行的功能模块数量与总模块数的比例",
-            format_type="fraction"
+            format_type="fraction",
         ),
         MetricConfig(
-            label="连接数",
-            help="当前活跃的网络连接数量，反映系统负载情况",
-            format_type="count"
-        )
+            label="连接数", help="当前活跃的网络连接数量，反映系统负载情况", format_type="count"
+        ),
     ]
 
     RESOURCE_MONITORING_METRICS = [
@@ -61,26 +58,26 @@ class MetricsConfigManager:
             label="CPU使用率",
             help="当前CPU使用率，反映系统计算负载趋势",
             format_type="percentage",
-            unit="%"
+            unit="%",
         ),
         MetricConfig(
             label="内存使用率",
             help="当前内存使用率，监控内存资源消耗情况",
             format_type="percentage",
-            unit="%"
+            unit="%",
         ),
         MetricConfig(
             label="磁盘使用率",
             help="当前磁盘空间使用率，预防存储空间不足",
             format_type="percentage",
-            unit="%"
+            unit="%",
         ),
         MetricConfig(
             label="网络流量",
             help="当前网络流量使用情况，监控网络带宽消耗",
             format_type="bytes",
-            unit="MB/s"
-        )
+            unit="MB/s",
+        ),
     ]
 
     # Background Service Page Metrics
@@ -89,55 +86,57 @@ class MetricsConfigManager:
             label="运行中服务",
             help="当前正在运行的后台服务数量",
             format_type="count",
-            delta_color="normal"
+            delta_color="normal",
         ),
         MetricConfig(
             label="停止服务",
             help="当前已停止的后台服务数量",
             format_type="count",
-            delta_color="off"
+            delta_color="off",
         ),
         MetricConfig(
             label="异常服务",
             help="当前出现异常的后台服务数量，需要关注",
             format_type="count",
-            delta_color="inverse"
+            delta_color="inverse",
         ),
-        MetricConfig(
-            label="总服务数",
-            help="系统中配置的后台服务总数量",
-            format_type="count"
-        )
+        MetricConfig(label="总服务数", help="系统中配置的后台服务总数量", format_type="count"),
     ]
 
     # Evolution Monitoring Page Metrics
     EVOLUTION_OVERVIEW_METRICS = [
         MetricConfig(
-            label="当前代数",
-            help="进化算法当前运行的代数，反映算法进展",
-            format_type="count"
+            label="当前代数", help="进化算法当前运行的代数，反映算法进展", format_type="count"
         ),
         MetricConfig(
             label="最佳适应度",
             help="当前代数中的最佳适应度值，反映优化效果",
-            format_type="percentage"
+            format_type="percentage",
         ),
         MetricConfig(
-            label="活跃部落",
-            help="当前参与进化的部落数量，反映算法多样性",
-            format_type="count"
+            label="活跃部落", help="当前参与进化的部落数量，反映算法多样性", format_type="count"
         ),
         MetricConfig(
-            label="收敛状态",
-            help="算法收敛状态，判断是否需要调整参数",
-            format_type="status"
-        )
+            label="收敛状态", help="算法收敛状态，判断是否需要调整参数", format_type="status"
+        ),
     ]
+
+    @classmethod
+    @overload
+    def get_metrics_config(
+        cls, page_type: str, section: None = None
+    ) -> dict[str, list["MetricConfig"]]:
+        ...
+
+    @classmethod
+    @overload
+    def get_metrics_config(cls, page_type: str, section: str) -> list["MetricConfig"]:
+        ...
 
     @classmethod
     def get_metrics_config(
         cls, page_type: str, section: str | None = None
-    ) -> dict[str, list[MetricConfig]] | list[MetricConfig]:
+    ) -> dict[str, list["MetricConfig"]] | list["MetricConfig"]:
         """
         Get metrics configuration for specific page and section
 
@@ -152,15 +151,13 @@ class MetricsConfigManager:
         config_map = {
             "system_overview": {
                 "status": cls.SYSTEM_STATUS_METRICS,
-                "resource": cls.RESOURCE_MONITORING_METRICS
+                "resource": cls.RESOURCE_MONITORING_METRICS,
             },
-            "background_service": {
-                "overview": cls.SERVICE_OVERVIEW_METRICS
-            },
+            "background_service": {"overview": cls.SERVICE_OVERVIEW_METRICS},
             "evolution_monitoring": {
                 "overview": cls.EVOLUTION_OVERVIEW_METRICS,
-                "mock_overview": cls.EVOLUTION_OVERVIEW_METRICS
-            }
+                "mock_overview": cls.EVOLUTION_OVERVIEW_METRICS,
+            },
         }
 
         page_config = config_map.get(page_type, {})
@@ -208,7 +205,7 @@ class MetricsConfigManager:
         elif format_type == "bytes":
             if isinstance(value, (int, float)):
                 if value >= 1024:
-                    return f"{value/1024:.1f}GB"
+                    return f"{value / 1024:.1f}GB"
                 return f"{value:.1f}MB"
             return str(value)
 

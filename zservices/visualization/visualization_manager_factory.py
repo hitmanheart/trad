@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .visualization_manager import VisualizationManager
 else:
     from zinfra.base.factory_base import SingletonFactory
+
     ConfigManagerProtocol = None
     VisualizationManager = None
 
@@ -41,6 +42,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         from .visualization_manager import VisualizationManager
 
         self.register("default", VisualizationManager)
+
         # 兼容：实例调用 get_instance() 返回管理器实例（默认 key="default"）
         def _instance_get_instance(
             key: str = "default",
@@ -135,7 +137,17 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             config = kwargs.get("config")
             config_manager = kwargs.get("config_manager")
 
-            # 如果没有提供配置，尝试从工厂配置获取
+            # 如果有外部配置管理器且未显式提供配置，优先向配置管理器拉取
+            if (
+                config is None
+                and config_manager is not None
+                and hasattr(config_manager, "get_config")
+            ):
+                try:
+                    config = config_manager.get_config("visualization_manager", None)
+                except Exception:
+                    config = None
+            # 如果仍然没有配置，尝试从工厂配置获取
             if config is None and hasattr(self, "_config"):
                 config = self.get_manager_config()
 
@@ -190,7 +202,12 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             if not isinstance(config, dict):
                 return False
 
-            required_keys = ["service_config", "performance_monitoring", "health_check", "cache_management"]
+            required_keys = [
+                "service_config",
+                "performance_monitoring",
+                "health_check",
+                "cache_management",
+            ]
             for key in required_keys:
                 if key not in config:
                     self._logger.warning(f"缺少必需的配置项: {key}")
@@ -203,7 +220,11 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
             if not isinstance(service_config, dict):
                 return False
-            if not isinstance(perf, dict) or not isinstance(health, dict) or not isinstance(cache, dict):
+            if (
+                not isinstance(perf, dict)
+                or not isinstance(health, dict)
+                or not isinstance(cache, dict)
+            ):
                 return False
 
             enabled = perf.get("enabled", True)

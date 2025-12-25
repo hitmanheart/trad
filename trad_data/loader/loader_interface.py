@@ -14,7 +14,11 @@ class DataInterface(ABC):
 
     @abstractmethod
     def load_stock_daily(
-        self, symbol: str, start_date: str, end_date: str, **kwargs: Any,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        **kwargs: Any,
     ) -> pd.DataFrame | None:
         """加载股票日线数据。
 
@@ -46,7 +50,11 @@ class DataInterface(ABC):
 
     @abstractmethod
     def load_index_daily(
-        self, symbol: str, start_date: str, end_date: str, **kwargs: Any,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        **kwargs: Any,
     ) -> pd.DataFrame | None:
         """加载指数日线数据。
 

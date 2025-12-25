@@ -94,11 +94,15 @@ class DoubleLayerArbitrator:
         logger.info("开始双层仲裁流程")
 
         # 第一层：策略选择
-        (
-            best_strategy,
-            strategy_params,
-            evaluation_results,
-        ) = self.strategy_selector.select_best_strategy(market_data)
+        try:
+            (
+                best_strategy,
+                strategy_params,
+                evaluation_results,
+            ) = self.strategy_selector.select_best_strategy(market_data)
+        except Exception as e:
+            logger.error(f"第一层仲裁：策略选择失败: {e}")
+            return None, {}, {}
 
         if not best_strategy:
             logger.warning("第一层仲裁：未能选择任何有效策略。")
@@ -118,6 +122,7 @@ class DoubleLayerArbitrator:
             "best_strategy": best_strategy,
             "strategy_params": strategy_params,
             "risk_validation": risk_validation,
+            "evaluation_results": evaluation_results,
         }
         self.arbitration_history.append(arbitration_record)
 
@@ -138,7 +143,16 @@ class DoubleLayerArbitrator:
 
         # 假设 risk_manager.check_portfolio_risk_limits 需要资产部分的字典
         assets_portfolio = {k: v for k, v in portfolio.items() if k not in ["cash", "total_value"]}
-        portfolio_risk_check = self.risk_manager.check_portfolio_risk_limits(assets_portfolio)
+        try:
+            portfolio_risk_check = self.risk_manager.check_portfolio_risk_limits(assets_portfolio)
+        except Exception as e:
+            logger.error(f"风险检查失败: {e}")
+            return {
+                "is_valid": False,
+                "details": {"error": str(e)},
+                "adjusted_params": None,
+                "error": str(e),
+            }
 
         is_valid = portfolio_risk_check.get("is_valid", False)
         adjusted_params = None
@@ -242,6 +256,47 @@ class DoubleLayerArbitrator:
                 continue
 
         return {"changed": changed, "count": count}
+
+    def calculate_arbitration_metrics(self) -> dict[str, Any]:
+        """计算仲裁指标概览。"""
+        total = len(self.arbitration_history)
+        success_count = sum(
+            1 for record in self.arbitration_history if record.get("result") == "success"
+        )
+        strategy_usage: dict[str, int] = {}
+        sharpe_values: list[float] = []
+        for record in self.arbitration_history:
+            strategy = record.get("strategy") or record.get("best_strategy")
+            if strategy:
+                strategy_usage[strategy] = strategy_usage.get(strategy, 0) + 1
+            eval_res = record.get("evaluation_results") or {}
+            if isinstance(eval_res, dict) and "sharpe_ratio" in eval_res:
+                try:
+                    sharpe_values.append(float(eval_res["sharpe_ratio"]))
+                except Exception:
+                    continue
+
+        success_rate = (success_count / total) if total else 0.0
+        avg_sharpe = float(np.mean(sharpe_values)) if sharpe_values else 0.0
+
+        return {
+            "total_decisions": total,
+            "success_rate": success_rate,
+            "strategy_usage": strategy_usage,
+            "last_decision": self.arbitration_history[-1] if self.arbitration_history else None,
+            "average_sharpe_ratio": avg_sharpe,
+        }
+
+    def clear_arbitration_history(self) -> None:
+        """清空仲裁历史记录。"""
+        self.arbitration_history.clear()
+        logger.info("仲裁历史已清空")
+
+    def __str__(self) -> str:
+        return f"DoubleLayerArbitrator(decisions={len(self.arbitration_history)})"
+
+    def __repr__(self) -> str:
+        return self.__str__()
 
     def generate_trading_signals(
         self,
@@ -473,7 +528,9 @@ class DoubleLayerArbitrator:
             logger.exception("Gate 或审计流程出现异常，已忽略但建议检查实现与输入数据。")
             return signals  # 异常时返回原始信号
 
-    def _apply_gating_rules(self, signals: dict[str, dict[str, Any]], portfolio: dict[str, Any]) -> dict[str, Any]:
+    def _apply_gating_rules(
+        self, signals: dict[str, dict[str, Any]], portfolio: dict[str, Any]
+    ) -> dict[str, Any]:
         """兼容旧测试/调用方：仅做 Gate 规则校验并返回结构化结果。
 
         说明：
@@ -488,7 +545,9 @@ class DoubleLayerArbitrator:
         # 规则：总风险暴露上限
         try:
             limit = float(rules.get("TOTAL_GROSS_EXPOSURE_LIMIT", {}).get("value", 1.0))
-            gross_exposure = sum(max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values())
+            gross_exposure = sum(
+                max(0.0, float(sig.get("target_position", 0.0))) for sig in signals.values()
+            )
             if np.isfinite(gross_exposure) and gross_exposure > limit:
                 violations.append(
                     {
@@ -519,7 +578,9 @@ class DoubleLayerArbitrator:
                             },
                         )
         except Exception:
-            violations.append({"type": "max_concentration_per_symbol", "error": "invalid_rule_or_signal"})
+            violations.append(
+                {"type": "max_concentration_per_symbol", "error": "invalid_rule_or_signal"}
+            )
 
         return {"passed": len(violations) == 0, "violations": violations}
 

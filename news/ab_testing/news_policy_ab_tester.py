@@ -31,7 +31,9 @@ class NewsPolicyABTester(BayesianABPolicy):
         }
 
     def setup_news_experiment(
-        self, variants: list[str], experiment_type: str = "news_weight",
+        self,
+        variants: list[str],
+        experiment_type: str = "news_weight",
     ) -> dict[str, Any]:
         """设置新闻策略对比实验
 

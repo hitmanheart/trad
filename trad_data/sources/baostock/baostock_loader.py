@@ -14,15 +14,15 @@ logger = get_logger(__name__)
 
 
 class BaostockLoader(BaseDataLoader):
-    """Baostock数据源加载器。
-    """
+    """Baostock数据源加载器。"""
 
     def __init__(self, cfg: Any = None) -> None:
         super().__init__(cfg)
         try:
             with exception_context("generic_operation", "data_module", "default") as ctx:
-                ctx.add_context("operation", "initialization")
+                ctx["operation_detail"] = "initialization"
                 import baostock as bs
+
                 lg = bs.login()
                 if lg.error_code != "0":
                     logger.error(f"Baostock login failed: {lg.error_msg}")
@@ -40,6 +40,7 @@ class BaostockLoader(BaseDataLoader):
             # 重新初始化连接
             try:
                 import baostock as bs
+
                 lg = bs.login()
                 if lg.error_code != "0":
                     logger.error(f"Baostock reconnection failed: {lg.error_msg}")
@@ -82,7 +83,11 @@ class BaostockLoader(BaseDataLoader):
         return f"sz.{symbol}"
 
     def load_stock_daily(
-        self, symbol: str, start_date: str | None, end_date: str | None, adjust: str = "qfq",
+        self,
+        symbol: str,
+        start_date: str | None,
+        end_date: str | None,
+        adjust: str = "qfq",
     ) -> pd.DataFrame | None:
         """从Baostock获取A股日线行情数据。
 
@@ -200,7 +205,11 @@ class BaostockLoader(BaseDataLoader):
         return None
 
     def load_index_daily(
-        self, symbol: str, start_date: str, end_date: str, **kwargs: Any,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        **kwargs: Any,
     ) -> pd.DataFrame | None:
         """从Baostock获取指数日线数据。
 
@@ -222,7 +231,10 @@ class BaostockLoader(BaseDataLoader):
         return None
 
     def load_stock_basic(
-        self, exchange: str = "", list_status: str = "L", fields: str = "",
+        self,
+        exchange: str = "",
+        list_status: str = "L",
+        fields: str = "",
     ) -> pd.DataFrame | None:
         """从Baostock获取A股股票基本信息列表。
 
@@ -312,7 +324,11 @@ class BaostockLoader(BaseDataLoader):
             return None
 
     def _load_from_source(
-        self, symbol: str, start_date: str | None = None, end_date: str | None = None, **kwargs,
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
     ) -> pd.DataFrame:
         """从Baostock数据源加载数据的抽象方法实现
 
@@ -344,6 +360,7 @@ class BaostockLoader(BaseDataLoader):
             try:
                 # 检查Python是否正在关闭，避免ImportError
                 import sys
+
                 if sys.meta_path is not None:
                     bs.logout()
                     logger.info("Baostock connection closed")

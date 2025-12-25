@@ -47,7 +47,7 @@ class TestTrainingPipeline(BaseTestCase):
                         "clip_range": 0.2,
                         "ent_coef": 0.01,
                     }
-                }
+                },
             },
             "environment": {
                 "window_size": 30,
@@ -58,7 +58,7 @@ class TestTrainingPipeline(BaseTestCase):
                 "symbols": ["000001", "000002"],
                 "start_date": "20240101",
                 "end_date": "20240131",
-            }
+            },
         }
 
         # Create test data
@@ -70,6 +70,7 @@ class TestTrainingPipeline(BaseTestCase):
 
         # Clean up temporary directory
         import shutil
+
         try:
             shutil.rmtree(self.temp_dir, ignore_errors=True)
         except Exception:
@@ -85,20 +86,22 @@ class TestTrainingPipeline(BaseTestCase):
             for i, date in enumerate(dates):
                 # Create simulated stock price data with trend and volatility
                 base_price = 10.0 + i * 0.1 + np.random.normal(0, 0.5)
-                data.append({
-                    "ts_code": f"{symbol}.SZ",
-                    "symbol": symbol,
-                    "trade_date": date.strftime("%Y%m%d"),
-                    "open": max(0.1, base_price + np.random.normal(0, 0.2)),
-                    "high": max(0.1, base_price + abs(np.random.normal(0, 0.3))),
-                    "low": max(0.1, base_price - abs(np.random.normal(0, 0.3))),
-                    "close": max(0.1, base_price + np.random.normal(0, 0.2)),
-                    "volume": int(1000000 + np.random.normal(0, 200000)),
-                    "amount": base_price * 1000000 + np.random.normal(0, 500000),
-                    "pct_chg": np.random.normal(0, 2.0),
-                    "pe": 15.0 + np.random.normal(0, 3.0),
-                    "pb": 1.5 + np.random.normal(0, 0.3),
-                })
+                data.append(
+                    {
+                        "ts_code": f"{symbol}.SZ",
+                        "symbol": symbol,
+                        "trade_date": date.strftime("%Y%m%d"),
+                        "open": max(0.1, base_price + np.random.normal(0, 0.2)),
+                        "high": max(0.1, base_price + abs(np.random.normal(0, 0.3))),
+                        "low": max(0.1, base_price - abs(np.random.normal(0, 0.3))),
+                        "close": max(0.1, base_price + np.random.normal(0, 0.2)),
+                        "volume": int(1000000 + np.random.normal(0, 200000)),
+                        "amount": base_price * 1000000 + np.random.normal(0, 500000),
+                        "pct_chg": np.random.normal(0, 2.0),
+                        "pe": 15.0 + np.random.normal(0, 3.0),
+                        "pb": 1.5 + np.random.normal(0, 0.3),
+                    }
+                )
 
         return pd.DataFrame(data)
 
@@ -147,7 +150,9 @@ class TestTrainingPipeline(BaseTestCase):
         try:
             action = trader.predict(prediction_data)
             assert action is not None, "Prediction should return valid action"
-            assert isinstance(action, (int, np.integer, np.ndarray)), "Action should be integer or array type"
+            assert isinstance(action, (int, np.integer, np.ndarray)), (
+                "Action should be integer or array type"
+            )
             self.logger.info(f"Prediction successful, action: {action}")
         except Exception as e:
             self.logger.warning(f"Prediction failed: {e}")
@@ -155,7 +160,9 @@ class TestTrainingPipeline(BaseTestCase):
 
         # Step 6: Verify training quality (basic check)
         assert training_duration > 0, "Training time should be greater than 0"
-        assert training_duration < 300, "Training time should not exceed 5 minutes (test environment)"
+        assert training_duration < 300, (
+            "Training time should not exceed 5 minutes (test environment)"
+        )
 
         # Return test results for subsequent verification
         return {
@@ -223,6 +230,7 @@ class TestTrainingPipeline(BaseTestCase):
         # Simulate memory usage collection (in real scenario, use psutil)
         try:
             import psutil
+
             process = psutil.Process()
             memory_usage = process.memory_percent()
         except ImportError:
@@ -239,23 +247,28 @@ class TestTrainingPipeline(BaseTestCase):
 
         # Step 4: Verify performance metrics reasonableness
         assert training_duration > 0, "Training time should be greater than 0"
-        assert training_duration < 600, "Training time should not exceed 10 minutes (test environment)"
-        assert performance_metrics["samples_per_second"] > 0, "Processing speed should be greater than 0"
+        assert training_duration < 600, (
+            "Training time should not exceed 10 minutes (test environment)"
+        )
+        assert performance_metrics["samples_per_second"] > 0, (
+            "Processing speed should be greater than 0"
+        )
 
         self.logger.info(f"Performance metrics collection completed: {performance_metrics}")
 
         # Step 5: Set performance thresholds (adjustable based on actual conditions)
         performance_thresholds = {
             "max_training_duration": 300,  # Maximum training time 5 minutes
-            "min_samples_per_second": 1,   # Minimum processing speed
-            "max_memory_usage": 90,        # Maximum memory usage 90%
+            "min_samples_per_second": 1,  # Minimum processing speed
+            "max_memory_usage": 90,  # Maximum memory usage 90%
         }
 
         # Verify performance meets thresholds
         performance_ok = (
-            training_duration <= performance_thresholds["max_training_duration"] and
-            performance_metrics["samples_per_second"] >= performance_thresholds["min_samples_per_second"] and
-            (memory_usage == 0 or memory_usage <= performance_thresholds["max_memory_usage"])
+            training_duration <= performance_thresholds["max_training_duration"]
+            and performance_metrics["samples_per_second"]
+            >= performance_thresholds["min_samples_per_second"]
+            and (memory_usage == 0 or memory_usage <= performance_thresholds["max_memory_usage"])
         )
 
         # Return test results

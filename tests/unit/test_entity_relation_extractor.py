@@ -44,7 +44,7 @@ class TestEntityRelationExtractor(unittest.TestCase):
 
     def create_temp_config_file(self, config_data: dict) -> str:
         """创建临时配置文件"""
-        import yaml
+        import yaml  # type: ignore[import-untyped]
 
         temp_file = tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False)
         yaml.dump(config_data, temp_file, default_flow_style=False, allow_unicode=True)

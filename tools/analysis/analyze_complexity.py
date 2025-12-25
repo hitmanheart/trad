@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 """Analyze high complexity functions from complexity report"""
+
 import json
 from pathlib import Path
 
@@ -9,22 +10,24 @@ with open(report_path) as f:
     data = json.load(f)
 
 # Extract cyclomatic complexity data
-cc_data = data['cyclomatic_complexity']['data']
+cc_data = data["cyclomatic_complexity"]["data"]
 all_functions = []
 
 for filepath, functions in cc_data.items():
     for func in functions:
-        all_functions.append({
-            'file': filepath,
-            'name': func['name'],
-            'line': func['lineno'],
-            'complexity': func['complexity'],
-            'type': func['type']
-        })
+        all_functions.append(
+            {
+                "file": filepath,
+                "name": func["name"],
+                "line": func["lineno"],
+                "complexity": func["complexity"],
+                "type": func["type"],
+            }
+        )
 
 # Find high complexity functions (>15)
-high_cc = [f for f in all_functions if f['complexity'] > 15]
-high_cc_sorted = sorted(high_cc, key=lambda x: x['complexity'], reverse=True)
+high_cc = [f for f in all_functions if f["complexity"] > 15]
+high_cc_sorted = sorted(high_cc, key=lambda x: x["complexity"], reverse=True)
 
 print("=== High Cyclomatic Complexity Functions (>15) ===\n")
 print(f"Total high complexity functions: {len(high_cc)}\n")
@@ -37,23 +40,23 @@ for i, func in enumerate(high_cc_sorted[:20], 1):
 
 # Analyze by category
 print("\n=== High Complexity by Category ===\n")
-categories = {}
+categories: dict[str, int] = {}
 for func in high_cc:
-    filepath = func['file']
-    if 'metadata' in filepath:
-        cat = 'Metadata Managers'
-    elif 'zui' in filepath:
-        cat = 'UI Pages'
-    elif 'zservices' in filepath:
-        cat = 'Services'
-    elif 'zcore' in filepath:
-        cat = 'Core'
-    elif 'zinfra' in filepath:
-        cat = 'Infrastructure'
-    elif 'strategies' in filepath:
-        cat = 'Strategies'
+    filepath = func["file"]
+    if "metadata" in filepath:
+        cat = "Metadata Managers"
+    elif "zui" in filepath:
+        cat = "UI Pages"
+    elif "zservices" in filepath:
+        cat = "Services"
+    elif "zcore" in filepath:
+        cat = "Core"
+    elif "zinfra" in filepath:
+        cat = "Infrastructure"
+    elif "strategies" in filepath:
+        cat = "Strategies"
     else:
-        cat = 'Other'
+        cat = "Other"
 
     categories[cat] = categories.get(cat, 0) + 1
 

@@ -175,7 +175,8 @@ class TestAdapterImplementationConsistency:
         mock_client.return_value = mock_client_instance
 
         adapter = ResultPersistence(
-            connection_string="mongodb://localhost:27017", database_name="test_db",
+            connection_string="mongodb://localhost:27017",
+            database_name="test_db",
         )
 
         # 验证继承关系

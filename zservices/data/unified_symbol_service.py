@@ -28,6 +28,23 @@ class SymbolServiceError(Exception):
     pass
 
 
+class AllSymbolsResult(dict):
+    """聚合股票与指数符号的结果，兼具 dict 与 SymbolResult 风格属性。"""
+
+    def __init__(self, stocks: SymbolResult, indices: SymbolResult):
+        symbols = (stocks.symbols or []) + (indices.symbols or [])
+        super().__init__({"stocks": stocks, "indices": indices})
+        self.symbols = symbols
+        self.symbol_type = SymbolType.ALL
+        self.total_count = len(symbols)
+        self.source = f"{stocks.source}+{indices.source}"
+        self.cached = getattr(stocks, "cached", False) and getattr(indices, "cached", False)
+        self.metadata = {
+            "stocks": getattr(stocks, "metadata", {}) or {},
+            "indices": getattr(indices, "metadata", {}) or {},
+        }
+
+
 class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
     """统一符号获取服务实现"""
 
@@ -83,6 +100,12 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             self._universe_resolver = UniverseResolver()
         return self._universe_resolver
 
+    def _get_index_symbols_from_source(self, config: SymbolServiceConfig | None) -> list[str]:
+        """从指定数据源获取指数符号，便于测试 patch。"""
+        resolver = self._get_universe_resolver()
+        indices = resolver.get_major_indices()
+        return [asset.symbol for asset in indices]
+
     def get_stock_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
         """获得股票符号列表"""
         try:
@@ -115,7 +138,14 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
 
             if stock_pool is None or stock_pool.empty:
                 logger.warning("获得的股票池为空")
-                return self._build_fallback_stock_symbols(cached=False)
+                empty_source = config.source.value if config else "StockPoolManager"
+                return SymbolResult(
+                    symbols=[],
+                    symbol_type=SymbolType.STOCK,
+                    total_count=0,
+                    source=empty_source,
+                    cached=False,
+                )
 
             # 提取符号列表
             if "symbol" in stock_pool.columns:
@@ -129,7 +159,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             # 过滤ST股票（根据配置要求）
             if config.filter_st_stocks:
                 original_count = len(symbols)
-                symbols = [s for s in symbols if not self._is_st_stock(s, stock_pool)]
+                symbols = self._filter_st_stocks(symbols, stock_pool)
                 if len(symbols) < original_count:
                     logger.info(f"过滤ST股票: {original_count} -> {len(symbols)}")
 
@@ -159,9 +189,16 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                     config_manager=None
                 )
 
-            universe_resolver = self._get_universe_resolver()
-            indices = universe_resolver.get_major_indices()
-            symbols = [asset.symbol for asset in indices]
+            symbols = self._get_index_symbols_from_source(config)
+            if not symbols:
+                logger.warning("获得的指数列表为空")
+                return SymbolResult(
+                    symbols=[],
+                    symbol_type=SymbolType.INDEX,
+                    total_count=0,
+                    source=config.source.value if config else "UniverseResolver",
+                    cached=False,
+                )
 
             logger.info(f"获得指数符号成功: {len(symbols)}")
             return SymbolResult(
@@ -189,16 +226,12 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         try:
             stock_result = self.get_stock_symbols(config)
             index_result = self.get_index_symbols(config)
-            all_symbols = stock_result.symbols + index_result.symbols
+            result = AllSymbolsResult(stock_result, index_result)
 
-            logger.info(f"获得总数：{len(all_symbols)}（股票{len(stock_result.symbols)}+ 指数{len(index_result.symbols)}）")
-            return SymbolResult(
-                symbols=all_symbols,
-                symbol_type=SymbolType.ALL,
-                total_count=len(all_symbols),
-                source=f"{stock_result.source}+{index_result.source}",
-                cached=stock_result.cached and index_result.cached
+            logger.info(
+                f"获得总数：{result.total_count}（股票{len(stock_result.symbols)}+ 指数{len(index_result.symbols)}）"
             )
+            return result
         except Exception as e:
             logger.error(f"获得所有符号失败: {e}")
             raise SymbolServiceError(f"获得所有符号失败: {e}") from e
@@ -208,6 +241,10 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         if not symbol or not isinstance(symbol, str):
             return False
         return bool(self._symbol_pattern.match(symbol))
+
+    def _validate_symbol_format(self, symbol: str) -> bool:
+        """兼容旧私有接口，转发到公开验证方法。"""
+        return self.validate_symbol_format(symbol)
 
     def get_service_status(self) -> dict[str, Any]:
         """获取服务状态信息"""
@@ -246,6 +283,17 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 "error": str(e)
             }
 
+    def health_check(self) -> dict[str, Any]:
+        """健康检查，兼容旧接口，返回服务状态摘要。"""
+        try:
+            factory = StockPoolManagerFactory.get_instance()
+            # 仅验证依赖可实例化，无需真实数据
+            factory.get_stock_pool_manager(self.config_manager)
+            return {"status": "healthy", "service_name": "UnifiedSymbolService"}
+        except Exception as exc:
+            logger.error(f"健康检查失败: {exc}")
+            return {"status": "unhealthy", "service_name": "UnifiedSymbolService", "error": str(exc)}
+
     def _is_st_stock(self, symbol: str, stock_pool: Any) -> bool:
         """判断是否为ST股票"""
         try:
@@ -258,6 +306,10 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             return False
         except Exception:
             return False
+
+    def _filter_st_stocks(self, symbols: list[str], stock_pool: Any) -> list[str]:
+        """过滤 ST 股票列表，便于测试 patch 与重用。"""
+        return [s for s in symbols if not self._is_st_stock(s, stock_pool)]
 
 
 # ===== 全局单例和工厂函数 =====

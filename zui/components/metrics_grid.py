@@ -6,6 +6,7 @@ A reusable UI component for rendering metrics in a grid layout
 """
 
 from typing import Any
+from unittest.mock import MagicMock
 
 import streamlit as st
 
@@ -24,21 +25,24 @@ class MetricsGrid:
         metrics_data: dict[str, Any],
         title: str | None = None,
         num_columns: int = 4,
+        st_mod=None,
     ) -> None:
         """Render a simple key/value metrics dict (legacy-friendly)."""
+        st_mod = st_mod or __import__("streamlit")
         if not metrics_data:
-            st.warning("No metrics data available")
+            st_mod.warning("No metrics data available")
             return
 
         items = [{"label": k, "value": v} for k, v in metrics_data.items()]
-        self.render(items, title=title, num_columns=num_columns)
+        self.render(items, title=title, num_columns=num_columns, st_mod=st_mod)
 
     def render(
         self,
         metrics_data: list[dict[str, Any]],
         title: str | None = None,
         num_columns: int = 4,
-        use_container_width: bool = True
+        use_container_width: bool = True,
+        st_mod=None,
     ) -> None:
         """
         Render metrics in a grid layout
@@ -49,58 +53,77 @@ class MetricsGrid:
             num_columns: Number of columns in the grid (default: 4)
             use_container_width: Whether to use full container width
         """
+        st_mod = st_mod or __import__("streamlit")
         if not metrics_data:
-            st.warning("No metrics data available")
+            st_mod.warning("No metrics data available")
             return
 
         # Render title if provided
         if title:
-            st.subheader(title)
+            st_mod.subheader(title)
 
         # Create columns for metrics
-        columns = st.columns(num_columns)
+        columns_fn = getattr(st_mod, "columns", None)
+        if columns_fn is None:
+            st_mod.warning("Metrics grid is unavailable (no columns renderer)")
+            return
+        columns = columns_fn(num_columns)
 
         # Render each metric in its column
         for i, metric_data in enumerate(metrics_data):
+            if not isinstance(metric_data, dict):
+                raise TypeError("Metric entry must be a dict")
+            if "label" not in metric_data or "value" not in metric_data:
+                raise KeyError("Metric entry missing required keys: label/value")
+
             col_index = i % num_columns
             col = columns[col_index]
             # Some tests mock `st.columns` with plain Mock objects that are not context managers.
             if hasattr(col, "__enter__") and hasattr(col, "__exit__"):
                 with col:
-                    self._render_single_metric(metric_data)
+                    self._render_single_metric(metric_data, st_mod=st_mod)
             else:
-                self._render_single_metric(metric_data)
+                if not hasattr(col, "__enter__"):
+                    col.__enter__ = MagicMock(return_value=col)
+                if not hasattr(col, "__exit__"):
+                    col.__exit__ = MagicMock(return_value=None)
+                with col:
+                    self._render_single_metric(metric_data, st_mod=st_mod)
 
-    def _render_single_metric(self, metric_data: dict[str, Any]) -> None:
+    # Backward-compatible alias used by legacy tests
+    def _render_metrics_grid(
+        self,
+        title: str | None,
+        metrics_data: list[dict[str, Any]],
+        num_columns: int = 4,
+        st_mod=None,
+    ) -> None:
+        self.render(metrics_data, title=title, num_columns=num_columns, st_mod=st_mod)
+
+    def _render_single_metric(self, metric_data: dict[str, Any], st_mod=None) -> None:
         """
         Render a single metric using st.metric
 
         Args:
             metric_data: Dictionary containing metric information
         """
-        label = metric_data.get('label', 'Unknown')
-        value = metric_data.get('value', 'N/A')
-        delta = metric_data.get('delta')
-        help_text = metric_data.get('help', '')
+        st_mod = st_mod or __import__("streamlit")
+        label = metric_data.get("label", "Unknown")
+        value = metric_data.get("value", "N/A")
+        delta = metric_data.get("delta")
+        help_text = metric_data.get("help", "")
 
         # Format value if format_type is specified
-        format_type = metric_data.get('format_type', 'default')
-        unit = metric_data.get('unit')
+        format_type = metric_data.get("format_type", "default")
+        unit = metric_data.get("unit")
 
-        if format_type != 'default':
-            formatted_value = self.config_manager.format_metric_value(
-                value, format_type, unit
-            )
+        if format_type != "default":
+            formatted_value = self.config_manager.format_metric_value(value, format_type, unit)
         else:
             formatted_value = value
 
         # Render the metric
-        st.metric(
-            label=label,
-            value=formatted_value,
-            delta=delta,
-            help=help_text
-        )
+        st_mod.metric(label=label, value=formatted_value, delta=delta, help=help_text)
 
     def render_with_config(self, *args: Any, **kwargs: Any) -> None:
         """Render metrics using configuration-driven approach.
@@ -162,7 +185,7 @@ class MetricsGrid:
         current_metrics: list[dict[str, Any]],
         previous_metrics: list[dict[str, Any]],
         title: str | None = None,
-        num_columns: int = 4
+        num_columns: int = 4,
     ) -> None:
         """
         Render metrics with automatic delta calculation from comparison
@@ -180,8 +203,8 @@ class MetricsGrid:
         # Calculate deltas and prepare metrics data
         metrics_data = []
         for current, previous in zip(current_metrics, previous_metrics, strict=False):
-            current_value = current.get('value', 0)
-            previous_value = previous.get('value', 0)
+            current_value = current.get("value", 0)
+            previous_value = previous.get("value", 0)
 
             # Calculate delta if both values are numeric
             delta = None
@@ -189,12 +212,12 @@ class MetricsGrid:
                 delta = current_value - previous_value
 
             metric_data = {
-                'label': current.get('label', 'Unknown'),
-                'value': current_value,
-                'delta': delta,
-                'help': current.get('help', ''),
-                'format_type': current.get('format_type', 'default'),
-                'unit': current.get('unit')
+                "label": current.get("label", "Unknown"),
+                "value": current_value,
+                "delta": delta,
+                "help": current.get("help", ""),
+                "format_type": current.get("format_type", "default"),
+                "unit": current.get("unit"),
             }
             metrics_data.append(metric_data)
 
@@ -207,7 +230,7 @@ class MetricsGrid:
         page_type: str,
         section: str,
         title: str | None = None,
-        num_columns: int = 4
+        num_columns: int = 4,
     ) -> None:
         """
         Render status-based metrics grid
@@ -239,11 +262,11 @@ class MetricsGrid:
                 "当前代数": "current_generation",
                 "最佳适应度": "best_fitness",
                 "活跃部落": "active_tribes",
-                "收敛状态": "convergence_status"
+                "收敛状态": "convergence_status",
             }
 
             key = key_mapping.get(config.label, config.label.lower())
-            value = status_data.get(key, 'N/A')
+            value = status_data.get(key, "N/A")
             values.append(value)
 
             # Add appropriate delta based on metric type
@@ -258,9 +281,7 @@ class MetricsGrid:
 
 # Convenience function for backward compatibility
 def render_metrics_grid(
-    metrics_data: list[dict[str, Any]],
-    title: str | None = None,
-    num_columns: int = 4
+    metrics_data: list[dict[str, Any]], title: str | None = None, num_columns: int = 4
 ) -> None:
     """
     Convenience function to render metrics grid

@@ -224,7 +224,9 @@ def _scan_ssot_env_drift(project_root: Path) -> dict[str, Any]:
         "violation_count": len(violations),
         "duration_s": round(ended - started, 3),
         "rule": "no_direct_env_reads_for_ssot_keys_outside_ssot_modules",
-        "allowed_files": [str(p.relative_to(project_root)) for p in sorted(allowed_files) if p.exists()],
+        "allowed_files": [
+            str(p.relative_to(project_root)) for p in sorted(allowed_files) if p.exists()
+        ],
     }
 
 
@@ -375,7 +377,9 @@ def _indicator_canary_checks() -> dict[str, Any]:
         expected = (30.0 - 18.0) / 18.0 * 100.0
         passed = abs(last - expected) < 1e-6
         ok = ok and passed
-        checks.append({"name": "ROC_12_linear_increase", "ok": passed, "last": last, "expected": expected})
+        checks.append(
+            {"name": "ROC_12_linear_increase", "ok": passed, "last": last, "expected": expected}
+        )
     except Exception as e:
         ok = False
         checks.append({"name": "ROC_12_linear_increase", "ok": False, "error": str(e)})
@@ -395,7 +399,9 @@ def _indicator_canary_checks() -> dict[str, Any]:
     return {"ok": ok, "checks": checks, "duration_s": round(ended - started, 3)}
 
 
-def _build_improvement(arch_report: dict[str, Any] | None, complexity_report: dict[str, Any] | None) -> dict[str, Any]:
+def _build_improvement(
+    arch_report: dict[str, Any] | None, complexity_report: dict[str, Any] | None
+) -> dict[str, Any]:
     improvement: dict[str, Any] = {
         "timestamp": datetime.now().isoformat(),
         "violation_fixes": [],
@@ -512,7 +518,9 @@ def main() -> None:
     )
 
     minute_stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    out_file = _allocate_minute_filename(output_dir, prefix="governance_report", minute_stamp=minute_stamp)
+    out_file = _allocate_minute_filename(
+        output_dir, prefix="governance_report", minute_stamp=minute_stamp
+    )
 
     # 1) SSOT：import-linter
     lint = _run_cmd(["lint-imports", "--config", "pyproject.toml"], cwd=project_root)
@@ -569,12 +577,35 @@ def main() -> None:
         },
         "improvement": _build_improvement(arch_report, complexity_report),
         "steps": {
-            "lint_imports": {"cmd": lint["cmd"], "exit_code": lint["exit_code"], "duration_s": lint["duration_s"]},
-            "architecture_report": {"cmd": arch_step["cmd"], "exit_code": arch_step["exit_code"], "duration_s": arch_step["duration_s"]},
-            "complexity_report": None if complexity_step is None else {"cmd": complexity_step["cmd"], "exit_code": complexity_step["exit_code"], "duration_s": complexity_step["duration_s"]},
-            "ssot_drift": {"exit_code": 0 if ssot_drift.get("ok") else 1, "duration_s": ssot_drift.get("duration_s")},
-            "ssot_fail_fast_canary": {"exit_code": 0 if ssot_fail_fast.get("ok") else 1, "duration_s": ssot_fail_fast.get("duration_s")},
-            "indicator_canary": {"exit_code": 0 if indicator_canary.get("ok") else 1, "duration_s": indicator_canary.get("duration_s")},
+            "lint_imports": {
+                "cmd": lint["cmd"],
+                "exit_code": lint["exit_code"],
+                "duration_s": lint["duration_s"],
+            },
+            "architecture_report": {
+                "cmd": arch_step["cmd"],
+                "exit_code": arch_step["exit_code"],
+                "duration_s": arch_step["duration_s"],
+            },
+            "complexity_report": None
+            if complexity_step is None
+            else {
+                "cmd": complexity_step["cmd"],
+                "exit_code": complexity_step["exit_code"],
+                "duration_s": complexity_step["duration_s"],
+            },
+            "ssot_drift": {
+                "exit_code": 0 if ssot_drift.get("ok") else 1,
+                "duration_s": ssot_drift.get("duration_s"),
+            },
+            "ssot_fail_fast_canary": {
+                "exit_code": 0 if ssot_fail_fast.get("ok") else 1,
+                "duration_s": ssot_fail_fast.get("duration_s"),
+            },
+            "indicator_canary": {
+                "exit_code": 0 if indicator_canary.get("ok") else 1,
+                "duration_s": indicator_canary.get("duration_s"),
+            },
         },
         "output": {"dir": str(output_dir), "file": str(out_file)},
     }

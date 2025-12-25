@@ -309,7 +309,9 @@ class IndexManager(UnifiedBaseManager):
 
                     if key not in aggregations:
                         aggregations[key] = self._ensure_aggregated_structure(
-                            key, symbol, data_type,
+                            key,
+                            symbol,
+                            data_type,
                         )
 
                     self._merge_file_into_entry(aggregations[key], file_info)

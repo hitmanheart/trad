@@ -58,7 +58,8 @@ class StandardDataFormat:
             try:
                 if not pd.api.types.is_datetime64_any_dtype(standardized_df["date"]):
                     standardized_df["date"] = pd.to_datetime(
-                        standardized_df["date"], errors="coerce",
+                        standardized_df["date"],
+                        errors="coerce",
                     )
             except Exception as e:
                 logging.warning(f"Failed to convert date column to datetime: {e}")
@@ -67,7 +68,8 @@ class StandardDataFormat:
             try:
                 if not pd.api.types.is_datetime64_any_dtype(standardized_df["report_date"]):
                     standardized_df["report_date"] = pd.to_datetime(
-                        standardized_df["report_date"], errors="coerce",
+                        standardized_df["report_date"],
+                        errors="coerce",
                     )
             except Exception as e:
                 logging.warning(f"Failed to convert report_date column to datetime: {e}")

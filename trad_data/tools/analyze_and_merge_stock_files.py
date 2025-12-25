@@ -201,7 +201,9 @@ class StockFileAnalyzer:
             report.append("| 股票代码 | 文件数量 |")
             report.append("|----------|----------|")
             for symbol, count in sorted(
-                stats["multi_file_details"].items(), key=lambda item: item[1], reverse=True,
+                stats["multi_file_details"].items(),
+                key=lambda item: item[1],
+                reverse=True,
             ):
                 report.append(f"| {symbol} | {count} |")
 

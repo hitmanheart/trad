@@ -24,8 +24,7 @@ from zservices.data.extensions.tushare_download_handler import TushareDownloadHa
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -47,7 +46,7 @@ def test_metadata_manager():
         start_date="20250719",
         end_date="20251018",
         record_count=59,
-        file_size_kb=5.1
+        file_size_kb=5.1,
     )
 
     # 测试查询元数据
@@ -77,10 +76,7 @@ def test_tushare_download_handler():
 
         # 测试下载股票日线数据（只下载1天）
         df = handler.download(
-            data_type=DataType.STOCK,
-            symbol="000001.SZ",
-            start_date="20251015",
-            end_date="20251015"
+            data_type=DataType.STOCK, symbol="000001.SZ", start_date="20251015", end_date="20251015"
         )
 
         if df is not None and not df.empty:
@@ -111,7 +107,7 @@ def test_gap_detector():
         data_type=DataType.STOCK,
         symbols=["000001.SZ", "000002.SZ"],
         start_date="20250719",
-        end_date="20251018"
+        end_date="20251018",
     )
 
     print("✅ 缺口检测完成")
@@ -148,10 +144,7 @@ def test_end_to_end():
 
         print(f"\n步骤1: 下载数据 {symbol} ({start_date} ~ {end_date})")
         df = handler.download(
-            data_type=DataType.STOCK,
-            symbol=symbol,
-            start_date=start_date,
-            end_date=end_date
+            data_type=DataType.STOCK, symbol=symbol, start_date=start_date, end_date=end_date
         )
 
         if df is None or df.empty:
@@ -164,6 +157,7 @@ def test_end_to_end():
         print("\n步骤2: 更新元数据")
         # 转换日期为YYYYMMDD格式字符串
         import pandas as pd
+
         if "date" in df.columns:
             min_date = pd.to_datetime(df["date"].min())
             max_date = pd.to_datetime(df["date"].max())
@@ -180,7 +174,7 @@ def test_end_to_end():
             start_date=actual_start,
             end_date=actual_end,
             record_count=len(df),
-            file_size_kb=0.1  # 简化
+            file_size_kb=0.1,  # 简化
         )
         metadata_manager.save(DataType.STOCK)
         print("✅ 元数据已更新并保存")
@@ -197,10 +191,7 @@ def test_end_to_end():
         print("\n步骤4: 缺口检测")
         gap_detector = GapDetector(metadata_manager)
         result = gap_detector.detect_gaps(
-            data_type=DataType.STOCK,
-            symbols=[symbol],
-            start_date=start_date,
-            end_date=end_date
+            data_type=DataType.STOCK, symbols=[symbol], start_date=start_date, end_date=end_date
         )
         print(f"✅ 缺口检测完成: {result.total_gaps} 个缺口")
 
@@ -210,6 +201,7 @@ def test_end_to_end():
     except Exception as e:
         print(f"❌ 端到端测试失败: {e}")
         import traceback
+
         traceback.print_exc()
         return False
 
@@ -266,5 +258,6 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"\n测试执行失败: {e}")
         import traceback
+
         traceback.print_exc()
         sys.exit(1)

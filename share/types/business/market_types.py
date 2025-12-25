@@ -12,6 +12,7 @@ from ..core.base_fields import MetricsFields
 
 class MarketStatus(Enum):
     """市场状态枚举"""
+
     OPEN = "open"
     CLOSED = "closed"
     PRE_MARKET = "pre_market"
@@ -21,6 +22,7 @@ class MarketStatus(Enum):
 
 class MarketTrend(Enum):
     """市场趋势枚举"""
+
     BULLISH = "bullish"
     BEARISH = "bearish"
     SIDEWAYS = "sideways"
@@ -30,6 +32,7 @@ class MarketTrend(Enum):
 @dataclass
 class MarketEnvironmentFields:
     """市场环境字段"""
+
     market_status: MarketStatus
     trend: MarketTrend
     volatility: float = 0.0

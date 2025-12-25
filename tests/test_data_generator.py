@@ -112,7 +112,9 @@ class BusinessDataGenerator:
 
         return data
 
-    def generate_signals(self, symbols: list[str] | None = None, count: int = 10) -> list[SignalData]:
+    def generate_signals(
+        self, symbols: list[str] | None = None, count: int = 10
+    ) -> list[SignalData]:
         """Generate trading signals
 
         Args:
@@ -146,7 +148,9 @@ class BusinessDataGenerator:
 
         return signals
 
-    def generate_positions(self, symbols: list[str] | None = None, count: int = 5) -> list[PositionData]:
+    def generate_positions(
+        self, symbols: list[str] | None = None, count: int = 5
+    ) -> list[PositionData]:
         """Generate position data
 
         Args:

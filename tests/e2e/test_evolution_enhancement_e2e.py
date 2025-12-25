@@ -61,7 +61,9 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
 
         # Initialize components (use Mock to avoid complex dependencies)
         self.market_env_judge = Mock()
-        self.market_env_judge.identify_market_environment.return_value = MarketEnvironment.BULL_MARKET
+        self.market_env_judge.identify_market_environment.return_value = (
+            MarketEnvironment.BULL_MARKET
+        )
         self.market_env_judge.get_trader_environment_score.return_value = 0.85
 
         # Create test trader types and market environment
@@ -71,21 +73,21 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
         # Create Mock for evolution monitor
         self.evolution_monitor = Mock()
         self.evolution_monitor.get_fitness_history.return_value = {
-            'best_fitness': [0.3, 0.5, 0.7, 0.8, 0.85],
-            'avg_fitness': [0.2, 0.4, 0.6, 0.7, 0.75],
-            'worst_fitness': [0.1, 0.3, 0.5, 0.6, 0.65]
+            "best_fitness": [0.3, 0.5, 0.7, 0.8, 0.85],
+            "avg_fitness": [0.2, 0.4, 0.6, 0.7, 0.75],
+            "worst_fitness": [0.1, 0.3, 0.5, 0.6, 0.65],
         }
         self.evolution_monitor.get_tribe_performance.return_value = {
-            TraderType.STABLE: {'fitness': 0.85, 'stability': 0.9},
-            TraderType.TREND: {'fitness': 0.75, 'stability': 0.8}
+            TraderType.STABLE: {"fitness": 0.85, "stability": 0.9},
+            TraderType.TREND: {"fitness": 0.75, "stability": 0.8},
         }
 
         # Create Mock for enhanced visualization component
         self.visualization_enhanced = Mock()
         self.visualization_enhanced.get_fitness_history.return_value = {
-            'best_fitness': [0.3, 0.5, 0.7, 0.8, 0.85],
-            'avg_fitness': [0.2, 0.4, 0.6, 0.7, 0.75],
-            'worst_fitness': [0.1, 0.3, 0.5, 0.6, 0.65]
+            "best_fitness": [0.3, 0.5, 0.7, 0.8, 0.85],
+            "avg_fitness": [0.2, 0.4, 0.6, 0.7, 0.75],
+            "worst_fitness": [0.1, 0.3, 0.5, 0.6, 0.65],
         }
         self.visualization_enhanced.render_fitness_trend.return_value = Mock()
         self.visualization_enhanced.render_tribe_performance_comparison.return_value = Mock()
@@ -103,7 +105,7 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
                 "model": Mock(),
                 "environment": "stable",
                 "data_size": 100,
-                "timestamp": datetime.now()
+                "timestamp": datetime.now(),
             }
         }
 
@@ -112,14 +114,14 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
         self.parameter_optimizer.initialize_population.return_value = [
             {"param1": 0.1, "param2": 0.2},
             {"param1": 0.3, "param2": 0.4},
-            {"param1": 0.5, "param2": 0.6}
+            {"param1": 0.5, "param2": 0.6},
         ]
         self.parameter_optimizer.evaluate_population.return_value = [0.7, 0.8, 0.9]
         self.parameter_optimizer.run_optimization.return_value = {
             "best_params": {"param1": 0.5, "param2": 0.6},
             "best_fitness": 0.9,
             "generations": 10,
-            "convergence_history": [0.5, 0.6, 0.7, 0.8, 0.9]
+            "convergence_history": [0.5, 0.6, 0.7, 0.8, 0.9],
         }
 
         # Configure test environment
@@ -141,7 +143,7 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
         # Step 1: Data preparation and validation
         assert isinstance(self.test_data, pd.DataFrame)
         assert len(self.test_data) > 0
-        assert 'close' in self.test_data.columns
+        assert "close" in self.test_data.columns
 
         # Step 2: Visualization component initialization
         visualization = EvolutionVisualizationEnhanced(self.evolution_monitor)
@@ -157,11 +159,12 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
         self.evolution_monitor.get_tribe_performance.return_value = mock_tribe_data
 
         # Step 4: Test various chart rendering
-        with patch('streamlit.plotly_chart') as mock_plotly, \
-             patch('streamlit.subheader') as mock_subheader, \
-             patch('streamlit.warning') as mock_warning, \
-             patch('streamlit.info') as mock_info:
-
+        with (
+            patch("streamlit.plotly_chart") as mock_plotly,
+            patch("streamlit.subheader") as mock_subheader,
+            patch("streamlit.warning") as mock_warning,
+            patch("streamlit.info") as mock_info,
+        ):
             # Verify mock objects created
             assert mock_plotly is not None
             assert mock_subheader is not None
@@ -221,33 +224,33 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
         try:
             # Get zoned evolution runner directly through container
             from zinfra.di.container import Container
+
             container = Container.get_instance()
             runner = container.resolve("zoned_evolution_runner")
             assert runner is not None
 
             # Simulate zoned evolution execution (use mock to avoid actual execution)
-            with patch.object(runner, 'run_zoned_evolution') as mock_run:
+            with patch.object(runner, "run_zoned_evolution") as mock_run:
                 mock_run.return_value = {
-                    'total_partitions': 3,
-                    'successful_partitions': 3,
-                    'failed_partitions': 0,
-                    'best_strategies': {
-                        TraderType.STABLE: {'fitness': 0.85, 'params': {'risk': 0.1}},
-                        TraderType.TREND: {'fitness': 0.78, 'params': {'momentum': 0.8}},
-                        TraderType.OPPORTUNISTIC: {'fitness': 0.82, 'params': {'volatility': 0.6}}
-                    }
+                    "total_partitions": 3,
+                    "successful_partitions": 3,
+                    "failed_partitions": 0,
+                    "best_strategies": {
+                        TraderType.STABLE: {"fitness": 0.85, "params": {"risk": 0.1}},
+                        TraderType.TREND: {"fitness": 0.78, "params": {"momentum": 0.8}},
+                        TraderType.OPPORTUNISTIC: {"fitness": 0.82, "params": {"volatility": 0.6}},
+                    },
                 }
 
                 result = runner.run_zoned_evolution(
-                    data=self.test_data,
-                    context={'test_mode': True}
+                    data=self.test_data, context={"test_mode": True}
                 )
 
                 # Step 4: Verify result aggregation
                 assert result is not None
-                assert result['total_partitions'] > 0
-                assert result['successful_partitions'] == result['total_partitions']
-                assert 'best_strategies' in result
+                assert result["total_partitions"] > 0
+                assert result["successful_partitions"] == result["total_partitions"]
+                assert "best_strategies" in result
 
         except ImportError:
             # Skip this test if ZonedEvolutionRunner is not available
@@ -267,9 +270,9 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
 
         # Step 1: Parameter space definition
         param_space = {
-            'risk_tolerance': {'type': 'float', 'min': 0.01, 'max': 0.5},
-            'momentum_window': {'type': 'int', 'min': 5, 'max': 50},
-            'volatility_threshold': {'type': 'float', 'min': 0.01, 'max': 0.1}
+            "risk_tolerance": {"type": "float", "min": 0.01, "max": 0.5},
+            "momentum_window": {"type": "int", "min": 5, "max": 50},
+            "volatility_threshold": {"type": "float", "min": 0.01, "max": 0.1},
         }
 
         try:
@@ -280,35 +283,46 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
             assert optimizer is not None
 
             # Step 3: Simulate optimization execution
-            with patch.object(optimizer, 'run_optimization') as mock_optimize:
+            with patch.object(optimizer, "run_optimization") as mock_optimize:
                 mock_optimize.return_value = {
-                    'best_params': {
-                        'risk_tolerance': 0.15,
-                        'momentum_window': 20,
-                        'volatility_threshold': 0.05
+                    "best_params": {
+                        "risk_tolerance": 0.15,
+                        "momentum_window": 20,
+                        "volatility_threshold": 0.05,
                     },
-                    'best_fitness': 0.87,
-                    'generations': 25,
-                    'convergence_achieved': True
+                    "best_fitness": 0.87,
+                    "generations": 25,
+                    "convergence_achieved": True,
                 }
 
                 result = optimizer.run_optimization(
-                    param_space=param_space,
-                    context={'test_mode': True}
+                    param_space=param_space, context={"test_mode": True}
                 )
 
                 # Step 4: Verify results
                 assert result is not None
-                assert 'best_params' in result
-                assert 'best_fitness' in result
-                assert isinstance(result['best_fitness'], float)
-                assert result['best_fitness'] > 0
+                assert "best_params" in result
+                assert "best_fitness" in result
+                assert isinstance(result["best_fitness"], float)
+                assert result["best_fitness"] > 0
 
                 # Verify parameters are within reasonable range
-                best_params = result['best_params']
-                assert param_space['risk_tolerance']['min'] <= best_params['risk_tolerance'] <= param_space['risk_tolerance']['max']
-                assert param_space['momentum_window']['min'] <= best_params['momentum_window'] <= param_space['momentum_window']['max']
-                assert param_space['volatility_threshold']['min'] <= best_params['volatility_threshold'] <= param_space['volatility_threshold']['max']
+                best_params = result["best_params"]
+                assert (
+                    param_space["risk_tolerance"]["min"]
+                    <= best_params["risk_tolerance"]
+                    <= param_space["risk_tolerance"]["max"]
+                )
+                assert (
+                    param_space["momentum_window"]["min"]
+                    <= best_params["momentum_window"]
+                    <= param_space["momentum_window"]["max"]
+                )
+                assert (
+                    param_space["volatility_threshold"]["min"]
+                    <= best_params["volatility_threshold"]
+                    <= param_space["volatility_threshold"]["max"]
+                )
 
         except ImportError:
             # Skip this test if ParameterOptimizer is not available
@@ -383,7 +397,7 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
         Returns:
             DataFrame containing OHLCV data
         """
-        dates = pd.date_range(start='2024-01-01', periods=100, freq='D')
+        dates = pd.date_range(start="2024-01-01", periods=100, freq="D")
 
         # Generate simulated price data
         np.random.seed(42)  # Fix seed
@@ -394,44 +408,34 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
         for ret in returns[1:]:
             prices.append(prices[-1] * (1 + ret))
 
-        data = pd.DataFrame({
-            'date': dates,
-            'open': [p * (1 + np.random.normal(0, 0.005)) for p in prices],
-            'high': [p * (1 + abs(np.random.normal(0, 0.01))) for p in prices],
-            'low': [p * (1 - abs(np.random.normal(0, 0.01))) for p in prices],
-            'close': prices,
-            'volume': [np.random.randint(1000000, 5000000) for _ in prices]
-        })
+        data = pd.DataFrame(
+            {
+                "date": dates,
+                "open": [p * (1 + np.random.normal(0, 0.005)) for p in prices],
+                "high": [p * (1 + abs(np.random.normal(0, 0.01))) for p in prices],
+                "low": [p * (1 - abs(np.random.normal(0, 0.01))) for p in prices],
+                "close": prices,
+                "volume": [np.random.randint(1000000, 5000000) for _ in prices],
+            }
+        )
 
         return data
 
     def _create_mock_fitness_data(self):
         """Create mock fitness data for testing"""
         return {
-            'best_fitness': [0.3, 0.5, 0.7, 0.8, 0.85],
-            'avg_fitness': [0.2, 0.4, 0.6, 0.7, 0.75],
-            'worst_fitness': [0.1, 0.3, 0.5, 0.6, 0.65],
-            'generations': list(range(1, 6))
+            "best_fitness": [0.3, 0.5, 0.7, 0.8, 0.85],
+            "avg_fitness": [0.2, 0.4, 0.6, 0.7, 0.75],
+            "worst_fitness": [0.1, 0.3, 0.5, 0.6, 0.65],
+            "generations": list(range(1, 6)),
         }
 
     def _create_mock_tribe_data(self):
         """Create mock tribe data for testing"""
         return {
-            TraderType.STABLE: {
-                'fitness': 0.85,
-                'stability': 0.9,
-                'count': 15
-            },
-            TraderType.TREND: {
-                'fitness': 0.75,
-                'stability': 0.8,
-                'count': 12
-            },
-            TraderType.OPPORTUNISTIC: {
-                'fitness': 0.82,
-                'stability': 0.7,
-                'count': 10
-            }
+            TraderType.STABLE: {"fitness": 0.85, "stability": 0.9, "count": 15},
+            TraderType.TREND: {"fitness": 0.75, "stability": 0.8, "count": 12},
+            TraderType.OPPORTUNISTIC: {"fitness": 0.82, "stability": 0.7, "count": 10},
         }
 
 

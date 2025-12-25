@@ -36,7 +36,9 @@ def test_connection_success(mock_mongo_client, db_config):
     # Assert
 
     mock_mongo_client.assert_called_once_with(
-        db_config["host"], db_config["port"], serverSelectionTimeoutMS=5000,
+        db_config["host"],
+        db_config["port"],
+        serverSelectionTimeoutMS=5000,
     )
 
     mock_client.admin.command.assert_called_once_with("ismaster")

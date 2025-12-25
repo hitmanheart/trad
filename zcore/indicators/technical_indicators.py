@@ -3,7 +3,6 @@
 提供技术指标计算的便捷函数接口，作为技术指标计算器的简化封装。
 """
 
-
 import pandas as pd
 
 from .technical_indicator_calculator import TechnicalIndicatorCalculator

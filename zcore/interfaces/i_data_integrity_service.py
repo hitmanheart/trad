@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""数据完整性服务接口
-"""
+"""数据完整性服务接口"""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -68,7 +67,9 @@ class IDataIntegrityService(ABC):
 
     @abstractmethod
     def validate_before_display_no_download(
-        self, symbols: list[str], data_type: str = "stock",
+        self,
+        symbols: list[str],
+        data_type: str = "stock",
     ) -> dict[str, Any]:
         """显示前验证（不下载）
 

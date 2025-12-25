@@ -173,7 +173,10 @@ class PositionSizer:
         return PositionSizingResult(positions=positions, total_weight=1.0)
 
     def _market_cap_weight_allocation(
-        self, symbols: list[str], market_data: pd.DataFrame | None, **kwargs,
+        self,
+        symbols: list[str],
+        market_data: pd.DataFrame | None,
+        **kwargs,
     ) -> PositionSizingResult:
         """市值加权分配"""
         if market_data is None or "market_cap" not in market_data.columns:
@@ -195,7 +198,10 @@ class PositionSizer:
         return PositionSizingResult(positions=positions, total_weight=sum(positions.values()))
 
     def _risk_parity_allocation(
-        self, symbols: list[str], market_data: pd.DataFrame | None, **kwargs,
+        self,
+        symbols: list[str],
+        market_data: pd.DataFrame | None,
+        **kwargs,
     ) -> PositionSizingResult:
         """风险平价分配"""
         if market_data is None:
@@ -212,8 +218,7 @@ class PositionSizer:
             inv_volatilities = 1.0 / volatilities
             total_inv_vol = inv_volatilities.sum()
             positions = {
-                symbol: inv_vol / total_inv_vol
-                for symbol, inv_vol in inv_volatilities.items()
+                symbol: inv_vol / total_inv_vol for symbol, inv_vol in inv_volatilities.items()
             }
             return PositionSizingResult(positions=positions, total_weight=sum(positions.values()))
         except Exception as e:
@@ -247,7 +252,8 @@ class PositionSizer:
             else:
                 positions = {}
             return PositionSizingResult(
-                positions=positions, total_weight=sum(positions.values()) if positions else 0.0,
+                positions=positions,
+                total_weight=sum(positions.values()) if positions else 0.0,
             )
         except Exception as e:
             logger.warning(f"波动率目标分配计算失败: {e}")
@@ -283,21 +289,28 @@ class PositionSizer:
             else:
                 positions = {}
             return PositionSizingResult(
-                positions=positions, total_weight=sum(positions.values()) if positions else 0.0,
+                positions=positions,
+                total_weight=sum(positions.values()) if positions else 0.0,
             )
         except Exception as e:
             logger.warning(f"凯利公式分配计算失败: {e}")
             return self._equal_weight_allocation(symbols)
 
     def _minimum_variance_allocation(
-        self, symbols: list[str], market_data: pd.DataFrame | None, **kwargs,
+        self,
+        symbols: list[str],
+        market_data: pd.DataFrame | None,
+        **kwargs,
     ) -> PositionSizingResult:
         """最小方差分配"""
         # 这里简化实现,实际应该使用二次规划求解
         return self._risk_parity_allocation(symbols, market_data, **kwargs)
 
     def _maximum_sharpe_allocation(
-        self, symbols: list[str], market_data: pd.DataFrame | None, **kwargs,
+        self,
+        symbols: list[str],
+        market_data: pd.DataFrame | None,
+        **kwargs,
     ) -> PositionSizingResult:
         """最大夏普比率分配"""
         # 这里简化实现,实际应该使用均值-方差优化
@@ -316,7 +329,9 @@ class PositionSizer:
         return returns_data
 
     def _apply_constraints(
-        self, result: PositionSizingResult, current_positions: dict[str, float] | None,
+        self,
+        result: PositionSizingResult,
+        current_positions: dict[str, float] | None,
     ) -> PositionSizingResult:
         """应用约束条件"""
         positions = result.positions.copy()
@@ -341,7 +356,9 @@ class PositionSizer:
         return result
 
     def _calculate_turnover(
-        self, new_positions: dict[str, float], current_positions: dict[str, float],
+        self,
+        new_positions: dict[str, float],
+        current_positions: dict[str, float],
     ) -> float:
         """计算换手率"""
         all_symbols = set(new_positions.keys()) | set(current_positions.keys())

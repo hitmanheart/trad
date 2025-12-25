@@ -124,9 +124,7 @@ class AuditServiceContainer:
 
         self._factories[service_name] = factory
         impl_name = (
-            implementation.__name__
-            if hasattr(implementation, "__name__")
-            else str(implementation)
+            implementation.__name__ if hasattr(implementation, "__name__") else str(implementation)
         )
         self.logger.info(f"注册瞬态服务 {service_name} -> {impl_name}")
         return self

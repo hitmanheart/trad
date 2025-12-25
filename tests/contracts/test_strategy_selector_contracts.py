@@ -19,6 +19,7 @@ from strategies.strategy_evaluator_selector import StrategySelector
 # Mock classes for testing
 class StrategyConfig:
     """Mock strategy config for testing"""
+
     def __init__(self, strategy_type, risk_tolerance, allocation_method, rebalance_frequency):
         self.strategy_type = strategy_type
         self.risk_tolerance = risk_tolerance
@@ -28,6 +29,7 @@ class StrategyConfig:
 
 class SelectionResult:
     """Mock selection result for testing"""
+
     def __init__(self, selected_strategies, allocation_weights, confidence_scores, selection_time):
         self.selected_strategies = selected_strategies
         self.allocation_weights = allocation_weights

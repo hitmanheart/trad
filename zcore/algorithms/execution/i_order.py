@@ -10,10 +10,12 @@ class OrderType(Enum):
     MARKET = "MARKET"
     LIMIT = "LIMIT"
 
+
 class TimeInForce(Enum):
     GTC = "GTC"  # Good 'Til Canceled
     IOC = "IOC"  # Immediate or Cancel
     FOK = "FOK"  # Fill or Kill
+
 
 class OrderStatus(Enum):
     PENDING = "PENDING"  # 订单已创建但尚未发送到交易系统
@@ -22,6 +24,7 @@ class OrderStatus(Enum):
     FILLED = "FILLED"  # 订单完全成交
     CANCELED = "CANCELED"  # 订单已被系统取消
     REJECTED = "REJECTED"  # 订单被交易所拒绝
+
 
 class IOrder(ABC):
     """订单接口定义"""
@@ -35,6 +38,7 @@ class IOrder(ABC):
     def validate(self) -> bool:
         """验证订单有效性"""
         raise NotImplementedError
+
 
 @dataclass
 class Order(IOrder):
@@ -71,9 +75,7 @@ class Order(IOrder):
             ),
             "created_at": self.created_at.isoformat(),
             "status": (
-                self.status.value
-                if isinstance(self.status, OrderStatus)
-                else str(self.status)
+                self.status.value if isinstance(self.status, OrderStatus) else str(self.status)
             ),
             "tags": self.tags,
         }

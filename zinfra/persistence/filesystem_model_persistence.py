@@ -181,7 +181,11 @@ class FileSystemModelPersistence(IModelPersistence):
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
     def save_model(
-        self, model: Any, model_id: str, metadata: dict[str, Any] | None = None, **kwargs,
+        self,
+        model: Any,
+        model_id: str,
+        metadata: dict[str, Any] | None = None,
+        **kwargs,
     ) -> str:
         """保存模型"""
         try:
@@ -206,12 +210,14 @@ class FileSystemModelPersistence(IModelPersistence):
                 metadata = {}
 
             # 添加系统元数据
-            metadata.update({
-                "model_id": model_id,
-                "created_at": datetime.now().isoformat(),
-                "compressed": self.compress_models,
-                "model_type": type(model).__name__,
-            })
+            metadata.update(
+                {
+                    "model_id": model_id,
+                    "created_at": datetime.now().isoformat(),
+                    "compressed": self.compress_models,
+                    "model_type": type(model).__name__,
+                }
+            )
 
             # 保存元数据
             with open(metadata_path, "w", encoding="utf-8") as f:
@@ -285,7 +291,8 @@ class FileSystemModelPersistence(IModelPersistence):
         return model_path.exists()
 
     def list_models(
-        self, filter_criteria: dict[str, Any] | None = None,
+        self,
+        filter_criteria: dict[str, Any] | None = None,
     ) -> dict[str, dict[str, Any]]:
         """列出所有模型"""
         models = {}

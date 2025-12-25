@@ -16,6 +16,7 @@ from share.types import AuditLevel
 
 class AuditAction(Enum):
     """审计操作类型枚举"""
+
     CREATE = "create"
     READ = "read"
     UPDATE = "update"
@@ -52,7 +53,7 @@ class IAuditService(ABC):
         level: AuditLevel = AuditLevel.MEDIUM,
         user_id: str | None = None,
         trace_id: str | None = None,
-        **kwargs: Any
+        **kwargs: Any,
     ) -> None:
         """记录审计日志
 
@@ -88,11 +89,7 @@ class IAuditService(ABC):
 
     @abstractmethod
     def log_performance_audit(
-        self,
-        operation: str,
-        duration_ms: float,
-        trace_id: str | None = None,
-        **kwargs: Any
+        self, operation: str, duration_ms: float, trace_id: str | None = None, **kwargs: Any
     ) -> None:
         """记录性能审计日志
 
@@ -111,7 +108,7 @@ class IAuditService(ABC):
         user_id: str | None = None,
         ip_address: str | None = None,
         trace_id: str | None = None,
-        **kwargs: Any
+        **kwargs: Any,
     ) -> None:
         """记录安全审计日志
 

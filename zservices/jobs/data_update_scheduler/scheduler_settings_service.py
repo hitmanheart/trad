@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+from config.path_service import get_runtime_dir
+
 """Scheduler settings service for DataUpdateScheduler.
 
 提供一个轻量的配置读写层，用于控制“是否启用每日自动调度”：
@@ -12,13 +19,6 @@ from __future__ import annotations
 - 此模块只负责读取/写入配置，不直接操作 APScheduler 或线程；
 - 调度器在执行定时任务时应通过 `is_daily_scheduler_enabled()` 判断是否真正创建任务。
 """
-
-import json
-import logging
-from pathlib import Path
-from typing import Any
-
-from config.path_service import get_runtime_dir
 
 logger = logging.getLogger(__name__)
 

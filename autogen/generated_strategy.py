@@ -93,15 +93,13 @@ class GeneratedStrategy(BaseTrader):
 
         if not class_path:
             warning_msg = (
-                f"指标 '{indicator_name}' 的配置中缺少 'indicator_class' 字段，"
-                "将跳过该指标。"
+                f"指标 '{indicator_name}' 的配置中缺少 'indicator_class' 字段，将跳过该指标。"
             )
             self.logger.warning(warning_msg)
             return None
 
         indicator_params = {
-            k: v for k, v in config.items()
-            if k not in ["id", "name", "indicator_class"]
+            k: v for k, v in config.items() if k not in ["id", "name", "indicator_class"]
         }
 
         try:
@@ -142,10 +140,14 @@ class GeneratedStrategy(BaseTrader):
         # 评估买入和卖出逻辑
         symbol_for_eval = self.symbols[0] if self.symbols else "DEFAULT"
         buy_signal = self._evaluate_logic(
-            self.buy_logic, indicator_values, symbol_for_eval,
+            self.buy_logic,
+            indicator_values,
+            symbol_for_eval,
         )
         sell_signal = self._evaluate_logic(
-            self.sell_logic, indicator_values, symbol_for_eval,
+            self.sell_logic,
+            indicator_values,
+            symbol_for_eval,
         )
 
         # 根据信号生成决策
@@ -216,10 +218,14 @@ class GeneratedStrategy(BaseTrader):
         # 评估买入和卖出逻辑
         symbol_for_eval = self.symbols[0] if self.symbols else "DEFAULT"
         buy_signal = self._evaluate_logic(
-            self.buy_logic, indicator_values, symbol_for_eval,
+            self.buy_logic,
+            indicator_values,
+            symbol_for_eval,
         )
         sell_signal = self._evaluate_logic(
-            self.sell_logic, indicator_values, symbol_for_eval,
+            self.sell_logic,
+            indicator_values,
+            symbol_for_eval,
         )
 
         # 根据信号生成决策
@@ -291,13 +297,11 @@ class GeneratedStrategy(BaseTrader):
         return {}
 
     def generate_signal(self, timestamp=None, market_snapshot=None, market_data=None, **kwargs):
-        """生成单个交易信号，兼容接口
-        """
+        """生成单个交易信号，兼容接口"""
         return self.generate_signals(timestamp, market_snapshot, market_data, **kwargs)
 
     def execute(self, timestamp=None, market_data=None, **kwargs):
-        """执行策略，兼容接口
-        """
+        """执行策略，兼容接口"""
         # 调用核心决策逻辑
         if market_data is not None:
             return self._core_decision_logic(market_data, **kwargs)
@@ -306,6 +310,5 @@ class GeneratedStrategy(BaseTrader):
         return self._core_decision_logic({}, **kwargs)
 
     def apply_decision_logic(self, data=None, **kwargs):
-        """应用决策逻辑，兼容接口
-        """
+        """应用决策逻辑，兼容接口"""
         return self._core_decision_logic(data, **kwargs)

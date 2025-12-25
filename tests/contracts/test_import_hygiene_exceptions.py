@@ -65,7 +65,9 @@ def _find_forbidden_top_level_imports(path: Path) -> list[str]:
             for alias in node.names:
                 if alias.name in FORBIDDEN_TOP_LEVEL_MODULES:
                     lineno = getattr(node, "lineno", "?")
-                    violations.append(f"{path.relative_to(PROJECT_ROOT)}:{lineno} import {alias.name}")
+                    violations.append(
+                        f"{path.relative_to(PROJECT_ROOT)}:{lineno} import {alias.name}"
+                    )
         elif isinstance(node, ast.ImportFrom):
             if node.level != 0:
                 continue

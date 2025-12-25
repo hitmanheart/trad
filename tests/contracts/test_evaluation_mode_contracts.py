@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """评估模式契约测试"""
 
-
 import pytest
 
 from share.contracts.evaluation_contracts import (
@@ -23,32 +22,24 @@ class TestEvaluationModeEnumConsistency:
     def test_all_enum_values_have_contracts(self):
         """测试所有枚举值都有对应的契约定义"""
         for mode in EvaluationMode:
-            assert mode in EVALUATION_MODE_CONTRACTS, (
-                f"EvaluationMode.{mode.name} 缺少契约定义"
-            )
+            assert mode in EVALUATION_MODE_CONTRACTS, f"EvaluationMode.{mode.name} 缺少契约定义"
 
     def test_contract_modes_match_enum(self):
         """测试契约中的模式与枚举值匹配"""
         for mode, contract in EVALUATION_MODE_CONTRACTS.items():
-            assert contract.mode == mode, (
-                f"契约模式 {contract.mode} 与键 {mode} 不匹配"
-            )
+            assert contract.mode == mode, f"契约模式 {contract.mode} 与键 {mode} 不匹配"
 
     def test_string_mapping_covers_all_modes(self):
         """测试字符串映射覆盖所有枚举值"""
         mapped_modes = set(STRING_TO_ENUM_MAPPING.values())
         all_modes = set(EvaluationMode)
 
-        assert mapped_modes == all_modes, (
-            f"字符串映射缺少模式 {all_modes - mapped_modes}"
-        )
+        assert mapped_modes == all_modes, f"字符串映射缺少模式 {all_modes - mapped_modes}"
 
     def test_no_duplicate_string_mappings(self):
         """测试字符串映射无重复值"""
         string_keys = list(STRING_TO_ENUM_MAPPING.keys())
-        assert len(string_keys) == len(set(string_keys)), (
-            "字符串映射存在重复键"
-        )
+        assert len(string_keys) == len(set(string_keys)), "字符串映射存在重复键"
 
 
 class TestEvaluationModeSupport:
@@ -59,9 +50,9 @@ class TestEvaluationModeSupport:
         evaluator = UnifiedTrainingEvaluator()
 
         # 检查协议方法存在
-        assert hasattr(evaluator, 'get_supported_modes')
-        assert hasattr(evaluator, 'get_supported_mode_values')
-        assert hasattr(evaluator, 'validate_config')  # 包含模式验证逻辑
+        assert hasattr(evaluator, "get_supported_modes")
+        assert hasattr(evaluator, "get_supported_mode_values")
+        assert hasattr(evaluator, "validate_config")  # 包含模式验证逻辑
 
         # 检查方法签名
         supported_modes = evaluator.get_supported_modes()
@@ -96,12 +87,12 @@ class TestContractDefinitions:
         contract = EVALUATION_MODE_CONTRACTS[mode]
 
         # 检查必需属性
-        assert hasattr(contract, 'mode')
-        assert hasattr(contract, 'description')
-        assert hasattr(contract, 'required_config_fields')
-        assert hasattr(contract, 'optional_config_fields')
-        assert hasattr(contract, 'expected_output_fields')
-        assert hasattr(contract, 'processing_requirements')
+        assert hasattr(contract, "mode")
+        assert hasattr(contract, "description")
+        assert hasattr(contract, "required_config_fields")
+        assert hasattr(contract, "optional_config_fields")
+        assert hasattr(contract, "expected_output_fields")
+        assert hasattr(contract, "processing_requirements")
 
         # 检查字段类型
         assert isinstance(contract.description, str)
@@ -137,35 +128,38 @@ class TestContractDefinitions:
 class TestStringCompatibility:
     """测试字符串兼容性功能"""
 
-    @pytest.mark.parametrize("string_mode,expected_enum", [
-        ("training", EvaluationMode.TRAINING),
-        ("validation", EvaluationMode.VALIDATION),
-        ("testing", EvaluationMode.TESTING),
-        ("production", EvaluationMode.PRODUCTION),
-        ("backtest", EvaluationMode.BACKTEST),
-        ("forward_test", EvaluationMode.FORWARD_TEST),
-        ("cross_validation", EvaluationMode.CROSS_VALIDATION),
-        ("monte_carlo", EvaluationMode.MONTE_CARLO),
-        # 扩展交易模式（整合11目录）
-        ("live_trading", EvaluationMode.LIVE_TRADING),
-        ("paper_trading", EvaluationMode.PAPER_TRADING),
-        ("walk_forward", EvaluationMode.WALK_FORWARD),
-        ("bootstrap", EvaluationMode.BOOTSTRAP),
-        # 兼容性映射
-        ("train", EvaluationMode.TRAINING),
-        ("val", EvaluationMode.VALIDATION),
-        ("test", EvaluationMode.TESTING),
-        ("prod", EvaluationMode.PRODUCTION),
-        ("bt", EvaluationMode.BACKTEST),
-        ("ft", EvaluationMode.FORWARD_TEST),
-        ("cv", EvaluationMode.CROSS_VALIDATION),
-        ("mc", EvaluationMode.MONTE_CARLO),
-        # 扩展交易模式兼容性映射
-        ("live", EvaluationMode.LIVE_TRADING),
-        ("paper", EvaluationMode.PAPER_TRADING),
-        ("wf", EvaluationMode.WALK_FORWARD),
-        ("bs", EvaluationMode.BOOTSTRAP),
-    ])
+    @pytest.mark.parametrize(
+        "string_mode,expected_enum",
+        [
+            ("training", EvaluationMode.TRAINING),
+            ("validation", EvaluationMode.VALIDATION),
+            ("testing", EvaluationMode.TESTING),
+            ("production", EvaluationMode.PRODUCTION),
+            ("backtest", EvaluationMode.BACKTEST),
+            ("forward_test", EvaluationMode.FORWARD_TEST),
+            ("cross_validation", EvaluationMode.CROSS_VALIDATION),
+            ("monte_carlo", EvaluationMode.MONTE_CARLO),
+            # 扩展交易模式（整合11目录）
+            ("live_trading", EvaluationMode.LIVE_TRADING),
+            ("paper_trading", EvaluationMode.PAPER_TRADING),
+            ("walk_forward", EvaluationMode.WALK_FORWARD),
+            ("bootstrap", EvaluationMode.BOOTSTRAP),
+            # 兼容性映射
+            ("train", EvaluationMode.TRAINING),
+            ("val", EvaluationMode.VALIDATION),
+            ("test", EvaluationMode.TESTING),
+            ("prod", EvaluationMode.PRODUCTION),
+            ("bt", EvaluationMode.BACKTEST),
+            ("ft", EvaluationMode.FORWARD_TEST),
+            ("cv", EvaluationMode.CROSS_VALIDATION),
+            ("mc", EvaluationMode.MONTE_CARLO),
+            # 扩展交易模式兼容性映射
+            ("live", EvaluationMode.LIVE_TRADING),
+            ("paper", EvaluationMode.PAPER_TRADING),
+            ("wf", EvaluationMode.WALK_FORWARD),
+            ("bs", EvaluationMode.BOOTSTRAP),
+        ],
+    )
     def test_string_to_enum_conversion(self, string_mode, expected_enum):
         """测试字符串到枚举的转换"""
         result = convert_string_to_enum(string_mode)
@@ -199,13 +193,11 @@ class TestEvaluatorCompatibility:
             "UnifiedTrainingEvaluator",
             "RLUnifiedEvaluator",
             "SSOTEvaluator",
-            "BacktestEngine"
+            "BacktestEngine",
         ]
 
         for evaluator in expected_evaluators:
-            assert evaluator in EVALUATOR_MODE_COMPATIBILITY, (
-                f"评估器 {evaluator} 缺少兼容性信息"
-            )
+            assert evaluator in EVALUATOR_MODE_COMPATIBILITY, f"评估器 {evaluator} 缺少兼容性信息"
 
     @pytest.mark.parametrize("evaluator_name", list(EVALUATOR_MODE_COMPATIBILITY.keys()))
     def test_evaluator_compatibility_structure(self, evaluator_name):
@@ -225,26 +217,27 @@ class TestEvaluatorCompatibility:
         assert isinstance(default_mode, EvaluationMode)
         assert default_mode in supported_modes
 
-    @pytest.mark.parametrize("evaluator_name,mode", [
-        ("UnifiedTrainingEvaluator", EvaluationMode.TRAINING),
-        ("UnifiedTrainingEvaluator", EvaluationMode.VALIDATION),
-        ("UnifiedTrainingEvaluator", EvaluationMode.TESTING),
-        ("UnifiedTrainingEvaluator", EvaluationMode.PRODUCTION),
-        ("RLUnifiedEvaluator", EvaluationMode.BACKTEST),
-        ("RLUnifiedEvaluator", EvaluationMode.FORWARD_TEST),
-        ("SSOTEvaluator", EvaluationMode.TRAINING),
-        ("SSOTEvaluator", EvaluationMode.VALIDATION),
-        ("BacktestEngine", EvaluationMode.BACKTEST),
-        ("BacktestEngine", EvaluationMode.WALK_FORWARD),
-    ])
+    @pytest.mark.parametrize(
+        "evaluator_name,mode",
+        [
+            ("UnifiedTrainingEvaluator", EvaluationMode.TRAINING),
+            ("UnifiedTrainingEvaluator", EvaluationMode.VALIDATION),
+            ("UnifiedTrainingEvaluator", EvaluationMode.TESTING),
+            ("UnifiedTrainingEvaluator", EvaluationMode.PRODUCTION),
+            ("RLUnifiedEvaluator", EvaluationMode.BACKTEST),
+            ("RLUnifiedEvaluator", EvaluationMode.FORWARD_TEST),
+            ("SSOTEvaluator", EvaluationMode.TRAINING),
+            ("SSOTEvaluator", EvaluationMode.VALIDATION),
+            ("BacktestEngine", EvaluationMode.BACKTEST),
+            ("BacktestEngine", EvaluationMode.WALK_FORWARD),
+        ],
+    )
     def test_evaluator_mode_support(self, evaluator_name, mode):
         """测试评估器支持特定模式"""
         compat_info = EVALUATOR_MODE_COMPATIBILITY[evaluator_name]
         supported_modes = compat_info["supported_modes"]
 
-        assert mode in supported_modes, (
-            f"{evaluator_name} 不支持 {mode}"
-        )
+        assert mode in supported_modes, f"{evaluator_name} 不支持 {mode}"
 
 
 class TestModeSpecificContracts:
@@ -289,7 +282,7 @@ class TestIntegrationWithExistingCode:
         config = EvaluationConfig(
             mode=EvaluationMode.TRAINING,
             start_date=datetime.datetime(2023, 1, 1),
-            end_date=datetime.datetime(2023, 12, 31)
+            end_date=datetime.datetime(2023, 12, 31),
         )
 
         evaluator = UnifiedTrainingEvaluator()
@@ -306,7 +299,7 @@ class TestIntegrationWithExistingCode:
         config = EvaluationConfig(
             mode="training",  # 字符串模式
             start_date=datetime.datetime(2023, 1, 1),
-            end_date=datetime.datetime(2023, 12, 31)
+            end_date=datetime.datetime(2023, 12, 31),
         )
 
         evaluator = UnifiedTrainingEvaluator()

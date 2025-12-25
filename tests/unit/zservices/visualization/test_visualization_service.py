@@ -4,7 +4,7 @@
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from zinfra.base.service_governance_base import ServiceGovernanceBase
 from zservices.visualization.visualization_service import VisualizationService
@@ -20,23 +20,11 @@ class TestVisualizationService(unittest.TestCase):
             "theme": {
                 "primary_color": "#1f77b4",
                 "background_color": "#ffffff",
-                "font_family": "Arial"
+                "font_family": "Arial",
             },
-            "charts": {
-                "default_width": 800,
-                "default_height": 600,
-                "enable_interactivity": True
-            },
-            "cache": {
-                "enabled": True,
-                "ttl": 300,
-                "max_size": 100
-            },
-            "export": {
-                "default_format": "png",
-                "quality": 95,
-                "dpi": 300
-            }
+            "charts": {"default_width": 800, "default_height": 600, "enable_interactivity": True},
+            "cache": {"enabled": True, "ttl": 300, "max_size": 100},
+            "export": {"default_format": "png", "quality": 95, "dpi": 300},
         }
 
         # Create mock configuration manager
@@ -58,9 +46,7 @@ class TestVisualizationService(unittest.TestCase):
 
     def test_service_initialization_with_config(self):
         """Test service initialization with configuration."""
-        service = VisualizationService(
-            config_manager=self.mock_config_manager
-        )
+        service = VisualizationService(config_manager=self.mock_config_manager)
 
         # Verify configuration loading
         self.mock_config_manager.get_config.assert_called()
@@ -84,13 +70,12 @@ class TestVisualizationService(unittest.TestCase):
         self.assertEqual(config["charts"]["default_width"], 800)
         self.assertTrue(config["cache"]["enabled"])
 
-    @patch('zui.components.evolution_visualization.EvolutionVisualization')
-    def test_initialize_components(self, mock_evolution_viz):
+    def test_initialize_components(self):
         """Test component initialization."""
-        # Setup mock
-        mock_evolution_viz.return_value = Mock()
+        mock_component = Mock()
+        factory = Mock(return_value=mock_component)
 
-        service = VisualizationService()
+        service = VisualizationService(evolution_visualization_factory=factory)
         service._initialize_components()
 
         # Verify component initialization
@@ -103,7 +88,7 @@ class TestVisualizationService(unittest.TestCase):
         theme_config = {
             "primary_color": "#ff0000",
             "background_color": "#000000",
-            "font_family": "Helvetica"
+            "font_family": "Helvetica",
         }
 
         # Apply theme
@@ -113,51 +98,37 @@ class TestVisualizationService(unittest.TestCase):
         self.assertEqual(service._current_theme["primary_color"], "#ff0000")
         self.assertEqual(service._current_theme["background_color"], "#000000")
 
-    @patch('zui.components.evolution_visualization.EvolutionVisualization')
-    def test_render_evolution_chart_success(self, mock_evolution_viz):
+    def test_render_evolution_chart_success(self):
         """Test evolution chart rendering success."""
-        # Setup mock
         mock_component = Mock()
         mock_component.render_evolution_timeline.return_value = "chart_result"
-        mock_evolution_viz.return_value = mock_component
+        factory = Mock(return_value=mock_component)
 
-        service = VisualizationService()
-        service._initialize_components()
+        service = VisualizationService(evolution_visualization_factory=factory)
 
         # Test data
-        test_data = {
-            "generations": [1, 2, 3],
-            "fitness": [0.5, 0.7, 0.9]
-        }
+        test_data = {"generations": [1, 2, 3], "fitness": [0.5, 0.7, 0.9]}
 
         # Render chart
-        result = service.render_evolution_chart(
-            data=test_data,
-            chart_type="timeline"
-        )
+        result = service.render_evolution_chart(data=test_data, chart_type="timeline")
 
         # Verify result
         self.assertEqual(result, "chart_result")
         mock_component.render_evolution_timeline.assert_called_once()
 
-    @patch('zui.components.evolution_visualization.EvolutionVisualization')
-    def test_render_evolution_chart_failure(self, mock_evolution_viz):
+    def test_render_evolution_chart_failure(self):
         """Test evolution chart rendering failure."""
         # Setup mock to raise exception
         mock_component = Mock()
         mock_component.render_evolution_timeline.side_effect = Exception("Rendering failed")
-        mock_evolution_viz.return_value = mock_component
+        factory = Mock(return_value=mock_component)
 
-        service = VisualizationService()
-        service._initialize_components()
+        service = VisualizationService(evolution_visualization_factory=factory)
 
         test_data = {"generations": [1, 2, 3]}
 
         # Render chart should return None
-        result = service.render_evolution_chart(
-            data=test_data,
-            chart_type="timeline"
-        )
+        result = service.render_evolution_chart(data=test_data, chart_type="timeline")
 
         self.assertIsNone(result)
 
@@ -166,12 +137,7 @@ class TestVisualizationService(unittest.TestCase):
         service = VisualizationService()
 
         # Test metrics data
-        metrics = {
-            "cpu_usage": 75.5,
-            "memory_usage": 60.2,
-            "disk_usage": 45.8,
-            "network_io": 1024
-        }
+        metrics = {"cpu_usage": 75.5, "memory_usage": 60.2, "disk_usage": 45.8, "network_io": 1024}
 
         # Since there's no actual dashboard component, test basic logic
         result = service.render_system_dashboard(metrics=metrics)
@@ -194,9 +160,7 @@ class TestVisualizationService(unittest.TestCase):
 
             # Export chart
             result = service.export_chart(
-                chart_data=chart_data,
-                export_format="png",
-                output_path=temp_path
+                chart_data=chart_data, export_format="png", output_path=temp_path
             )
 
             # Verify export call
@@ -218,9 +182,7 @@ class TestVisualizationService(unittest.TestCase):
 
         # Export chart should return False
         result = service.export_chart(
-            chart_data=chart_data,
-            export_format="png",
-            output_path="/invalid/path"
+            chart_data=chart_data, export_format="png", output_path="/invalid/path"
         )
 
         self.assertFalse(result)
@@ -258,11 +220,7 @@ class TestVisualizationService(unittest.TestCase):
         service = VisualizationService()
 
         # Test valid data
-        valid_data = {
-            "x": [1, 2, 3],
-            "y": [4, 5, 6],
-            "labels": ["A", "B", "C"]
-        }
+        valid_data = {"x": [1, 2, 3], "y": [4, 5, 6], "labels": ["A", "B", "C"]}
         is_valid, errors = service._validate_chart_data(valid_data)
         self.assertTrue(is_valid)
         self.assertEqual(len(errors), 0)
@@ -271,7 +229,7 @@ class TestVisualizationService(unittest.TestCase):
         invalid_data = {
             "x": [1, 2, 3],
             "y": [4, 5],  # Length mismatch
-            "labels": ["A", "B", "C"]
+            "labels": ["A", "B", "C"],
         }
         is_valid, errors = service._validate_chart_data(invalid_data)
         self.assertFalse(is_valid)
@@ -317,7 +275,7 @@ class TestVisualizationService(unittest.TestCase):
         valid_theme = {
             "primary_color": "#1f77b4",
             "background_color": "#ffffff",
-            "font_family": "Arial"
+            "font_family": "Arial",
         }
         is_valid, errors = service._validate_theme(valid_theme)
         self.assertTrue(is_valid)
@@ -327,7 +285,7 @@ class TestVisualizationService(unittest.TestCase):
         invalid_theme = {
             "primary_color": "invalid_color",  # Invalid color format
             "background_color": "#ffffff",
-            "font_family": ""  # Empty font family
+            "font_family": "",  # Empty font family
         }
         is_valid, errors = service._validate_theme(invalid_theme)
         self.assertFalse(is_valid)
@@ -343,7 +301,7 @@ class TestVisualizationService(unittest.TestCase):
             "title": "Test Chart",
             "width": 800,
             "height": 600,
-            "interactive": True
+            "interactive": True,
         }
 
         # Apply chart configuration

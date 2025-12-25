@@ -16,6 +16,7 @@ class PerformanceAnalyzer:
     def get_performance_metrics(self, trace_id: str) -> dict[str, Any]:
         return {}
 
+
 # 尝试动态导入真实的PerformanceAnalyzer
 try:
     performance_module = importlib.import_module("zservices.performance_analyzer")

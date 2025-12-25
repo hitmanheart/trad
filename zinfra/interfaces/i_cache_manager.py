@@ -7,6 +7,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
 from datetime import timedelta
 from typing import Any
 
@@ -21,6 +22,14 @@ class CacheStats:
     total_keys: int = 0
     memory_usage: int = 0
     evictions: int = 0
+
+
+class CacheStrategy(Enum):
+    """缓存策略枚举（兼容旧接口，最小满足内存/Redis 场景）"""
+
+    MEMORY = "memory"
+    REDIS = "redis"
+    DEFAULT = "default"
 
 
 class ICacheManager(ABC):

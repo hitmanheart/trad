@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""统一数据下载服务接口
-"""
+"""统一数据下载服务接口"""
 
 from abc import ABC, abstractmethod
 from datetime import datetime

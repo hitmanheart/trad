@@ -32,7 +32,9 @@ class FeatureCalculator:
         self._validate_data(self.data)
 
     def calculate(
-        self, df: pd.DataFrame | None = None, indicators: dict | None = None,
+        self,
+        df: pd.DataFrame | None = None,
+        indicators: dict | None = None,
     ) -> pd.DataFrame:
         """根据传入的指标配置批量计算指标，并返回新增列后的 DataFrame。
         - df 为空时使用 self.data；
@@ -60,8 +62,7 @@ class FeatureCalculator:
         return out
 
     def calculate_features(self, features: list[str]) -> pd.DataFrame:
-        """使用默认参数计算给定特征列表（依赖已设置的 self.data）。
-        """
+        """使用默认参数计算给定特征列表（依赖已设置的 self.data）。"""
         if self.data is None or self.data.empty:
             raise ValueError("No data provided. Please set data first using set_data() method.")
 
@@ -98,13 +99,20 @@ class FeatureCalculator:
         return df
 
     def _calculate_macd(
-        self, df: pd.DataFrame, fast: int = 12, slow: int = 26, signal: int = 9,
+        self,
+        df: pd.DataFrame,
+        fast: int = 12,
+        slow: int = 26,
+        signal: int = 9,
     ) -> pd.DataFrame:
         """MACD 指标，优先使用 TA-Lib，降级到 pandas 实现。"""
         close = df["close"].astype(float)
         if ta is not None:
             macd, macd_signal, macd_hist = ta.MACD(
-                close, fastperiod=fast, slowperiod=slow, signalperiod=signal,
+                close,
+                fastperiod=fast,
+                slowperiod=slow,
+                signalperiod=signal,
             )
             df["macd"] = macd
             df["macd_signal"] = macd_signal
@@ -146,7 +154,10 @@ class FeatureCalculator:
         return df
 
     def _calculate_bollinger_bands(
-        self, df: pd.DataFrame, window: int = 20, std_factor: float = 2.0,
+        self,
+        df: pd.DataFrame,
+        window: int = 20,
+        std_factor: float = 2.0,
     ) -> pd.DataFrame:
         """布林带。"""
         ma = df["close"].rolling(window=window, min_periods=1).mean()
@@ -163,7 +174,8 @@ class FeatureCalculator:
         prev_close = close.shift(1)
 
         tr = pd.concat(
-            [high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1,
+            [high - low, (high - prev_close).abs(), (low - prev_close).abs()],
+            axis=1,
         ).max(axis=1)
 
         df["atr"] = tr.rolling(window=window, min_periods=1).mean()

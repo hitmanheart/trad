@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Consolidated reward system tests."""
 
-
 import logging
 
 import numpy as np
@@ -14,7 +13,7 @@ from zcore.training.reward_mechanism import RewardMechanism as RewardSystem
 
 def create_test_reward_system(config=None):
     """创建测试用的 RewardSystem 实例"""
-    default_config = {'enable_logging': True}
+    default_config = {"enable_logging": True}
     if config:
         default_config.update(config)
     logger = logging.getLogger("test_reward_system")
@@ -38,9 +37,9 @@ class TestRewardSystemIntegration:
         import logging
 
         config = {
-            'reward_weights': {'sharpe_ratio': 0.6, 'max_drawdown': 0.4},
-            'risk_free_rate': 0.02,
-            'enable_logging': True
+            "reward_weights": {"sharpe_ratio": 0.6, "max_drawdown": 0.4},
+            "risk_free_rate": 0.02,
+            "enable_logging": True,
         }
         logger = logging.getLogger("test_reward_system")
 
@@ -51,11 +50,11 @@ class TestRewardSystemIntegration:
 
         # Test initialization with custom config
         custom_config = {
-            'reward_weights': {'sharpe_ratio': 0.6, 'max_drawdown': 0.4},
-            'risk_free_rate': 0.02,
-            'enable_logging': True,
-            'profit_weight': 1.5,
-            'risk_adjusted_weight': 0.8
+            "reward_weights": {"sharpe_ratio": 0.6, "max_drawdown": 0.4},
+            "risk_free_rate": 0.02,
+            "enable_logging": True,
+            "profit_weight": 1.5,
+            "risk_adjusted_weight": 0.8,
         }
         system_with_config = RewardSystem(config=custom_config, logger=logger)
         assert system_with_config._config == custom_config
@@ -64,7 +63,7 @@ class TestRewardSystemIntegration:
         """Test reward system function registration."""
         import logging
 
-        config = {'enable_logging': True}
+        config = {"enable_logging": True}
         logger = logging.getLogger("test_reward_system")
         system = RewardSystem(config=config, logger=logger)
 
@@ -73,7 +72,11 @@ class TestRewardSystemIntegration:
             if len(returns) == 0:
                 return 0.0
             excess_returns = np.array(returns) - risk_free_rate
-            return np.mean(excess_returns) / np.std(excess_returns) if np.std(excess_returns) > 0 else 0.0
+            return (
+                np.mean(excess_returns) / np.std(excess_returns)
+                if np.std(excess_returns) > 0
+                else 0.0
+            )
 
         def max_drawdown_reward(prices):
             if len(prices) < 2:
@@ -84,12 +87,12 @@ class TestRewardSystemIntegration:
             return -max_drawdown  # Negative because drawdown is bad
 
         # Register functions
-        system.register_reward_function('sharpe_ratio', sharpe_ratio_reward)
-        system.register_reward_function('max_drawdown', max_drawdown_reward)
+        system.register_reward_function("sharpe_ratio", sharpe_ratio_reward)
+        system.register_reward_function("max_drawdown", max_drawdown_reward)
 
         # Verify registration
-        assert 'sharpe_ratio' in system.list_registered_functions()
-        assert 'max_drawdown' in system.list_registered_functions()
+        assert "sharpe_ratio" in system.list_registered_functions()
+        assert "max_drawdown" in system.list_registered_functions()
 
     def test_reward_system_calculate_rewards(self):
         """Test reward system reward calculation."""
@@ -99,37 +102,31 @@ class TestRewardSystemIntegration:
         def simple_return_reward(returns):
             return np.mean(returns) if returns else 0.0
 
-        system.register_reward_function('simple_return', simple_return_reward)
+        system.register_reward_function("simple_return", simple_return_reward)
 
         # Test data
         test_returns = [0.01, -0.02, 0.03, 0.01, -0.01]
 
         # Calculate rewards
         rewards = system.calculate_reward(
-            state=None,
-            action=None,
-            next_state=None,
-            context={'returns': test_returns}
+            state=None, action=None, next_state=None, context={"returns": test_returns}
         )
 
         # Verify results
-        assert hasattr(rewards, 'reward_value'), "Expected RewardSignal object with reward_value attribute"
+        assert hasattr(rewards, "reward_value"), (
+            "Expected RewardSignal object with reward_value attribute"
+        )
         assert isinstance(rewards.reward_value, float)
         assert not np.isnan(rewards.reward_value)
 
     def test_reward_system_with_weights(self):
         """Test reward system with custom weights."""
-        config = {
-            'reward_weights': {
-                'profit': 0.6,
-                'risk_adjusted': 0.4
-            }
-        }
+        config = {"reward_weights": {"profit": 0.6, "risk_adjusted": 0.4}}
         system = create_test_reward_system(config)
 
         # Verify weights are applied
-        assert system._reward_weights['profit'] == 0.6
-        assert system._reward_weights['risk_adjusted'] == 0.4
+        assert system._reward_weights["profit"] == 0.6
+        assert system._reward_weights["risk_adjusted"] == 0.4
 
     def test_reward_system_error_handling(self):
         """Test reward system error handling."""
@@ -138,13 +135,12 @@ class TestRewardSystemIntegration:
         # Test with invalid data
         try:
             rewards = system.calculate_reward(
-                state=None,
-                action=None,
-                next_state=None,
-                context={'invalid_data': 'test'}
+                state=None, action=None, next_state=None, context={"invalid_data": "test"}
             )
             # Should handle gracefully
-            assert hasattr(rewards, 'reward_value'), "Expected RewardSignal object with reward_value attribute"
+            assert hasattr(rewards, "reward_value"), (
+                "Expected RewardSignal object with reward_value attribute"
+            )
         except Exception as e:
             # Should not raise unhandled exceptions
             pytest.fail(f"Unexpected exception: {e}")
@@ -158,13 +154,11 @@ class TestRewardSystemIntegration:
 
         # Performance test
         import time
+
         start_time = time.time()
 
         rewards = system.calculate_reward(
-            state=None,
-            action=None,
-            next_state=None,
-            context={'returns': large_returns}
+            state=None, action=None, next_state=None, context={"returns": large_returns}
         )
 
         end_time = time.time()
@@ -172,7 +166,9 @@ class TestRewardSystemIntegration:
 
         # Verify performance (should complete within reasonable time)
         assert execution_time < 1.0  # Should complete within 1 second
-        assert hasattr(rewards, 'reward_value'), "Expected RewardSignal object with reward_value attribute"
+        assert hasattr(rewards, "reward_value"), (
+            "Expected RewardSignal object with reward_value attribute"
+        )
 
 
 class TestRewardFactoryIntegration:
@@ -187,24 +183,22 @@ class TestRewardFactoryIntegration:
 
         # Create Sharpe ratio function
         sharpe_func = factory.create_function(
-            RewardFunctionType.SHARPE_RATIO,
-            parameters={'risk_free_rate': 0.02}
+            RewardFunctionType.SHARPE_RATIO, parameters={"risk_free_rate": 0.02}
         )
         assert sharpe_func is not None
-        assert sharpe_func.get_name() == 'sharpe_ratio'
+        assert sharpe_func.get_name() == "sharpe_ratio"
 
         # Create max drawdown function
         drawdown_func = factory.create_function(
-            RewardFunctionType.MAX_DRAWDOWN,
-            parameters={'max_acceptable_drawdown': 0.2}
+            RewardFunctionType.MAX_DRAWDOWN, parameters={"max_acceptable_drawdown": 0.2}
         )
         assert drawdown_func is not None
-        assert drawdown_func.get_name() == 'max_drawdown_penalty'
+        assert drawdown_func.get_name() == "max_drawdown_penalty"
 
         # Create total return function
         return_func = factory.create_function(RewardFunctionType.TOTAL_RETURN)
         assert return_func is not None
-        assert return_func.get_name() == 'total_return'
+        assert return_func.get_name() == "total_return"
 
     def test_factory_with_custom_parameters(self):
         """Test factory with custom parameters."""
@@ -214,8 +208,7 @@ class TestRewardFactoryIntegration:
         from share.contracts.reward_function_contracts import RewardFunctionType
 
         custom_sharpe = factory.create_function(
-            RewardFunctionType.SHARPE_RATIO,
-            parameters={'risk_free_rate': 0.05}
+            RewardFunctionType.SHARPE_RATIO, parameters={"risk_free_rate": 0.05}
         )
 
         # Verify custom parameters are applied
@@ -250,8 +243,11 @@ class TestRewardRegistryIntegration:
         from share.types.business_types import TraderType
         from tests.unit.test_reward_registry import MockRewardFunction
 
-        def func1(returns): return 1.0
-        def func2(returns): return 2.0
+        def func1(returns):
+            return 1.0
+
+        def func2(returns):
+            return 2.0
 
         mock_func1 = MockRewardFunction("func1", func1)
         mock_func2 = MockRewardFunction("func2", func2)
@@ -262,7 +258,7 @@ class TestRewardRegistryIntegration:
             weight=1.0,
             enabled=True,
             trader_types=[TraderType.STABLE],
-            parameters={}
+            parameters={},
         )
 
         config2 = RewardFunctionConfig(
@@ -271,7 +267,7 @@ class TestRewardRegistryIntegration:
             weight=1.0,
             enabled=True,
             trader_types=[TraderType.TREND],
-            parameters={}
+            parameters={},
         )
 
         # Register functions
@@ -279,13 +275,13 @@ class TestRewardRegistryIntegration:
         self.registry.register(config2, mock_func2)
 
         # Verify registration
-        assert 'func1' in self.registry.list_functions()
-        assert 'func2' in self.registry.list_functions()
+        assert "func1" in self.registry.list_functions()
+        assert "func2" in self.registry.list_functions()
 
         # Unregister function
-        self.registry.unregister('func1')
-        assert 'func1' not in self.registry.list_functions()
-        assert 'func2' in self.registry.list_functions()
+        self.registry.unregister("func1")
+        assert "func1" not in self.registry.list_functions()
+        assert "func2" in self.registry.list_functions()
 
         # Clear all
         self.registry.clear()
@@ -304,7 +300,9 @@ class TestRewardRegistryIntegration:
         from share.types.business_types import TraderType
         from tests.unit.test_reward_registry import MockRewardFunction
 
-        def test_func(returns): return 1.0
+        def test_func(returns):
+            return 1.0
+
         mock_func = MockRewardFunction("test_func", test_func)
 
         config = RewardFunctionConfig(
@@ -313,7 +311,7 @@ class TestRewardRegistryIntegration:
             weight=1.0,
             enabled=True,
             trader_types=[TraderType.STABLE],
-            parameters={'param1': 'value1'}
+            parameters={"param1": "value1"},
         )
 
         # Register function
@@ -322,7 +320,7 @@ class TestRewardRegistryIntegration:
         # Verify metadata
         retrieved_config = self.registry.get_config("test_func")
         assert retrieved_config is not None
-        assert retrieved_config.parameters['param1'] == 'value1'
+        assert retrieved_config.parameters["param1"] == "value1"
 
 
 class TestConsolidatedRewardSystem:
@@ -334,22 +332,21 @@ class TestConsolidatedRewardSystem:
 
         # Create comprehensive test data
         test_data = {
-            'returns': [0.02, -0.01, 0.03, 0.01, -0.02, 0.04],
-            'prices': [100, 102, 101, 104, 105, 103, 107],
-            'volumes': [1000, 1200, 800, 1500, 900, 1100, 1300],
-            'risk_free_rate': 0.02
+            "returns": [0.02, -0.01, 0.03, 0.01, -0.02, 0.04],
+            "prices": [100, 102, 101, 104, 105, 103, 107],
+            "volumes": [1000, 1200, 800, 1500, 900, 1100, 1300],
+            "risk_free_rate": 0.02,
         }
 
         # Calculate rewards using default functions
         rewards = system.calculate_reward(
-            state=None,
-            action=None,
-            next_state=None,
-            context=test_data
+            state=None, action=None, next_state=None, context=test_data
         )
 
         # Verify comprehensive results
-        assert hasattr(rewards, 'reward_value'), "Expected RewardSignal object with reward_value attribute"
+        assert hasattr(rewards, "reward_value"), (
+            "Expected RewardSignal object with reward_value attribute"
+        )
         assert isinstance(rewards.reward_value, (int, float))
         assert not np.isnan(rewards.reward_value)
         assert not np.isinf(rewards.reward_value)
@@ -358,14 +355,14 @@ class TestConsolidatedRewardSystem:
         """Test system configuration validation."""
         # Test valid configuration
         valid_config = {
-            'reward_weights': {'profit': 0.6, 'risk_adjusted': 0.4},
-            'risk_free_rate': 0.02,
-            'enable_adaptive_weights': True
+            "reward_weights": {"profit": 0.6, "risk_adjusted": 0.4},
+            "risk_free_rate": 0.02,
+            "enable_adaptive_weights": True,
         }
 
         system = create_test_reward_system(valid_config)
-        assert system._config['risk_free_rate'] == 0.02
-        assert system._config['enable_adaptive_weights'] is True
+        assert system._config["risk_free_rate"] == 0.02
+        assert system._config["enable_adaptive_weights"] is True
 
     def test_error_recovery_and_robustness(self):
         """Test error recovery and system robustness."""
@@ -373,23 +370,22 @@ class TestConsolidatedRewardSystem:
 
         # Test with various edge cases
         edge_cases = [
-            {'returns': []},  # Empty returns
-            {'returns': [0.0] * 100},  # All zero returns
-            {'returns': [float('inf')]},  # Infinite values
-            {'returns': [float('nan')]},  # NaN values
-            {'invalid_key': 'invalid_value'},  # Invalid context
+            {"returns": []},  # Empty returns
+            {"returns": [0.0] * 100},  # All zero returns
+            {"returns": [float("inf")]},  # Infinite values
+            {"returns": [float("nan")]},  # NaN values
+            {"invalid_key": "invalid_value"},  # Invalid context
         ]
 
         for case in edge_cases:
             try:
                 rewards = system.calculate_reward(
-                    state=None,
-                    action=None,
-                    next_state=None,
-                    context=case
+                    state=None, action=None, next_state=None, context=case
                 )
                 # Should handle gracefully
-                assert hasattr(rewards, 'reward_value'), "Expected RewardSignal object with reward_value attribute"
+                assert hasattr(rewards, "reward_value"), (
+                    "Expected RewardSignal object with reward_value attribute"
+                )
                 # Should not return invalid values
                 if not np.isnan(rewards.reward_value) and not np.isinf(rewards.reward_value):
                     assert True  # Valid result
@@ -403,22 +399,20 @@ class TestConsolidatedRewardSystem:
 
         # Performance benchmark data
         benchmark_data = {
-            'returns': np.random.normal(0.001, 0.02, 1000).tolist(),
-            'prices': np.cumsum(np.random.normal(0.001, 0.02, 1000)) + 100,
-            'volumes': np.random.randint(500, 2000, 1000).tolist()
+            "returns": np.random.normal(0.001, 0.02, 1000).tolist(),
+            "prices": np.cumsum(np.random.normal(0.001, 0.02, 1000)) + 100,
+            "volumes": np.random.randint(500, 2000, 1000).tolist(),
         }
 
         # Benchmark performance
         import time
+
         iterations = 100
         start_time = time.time()
 
         for _ in range(iterations):
             rewards = system.calculate_reward(
-                state=None,
-                action=None,
-                next_state=None,
-                context=benchmark_data
+                state=None, action=None, next_state=None, context=benchmark_data
             )
 
         end_time = time.time()
@@ -426,7 +420,9 @@ class TestConsolidatedRewardSystem:
 
         # Performance assertions
         assert avg_time < 0.1  # Should complete within 0.1 seconds per iteration
-        assert hasattr(rewards, 'reward_value'), "Expected RewardSignal object with reward_value attribute"
+        assert hasattr(rewards, "reward_value"), (
+            "Expected RewardSignal object with reward_value attribute"
+        )
 
 
 if __name__ == "__main__":

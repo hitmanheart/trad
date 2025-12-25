@@ -37,9 +37,7 @@ class AdvancedMetricsCalculator:
 
         """
         self.portfolio_history = (
-            portfolio_history.copy()
-            if not portfolio_history.empty
-            else pd.DataFrame()
+            portfolio_history.copy() if not portfolio_history.empty else pd.DataFrame()
         )
         if trades is None:
             self.trades = []
@@ -62,12 +60,13 @@ class AdvancedMetricsCalculator:
 
             # 计算日收益率
             if "total_value" in self.portfolio_history.columns:
-                self.portfolio_history["daily_return"] = (
-                    self.portfolio_history["total_value"].pct_change(fill_method=None)
-                )
+                self.portfolio_history["daily_return"] = self.portfolio_history[
+                    "total_value"
+                ].pct_change(fill_method=None)
                 self.portfolio_history["cumulative_return"] = (
-                    self.portfolio_history["total_value"] /
-                    self.portfolio_history["total_value"].iloc[0] - 1
+                    self.portfolio_history["total_value"]
+                    / self.portfolio_history["total_value"].iloc[0]
+                    - 1
                 )
 
         # 预处理交易数据
@@ -122,7 +121,9 @@ class AdvancedMetricsCalculator:
         try:
             if self.portfolio_history.empty or "total_value" not in self.portfolio_history.columns:
                 return 0.0
-            values = self.portfolio_history["total_value"].replace([np.inf, -np.inf], np.nan).dropna()
+            values = (
+                self.portfolio_history["total_value"].replace([np.inf, -np.inf], np.nan).dropna()
+            )
             if len(values) < 2:
                 return 0.0
             running_max = values.cummax()
@@ -200,7 +201,12 @@ class AdvancedMetricsCalculator:
                 pr = merged["daily_return_p"].astype(float)
                 br = merged["daily_return_b"].astype(float)
             else:
-                br = self.benchmark_data["daily_return"].replace([np.inf, -np.inf], np.nan).dropna().astype(float)
+                br = (
+                    self.benchmark_data["daily_return"]
+                    .replace([np.inf, -np.inf], np.nan)
+                    .dropna()
+                    .astype(float)
+                )
                 pr = returns.reindex(br.index).dropna()
 
             if len(pr) < 2 or len(br) < 2:
@@ -223,7 +229,11 @@ class AdvancedMetricsCalculator:
             if len(returns) < 2:
                 return 0.0
             portfolio_annual = returns.mean() * 252
-            if self.benchmark_data is None or self.benchmark_data.empty or "daily_return" not in self.benchmark_data.columns:
+            if (
+                self.benchmark_data is None
+                or self.benchmark_data.empty
+                or "daily_return" not in self.benchmark_data.columns
+            ):
                 benchmark_annual = 0.0
             else:
                 benchmark_annual = (
@@ -301,8 +311,16 @@ class AdvancedMetricsCalculator:
             trade_dates = [t.get("date") for t in self.trades if t.get("date") is not None]
             if not trade_dates:
                 return 0.0
-            start = self.portfolio_history["date"].min() if "date" in self.portfolio_history.columns else None
-            end = self.portfolio_history["date"].max() if "date" in self.portfolio_history.columns else None
+            start = (
+                self.portfolio_history["date"].min()
+                if "date" in self.portfolio_history.columns
+                else None
+            )
+            end = (
+                self.portfolio_history["date"].max()
+                if "date" in self.portfolio_history.columns
+                else None
+            )
             if start is None or end is None:
                 days = max(len(self.portfolio_history), 1)
             else:
@@ -316,7 +334,11 @@ class AdvancedMetricsCalculator:
     def calculate_portfolio_turnover(self) -> float | None:
         """计算组合换手率（近似：交易额 / 平均资产）"""
         try:
-            if not self.trades or self.portfolio_history.empty or "total_value" not in self.portfolio_history.columns:
+            if (
+                not self.trades
+                or self.portfolio_history.empty
+                or "total_value" not in self.portfolio_history.columns
+            ):
                 return None
             trade_values = []
             for t in self.trades:
@@ -329,7 +351,11 @@ class AdvancedMetricsCalculator:
             if not trade_values:
                 return None
             avg_value = (
-                self.portfolio_history["total_value"].replace([np.inf, -np.inf], np.nan).dropna().astype(float).mean()
+                self.portfolio_history["total_value"]
+                .replace([np.inf, -np.inf], np.nan)
+                .dropna()
+                .astype(float)
+                .mean()
             )
             if avg_value == 0 or np.isnan(avg_value):
                 return None
@@ -356,7 +382,10 @@ class AdvancedMetricsCalculator:
             else:
                 vol_cv = float(rolling_vol.std(ddof=0) / (rolling_vol.mean() + 1e-12))
                 volatility_stability = float(1.0 / (1.0 + abs(vol_cv)))
-            return {"return_stability": return_stability, "volatility_stability": volatility_stability}
+            return {
+                "return_stability": return_stability,
+                "volatility_stability": volatility_stability,
+            }
         except Exception as e:
             logger.warning(f"计算稳定性指标失败: {e}")
             return {"return_stability": 0.0, "volatility_stability": 0.0}
@@ -378,9 +407,15 @@ class AdvancedMetricsCalculator:
         try:
             if self.benchmark_data is None or self.benchmark_data.empty:
                 return None
-            if "date" not in self.portfolio_history.columns or "date" not in self.benchmark_data.columns:
+            if (
+                "date" not in self.portfolio_history.columns
+                or "date" not in self.benchmark_data.columns
+            ):
                 return None
-            if "daily_return" not in self.portfolio_history.columns or "daily_return" not in self.benchmark_data.columns:
+            if (
+                "daily_return" not in self.portfolio_history.columns
+                or "daily_return" not in self.benchmark_data.columns
+            ):
                 return None
             merged = pd.merge(
                 self.portfolio_history[["date", "daily_return"]],
@@ -406,9 +441,15 @@ class AdvancedMetricsCalculator:
         try:
             if self.benchmark_data is None or self.benchmark_data.empty:
                 return None
-            if "date" not in self.portfolio_history.columns or "date" not in self.benchmark_data.columns:
+            if (
+                "date" not in self.portfolio_history.columns
+                or "date" not in self.benchmark_data.columns
+            ):
                 return None
-            if "daily_return" not in self.portfolio_history.columns or "daily_return" not in self.benchmark_data.columns:
+            if (
+                "daily_return" not in self.portfolio_history.columns
+                or "daily_return" not in self.benchmark_data.columns
+            ):
                 return None
             merged = pd.merge(
                 self.portfolio_history[["date", "daily_return"]],
@@ -460,7 +501,7 @@ class AdvancedMetricsCalculator:
                 return 0.0
 
             # 计算超额收益
-            daily_benchmark_return = (1 + benchmark_return) ** (1/252) - 1
+            daily_benchmark_return = (1 + benchmark_return) ** (1 / 252) - 1
             excess_returns = returns - daily_benchmark_return
 
             # 计算跟踪误差（超额收益的标准差）
@@ -573,22 +614,26 @@ class AdvancedMetricsCalculator:
                             # 完全卖出这批持仓
                             holding_days = (date - buy_date).days
                             profit = (price - buy_price) * buy_shares
-                            trade_results.append({
-                                "holding_days": holding_days,
-                                "profit": profit,
-                                "is_profitable": profit > 0,
-                            })
+                            trade_results.append(
+                                {
+                                    "holding_days": holding_days,
+                                    "profit": profit,
+                                    "is_profitable": profit > 0,
+                                }
+                            )
                             remaining_shares -= buy_shares
                             positions[symbol].pop(0)
                         else:
                             # 部分卖出
                             holding_days = (date - buy_date).days
                             profit = (price - buy_price) * remaining_shares
-                            trade_results.append({
-                                "holding_days": holding_days,
-                                "profit": profit,
-                                "is_profitable": profit > 0,
-                            })
+                            trade_results.append(
+                                {
+                                    "holding_days": holding_days,
+                                    "profit": profit,
+                                    "is_profitable": profit > 0,
+                                }
+                            )
                             positions[symbol][0] = (
                                 buy_date,
                                 buy_shares - remaining_shares,
@@ -648,14 +693,16 @@ class AdvancedMetricsCalculator:
             monthly_returns = df["daily_return"].resample("ME").apply(lambda x: (1 + x).prod() - 1)
             monthly_cv = (
                 monthly_returns.std() / abs(monthly_returns.mean())
-                if monthly_returns.mean() != 0 else 0
+                if monthly_returns.mean() != 0
+                else 0
             )
 
             # 计算周度收益率
             weekly_returns = df["daily_return"].resample("W").apply(lambda x: (1 + x).prod() - 1)
             weekly_cv = (
                 weekly_returns.std() / abs(weekly_returns.mean())
-                if weekly_returns.mean() != 0 else 0
+                if weekly_returns.mean() != 0
+                else 0
             )
 
             return {
@@ -698,8 +745,8 @@ class AdvancedMetricsCalculator:
                 elif dd >= -0.001 and in_drawdown:  # 恢复到前高（容忍0.1%误差）
                     if drawdown_start is not None:
                         recovery_days = (
-                            dates[i] - dates[drawdown_start]
-                        ).astype("timedelta64[D]").astype(int)
+                            (dates[i] - dates[drawdown_start]).astype("timedelta64[D]").astype(int)
+                        )
                         recovery_times.append(recovery_days)
                     in_drawdown = False
                     drawdown_start = None
@@ -733,7 +780,7 @@ class AdvancedMetricsCalculator:
                 if ret < 0:  # 亏损日
                     current_consecutive_days += 1
                     if i > 0:
-                        current_consecutive_amount += values[i-1] * abs(ret)
+                        current_consecutive_amount += values[i - 1] * abs(ret)
                 else:  # 盈利日或平盘
                     if current_consecutive_days > max_consecutive_days:
                         max_consecutive_days = current_consecutive_days
@@ -793,15 +840,19 @@ class AdvancedMetricsCalculator:
 
         """
         try:
-            if (self.portfolio_history.empty or self.benchmark_data is None or
-                "daily_return" not in self.portfolio_history.columns):
+            if (
+                self.portfolio_history.empty
+                or self.benchmark_data is None
+                or "daily_return" not in self.portfolio_history.columns
+            ):
                 return 0.0
 
             # 对齐日期并计算相关性
             portfolio_returns = self.portfolio_history.set_index("date")["daily_return"]
             benchmark_returns = (
                 self.benchmark_data.set_index("date")["daily_return"]
-                if "daily_return" in self.benchmark_data.columns else None
+                if "daily_return" in self.benchmark_data.columns
+                else None
             )
 
             if benchmark_returns is None:
@@ -830,8 +881,7 @@ class AdvancedMetricsCalculator:
 
         """
         try:
-            if (self.portfolio_history.empty or
-                "daily_return" not in self.portfolio_history.columns):
+            if self.portfolio_history.empty or "daily_return" not in self.portfolio_history.columns:
                 return {
                     "strategy_volatility": 0.0,
                     "market_volatility": 0.0,

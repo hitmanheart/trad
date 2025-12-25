@@ -75,7 +75,9 @@ class IValidationFramework(ABC):
 
     @abstractmethod
     def validate_file(
-        self, file_path: Path, level: ValidationLevel = ValidationLevel.NORMAL,
+        self,
+        file_path: Path,
+        level: ValidationLevel = ValidationLevel.NORMAL,
     ) -> ValidationReport:
         """验证单个文件
 
@@ -90,7 +92,9 @@ class IValidationFramework(ABC):
 
     @abstractmethod
     def validate_directory(
-        self, directory: Path, level: ValidationLevel = ValidationLevel.NORMAL,
+        self,
+        directory: Path,
+        level: ValidationLevel = ValidationLevel.NORMAL,
     ) -> ValidationReport:
         """验证目录下所有文件
 

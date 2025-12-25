@@ -64,16 +64,20 @@ class EnhancedRewardMechanism:
         base_rewards = self.registry.calculate_total_reward(context)
         # 应用增强策略
         enhanced_rewards = self._apply_enhancements(
-            base_rewards, context, enhancement_config,
+            base_rewards,
+            context,
+            enhancement_config,
         )
         # 记录奖励历史
         self._record_reward_history(enhanced_rewards, context)
         # 安全导入pandas
         try:
             import pandas as pd
+
             timestamp = pd.Timestamp.now()
         except Exception:
             from datetime import datetime
+
             timestamp = datetime.now()
 
         return {
@@ -216,6 +220,7 @@ class EnhancedRewardMechanism:
                 # 安全导入numpy
                 try:
                     import numpy as np
+
                     volatility = np.std(returns)
                     # 将波动率映射到0-1区间
                     risk_factor = min(volatility / 0.5, 1.0)  # 假设50%波动率为高风险
@@ -226,7 +231,7 @@ class EnhancedRewardMechanism:
                         mean = sum(returns) / len(returns)
                         variance = sum((x - mean) ** 2 for x in returns) / len(returns)
                         # 简单估算标准差
-                        volatility = variance ** 0.5
+                        volatility = variance**0.5
                         risk_factor = min(volatility / 0.5, 1.0)
                         return risk_factor
             return 0.0
@@ -243,6 +248,7 @@ class EnhancedRewardMechanism:
                 # 安全导入numpy
                 try:
                     import numpy as np
+
                     recent_returns = returns[-10:]  # 最近10个收益
                     if len(recent_returns) > 1:
                         trend = np.mean(np.diff(recent_returns))
@@ -253,7 +259,7 @@ class EnhancedRewardMechanism:
                     recent_returns = returns[-10:]  # 最近10个收益
                     if len(recent_returns) > 1:
                         diffs = [
-                            recent_returns[i] - recent_returns[i-1]
+                            recent_returns[i] - recent_returns[i - 1]
                             for i in range(1, len(recent_returns))
                         ]
                         if diffs:
@@ -283,17 +289,17 @@ class EnhancedRewardMechanism:
         # 安全导入pandas
         try:
             import pandas as pd
+
             timestamp = pd.Timestamp.now()
         except Exception:
             from datetime import datetime
+
             timestamp = datetime.now()
 
         history_entry = {
             "timestamp": timestamp,
             "trader_type": (
-                getattr(context.trader_type, "value", None)
-                if context.trader_type
-                else None
+                getattr(context.trader_type, "value", None) if context.trader_type else None
             ),
             "rewards": {name: reward.value for name, reward in rewards.items()},
             "total_score": self._calculate_total_score(rewards),
@@ -308,9 +314,7 @@ class EnhancedRewardMechanism:
         """总结上下文信息"""
         summary = {
             "trader_type": (
-                getattr(context.trader_type, "value", None)
-                if context.trader_type
-                else None
+                getattr(context.trader_type, "value", None) if context.trader_type else None
             ),
         }
         # 安全访问returns属性
@@ -320,6 +324,7 @@ class EnhancedRewardMechanism:
             # 安全导入numpy
             try:
                 import numpy as np
+
                 summary["mean_return"] = float(np.mean(returns))
             except Exception:
                 # 如果没有numpy，使用内置平均值计算
@@ -347,6 +352,7 @@ class EnhancedRewardMechanism:
         # 安全导入pandas
         try:
             import pandas as pd
+
             df = pd.DataFrame(self.reward_history)
             stats = {
                 "total_records": len(self.reward_history),
@@ -377,6 +383,7 @@ class EnhancedRewardMechanism:
             # 安全导入pandas
             try:
                 import pandas as pd
+
                 df = pd.DataFrame(self.reward_history)
                 df.to_csv(filepath, index=False)
                 self.logger.info(f"奖励历史已导出到: {filepath}")

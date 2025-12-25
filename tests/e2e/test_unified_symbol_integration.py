@@ -114,13 +114,13 @@ class TestUnifiedSymbolIntegration:
                 if not ("." in s and (s.endswith(".SH") or s.endswith(".SZ")))
             ]
             index_like = [
-                s
-                for s in result.symbols
-                if "." in s and (s.endswith(".SH") or s.endswith(".SZ"))
+                s for s in result.symbols if "." in s and (s.endswith(".SH") or s.endswith(".SZ"))
             ]
 
             # Should contain both stock and index symbols
-            assert len(stock_like) > 0 or len(index_like) > 0, "Should contain stock or index symbols"
+            assert len(stock_like) > 0 or len(index_like) > 0, (
+                "Should contain stock or index symbols"
+            )
 
     def test_e2e_service_health_check(self):
         """E2E test: Service health check"""
@@ -308,5 +308,7 @@ class TestUnifiedSymbolIntegration:
 
             # Verify ST stock filtering based on configuration
             if config.filter_st_stocks and result.symbols:
-                st_symbols = [s for s in result.symbols if s.startswith("ST") or s.startswith("*ST")]
+                st_symbols = [
+                    s for s in result.symbols if s.startswith("ST") or s.startswith("*ST")
+                ]
                 assert len(st_symbols) == 0, "ST stocks should be filtered when enabled"

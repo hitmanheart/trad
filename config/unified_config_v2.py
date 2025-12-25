@@ -86,52 +86,58 @@ class TrainingConfig:
     algorithm: str = "ppo"
 
     # 算法特定参数
-    algorithm_specific: dict[str, Any] = field(default_factory=lambda: {
-        "ppo": {
-            "rl_params": {
-                "n_steps": 2048,
-                "gamma": 0.99,
-                "gae_lambda": 0.95,
-                "clip_range": 0.2,
-                "ent_coef": 0.01,
-                "vf_coef": 0.5,
-                "max_grad_norm": 0.5,
+    algorithm_specific: dict[str, Any] = field(
+        default_factory=lambda: {
+            "ppo": {
+                "rl_params": {
+                    "n_steps": 2048,
+                    "gamma": 0.99,
+                    "gae_lambda": 0.95,
+                    "clip_range": 0.2,
+                    "ent_coef": 0.01,
+                    "vf_coef": 0.5,
+                    "max_grad_norm": 0.5,
+                },
             },
-        },
-        "supervised": {
-            "sl_params": {
-                "optimizer": "adam",
-                "loss_function": "mse",
-                "weight_decay": 0.0001,
-                "scheduler": "cosine",
+            "supervised": {
+                "sl_params": {
+                    "optimizer": "adam",
+                    "loss_function": "mse",
+                    "weight_decay": 0.0001,
+                    "scheduler": "cosine",
+                },
             },
-        },
-        "sac": {
-            "rl_params": {
-                "buffer_size": 1000000,
-                "tau": 0.005,
-                "gamma": 0.99,
-                "target_update_interval": 1,
-                "gradient_steps": 1,
+            "sac": {
+                "rl_params": {
+                    "buffer_size": 1000000,
+                    "tau": 0.005,
+                    "gamma": 0.99,
+                    "target_update_interval": 1,
+                    "gradient_steps": 1,
+                },
             },
-        },
-    })
+        }
+    )
 
     # 参数转换配置
-    parameter_conversion: dict[str, Any] = field(default_factory=lambda: {
-        "enabled": True,
-        "validation": True,
-        "auto_mapping": True,
-        "strict_mode": False,
-    })
+    parameter_conversion: dict[str, Any] = field(
+        default_factory=lambda: {
+            "enabled": True,
+            "validation": True,
+            "auto_mapping": True,
+            "strict_mode": False,
+        }
+    )
 
     # 训练环境配置
-    environment: dict[str, Any] = field(default_factory=lambda: {
-        "parallel_envs": 1,
-        "seed": 42,
-        "deterministic": False,
-        "device": "auto",
-    })
+    environment: dict[str, Any] = field(
+        default_factory=lambda: {
+            "parallel_envs": 1,
+            "seed": 42,
+            "deterministic": False,
+            "device": "auto",
+        }
+    )
 
 
 @dataclass
@@ -158,17 +164,21 @@ class MoEConfig:
 
     use_moe_v2: bool = False  # MoE v2开关
     moe_rollout_percentage: int = 0  # 灰度比例
-    gating_network_params: dict = field(default_factory=lambda: {
-        "hidden_layers": [64, 32],
-        "dropout_rate": 0.2,
-        "learning_rate": 0.001,
-        "activation": "relu",
-    })  # 门控网络参数
-    expert_weights: dict = field(default_factory=lambda: {
-        "stable": 0.33,
-        "trend": 0.33,
-        "opportunistic": 0.34,
-    })  # 专家模型权重
+    gating_network_params: dict = field(
+        default_factory=lambda: {
+            "hidden_layers": [64, 32],
+            "dropout_rate": 0.2,
+            "learning_rate": 0.001,
+            "activation": "relu",
+        }
+    )  # 门控网络参数
+    expert_weights: dict = field(
+        default_factory=lambda: {
+            "stable": 0.33,
+            "trend": 0.33,
+            "opportunistic": 0.34,
+        }
+    )  # 专家模型权重
     feature_cache_enabled: bool = True  # 特征缓存开关
     model_update_interval: int = 24  # 模型更新间隔（小时）
     trace_audit_enabled: bool = True  # 审计追踪开关
@@ -287,7 +297,7 @@ class UnifiedConfigManagerV2:
         strategies_yml = config_dir / "strategies.yml"
         if strategies_yml.exists():
             try:
-                import yaml
+                import yaml  # type: ignore[import-untyped]
 
                 with open(strategies_yml, encoding="utf-8") as f:
                     strategies_data = yaml.safe_load(f)
@@ -307,7 +317,8 @@ class UnifiedConfigManagerV2:
         system_viz_config = config_dir / "system" / "visualization_config.yaml"
         if system_viz_config.exists():
             try:
-                import yaml
+                import yaml  # type: ignore[import-untyped]
+
                 with open(system_viz_config, encoding="utf-8") as f:
                     viz_data = yaml.safe_load(f)
                 if viz_data:
@@ -319,7 +330,8 @@ class UnifiedConfigManagerV2:
         evolution_enhancement_config = config_dir / "system" / "evolution_enhancement_config.yaml"
         if evolution_enhancement_config.exists():
             try:
-                import yaml
+                import yaml  # type: ignore[import-untyped]
+
                 with open(evolution_enhancement_config, encoding="utf-8") as f:
                     evolution_data = yaml.safe_load(f)
                 if evolution_data:
@@ -382,13 +394,17 @@ class UnifiedConfigManagerV2:
         for env_key, config_path in env_mappings.items():
             env_value = os.getenv(env_key)
             if env_value is not None:
-                if env_key in {
-                    "TRAD_DB_HOST",
-                    "MONGO_HOST",
-                    "MONGO_DATABASE",
-                    "TRAD_REDIS_HOST",
-                    "REDIS_HOST",
-                } and env_value.strip() == "":
+                if (
+                    env_key
+                    in {
+                        "TRAD_DB_HOST",
+                        "MONGO_HOST",
+                        "MONGO_DATABASE",
+                        "TRAD_REDIS_HOST",
+                        "REDIS_HOST",
+                    }
+                    and env_value.strip() == ""
+                ):
                     raise ValueError(f"{env_key} must not be empty")
                 self._set_nested_value(config_data, config_path, self._convert_env_value(env_value))
 
@@ -474,10 +490,12 @@ class UnifiedConfigManagerV2:
         risk_management = RiskManagementConfig(
             base_max_drawdown=config_data.get("risk_management", {}).get("base_max_drawdown", 0.1),
             base_max_position_size=config_data.get("risk_management", {}).get(
-                "base_max_position_size", 0.3,
+                "base_max_position_size",
+                0.3,
             ),
             base_daily_loss_limit=config_data.get("risk_management", {}).get(
-                "base_daily_loss_limit", 0.05,
+                "base_daily_loss_limit",
+                0.05,
             ),
         )
 

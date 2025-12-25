@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""统一测试执行器 - 负责运行所有单元测试和集成测试
-"""
+"""统一测试执行器 - 负责运行所有单元测试和集成测试"""
 
 import os
 import sys
@@ -26,8 +25,7 @@ def initialize_config_for_testing():
 
 
 def run_all_tests():
-    """查找并运行所有测试。
-    """
+    """查找并运行所有测试。"""
     # 初始化测试环境
     initialize_config_for_testing()
 

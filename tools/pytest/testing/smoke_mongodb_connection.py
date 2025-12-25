@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, "/app")
 
+
 def test_mongodb_connection():
     """测试MongoDB连接"""
     print("=" * 60)
@@ -31,7 +32,7 @@ def test_mongodb_connection():
                 "estimated_volume_mb": 250,
                 "data_types_count": 9,
                 "trigger_source": "manual_test",
-            }
+            },
         )
         print(f"✅ 任务已创建: {task_id}")
 
@@ -62,8 +63,10 @@ def test_mongodb_connection():
     except Exception as e:
         print(f"\n❌ 测试失败: {e}")
         import traceback
+
         traceback.print_exc()
         return False
+
 
 if __name__ == "__main__":
     success = test_mongodb_connection()

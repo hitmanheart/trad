@@ -38,9 +38,14 @@ class NewsPolicyTrainingDashboard(BasePage):
         st.title("ð° æ°é»æ¿ç­è®­ç»ä»ªè¡¨æ¿")
 
         # åå»ºæ ç­¾é¡µ
-        tab1, tab2, tab3, tab4 = st.tabs([
-            "è®­ç»ä»»å¡", "æ°æ®é¢å¤ç", "æ¨¡åçæ§", "ç»æè¯ä¼°",
-        ])
+        tab1, tab2, tab3, tab4 = st.tabs(
+            [
+                "è®­ç»ä»»å¡",
+                "æ°æ®é¢å¤ç",
+                "æ¨¡åçæ§",
+                "ç»æè¯ä¼°",
+            ]
+        )
 
         with tab1:
             self._render_training_tasks()
@@ -86,8 +91,12 @@ class NewsPolicyTrainingDashboard(BasePage):
 
             if st.button("åå»ºè®­ç»ä»»å¡"):
                 self._create_training_task(
-                    task_name, data_source, model_type,
-                    training_epochs, batch_size, learning_rate,
+                    task_name,
+                    data_source,
+                    model_type,
+                    training_epochs,
+                    batch_size,
+                    learning_rate,
                 )
 
         # ç°æä»»å¡åè¡¨

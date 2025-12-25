@@ -7,11 +7,11 @@ from backtest.engine.backtest_engine import BacktestEngine
 
 
 class StrategyEvaluator:
-    """评估一个给定策略配置在历史数据上的表现，并提供多维度分析。
-    """
+    """评估一个给定策略配置在历史数据上的表现，并提供多维度分析。"""
 
-    def __init__(self, backtesting_engine: BacktestEngine,
-                 fitness_weights: dict[str, dict[str, float]]):
+    def __init__(
+        self, backtesting_engine: BacktestEngine, fitness_weights: dict[str, dict[str, float]]
+    ):
         """初始化评估器。
         :param backtesting_engine: 用于执行回测的引擎。
         :param fitness_weights: 一个字典，定义了不同交易员类型的适应度计算权重。
@@ -53,19 +53,23 @@ class StrategyEvaluator:
         portfolio_history_df = results.get("portfolio_history")
         trade_history = results.get("trade_history", [])
 
-        if (portfolio_history_df is None or
-            portfolio_history_df.empty or
-            len(portfolio_history_df) < 2):
+        if (
+            portfolio_history_df is None
+            or portfolio_history_df.empty
+            or len(portfolio_history_df) < 2
+        ):
             return self._get_default_evaluation()
 
         # 2. 计算通用性能指标
         general_performance = self._calculate_general_performance(
-            portfolio_history_df, trade_history,
+            portfolio_history_df,
+            trade_history,
         )
 
         # 3. 计算情境表现
         contextual_performance = self._calculate_contextual_performance(
-            portfolio_history_df, market_env_history,
+            portfolio_history_df,
+            market_env_history,
         )
 
         # 4. 提取当前策略的表型（包含行为特征）
@@ -73,7 +77,8 @@ class StrategyEvaluator:
 
         # 5. 计算新颖性得分
         novelty_score = self._calculate_novelty_score(
-            current_phenotype, population_phenotypes if population_phenotypes else [],
+            current_phenotype,
+            population_phenotypes if population_phenotypes else [],
         )
         general_performance["novelty_score"] = novelty_score
 
@@ -112,19 +117,22 @@ class StrategyEvaluator:
             # 使用默认参数调用回测引擎
             # 这里暂时返回模拟结果，避免参数不匹配错误
             return {
-                "portfolio_history": pd.DataFrame({
-                    "date": pd.date_range(start_date, end_date, freq="D"),
-                    "total_value": [100000] * len(pd.date_range(start_date, end_date, freq="D")),
-                }),
+                "portfolio_history": pd.DataFrame(
+                    {
+                        "date": pd.date_range(start_date, end_date, freq="D"),
+                        "total_value": [100000]
+                        * len(pd.date_range(start_date, end_date, freq="D")),
+                    }
+                ),
                 "trade_history": [],
             }
         except Exception as e:
             print(f"回测执行失败: {e}")
             return None
 
-    def _calculate_general_performance(self,
-                                      portfolio_history_df: pd.DataFrame,
-                                      trade_history: list) -> dict:
+    def _calculate_general_performance(
+        self, portfolio_history_df: pd.DataFrame, trade_history: list
+    ) -> dict:
         """计算通用的策略性能指标。"""
         portfolio_values = portfolio_history_df["total_value"].values.tolist()
         if len(portfolio_values) < 2:
@@ -175,8 +183,11 @@ class StrategyEvaluator:
                 if profitable_trades
                 else 0.0
             )
-            avg_loss = sum(t.get("profit", 0) for t in losing_trades) / len(losing_trades) \
-                if losing_trades else 0.0
+            avg_loss = (
+                sum(t.get("profit", 0) for t in losing_trades) / len(losing_trades)
+                if losing_trades
+                else 0.0
+            )
         else:
             win_rate = 0.0
             avg_win = 0.0
@@ -190,7 +201,9 @@ class StrategyEvaluator:
         }
 
     def _calculate_contextual_performance(
-        self, portfolio_history: pd.DataFrame, market_env_history: pd.DataFrame,
+        self,
+        portfolio_history: pd.DataFrame,
+        market_env_history: pd.DataFrame,
     ) -> dict[str, Any]:
         """根据市场环境计算情境表现。"""
         if market_env_history is None or market_env_history.empty:
@@ -202,8 +215,11 @@ class StrategyEvaluator:
 
         # 合并投资组合历史和市场环境
         merged_data = pd.merge(
-            portfolio_history, market_env_history,
-            left_index=True, right_index=True, how="left",
+            portfolio_history,
+            market_env_history,
+            left_index=True,
+            right_index=True,
+            how="left",
         )
         merged_data["environment"] = merged_data["environment"].ffill()
 
@@ -216,7 +232,9 @@ class StrategyEvaluator:
         return contextual_returns
 
     def _calculate_trader_fitness(
-        self, general_perf: dict[str, Any], contextual_perf: dict[str, Any],
+        self,
+        general_perf: dict[str, Any],
+        contextual_perf: dict[str, Any],
     ) -> dict[str, float]:
         """根据AI交易员画像计算匹配度分数。"""
         fitness_scores = {}
@@ -239,10 +257,11 @@ class StrategyEvaluator:
         return fitness_scores
 
     def _get_strategy_phenotype(
-        self, strategy_config: dict[str, Any], portfolio_history: pd.DataFrame = None,
+        self,
+        strategy_config: dict[str, Any],
+        portfolio_history: pd.DataFrame = None,
     ) -> dict[str, Any]:
-        """从策略配置和回测历史中提取表型特征。
-        """
+        """从策略配置和回测历史中提取表型特征。"""
         params = strategy_config.get("params", {})
         # 1. 指标和参数 (Genotype)
         indicators = params.get("indicators", {})
@@ -270,7 +289,9 @@ class StrategyEvaluator:
         }
 
     def _calculate_novelty_score(
-        self, current_phenotype: dict[str, Any], population_phenotypes: list[dict[str, Any]],
+        self,
+        current_phenotype: dict[str, Any],
+        population_phenotypes: list[dict[str, Any]],
     ) -> float:
         """计算新颖性得分"""
         if not population_phenotypes or not current_phenotype:

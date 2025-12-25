@@ -21,7 +21,9 @@ class TraderEvaluator:
         self.metrics_history: dict[str, list[dict[str, Any]]] = {}
 
     def evaluate_trader(
-        self, trader_id: str, performance_history: list[dict[str, Any]],
+        self,
+        trader_id: str,
+        performance_history: list[dict[str, Any]],
     ) -> dict[str, Any]:
         """Evaluates a trader based on a list of performance records.
 

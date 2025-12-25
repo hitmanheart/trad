@@ -30,10 +30,11 @@ from ..contracts.i_optimizer import IOptimizer
 class MetricType(Enum):
     """指标类型"""
 
-    COUNTER = "counter"        # 计数器
-    GAUGE = "gauge"           # 仪表盘
-    HISTOGRAM = "histogram"   # 直方图
-    TIMER = "timer"          # 计时器
+    COUNTER = "counter"  # 计数器
+    GAUGE = "gauge"  # 仪表盘
+    HISTOGRAM = "histogram"  # 直方图
+    TIMER = "timer"  # 计时器
+
 
 class AlertLevel(Enum):
     """告警级别"""
@@ -130,10 +131,11 @@ class MonitoringConfig:
     """监控配置"""
 
     collection_interval: float = 5.0  # 收集间隔（秒）
-    retention_period: int = 3600      # 数据保留时间（秒）
+    retention_period: int = 3600  # 数据保留时间（秒）
     alert_thresholds: dict[str, float] = field(default_factory=dict)
     enabled_metrics: list[str] = field(default_factory=list)
-    alert_cooldown: float = 300.0     # 告警冷却时间（秒）
+    alert_cooldown: float = 300.0  # 告警冷却时间（秒）
+
 
 class PerformanceMonitor:
     """性能监控器"""
@@ -231,8 +233,9 @@ class PerformanceMonitor:
 
         self.logger.info("性能监控已停止")
 
-    def collect_metric(self, name: str, value: float, metric_type: MetricType,
-                      tags: dict[str, str] | None = None):
+    def collect_metric(
+        self, name: str, value: float, metric_type: MetricType, tags: dict[str, str] | None = None
+    ):
         """收集指标"""
         metric = MetricValue(
             name=name,
@@ -269,13 +272,13 @@ class PerformanceMonitor:
                     self.current_metrics["optimization_count"].value,
                 )
             if "optimization_success_rate" in self.current_metrics:
-                metrics.optimization_success_rate = (
-                    self.current_metrics["optimization_success_rate"].value
-                )
+                metrics.optimization_success_rate = self.current_metrics[
+                    "optimization_success_rate"
+                ].value
             if "average_optimization_time" in self.current_metrics:
-                metrics.average_optimization_time = (
-                    self.current_metrics["average_optimization_time"].value
-                )
+                metrics.average_optimization_time = self.current_metrics[
+                    "average_optimization_time"
+                ].value
 
             # 刷新指标
             if "refresh_count" in self.current_metrics:
@@ -360,15 +363,15 @@ class PerformanceMonitor:
         with self.components_lock:
             component_count = len(self.components)
             healthy_count = sum(
-                1 for status in self.component_status.values()
+                1
+                for status in self.component_status.values()
                 if status.health == ComponentHealth.HEALTHY
             )
 
         with self.alerts_lock:
             active_alert_count = len(self.active_alerts)
             critical_alert_count = sum(
-                1 for alert in self.active_alerts.values()
-                if alert.level == AlertLevel.CRITICAL
+                1 for alert in self.active_alerts.values() if alert.level == AlertLevel.CRITICAL
             )
 
         with self.metrics_lock:
@@ -428,16 +431,14 @@ class PerformanceMonitor:
                 if hasattr(component, "get_cache_info"):
                     cache_info = component.get_cache_info()
                     self.collect_metric(
-                        f"{component_name}.cache.size",
-                        len(cache_info),
-                        MetricType.GAUGE)
+                        f"{component_name}.cache.size", len(cache_info), MetricType.GAUGE
+                    )
 
                 if hasattr(component, "get_hit_rate"):
                     hit_rate = component.get_hit_rate()
                     self.collect_metric(
-                        f"{component_name}.cache.hit_rate",
-                        hit_rate,
-                        MetricType.GAUGE)
+                        f"{component_name}.cache.hit_rate", hit_rate, MetricType.GAUGE
+                    )
             else:
                 self.logger.debug(f"组件 {component_name} 不是缓存管理器")
         except Exception as e:
@@ -507,7 +508,8 @@ class PerformanceMonitor:
         """计算组件健康状态"""
         # 检查是否有关键告警
         critical_alerts = [
-            alert for alert in status.alerts
+            alert
+            for alert in status.alerts
             if alert.level == AlertLevel.CRITICAL and not alert.is_resolved
         ]
 
@@ -516,7 +518,8 @@ class PerformanceMonitor:
 
         # 检查是否有错误告警
         error_alerts = [
-            alert for alert in status.alerts
+            alert
+            for alert in status.alerts
             if alert.level == AlertLevel.ERROR and not alert.is_resolved
         ]
 
@@ -525,7 +528,8 @@ class PerformanceMonitor:
 
         # 检查是否有警告告警
         warning_alerts = [
-            alert for alert in status.alerts
+            alert
+            for alert in status.alerts
             if alert.level == AlertLevel.WARNING and not alert.is_resolved
         ]
 
@@ -548,10 +552,13 @@ class PerformanceMonitor:
             with self.alerts_lock:
                 # 查找相同指标的最近告警
                 recent_alerts = [
-                    alert for alert in self.alert_history
-                    if (alert.metric_name == metric.name and
-                        (datetime.now() - alert.timestamp).total_seconds() <
-                        self.config.alert_cooldown)
+                    alert
+                    for alert in self.alert_history
+                    if (
+                        alert.metric_name == metric.name
+                        and (datetime.now() - alert.timestamp).total_seconds()
+                        < self.config.alert_cooldown
+                    )
                 ]
 
                 if recent_alerts:

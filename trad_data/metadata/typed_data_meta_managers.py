@@ -81,8 +81,15 @@ class StockDataMetaManager(UnifiedDataMetaManager):
         """获取预期的数据列"""
         columns = {
             DataType.STOCK: ["ts_code", "trade_date", "open", "high", "low", "close", "vol"],
-            DataType.STOCK_BASIC: ["ts_code", "symbol", "name", "area", "industry", "list_date"],
-            # DataType.STOCK_MINUTE: ["ts_code", "trade_time", "open", "high", "low", "close", "vol"],  # 已删除
+            DataType.STOCK_BASIC: [
+                "ts_code",
+                "symbol",
+                "name",
+                "area",
+                "industry",
+                "list_date",
+            ],
+            # DataType.STOCK_MINUTE: 已删除（分钟级数据无消费者，且数据量巨大）
             DataType.STOCK_FUNDAMENTAL: ["ts_code", "end_date", "total_revenue", "net_profit"],
             DataType.STOCK_TECHNICAL: ["ts_code", "trade_date", "macd", "rsi", "kdj"],
         }
@@ -222,7 +229,10 @@ class StockDataMetaManager(UnifiedDataMetaManager):
         return list(symbols)
 
     def _analyze_symbol_gaps(
-        self, symbol: str, trading_days: list[date], metadata: dict[str, Any],
+        self,
+        symbol: str,
+        trading_days: list[date],
+        metadata: dict[str, Any],
     ) -> list[UnifiedDataGap]:
         """分析单个股票的数据缺口"""
         gaps = []
@@ -362,7 +372,10 @@ class FundDataMetaManager(UnifiedDataMetaManager):
     """
 
     def __init__(
-        self, data_type: DataType = DataType.FUND_DATA, data_dir: str | None = None, **kwargs,
+        self,
+        data_type: DataType = DataType.FUND_DATA,
+        data_dir: str | None = None,
+        **kwargs,
     ):
         """初始化基金数据元数据管理器"""
         if not DataType.is_fund_related(data_type):
@@ -463,7 +476,9 @@ class FundDataMetaManager(UnifiedDataMetaManager):
         return list(fund_codes)
 
     def _analyze_fund_code_gaps(
-        self, fund_code: str, metadata: dict[str, Any],
+        self,
+        fund_code: str,
+        metadata: dict[str, Any],
     ) -> list[UnifiedDataGap]:
         """分析单个基金的数据缺口"""
         gaps = []
@@ -482,7 +497,10 @@ class IndexDataMetaManager(UnifiedDataMetaManager):
     """
 
     def __init__(
-        self, data_type: DataType = DataType.INDEX_DAILY, data_dir: str | None = None, **kwargs,
+        self,
+        data_type: DataType = DataType.INDEX_DAILY,
+        data_dir: str | None = None,
+        **kwargs,
     ):
         """初始化指数数据元数据管理器"""
         if not DataType.is_index_related(data_type):
@@ -591,7 +609,9 @@ class IndexDataMetaManager(UnifiedDataMetaManager):
         return list(index_codes)
 
     def _analyze_index_code_gaps(
-        self, index_code: str, metadata: dict[str, Any],
+        self,
+        index_code: str,
+        metadata: dict[str, Any],
     ) -> list[UnifiedDataGap]:
         """分析单个指数的数据缺口"""
         gaps = []

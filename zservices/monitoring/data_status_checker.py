@@ -51,7 +51,7 @@ class DataStatusChecker:
                 action=AuditAction.EXECUTE,
                 resource="data_status_checker",
                 level=AuditLevel.ERROR,
-                details={"symbol": symbol, "error": str(e), "status": "failed"}
+                details={"symbol": symbol, "error": str(e), "status": "failed"},
             )
             return status
 
@@ -156,10 +156,11 @@ class DataStatusChecker:
                 action=AuditAction.EXECUTE,
                 resource="data_status_checker",
                 level=AuditLevel.ERROR,
-                details={"error": str(e), "status": "failed"}
+                details={"error": str(e), "status": "failed"},
             )
             status["message"] = f"检查数据状态失败: {e}"
             return status
+
 
 # 全局实例
 data_status_checker = DataStatusChecker()

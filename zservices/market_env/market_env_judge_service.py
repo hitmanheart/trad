@@ -107,38 +107,9 @@ class MarketEnvJudgeService(IMarketEnvJudge):
     # 兼容接口（供旧分区器/测试使用）
     # =========================================================================
 
-    def partition_data_by_environment(self, data: pd.DataFrame) -> dict[ShareMarketEnvironment, pd.DataFrame]:
-        """按环境对数据进行粗粒度分区（迁移期兼容层）。
-
-        说明：
-            - 该接口用于兼容旧版 EnvironmentDataPartitioner 与相关单测。
-            - 当前实现采用轻量级规则分区；若无法判断则回退为单一 NEUTRAL 分区。
-        """
-        if data is None or not isinstance(data, pd.DataFrame) or data.empty:
-            raise ValueError("partition_data_by_environment: data must be a non-empty DataFrame")
-
-        if "close" not in data.columns:
-            return {ShareMarketEnvironment.NEUTRAL: data}
-
-        returns = data["close"].pct_change()
-        bull_mask = returns >= 0
-        bear_mask = returns < 0
-
-        partitions: dict[ShareMarketEnvironment, pd.DataFrame] = {}
-        bull_df = data.loc[bull_mask].copy()
-        bear_df = data.loc[bear_mask].copy()
-
-        if not bull_df.empty:
-            partitions[ShareMarketEnvironment.BULL_MARKET] = bull_df
-        if not bear_df.empty:
-            partitions[ShareMarketEnvironment.BEAR_MARKET] = bear_df
-
-        if not partitions:
-            partitions[ShareMarketEnvironment.NEUTRAL] = data
-
-        return partitions
-
-    def validate_environment_partition(self, partitions: dict[ShareMarketEnvironment, pd.DataFrame]) -> bool:
+    def validate_environment_partition(
+        self, partitions: dict[ShareMarketEnvironment, pd.DataFrame]
+    ) -> bool:
         """验证环境分区结果（迁移期兼容层）。"""
         if not isinstance(partitions, dict) or not partitions:
             return False
@@ -247,7 +218,9 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         preferred_env: ShareMarketEnvironment | None = None,
     ) -> dict[ShareMarketEnvironment, float]:
         """归一化概率分布为合法契约口径（和值=1，非负）。"""
-        normalized: dict[ShareMarketEnvironment, float] = {env: 0.0 for env in ShareMarketEnvironment}
+        normalized: dict[ShareMarketEnvironment, float] = {
+            env: 0.0 for env in ShareMarketEnvironment
+        }
 
         if isinstance(probability_distribution, dict):
             for env, value in probability_distribution.items():
@@ -260,7 +233,9 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         total = float(sum(normalized.values()))
         if total <= 0.0 or not np.isfinite(total):
             # 完全不可用时：给 preferred_env/NEUTRAL 100% 概率
-            fallback_env = preferred_env if preferred_env in normalized else ShareMarketEnvironment.NEUTRAL
+            fallback_env = (
+                preferred_env if preferred_env in normalized else ShareMarketEnvironment.NEUTRAL
+            )
             normalized = {env: 0.0 for env in ShareMarketEnvironment}
             normalized[fallback_env] = 1.0
             return normalized
@@ -297,7 +272,9 @@ class MarketEnvJudgeService(IMarketEnvJudge):
             market_state = MarketEnvJudgeOutputContract(
                 environment=effective_env,
                 confidence=0.8,
-                probability_distribution={env: (1.0 if env == effective_env else 0.0) for env in ShareMarketEnvironment},
+                probability_distribution={
+                    env: (1.0 if env == effective_env else 0.0) for env in ShareMarketEnvironment
+                },
                 volatility_state=VolatilityState.MEDIUM,
                 trend_direction=TrendDirection.SIDEWAYS,
                 trend_strength=0.0,
@@ -858,8 +835,8 @@ class MarketEnvJudgeService(IMarketEnvJudge):
 
         # 基于技术指标的简单规则
         # 确保tech_indicators已定义
-        tech_indicators = getattr(features, 'technical_indicators', {})
-        vol_metrics = getattr(features, 'volatility_metrics', {})
+        tech_indicators = getattr(features, "technical_indicators", {})
+        vol_metrics = getattr(features, "volatility_metrics", {})
 
         # 判断趋势
         trend_direction = TrendDirection.SIDEWAYS
@@ -1046,7 +1023,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         """计算概念热度得分"""
 
         # 涨跌幅权重
-        price_score = float(concept_row['pct_chg']) * 0.6
+        price_score = float(concept_row["pct_chg"]) * 0.6
 
         # 成交量权重（需要相对排名）
         volume_score = 0.0  # 简化实现
@@ -1071,7 +1048,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         model_features = MarketStateFeatures()
 
         # 复制技术指标
-        if hasattr(features, 'technical_indicators') and features.technical_indicators:
+        if hasattr(features, "technical_indicators") and features.technical_indicators:
             model_features.rsi = features.technical_indicators.get("rsi")
             model_features.macd = features.technical_indicators.get("macd")
             model_features.bollinger_position = features.technical_indicators.get(
@@ -1079,7 +1056,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
             )
 
         # 复制波动率指标
-        if hasattr(features, 'volatility_metrics') and features.volatility_metrics:
+        if hasattr(features, "volatility_metrics") and features.volatility_metrics:
             model_features.parkinson_volatility = features.volatility_metrics.get(
                 "parkinson_volatility"
             )
@@ -1088,7 +1065,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
             )
 
         # 复制成交量指标
-        if hasattr(features, 'volume_metrics') and features.volume_metrics:
+        if hasattr(features, "volume_metrics") and features.volume_metrics:
             model_features.volume_ratio = features.volume_metrics.get("volume_ratio")
             # 确保volume_trend是字符串类型
             volume_trend_value = features.volume_metrics.get("volume_trend")
@@ -1101,7 +1078,9 @@ class MarketEnvJudgeService(IMarketEnvJudge):
     def _get_default_output(self, timestamp: datetime) -> dict[str, Any]:
         """获取默认输出"""
         neutral_env = ShareMarketEnvironment.NEUTRAL
-        probability_distribution = self._normalize_probability_distribution({neutral_env: 1.0}, preferred_env=neutral_env)
+        probability_distribution = self._normalize_probability_distribution(
+            {neutral_env: 1.0}, preferred_env=neutral_env
+        )
         return {
             "environment": neutral_env,
             "confidence": 0.5,
@@ -1118,23 +1097,23 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         feature_values = []
 
         # 添加技术指标
-        if hasattr(features, 'rsi'):
+        if hasattr(features, "rsi"):
             feature_values.append(features.rsi or 0.0)
-        if hasattr(features, 'macd'):
+        if hasattr(features, "macd"):
             feature_values.append(features.macd or 0.0)
-        if hasattr(features, 'bollinger_position'):
+        if hasattr(features, "bollinger_position"):
             feature_values.append(features.bollinger_position or 0.0)
 
         # 添加波动率指标
-        if hasattr(features, 'parkinson_volatility'):
+        if hasattr(features, "parkinson_volatility"):
             feature_values.append(features.parkinson_volatility or 0.0)
-        if hasattr(features, 'realized_volatility'):
+        if hasattr(features, "realized_volatility"):
             feature_values.append(features.realized_volatility or 0.0)
 
         # 添加成交量指标
-        if hasattr(features, 'volume_ratio'):
+        if hasattr(features, "volume_ratio"):
             feature_values.append(features.volume_ratio or 0.0)
-        if hasattr(features, 'volume_trend'):
+        if hasattr(features, "volume_trend"):
             # 将字符串转换为数值，这里简单地使用字符串的hash值
             volume_trend_value = features.volume_trend
             if volume_trend_value is not None:
@@ -1166,8 +1145,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         return mapping.get(cluster_label, ShareMarketEnvironment.NEUTRAL)
 
     def _build_probability_distribution(
-        self,
-        probabilities: np.ndarray
+        self, probabilities: np.ndarray
     ) -> dict[ShareMarketEnvironment, float]:
         """构建概率分布"""
         environments = [
@@ -1181,18 +1159,15 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         # 确保概率数组长度与环境数量匹配
         if len(probabilities) != len(environments):
             # 如果不匹配，创建均匀分布
-            return {env: 1.0/len(environments) for env in environments}
+            return {env: 1.0 / len(environments) for env in environments}
 
         # 创建概率分布字典
-        return {
-            env: float(prob)
-            for env, prob in zip(environments, probabilities, strict=False)
-        }
+        return {env: float(prob) for env, prob in zip(environments, probabilities, strict=False)}
 
     def _analyze_volatility_state(self, features: MarketStateFeatures) -> VolatilityState:
         """分析波动性状态"""
         # 简化的实现
-        if hasattr(features, 'parkinson_volatility'):
+        if hasattr(features, "parkinson_volatility"):
             vol = features.parkinson_volatility or 0.0
             if vol > 0.3:
                 return VolatilityState.HIGH
@@ -1206,7 +1181,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         trend_direction = TrendDirection.SIDEWAYS
         trend_strength = 0.0
 
-        if hasattr(features, 'rsi'):
+        if hasattr(features, "rsi"):
             rsi = features.rsi or 50.0
             if rsi > 70:
                 trend_direction = TrendDirection.UPWARD
@@ -1221,7 +1196,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         """将特征转换为字典"""
         result = {}
         for attr in dir(features):
-            if not attr.startswith('_'):
+            if not attr.startswith("_"):
                 value = getattr(features, attr)
                 if not callable(value):
                     result[attr] = value

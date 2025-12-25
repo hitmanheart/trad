@@ -95,9 +95,12 @@ class IStrategyRegistry(ABC):
         """获取策略实例"""
 
     @abstractmethod
-    def list_strategies(self, status: StrategyStatus | None = None,
-                       category: str | None = None,
-                       tag: str | None = None) -> list[str]:
+    def list_strategies(
+        self,
+        status: StrategyStatus | None = None,
+        category: str | None = None,
+        tag: str | None = None,
+    ) -> list[str]:
         """列出策略ID"""
 
     @abstractmethod

@@ -54,7 +54,7 @@ class TestOptimizationConfig:
             convergence_threshold=1e-5,
             tournament_size=5,
             adaptive_mutation=False,
-            diversity_threshold=0.02
+            diversity_threshold=0.02,
         )
 
         assert custom_config.population_size == 100
@@ -97,6 +97,7 @@ class TestRewardMechanism:
 
     def test_register_reward_function(self):
         """测试注册奖励函数"""
+
         def custom_reward(individual, context):
             return 0.5
 
@@ -118,6 +119,7 @@ class TestRewardMechanism:
 
     def test_calculate_composite_reward_with_custom_function(self):
         """测试带自定义函数的复合奖励计算"""
+
         def high_reward(individual, context):
             return 1.0
 
@@ -130,6 +132,7 @@ class TestRewardMechanism:
 
         assert isinstance(reward, float)
         assert reward > 0.5  # 应该受到高权重函数影响
+
     def test_adjust_weights_dynamically(self):
         """测试动态权重调整"""
         # 修复：移除未使用的original_weights变量
@@ -166,12 +169,7 @@ class TestRewardMechanism:
     def test_stability_reward_calculation(self):
         """测试稳定性奖励计算"""
         individual = {"param1": 1.0}
-        history = [
-            {"fitness": 0.8},
-            {"fitness": 0.82},
-            {"fitness": 0.81},
-            {"fitness": 0.83}
-        ]
+        history = [{"fitness": 0.8}, {"fitness": 0.82}, {"fitness": 0.81}, {"fitness": 0.83}]
         context = {"performance_history": history}
 
         stability_reward = self.reward_mechanism._calculate_stability_reward(individual, context)
@@ -191,6 +189,7 @@ class TestRewardMechanism:
 
     def test_reward_function_error_handling(self):
         """测试奖励函数错误处理"""
+
         def error_function(individual, context):
             raise ValueError("Test error")
 
@@ -211,14 +210,9 @@ class TestParameterOptimizer:
         """测试前置设置"""
         self.mock_ai_framework = Mock(spec=AIEvolutionaryFramework)
         self.config = OptimizationConfig(
-            population_size=10,
-            generations=5,
-            early_stopping_patience=3
+            population_size=10, generations=5, early_stopping_patience=3
         )
-        self.optimizer = ParameterOptimizer(
-            ai_framework=self.mock_ai_framework,
-            config=self.config
-        )
+        self.optimizer = ParameterOptimizer(ai_framework=self.mock_ai_framework, config=self.config)
 
     def test_initialization(self):
         """测试初始化"""
@@ -226,7 +220,7 @@ class TestParameterOptimizer:
         assert self.optimizer.config == self.config
         assert isinstance(self.optimizer.reward_mechanism, RewardMechanism)
         assert self.optimizer._current_generation == 0
-        assert self.optimizer._best_fitness == float('-inf')
+        assert self.optimizer._best_fitness == float("-inf")
         assert self.optimizer._best_individual is None
 
     def test_initialization_without_ai_framework(self):
@@ -241,7 +235,7 @@ class TestParameterOptimizer:
         param_space = {
             "learning_rate": (0.001, 0.1),
             "batch_size": (16, 128),
-            "hidden_units": (64, 512)
+            "hidden_units": (64, 512),
         }
 
         population = self.optimizer.initialize_population(param_space, 5)
@@ -260,7 +254,7 @@ class TestParameterOptimizer:
         param_space = {
             "optimizer": ["adam", "sgd", "rmsprop"],
             "activation": ["relu", "tanh", "sigmoid"],
-            "dropout_rate": [0.1, 0.2, 0.3, 0.4, 0.5]
+            "dropout_rate": [0.1, 0.2, 0.3, 0.4, 0.5],
         }
 
         population = self.optimizer.initialize_population(param_space, 5)
@@ -277,12 +271,9 @@ class TestParameterOptimizer:
             "model_config": {
                 "layers": (2, 5),
                 "units_per_layer": (32, 256),
-                "activation": ["relu", "tanh"]
+                "activation": ["relu", "tanh"],
             },
-            "training_config": {
-                "epochs": (10, 100),
-                "learning_rate": (0.001, 0.1)
-            }
+            "training_config": {"epochs": (10, 100), "learning_rate": (0.001, 0.1)},
         }
 
         population = self.optimizer.initialize_population(param_space, 3)
@@ -303,10 +294,7 @@ class TestParameterOptimizer:
 
     def test_initialize_population_fixed_values(self):
         """测试固定值参数的种群初始化"""
-        param_space = {
-            "fixed_param": "fixed_value",
-            "variable_param": (1, 10)
-        }
+        param_space = {"fixed_param": "fixed_value", "variable_param": (1, 10)}
 
         population = self.optimizer.initialize_population(param_space, 3)
 
@@ -319,10 +307,7 @@ class TestParameterOptimizer:
         # 模拟AI框架返回值
         self.mock_ai_framework._evaluate_individual_with_rl.return_value = 0.8
 
-        population = [
-            {"id": "ind1", "param1": 1.0},
-            {"id": "ind2", "param1": 2.0}
-        ]
+        population = [{"id": "ind1", "param1": 1.0}, {"id": "ind2", "param1": 2.0}]
         context = {"test_context": True}
 
         fitness_scores = self.optimizer.evaluate_population(population, context)
@@ -335,16 +320,16 @@ class TestParameterOptimizer:
         """测试无AI框架的种群评估"""
         optimizer = ParameterOptimizer(config=self.config)
 
-        population = [
-            {"id": "ind1", "param1": 1.0},
-            {"id": "ind2", "param1": 2.0}
-        ]
+        population = [{"id": "ind1", "param1": 1.0}, {"id": "ind2", "param1": 2.0}]
         context = {}
 
-        with patch('random.uniform', return_value=0.7):
+        with patch("random.uniform", return_value=0.7):
             # Mock复合奖励计算，使其返回基础适应度
-            with patch.object(optimizer.reward_mechanism, 'calculate_composite_reward',
-                            side_effect=lambda ind, ctx: ctx.get('fitness_score', 0.0)):
+            with patch.object(
+                optimizer.reward_mechanism,
+                "calculate_composite_reward",
+                side_effect=lambda ind, ctx: ctx.get("fitness_score", 0.0),
+            ):
                 fitness_scores = optimizer.evaluate_population(population, context)
 
         assert len(fitness_scores) == 2
@@ -352,12 +337,12 @@ class TestParameterOptimizer:
 
     def test_evaluate_population_with_errors(self):
         """测试评估过程中的错误处理"""
-        self.mock_ai_framework._evaluate_individual_with_rl.side_effect = [0.8, Exception("Evaluation error")]
-
-        population = [
-            {"id": "ind1", "param1": 1.0},
-            {"id": "ind2", "param1": 2.0}
+        self.mock_ai_framework._evaluate_individual_with_rl.side_effect = [
+            0.8,
+            Exception("Evaluation error"),
         ]
+
+        population = [{"id": "ind1", "param1": 1.0}, {"id": "ind2", "param1": 2.0}]
         context = {}
 
         fitness_scores = self.optimizer.evaluate_population(population, context)
@@ -372,7 +357,7 @@ class TestParameterOptimizer:
             {"id": "ind1", "param1": 1.0},
             {"id": "ind2", "param1": 2.0},
             {"id": "ind3", "param1": 3.0},
-            {"id": "ind4", "param1": 4.0}
+            {"id": "ind4", "param1": 4.0},
         ]
         fitness_scores = [0.1, 0.9, 0.3, 0.7]
 
@@ -401,8 +386,8 @@ class TestParameterOptimizer:
         """测试变异操作"""
         individual = {"id": "ind1", "param1": 1.0, "param2": 100, "param3": [1, 2, 3]}
 
-        with patch('random.random', return_value=0.05):  # 确保变异发生
-            with patch('numpy.random.normal', return_value=0.1):
+        with patch("random.random", return_value=0.05):  # 确保变异发生
+            with patch("numpy.random.normal", return_value=0.1):
                 mutated = self.optimizer.mutation(individual, 0.1)
 
         # 检查ID更新
@@ -419,10 +404,10 @@ class TestParameterOptimizer:
             "int_param": 10,
             "list_param": [1, 2, 3],
             "dict_param": {"key": 5},
-            "string_param": "test"
+            "string_param": "test",
         }
 
-        with patch('random.random', return_value=0.0):  # 确保所有参数都变异
+        with patch("random.random", return_value=0.0):  # 确保所有参数都变异
             mutated = self.optimizer.mutation(individual, 1.0)
 
         # 检查各种类型的处理
@@ -437,11 +422,11 @@ class TestParameterOptimizer:
         population = [
             {"id": "ind1", "param1": 1.0},
             {"id": "ind2", "param1": 2.0},
-            {"id": "ind3", "param1": 3.0}
+            {"id": "ind3", "param1": 3.0},
         ]
         fitness_scores = [0.1, 0.9, 0.3]
 
-        with patch('random.sample', return_value=[0, 1, 2]):
+        with patch("random.sample", return_value=[0, 1, 2]):
             winner = self.optimizer._tournament_selection(population, fitness_scores)
 
         # 应该选择适应度最高的个体
@@ -474,14 +459,14 @@ class TestParameterOptimizer:
         diverse_population = [
             {"param1": 1.0, "param2": 1.0},
             {"param1": 5.0, "param2": 5.0},
-            {"param1": 10.0, "param2": 10.0}
+            {"param1": 10.0, "param2": 10.0},
         ]
 
         # 低多样性种群
         similar_population = [
             {"param1": 1.0, "param2": 1.0},
             {"param1": 1.1, "param2": 1.1},
-            {"param1": 1.2, "param2": 1.2}
+            {"param1": 1.2, "param2": 1.2},
         ]
 
         diverse_score = self.optimizer._calculate_population_diversity(diverse_population)
@@ -499,19 +484,15 @@ class TestParameterOptimizer:
 
         # 测试多样性早停
         self.optimizer._convergence_counter = 0
-        self.optimizer._fitness_history = [
-            {"diversity": 0.005} for _ in range(15)
-        ]
+        self.optimizer._fitness_history = [{"diversity": 0.005} for _ in range(15)]
         assert self.optimizer._should_early_stop() is True
 
         # 测试正常情况
         self.optimizer._convergence_counter = 0
-        self.optimizer._fitness_history = [
-            {"diversity": 0.1} for _ in range(5)
-        ]
+        self.optimizer._fitness_history = [{"diversity": 0.1} for _ in range(5)]
         assert self.optimizer._should_early_stop() is False
 
-    @patch('zservices.autogen.parameter_optimizer.datetime')
+    @patch("zservices.autogen.parameter_optimizer.datetime")
     def test_run_optimization_success(self, mock_datetime):
         """测试成功的优化运行"""
         # 模拟时间
@@ -520,10 +501,7 @@ class TestParameterOptimizer:
         # 模拟AI框架评估
         self.mock_ai_framework._evaluate_individual_with_rl.return_value = 0.8
 
-        param_space = {
-            "param1": (1, 10),
-            "param2": ["A", "B", "C"]
-        }
+        param_space = {"param1": (1, 10), "param2": ["A", "B", "C"]}
         context = {"test": True}
 
         result = self.optimizer.run_optimization(param_space, context)
@@ -542,15 +520,8 @@ class TestParameterOptimizer:
     def test_run_optimization_early_stopping(self):
         """测试早停的优化运行"""
         # 设置会触发早停的配置
-        config = OptimizationConfig(
-            population_size=5,
-            generations=100,
-            early_stopping_patience=2
-        )
-        optimizer = ParameterOptimizer(
-            ai_framework=self.mock_ai_framework,
-            config=config
-        )
+        config = OptimizationConfig(population_size=5, generations=100, early_stopping_patience=2)
+        optimizer = ParameterOptimizer(ai_framework=self.mock_ai_framework, config=config)
 
         # 模拟稳定的适应度（触发收敛）
         self.mock_ai_framework._evaluate_individual_with_rl.return_value = 0.5
@@ -566,7 +537,7 @@ class TestParameterOptimizer:
 
     def test_run_optimization_population_initialization_failure(self):
         """测试种群初始化失败的处理"""
-        with patch.object(self.optimizer, 'initialize_population', return_value=[]):
+        with patch.object(self.optimizer, "initialize_population", return_value=[]):
             param_space = {"param1": (1, 10)}
             context = {}
 
@@ -578,7 +549,9 @@ class TestParameterOptimizer:
 
     def test_run_optimization_evaluation_failure(self):
         """测试评估失败的处理"""
-        with patch.object(self.optimizer, 'evaluate_population', side_effect=Exception("Evaluation failed")):
+        with patch.object(
+            self.optimizer, "evaluate_population", side_effect=Exception("Evaluation failed")
+        ):
             param_space = {"param1": (1, 10)}
             context = {}
 
@@ -591,7 +564,10 @@ class TestParameterOptimizer:
         """测试统计信息跟踪"""
         # 模拟成功和失败的评估
         self.mock_ai_framework._evaluate_individual_with_rl.side_effect = [
-            0.8, Exception("Error"), 0.7, 0.9
+            0.8,
+            Exception("Error"),
+            0.7,
+            0.9,
         ]
 
         population = [{"id": f"ind{i}"} for i in range(4)]
@@ -636,11 +612,7 @@ class TestIntegrationScenarios:
     def test_complete_optimization_workflow(self):
         """测试完整的优化工作流"""
         # 创建真实的配置
-        config = OptimizationConfig(
-            population_size=6,
-            generations=3,
-            early_stopping_patience=5
-        )
+        config = OptimizationConfig(population_size=6, generations=3, early_stopping_patience=5)
 
         # 不使用AI框架，使用模拟评估
         optimizer = ParameterOptimizer(config=config)
@@ -650,10 +622,7 @@ class TestIntegrationScenarios:
             "learning_rate": (0.001, 0.1),
             "batch_size": [16, 32, 64],
             "optimizer_type": ["adam", "sgd"],
-            "model_config": {
-                "layers": (2, 4),
-                "units": (32, 128)
-            }
+            "model_config": {"layers": (2, 4), "units": (32, 128)},
         }
 
         context = {"environment": "test"}
@@ -684,9 +653,7 @@ class TestIntegrationScenarios:
             # 对参数数量进行惩罚
             return max(0.0, 1.0 - len(individual) * 0.1)
 
-        optimizer.reward_mechanism.register_reward_function(
-            "param_penalty", parameter_penalty, 0.2
-        )
+        optimizer.reward_mechanism.register_reward_function("param_penalty", parameter_penalty, 0.2)
 
         # 测试不同复杂度的个体
         simple_individual = {"param1": 1.0}

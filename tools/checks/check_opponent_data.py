@@ -15,9 +15,7 @@ try:
     collection = db["opponent_analysis"]
 
     # 查询所有成功的分析数据
-    query = {
-        "analysis_status": "success"
-    }
+    query = {"analysis_status": "success"}
 
     total_count = collection.count_documents(query)
     print(f"\n✅ 找到 {total_count} 条成功的分析记录")
@@ -59,4 +57,5 @@ try:
 except Exception as e:
     print(f"\n❌ 检查失败: {e}")
     import traceback
+
     traceback.print_exc()

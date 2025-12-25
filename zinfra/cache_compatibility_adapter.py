@@ -192,7 +192,9 @@ class CacheCompatibilityAdapter:
                 # Prefer legacy cache manager interface used by unit tests.
                 if hasattr(self._cache_manager, "size") and callable(self._cache_manager.size):
                     return self._cache_manager.size()
-                if hasattr(self._cache_manager, "get_size") and callable(self._cache_manager.get_size):
+                if hasattr(self._cache_manager, "get_size") and callable(
+                    self._cache_manager.get_size
+                ):
                     return self._cache_manager.get_size()
                 return 0
 
@@ -210,7 +212,9 @@ class CacheCompatibilityAdapter:
                 # Prefer legacy cache manager interface used by unit tests.
                 if hasattr(self._cache_manager, "keys") and callable(self._cache_manager.keys):
                     return self._cache_manager.keys()
-                if hasattr(self._cache_manager, "get_keys") and callable(self._cache_manager.get_keys):
+                if hasattr(self._cache_manager, "get_keys") and callable(
+                    self._cache_manager.get_keys
+                ):
                     return self._cache_manager.get_keys()
                 return []
 

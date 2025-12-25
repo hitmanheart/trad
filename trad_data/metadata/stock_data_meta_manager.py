@@ -35,7 +35,8 @@ class StockDataMetaManager(DataMetaManager):
 
         # 支持的文件模式
         self.file_patterns = config.get(
-            "file_patterns", ["*.csv", "*stock*.csv", "*price*.csv", "*ohlc*.csv"],
+            "file_patterns",
+            ["*.csv", "*stock*.csv", "*price*.csv", "*ohlc*.csv"],
         )
 
         # 日期列名候选

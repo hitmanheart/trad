@@ -13,8 +13,7 @@ logger = get_global_registry().get_service(ILogger)
 
 
 class FeedbackAnalyzer:
-    """分析审计日志, 为策略的自我优化提供反馈.
-    """
+    """分析审计日志, 为策略的自我优化提供反馈."""
 
     def __init__(self, log_dir: str = "logs/audit"):
         """初始化 FeedbackAnalyzer.
@@ -67,7 +66,9 @@ class FeedbackAnalyzer:
         return sorted(list(trace_ids))
 
     def get_rebalance_cycles(
-        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None,
+        self,
+        logs: list[dict[str, Any]] | None = None,
+        trace_id: str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """从日志中提取完整的再平衡周期（通过 trace_id 关联）.
 
@@ -102,7 +103,9 @@ class FeedbackAnalyzer:
         return cycles
 
     def get_gating_decisions(
-        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None,
+        self,
+        logs: list[dict[str, Any]] | None = None,
+        trace_id: str | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """从日志中提取门控网络决策事件.
 
@@ -133,7 +136,9 @@ class FeedbackAnalyzer:
         return decisions
 
     def get_decision_fusion_cycles(
-        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None,
+        self,
+        logs: list[dict[str, Any]] | None = None,
+        trace_id: str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """从日志中提取完整的决策融合周期.
 
@@ -178,8 +183,7 @@ class FeedbackAnalyzer:
         return cycles
 
     def analyze_rebalance_performance(self, cycles: dict[str, dict[str, Any]]):
-        """分析再平衡周期的表现.
-        """
+        """分析再平衡周期的表现."""
         logger.info(f"分析 {len(cycles)} 个再平衡周期...")
         scaling_factors = []
         for _trace_id, cycle in cycles.items():
@@ -207,7 +211,8 @@ class FeedbackAnalyzer:
             logger.warning(f"\n{extreme_scaling.to_string()}")
 
     def analyze_gating_performance(
-        self, decisions: dict[str, list[dict[str, Any]]],
+        self,
+        decisions: dict[str, list[dict[str, Any]]],
     ) -> dict[str, Any]:
         """分析门控网络决策的表现, 并返回结构化的分析结果.
 
@@ -256,8 +261,7 @@ class FeedbackAnalyzer:
         return analysis_result
 
     def analyze_fusion_performance(self, cycles: dict[str, dict[str, Any]]):
-        """分析决策融合过程的表现.
-        """
+        """分析决策融合过程的表现."""
         logger.info(f"分析 {len(cycles)} 个决策融合周期...")
         analysis_data = []
         for trace_id, cycle in cycles.items():

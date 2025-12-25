@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 class AutogenService:
     """自动策略进化服务"""
+
     def __init__(
         self,
         generator: StrategyGenerator,
@@ -164,7 +165,8 @@ class AutogenService:
             try:
                 evaluation = self.evaluator.evaluate(
                     strategy_config,
-                    "2022-01-01", "2022-12-31",
+                    "2022-01-01",
+                    "2022-12-31",
                     {},
                     market_env_history,
                 )

@@ -6,7 +6,6 @@ Test coverage: 1. Individual configuration parsing and model construction 2. RL 
 3. Performance metrics calculation and return 4. 111 directory standard compatibility 5. Backward compatibility verification 6. Error handling and degradation mechanisms
 """
 
-
 import pytest
 
 from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
@@ -27,22 +26,15 @@ class TestEnhancedIndividualConfigIntegration:
             "model_type": "PPO",
             "learning_rate": 3e-4,
             "batch_size": 128,
-            "policy_kwargs": {
-                "net_arch": [256, 256],
-                "activation_fn": "relu"
-            },
+            "policy_kwargs": {"net_arch": [256, 256], "activation_fn": "relu"},
             "algorithm_kwargs": {
                 "gamma": 0.99,
                 "gae_lambda": 0.95,
                 "clip_range": 0.2,
                 "n_steps": 2048,
-                "n_epochs": 10
+                "n_epochs": 10,
             },
-            "network_arch": {
-                "hidden_sizes": [256, 256],
-                "activation": "relu",
-                "dropout_rate": 0.1
-            }
+            "network_arch": {"hidden_sizes": [256, 256], "activation": "relu", "dropout_rate": 0.1},
         }
 
     @pytest.fixture
@@ -50,14 +42,8 @@ class TestEnhancedIndividualConfigIntegration:
         """Legacy format individual configuration (backward compatibility)"""
         return {
             "model_type": "A2C",
-            "hyperparams": {
-                "learning_rate": 7e-4,
-                "batch_size": 64,
-                "gamma": 0.98
-            },
-            "policy_kwargs": {
-                "net_arch": [128, 128]
-            }
+            "hyperparams": {"learning_rate": 7e-4, "batch_size": 64, "gamma": 0.98},
+            "policy_kwargs": {"net_arch": [128, 128]},
         }
 
     def test_enhanced_individual_config_parsing(self, enhanced_individual_111_standard):
@@ -120,8 +106,8 @@ class TestEnhancedIndividualConfigIntegration:
                 "gae_lambda": 0.9,
                 "net_arch": [128, 64],
                 "activation": "sigmoid",
-                "hidden_sizes": [128, 64]
-            }
+                "hidden_sizes": [128, 64],
+            },
         }
 
         config = EnhancedIndividualConfig.from_dict(legacy_config)
@@ -161,7 +147,7 @@ class TestRLEvaluationConfigIntegration:
             end_date="2023-12-31",
             n_eval_episodes=20,
             deterministic=True,
-            return_episode_rewards=True
+            return_episode_rewards=True,
         )
 
     def test_rl_evaluation_config_integration(self, rl_evaluation_config):
@@ -178,9 +164,16 @@ class TestRLEvaluationConfigIntegration:
 
         # Verify 40 fields exist (based on previous research results)
         expected_fields = [
-            'total_return', 'annualized_return', 'cumulative_return',
-            'volatility', 'max_drawdown', 'var_95', 'cvar_95',
-            'sharpe_ratio', 'sortino_ratio', 'calmar_ratio',
+            "total_return",
+            "annualized_return",
+            "cumulative_return",
+            "volatility",
+            "max_drawdown",
+            "var_95",
+            "cvar_95",
+            "sharpe_ratio",
+            "sortino_ratio",
+            "calmar_ratio",
         ]
 
         for field in expected_fields[:10]:  # Test first 10 fields
@@ -196,25 +189,25 @@ class TestContractIntegration:
         config = EnhancedIndividualConfig()
 
         # Verify required fields exist
-        assert hasattr(config, 'model_type')
-        assert hasattr(config, 'learning_rate')
-        assert hasattr(config, 'batch_size')
-        assert hasattr(config, 'policy_kwargs')
-        assert hasattr(config, 'algorithm_kwargs')
-        assert hasattr(config, 'network_arch')
-        assert hasattr(config, 'hyperparams')
+        assert hasattr(config, "model_type")
+        assert hasattr(config, "learning_rate")
+        assert hasattr(config, "batch_size")
+        assert hasattr(config, "policy_kwargs")
+        assert hasattr(config, "algorithm_kwargs")
+        assert hasattr(config, "network_arch")
+        assert hasattr(config, "hyperparams")
 
     def test_contract_type_annotations(self):
         """Test contract type annotations"""
         # Verify EnhancedIndividualConfig has correct type annotations
         annotations = EnhancedIndividualConfig.__annotations__
 
-        assert 'model_type' in annotations
-        assert 'learning_rate' in annotations
-        assert 'batch_size' in annotations
-        assert 'policy_kwargs' in annotations
-        assert 'algorithm_kwargs' in annotations
-        assert 'network_arch' in annotations
+        assert "model_type" in annotations
+        assert "learning_rate" in annotations
+        assert "batch_size" in annotations
+        assert "policy_kwargs" in annotations
+        assert "algorithm_kwargs" in annotations
+        assert "network_arch" in annotations
 
     def test_contract_default_values(self):
         """Test contract default values"""
@@ -250,7 +243,7 @@ class TestContractIntegration:
             "batch_size": 256,
             "policy_kwargs": {"net_arch": [400, 300]},
             "algorithm_kwargs": {"gamma": 0.95, "tau": 0.01},
-            "network_arch": {"hidden_sizes": [400, 300], "activation": "sigmoid"}
+            "network_arch": {"hidden_sizes": [400, 300], "activation": "sigmoid"},
         }
 
         # Create configuration

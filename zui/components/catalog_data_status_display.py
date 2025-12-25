@@ -197,17 +197,19 @@ class CatalogDataStatusDisplay(BaseUIComponent):
             return
 
         # 创建数据源状态表格
-        source_df = pd.DataFrame([
-            {
-                "数据源": source["name"],
-                "状态": "✅ 正常" if source["status"] == "active" else "❌ 异常",
-                "最后更新": source["last_update"].strftime("%Y-%m-%d %H:%M:%S"),
-                "记录数": f"{source['record_count']:,}",
-                "质量评分": f"{source['quality_score']:.2%}",
-                "备注": source.get("error", ""),
-            }
-            for source in sources
-        ])
+        source_df = pd.DataFrame(
+            [
+                {
+                    "数据源": source["name"],
+                    "状态": "✅ 正常" if source["status"] == "active" else "❌ 异常",
+                    "最后更新": source["last_update"].strftime("%Y-%m-%d %H:%M:%S"),
+                    "记录数": f"{source['record_count']:,}",
+                    "质量评分": f"{source['quality_score']:.2%}",
+                    "备注": source.get("error", ""),
+                }
+                for source in sources
+            ]
+        )
 
         st.dataframe(
             source_df,

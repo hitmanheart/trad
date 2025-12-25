@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""策略评估器选择器模块
-"""
+"""策略评估器选择器模块"""
 
 from typing import Any
 
@@ -56,7 +55,11 @@ class StrategySelector:
 
     def evaluate_performance(self, performance_data: pd.DataFrame) -> dict[str, Any]:
         """评估策略表现（契约：返回 dict 且包含关键指标）。"""
-        if performance_data is None or not isinstance(performance_data, pd.DataFrame) or performance_data.empty:
+        if (
+            performance_data is None
+            or not isinstance(performance_data, pd.DataFrame)
+            or performance_data.empty
+        ):
             return {"risk_adjusted_return": 0.0, "consistency_score": 0.0, "drawdown_recovery": 0.0}
 
         returns = performance_data.get("returns")
@@ -90,11 +93,23 @@ class StrategySelector:
     def assess_risk(self, portfolio_returns: pd.Series) -> dict[str, Any]:
         """风险评估（契约：包含 var/cvar/volatility/beta/correlation_risk）。"""
         if portfolio_returns is None:
-            return {"var_95": 0.0, "cvar_95": 0.0, "volatility": 0.0, "beta": 0.0, "correlation_risk": 0.0}
+            return {
+                "var_95": 0.0,
+                "cvar_95": 0.0,
+                "volatility": 0.0,
+                "beta": 0.0,
+                "correlation_risk": 0.0,
+            }
 
         series = pd.to_numeric(pd.Series(portfolio_returns), errors="coerce").dropna()
         if series.empty:
-            return {"var_95": 0.0, "cvar_95": 0.0, "volatility": 0.0, "beta": 0.0, "correlation_risk": 0.0}
+            return {
+                "var_95": 0.0,
+                "cvar_95": 0.0,
+                "volatility": 0.0,
+                "beta": 0.0,
+                "correlation_risk": 0.0,
+            }
 
         var_95 = float(np.percentile(series, 5))
         tail = series[series <= var_95]
@@ -111,7 +126,11 @@ class StrategySelector:
 
     def optimize_allocation(self, returns_matrix: pd.DataFrame) -> dict[str, float] | pd.Series:
         """分配优化（契约：权重和为 1）。"""
-        if returns_matrix is None or not isinstance(returns_matrix, pd.DataFrame) or returns_matrix.empty:
+        if (
+            returns_matrix is None
+            or not isinstance(returns_matrix, pd.DataFrame)
+            or returns_matrix.empty
+        ):
             return {}
 
         variances = returns_matrix.var().replace(0, np.nan)
@@ -125,7 +144,9 @@ class StrategySelector:
 
         return weights.to_dict()
 
-    def should_rebalance(self, current_portfolio: dict[str, float], market_conditions: dict[str, Any]) -> dict[str, Any]:
+    def should_rebalance(
+        self, current_portfolio: dict[str, float], market_conditions: dict[str, Any]
+    ) -> dict[str, Any]:
         """是否需要再平衡（契约：返回 dict 且包含字段）。"""
         current_portfolio = current_portfolio or {}
         market_conditions = market_conditions or {}
@@ -144,7 +165,9 @@ class StrategySelector:
             "urgency_score": float(urgency),
         }
 
-    def rank_strategies(self, strategy_metrics: dict[str, dict[str, float]]) -> list[dict[str, Any]]:
+    def rank_strategies(
+        self, strategy_metrics: dict[str, dict[str, float]]
+    ) -> list[dict[str, Any]]:
         """策略排序（契约：返回 list[dict]，包含 strategy/score/rank）。"""
         strategy_metrics = strategy_metrics or {}
         scored: list[tuple[str, float]] = []
@@ -160,9 +183,17 @@ class StrategySelector:
 
     def analyze_correlations(self, strategy_returns: pd.DataFrame) -> dict[str, Any]:
         """相关性分析（契约：返回 dict，含矩阵/分散度/聚类结果）。"""
-        if strategy_returns is None or not isinstance(strategy_returns, pd.DataFrame) or strategy_returns.empty:
+        if (
+            strategy_returns is None
+            or not isinstance(strategy_returns, pd.DataFrame)
+            or strategy_returns.empty
+        ):
             empty = pd.DataFrame()
-            return {"correlation_matrix": empty, "diversification_ratio": 0.0, "cluster_analysis": {}}
+            return {
+                "correlation_matrix": empty,
+                "diversification_ratio": 0.0,
+                "cluster_analysis": {},
+            }
 
         corr = strategy_returns.corr()
         if corr.size == 0:
@@ -181,7 +212,12 @@ class StrategySelector:
     def detect_market_regime(self, market_data: pd.DataFrame) -> dict[str, Any]:
         """市场状态检测（契约：返回 dict，含当前状态/概率/历史/信号）。"""
         if market_data is None or not isinstance(market_data, pd.DataFrame) or market_data.empty:
-            return {"current_regime": "unknown", "regime_probability": {}, "regime_history": [], "transition_signals": {}}
+            return {
+                "current_regime": "unknown",
+                "regime_probability": {},
+                "regime_history": [],
+                "transition_signals": {},
+            }
 
         vol = market_data.get("volatility")
         if vol is None:
@@ -218,13 +254,20 @@ class StrategySelector:
 
     def _require_dependencies(self) -> None:
         """显式检查依赖，避免无依赖时静默降级。"""
-        if self.evaluator is None or self.market_judge is None or self.evolutionary_framework is None:
+        if (
+            self.evaluator is None
+            or self.market_judge is None
+            or self.evolutionary_framework is None
+        ):
             raise ValueError(
-                "StrategySelector requires evaluator/market_judge/evolutionary_framework for strategy evaluation"
+                "StrategySelector requires evaluator/market_judge/evolutionary_framework "
+                "for strategy evaluation"
             )
 
     def evaluate_strategies(
-        self, strategies: list[str], market_data: pd.DataFrame,
+        self,
+        strategies: list[str],
+        market_data: pd.DataFrame,
     ) -> dict[str, Any]:
         """评估多个策略的表现
 
@@ -272,7 +315,10 @@ class StrategySelector:
             return {"status": "error", "error": str(e)}
 
     def _evaluate_single_strategy(
-        self, strategy_name: str, market_data: pd.DataFrame, config: dict[str, Any],
+        self,
+        strategy_name: str,
+        market_data: pd.DataFrame,
+        config: dict[str, Any],
     ) -> dict[str, Any]:
         """评估单个策略"""
         try:
@@ -292,7 +338,9 @@ class StrategySelector:
 
             # 执行回测评估
             backtest_result = self.evaluator.evaluate_strategy(
-                strategy_name, market_data, adjusted_config,
+                strategy_name,
+                market_data,
+                adjusted_config,
             )
 
             # 计算性能指标
@@ -301,7 +349,8 @@ class StrategySelector:
             # AI策略特殊处理
             if self._is_ai_strategy(strategy_name):
                 ai_metrics = self.evolutionary_framework.evaluate_ai_strategy(
-                    strategy_name, backtest_result,
+                    strategy_name,
+                    backtest_result,
                 )
                 performance_metrics.update(ai_metrics)
 
@@ -318,7 +367,10 @@ class StrategySelector:
             return {"strategy_name": strategy_name, "error": str(e), "performance_metrics": {}}
 
     def _adjust_strategy_for_market(
-        self, strategy_name: str, config: dict[str, Any], market_env: str,
+        self,
+        strategy_name: str,
+        config: dict[str, Any],
+        market_env: str,
     ) -> dict[str, Any]:
         """根据市场环境调整策略参数"""
         adjusted_config = config.copy()
@@ -409,7 +461,8 @@ class StrategySelector:
             return {}
 
     def _calculate_strategy_rankings(
-        self, evaluation_results: dict[str, Any],
+        self,
+        evaluation_results: dict[str, Any],
     ) -> list[dict[str, Any]]:
         """计算策略排名"""
         try:
@@ -487,7 +540,9 @@ class StrategySelector:
             logger.error(f"更新性能历史时发生错误: {e}")
 
     def select_best_strategy(
-        self, strategies: list[str], market_data: pd.DataFrame,
+        self,
+        strategies: list[str],
+        market_data: pd.DataFrame,
     ) -> dict[str, Any]:
         """选择最佳策略"""
         try:

@@ -114,8 +114,12 @@ class BackupPreventionManager:
     def scan_backup_files(self) -> list[Path]:
         """扫描现有的备份文件"""
         backup_patterns = [
-            "*.bak", "*.backup", "*.bak[0-9]",
-            "*.bak[0-9][0-9]", "*.final_bak", "*~",
+            "*.bak",
+            "*.backup",
+            "*.bak[0-9]",
+            "*.bak[0-9][0-9]",
+            "*.final_bak",
+            "*~",
         ]
         backup_files = []
 

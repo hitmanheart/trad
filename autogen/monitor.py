@@ -28,8 +28,8 @@ class StrategyEvolutionMonitor:
             alt_path = Path(__file__).parent.parent / config_path
             if not alt_path.exists():
                 raise FileNotFoundError(
-                f"Monitor config file not found at: {config_path} or {alt_path}",
-            )
+                    f"Monitor config file not found at: {config_path} or {alt_path}",
+                )
             path = alt_path
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -142,17 +142,21 @@ class StrategyEvolutionMonitor:
                 if problem == "premature_convergence" or problem == "stagnation":
                     # 建议增加变异率以跳出局部最优
                     increase_mutation_config = self.config.get(
-                        "interventions", {},
+                        "interventions",
+                        {},
                     ).get("increase_mutation_rate", {})
                     if increase_mutation_config:
-                        recommendations[trader_type].append({
-                            "action": "increase_mutation_rate",
-                            "params": increase_mutation_config,
-                        })
+                        recommendations[trader_type].append(
+                            {
+                                "action": "increase_mutation_rate",
+                                "params": increase_mutation_config,
+                            }
+                        )
                     # 如果停滞非常严重，可以考虑触发"大灾变"
                     if problem == "stagnation":
                         cataclysm_config = self.config.get(
-                            "interventions", {},
+                            "interventions",
+                            {},
                         ).get("trigger_cataclysm", {})
                         if cataclysm_config:
                             recommendations[trader_type].append(

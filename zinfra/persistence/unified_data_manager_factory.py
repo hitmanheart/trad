@@ -133,7 +133,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         cache_dir: str | None = None,
         data_loader: Any = None,
         config: dict[str, Any] | None = None,
-        **kwargs
+        **kwargs,
     ) -> IUnifiedDataManager:
         """创建数据管理器实例（Share层接口实现）
 
@@ -152,7 +152,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
             "cache_dir": cache_dir,
             "data_loader": data_loader,
             "config": config or {},
-            **kwargs
+            **kwargs,
         }
         return self._create_instance(**create_kwargs)
 
@@ -236,7 +236,6 @@ def get_unified_data_manager_factory() -> IDataManagerFactory:
     return _factory_instance
 
 
-
 def get_unified_data_manager(
     base_path: str | None = None,
     cache_dir: str | None = None,
@@ -244,9 +243,10 @@ def get_unified_data_manager(
     **kwargs,
 ) -> IUnifiedDataManager:
     """Legacy entrypoint alias for contracts/tests.
-
-    Note: tests may patch `zinfra.persistence.unified_data_manager_factory.get_unified_data_manager`.
-    This delegates to the unified data manager factory to preserve the existing instantiation semantics.
+    Note: tests may patch
+    zinfra.persistence.unified_data_manager_factory.get_unified_data_manager.
+    This delegates to the unified data manager factory to preserve the existing
+    instantiation semantics.
     """
     factory = get_unified_data_manager_factory()
     return factory.get_instance(

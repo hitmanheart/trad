@@ -34,7 +34,9 @@ class MongoPersistenceAdapter(BaseAdapter):
         database_name: str | None = None,
         collection_name: str | None = None,
     ) -> None:
-        self.connection_string = connection_string or resolve_mongo_uri(default="mongodb://localhost:27017")
+        self.connection_string = connection_string or resolve_mongo_uri(
+            default="mongodb://localhost:27017"
+        )
         self.database_name = database_name or "evolution_data"
         self.collection_name = collection_name or "runs"
         # 占位存储(内存)，仅用于最小运行

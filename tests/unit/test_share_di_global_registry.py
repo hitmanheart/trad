@@ -19,10 +19,14 @@ class _TestLogger(ILogger):
     def warning(self, message: str, **kwargs: Any) -> None:  # pragma: no cover
         return None
 
-    def error(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:  # pragma: no cover
+    def error(
+        self, message: str, exception: Exception | None = None, **kwargs: Any
+    ) -> None:  # pragma: no cover
         return None
 
-    def critical(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:  # pragma: no cover
+    def critical(
+        self, message: str, exception: Exception | None = None, **kwargs: Any
+    ) -> None:  # pragma: no cover
         return None
 
     def log(self, level: str, message: str, **kwargs: Any) -> None:  # pragma: no cover

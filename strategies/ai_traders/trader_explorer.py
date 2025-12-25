@@ -24,7 +24,10 @@ class ExplorerTradingEnv(gym.Env):
 
         # 观察空间: [账户余额, 持有股份, 窗口内历史价格]
         self.observation_space = spaces.Box(
-            low=0, high=np.inf, shape=(self.window_size + 2,), dtype=np.float32,
+            low=0,
+            high=np.inf,
+            shape=(self.window_size + 2,),
+            dtype=np.float32,
         )
         # 动作空间: 0: 持有, 1: 买入, 2: 卖出
         self.action_space = spaces.Discrete(3)
@@ -172,7 +175,9 @@ class ExplorerTrader(BaseEnvTrader):
         if not self.model:
             raise RuntimeError("模型未加载或未训练，无法进行评估。")
         mean_reward, std_reward = evaluate_policy(
-            self.model, test_env, n_eval_episodes=n_eval_episodes,
+            self.model,
+            test_env,
+            n_eval_episodes=n_eval_episodes,
         )
         logger.info(f"评估结果：平均奖励 {mean_reward:.2f}, 标准差 {std_reward:.2f}")
         return mean_reward, std_reward

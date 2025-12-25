@@ -99,7 +99,8 @@ class ValidationServiceFactory:
             self.logger.warning("无法导入增强验证规则")
 
     def create_validation_service(
-        self, config: dict[str, Any] | None = None,
+        self,
+        config: dict[str, Any] | None = None,
     ) -> IUnifiedDataValidationService:
         """创建配置好的验证服务实例
 
@@ -158,7 +159,9 @@ class ValidationServiceFactory:
         # 时间序列验证 适用于有日期字段的数据类型
         if TimeSeriesValidationRule:
             service.register_validation_rule(
-                TimeSeriesValidationRule(), ["stock", "fund", "index"], priority=40,
+                TimeSeriesValidationRule(),
+                ["stock", "fund", "index"],
+                priority=40,
             )
 
         # 为指数数据遗留验证逻辑适配
@@ -173,7 +176,9 @@ class ValidationServiceFactory:
         if RequiredFieldsRule:
             stock_required_fields = ["date", "open", "high", "low", "close"]
             service.register_validation_rule(
-                RequiredFieldsRule(stock_required_fields), ["stock"], priority=5,
+                RequiredFieldsRule(stock_required_fields),
+                ["stock"],
+                priority=5,
             )
 
         # 股票数据类型验证
@@ -188,7 +193,9 @@ class ValidationServiceFactory:
                 "amount": "numeric",
             }
             service.register_validation_rule(
-                DataTypeValidationRule(stock_field_types), ["stock"], priority=15,
+                DataTypeValidationRule(stock_field_types),
+                ["stock"],
+                priority=15,
             )
 
         # 股票价格范围验证
@@ -202,7 +209,9 @@ class ValidationServiceFactory:
                 "amount": (0.0, float("inf")),
             }
             service.register_validation_rule(
-                RangeValidationRule(stock_price_ranges), ["stock"], priority=25,
+                RangeValidationRule(stock_price_ranges),
+                ["stock"],
+                priority=25,
             )
 
         # 股票业务逻辑验证
@@ -216,7 +225,9 @@ class ValidationServiceFactory:
         # 异常值检测
         if OutlierDetectionRule:
             service.register_validation_rule(
-                OutlierDetectionRule(method="iqr", threshold=3.0), ["stock"], priority=80,
+                OutlierDetectionRule(method="iqr", threshold=3.0),
+                ["stock"],
+                priority=80,
             )
 
         # 集成遗留股票验证逻辑适配
@@ -281,7 +292,9 @@ class ValidationServiceFactory:
         self.logger.debug("注册基金数据专用规则完成")
 
     def _register_rules_from_config(
-        self, service: IUnifiedDataValidationService, rules_config: dict[str, Any],
+        self,
+        service: IUnifiedDataValidationService,
+        rules_config: dict[str, Any],
     ) -> None:
         """根据配置注册验证规则"""
         for rule_name, rule_config in rules_config.items():

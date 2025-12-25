@@ -38,8 +38,8 @@ class CachedIndicatorCalculator:
 
     def __init__(
         self,
-        base_calculator = None,
-        cache_manager = None,
+        base_calculator=None,
+        cache_manager=None,
         cache_ttl: int = 3600,  # 缓存1小时
         enable_cache: bool = True,
     ) -> None:
@@ -106,13 +106,15 @@ class CachedIndicatorCalculator:
 
         if not self.enable_cache or not self._base_calculator:
             if self._base_calculator and hasattr(
-                self._base_calculator, "calculate_single_indicator",
+                self._base_calculator,
+                "calculate_single_indicator",
             ):
                 return self._base_calculator.calculate_single_indicator(data, config)
             # 如果没有基础计算器,返回空结果
             # 安全导入pandas
             try:
                 import pandas as pd
+
                 return pd.DataFrame()
             except ImportError:
                 return []
@@ -130,7 +132,8 @@ class CachedIndicatorCalculator:
         self._cache_stats["misses"] += 1
         try:
             if self._base_calculator and hasattr(
-                self._base_calculator, "calculate_single_indicator",
+                self._base_calculator,
+                "calculate_single_indicator",
             ):
                 result = self._base_calculator.calculate_single_indicator(data, config)
             else:
@@ -138,6 +141,7 @@ class CachedIndicatorCalculator:
                 # 安全导入pandas
                 try:
                     import pandas as pd
+
                     result = pd.DataFrame()
                 except ImportError:
                     result = []
@@ -173,6 +177,7 @@ class CachedIndicatorCalculator:
                 # 安全导入pandas
                 try:
                     import pandas as pd
+
                     results[config["name"]] = pd.DataFrame()
                 except ImportError:
                     results[config["name"]] = []
@@ -182,8 +187,8 @@ class CachedIndicatorCalculator:
         self,
         symbols: list[str],
         configs: list[dict[str, Any]],
-        start_date = None,
-        end_date = None,
+        start_date=None,
+        end_date=None,
         max_workers: int = 4,
     ) -> dict[str, dict[str, Any]]:
         """批量计算多个标的的技术指标(带缓存)
@@ -235,7 +240,7 @@ class CachedIndicatorCalculator:
             return self._base_calculator.validate_indicator_config(config)
         return True
 
-    def clear_cache(self, symbol = None, indicator = None) -> bool:
+    def clear_cache(self, symbol=None, indicator=None) -> bool:
         """清理指标缓存
 
         Args:
@@ -340,7 +345,7 @@ class CachedIndicatorCalculator:
         name: str,
         calculator_func,
         description: str = "",
-        default_params = None,
+        default_params=None,
     ) -> bool:
         """注册自定义技术指标
 
@@ -421,6 +426,7 @@ class CachedIndicatorCalculator:
         # 安全导入hashlib和json
         try:
             import pandas as pd
+
             data_hash = hashlib.sha256(
                 pd.util.hash_pandas_object(data, index=True).values,
             ).hexdigest()[:16]
@@ -508,7 +514,7 @@ class CachedIndicatorCalculator:
         except Exception as e:
             print(f"保存文件缓存失败: {e}")
 
-    def _clear_file_cache(self, symbol = None) -> None:
+    def _clear_file_cache(self, symbol=None) -> None:
         """清理文件缓存"""
         if not os.path.exists(self.cache_dir):
             return
@@ -567,8 +573,8 @@ class CachedIndicatorCalculator:
         self,
         symbols: list[str],
         configs: list[dict[str, Any]],
-        start_date = None,
-        end_date = None,
+        start_date=None,
+        end_date=None,
     ) -> None:
         """热缓存
 
@@ -620,6 +626,7 @@ class SimpleIndicatorCalculator:
         # 安全导入pandas
         try:
             import pandas as pd
+
             return pd.DataFrame()
         except ImportError:
             return []
@@ -662,8 +669,8 @@ class SimpleIndicatorCalculator:
         self,
         symbols: list[str],
         configs: list[dict[str, Any]],
-        start_date = None,
-        end_date = None,
+        start_date=None,
+        end_date=None,
         max_workers: int = 4,
     ) -> dict[str, dict[str, Any]]:
         """批量计算多个标的的技术指标
@@ -698,7 +705,7 @@ class SimpleIndicatorCalculator:
         name: str,
         calculator_func,
         description: str = "",
-        default_params = None,
+        default_params=None,
     ) -> bool:
         """注册自定义技术指标
 

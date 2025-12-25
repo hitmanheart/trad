@@ -149,8 +149,9 @@ class ProgressRenderer:
         if current_step:
             st.write(current_step)
 
-    def render_download_progress(self, task_name: str, progress: float,
-                               status: str = "进行中", details: dict | None = None) -> None:
+    def render_download_progress(
+        self, task_name: str, progress: float, status: str = "进行中", details: dict | None = None
+    ) -> None:
         """渲染下载进度
 
         Args:
@@ -196,8 +197,9 @@ class ProgressRenderer:
             logger.error(f"渲染下载进度失败: {e}")
             st.error(f"显示进度时出错: {e!s}")
 
-    def render_batch_progress(self, batch_name: str, completed: int,
-                            total: int, current_item: str | None = None) -> None:
+    def render_batch_progress(
+        self, batch_name: str, completed: int, total: int, current_item: str | None = None
+    ) -> None:
         """渲染批处理进度
 
         Args:
@@ -260,7 +262,7 @@ class ProgressRenderer:
                     col1, col2, col3, col4 = st.columns([3, 1, 1, 1])
 
                     with col1:
-                        st.write(task.get("name", f"任务 {i+1}"))
+                        st.write(task.get("name", f"任务 {i + 1}"))
 
                     with col2:
                         progress = task.get("progress", 0)
@@ -350,9 +352,14 @@ class ProgressRenderer:
             logger.error(f"渲染系统状态失败: {e}")
             st.error(f"显示系统状态时出错: {e!s}")
 
-    def render_data_processing_progress(self, stage: str, progress: float,
-                                      processed_count: int, total_count: int,
-                                      current_file: str | None = None) -> None:
+    def render_data_processing_progress(
+        self,
+        stage: str,
+        progress: float,
+        processed_count: int,
+        total_count: int,
+        current_file: str | None = None,
+    ) -> None:
         """渲染数据处理进度
 
         Args:
@@ -463,6 +470,7 @@ class ProgressRenderer:
 # 全局进度渲染器实例
 _progress_renderer = None
 
+
 def get_progress_renderer() -> ProgressRenderer:
     """获取全局进度渲染器实例"""
     global _progress_renderer
@@ -472,15 +480,17 @@ def get_progress_renderer() -> ProgressRenderer:
 
 
 # 便捷函数
-def show_download_progress(task_name: str, progress: float, status: str = "进行中",
-                          details: dict | None = None) -> None:
+def show_download_progress(
+    task_name: str, progress: float, status: str = "进行中", details: dict | None = None
+) -> None:
     """显示下载进度的便捷函数"""
     renderer = get_progress_renderer()
     renderer.render_download_progress(task_name, progress, status, details)
 
 
-def show_batch_progress(batch_name: str, completed: int, total: int,
-                       current_item: str | None = None) -> None:
+def show_batch_progress(
+    batch_name: str, completed: int, total: int, current_item: str | None = None
+) -> None:
     """显示批处理进度的便捷函数"""
     renderer = get_progress_renderer()
     renderer.render_batch_progress(batch_name, completed, total, current_item)

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""超参数优化器模块
-"""
+"""超参数优化器模块"""
 
 import logging
 from collections.abc import Callable
@@ -167,7 +166,10 @@ class HyperparameterOptimizer:
 
         # 创建研究
         self.study = optuna.create_study(
-            direction="maximize", sampler=self.sampler, pruner=self.pruner, study_name=study_name,
+            direction="maximize",
+            sampler=self.sampler,
+            pruner=self.pruner,
+            study_name=study_name,
         )
 
         # 执行优化
@@ -278,7 +280,9 @@ class HyperparameterOptimizer:
 
 
 def create_default_optimizer(
-    strategy_creator: Callable, env_creator: Callable | None = None, **kwargs,
+    strategy_creator: Callable,
+    env_creator: Callable | None = None,
+    **kwargs,
 ) -> HyperparameterOptimizer:
     """创建默认的超参数优化器
 

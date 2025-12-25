@@ -43,9 +43,7 @@ class IntelligentModeSelector:
         self.consensus_threshold_low = self.config.get("consensus_threshold_low", 0.6)
 
         # 历史性能记录
-        self.mode_performance_history: dict[MoEMode, list[float]] = {
-            mode: [] for mode in MoEMode
-        }
+        self.mode_performance_history: dict[MoEMode, list[float]] = {mode: [] for mode in MoEMode}
 
         # 当前选择的模式
         self.current_mode: MoEMode | None = None
@@ -53,10 +51,12 @@ class IntelligentModeSelector:
 
         logger.info("智能MoE模式选择器初始化完成")
 
-    def select_mode(self,
-                   market_env: dict[str, Any],
-                   expert_consensus: float,
-                   expert_predictions: list[dict[str, Any]] = None) -> MoEMode:
+    def select_mode(
+        self,
+        market_env: dict[str, Any],
+        expert_consensus: float,
+        expert_predictions: list[dict[str, Any]] = None,
+    ) -> MoEMode:
         """智能选择MoE运行模式
 
         Args:
@@ -74,15 +74,23 @@ class IntelligentModeSelector:
             trend_strength = market_env.get("trend_strength", 0.0)
             volume_ratio = market_env.get("volume_ratio", 1.0)
             market_regime = market_env.get("market_regime", "normal")
+            _data_quality = market_env.get("data_quality", 1.0)
 
             # 记录输入参数
-            logger.debug(f"市场环境: 波动率={volatility:.3f}, 趋势强度={trend_strength:.3f}, "
-                        f"成交量比={volume_ratio:.3f}, 专家共识度={expert_consensus:.3f}")
+            logger.debug(
+                f"市场环境: 波动率={volatility:.3f}, 趋势强度={trend_strength:.3f}, "
+                f"成交量比={volume_ratio:.3f}, 专家共识度={expert_consensus:.3f}"
+            )
 
             # 模式选择逻辑
             selected_mode = self._apply_selection_rules(
-                volatility, trend_strength, volume_ratio,
-                expert_consensus, market_regime, expert_predictions,
+                volatility,
+                trend_strength,
+                volume_ratio,
+                expert_consensus,
+                market_regime,
+                expert_predictions,
+                data_quality=market_env.get("data_quality", None),
             )
 
             # 检查是否需要切换模式
@@ -99,13 +107,16 @@ class IntelligentModeSelector:
             # 降级到自适应模式
             return MoEMode.ADAPTIVE
 
-    def _apply_selection_rules(self,
-                              volatility: float,
-                              trend_strength: float,
-                              volume_ratio: float,
-                              expert_consensus: float,
-                              market_regime: str,
-                              expert_predictions: list[dict[str, Any]] = None) -> MoEMode:
+    def _apply_selection_rules(
+        self,
+        volatility: float,
+        trend_strength: float,
+        volume_ratio: float,
+        expert_consensus: float,
+        market_regime: str,
+        expert_predictions: list[dict[str, Any]] = None,
+        data_quality: float | None = None,
+    ) -> MoEMode:
         """应用模式选择规则
 
         Args:
@@ -120,27 +131,44 @@ class IntelligentModeSelector:
             选择的模式
 
         """
+        # 数据质量过低时回退到保守模式
+        if data_quality is not None and data_quality < self.config.get(
+            "data_quality_threshold", 0.5
+        ):
+            logger.debug("数据质量较低，选择单专家保守模式")
+            return MoEMode.SINGLE_EXPERT
+
         # 规则1: 高波动 + 低共识 -> 完整MoE
         if (
-            volatility > self.volatility_threshold_high and
-            expert_consensus < self.consensus_threshold_low
+            volatility > self.volatility_threshold_high
+            and expert_consensus < self.consensus_threshold_low
         ):
             logger.debug("选择完整MoE模式: 高波动低共识场景")
             return MoEMode.FULL_MOE
 
         # 规则2: 强趋势 + 高共识 -> 单专家
         if (
-            trend_strength > self.trend_strength_threshold and
-            expert_consensus > self.consensus_threshold_high
+            trend_strength > self.trend_strength_threshold
+            and expert_consensus > self.consensus_threshold_high
         ):
             logger.debug("选择单专家模式: 强趋势高共识场景")
             return MoEMode.SINGLE_EXPERT
 
+        # 规则3.1: 中等波动 + 中等共识 -> 加权集成
+        if (
+            self.volatility_threshold_low <= volatility <= self.volatility_threshold_high
+            and self.consensus_threshold_low <= expert_consensus <= self.consensus_threshold_high
+        ):
+            logger.debug("选择加权集成模式: 中等波动中等共识场景")
+            return MoEMode.WEIGHTED_ENSEMBLE
+
         # 规则3: 低波动 + 中等共识 -> 集成模式
-        if (volatility < self.volatility_threshold_low and
-            self.consensus_threshold_low <= expert_consensus <= self.consensus_threshold_high):
-            logger.debug("选择集成模式: 低波动中等共识场景")
-            return MoEMode.ENSEMBLE
+        if (
+            volatility < self.volatility_threshold_low
+            and self.consensus_threshold_low <= expert_consensus <= self.consensus_threshold_high
+        ):
+            logger.debug("选择加权集成模式: 低波动中等共识场景")
+            return MoEMode.WEIGHTED_ENSEMBLE
 
         # 规则4: 特殊市场状态处理
         if market_regime in ["crisis", "bubble"]:
@@ -184,13 +212,11 @@ class IntelligentModeSelector:
             # 只有当最佳模式明显优于其他模式时才选择
             best_performance = mode_avg_performance[best_mode]
             other_performances = [
-                perf for mode, perf in mode_avg_performance.items()
-                if mode != best_mode
+                perf for mode, perf in mode_avg_performance.items() if mode != best_mode
             ]
 
             if (
-                other_performances and
-                best_performance > max(other_performances) + 0.05
+                other_performances and best_performance > max(other_performances) + 0.05
             ):  # 5%的性能优势
                 return best_mode
 
@@ -244,18 +270,21 @@ class IntelligentModeSelector:
         logger.info(f"MoE模式切换: {old_mode} -> {new_mode}")
 
         # 记录模式切换事件
-        self.metrics_collector.record_mode_switch(
-            old_mode=old_mode,
-            new_mode=new_mode,
-            market_env=market_env,
-            expert_consensus=expert_consensus,
-            timestamp=self.last_switch_time,
-        )
+        try:
+            if hasattr(self.metrics_collector, "record_mode_switch"):
+                self.metrics_collector.record_mode_switch(
+                    old_mode=old_mode,
+                    new_mode=new_mode,
+                    market_env=market_env,
+                    expert_consensus=expert_consensus,
+                    timestamp=self.last_switch_time,
+                )
+        except Exception as e:
+            logger.warning(f"记录模式切换失败: {e}")
 
-    def _record_mode_selection(self,
-                              selected_mode: MoEMode,
-                              market_env: dict[str, Any],
-                              expert_consensus: float):
+    def _record_mode_selection(
+        self, selected_mode: MoEMode, market_env: dict[str, Any], expert_consensus: float
+    ):
         """记录模式选择结果
 
         Args:
@@ -275,7 +304,11 @@ class IntelligentModeSelector:
         }
 
         # 记录到指标收集器
-        self.metrics_collector.record_mode_selection(selection_record)
+        try:
+            if hasattr(self.metrics_collector, "record_mode_selection"):
+                self.metrics_collector.record_mode_selection(selection_record)
+        except Exception as e:
+            logger.warning(f"记录模式选择失败: {e}")
 
     def update_mode_performance(self, mode: MoEMode, performance: float):
         """更新模式性能记录
@@ -293,9 +326,9 @@ class IntelligentModeSelector:
         # 保持历史记录在合理范围内
         max_history_length = self.config.get("max_performance_history", 100)
         if len(self.mode_performance_history[mode]) > max_history_length:
-            self.mode_performance_history[mode] = (
-                self.mode_performance_history[mode][-max_history_length:]
-            )
+            self.mode_performance_history[mode] = self.mode_performance_history[mode][
+                -max_history_length:
+            ]
 
         logger.debug(f"更新模式 {mode} 性能记录: {performance:.4f}")
 
@@ -313,8 +346,7 @@ class IntelligentModeSelector:
         stats = {
             "current_mode": self.current_mode.value if self.current_mode else None,
             "last_switch_time": (
-                self.last_switch_time.isoformat()
-                if self.last_switch_time else None
+                self.last_switch_time.isoformat() if self.last_switch_time else None
             ),
             "mode_performance_summary": {},
         }

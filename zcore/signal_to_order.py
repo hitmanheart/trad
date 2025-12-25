@@ -7,8 +7,7 @@ from .execution.i_portfolio import IPortfolio
 
 
 class SignalConverter:
-    """将策略生成的信号（target positions）转换为具体的交易订单.
-    """
+    """将策略生成的信号（target positions）转换为具体的交易订单."""
 
     A_SHARE_LOT_SIZE = 100
 
@@ -58,7 +57,10 @@ class SignalConverter:
 
         for signal in sorted_signals:
             order_request = self._create_order_request_for_signal(
-                signal, portfolio, latest_market_data, decision_value,
+                signal,
+                portfolio,
+                latest_market_data,
+                decision_value,
             )
             if order_request:
                 latest_price = self._get_latest_price(signal.symbol, latest_market_data)
@@ -125,7 +127,9 @@ class SignalConverter:
         return 0.0
 
     def _get_decision_value(
-        self, portfolio: Any, latest_market_data: dict[str, dict[str, Any]],
+        self,
+        portfolio: Any,
+        latest_market_data: dict[str, dict[str, Any]],
     ) -> float:
         """获取用于按权重分配的决策价值:
         - 优先 portfolio.get_decision_value()
@@ -200,7 +204,9 @@ class SignalConverter:
         return int(quantity // lot_size * lot_size)
 
     def _get_latest_price(
-        self, symbol: str, latest_market_data: dict[str, dict[str, Any]],
+        self,
+        symbol: str,
+        latest_market_data: dict[str, dict[str, Any]],
     ) -> float | None:
         """从市场数据快照中获取标的最新价格.
         如果配置的价格字段不存在, 会尝试使用备用字段.

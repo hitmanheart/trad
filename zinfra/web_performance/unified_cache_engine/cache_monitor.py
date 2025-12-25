@@ -17,10 +17,11 @@ from zinfra.logging import get_logger
 class MetricType(Enum):
     """指标类型"""
 
-    COUNTER = "counter"         # 计数器
-    GAUGE = "gauge"            # 仪表盘
-    HISTOGRAM = "histogram"     # 直方图
-    TIMER = "timer"            # 计时器
+    COUNTER = "counter"  # 计数器
+    GAUGE = "gauge"  # 仪表盘
+    HISTOGRAM = "histogram"  # 直方图
+    TIMER = "timer"  # 计时器
+
 
 @dataclass
 class CacheMetric:
@@ -160,9 +161,9 @@ class CacheMonitor:
 
         # 告警配置
         self._alert_thresholds = {
-            "low_hit_rate": 0.5,      # 命中率低于50%告警
+            "low_hit_rate": 0.5,  # 命中率低于50%告警
             "high_memory_usage": 0.8,  # 内存使用率高于80%告警
-            "slow_response": 1.0,      # 响应时间超过1秒告警
+            "slow_response": 1.0,  # 响应时间超过1秒告警
         }
         self._alerts: list[dict[str, Any]] = []
 
@@ -356,8 +357,14 @@ class CacheMonitor:
             self._performance_history.append(snapshot)
             self._last_snapshot_time = time.time()
 
-    def _record_metric(self, cache_name: str, metric_name: str, value: Any,
-                      response_time: float = 0.0, tags: dict[str, Any] | None = None) -> None:
+    def _record_metric(
+        self,
+        cache_name: str,
+        metric_name: str,
+        value: Any,
+        response_time: float = 0.0,
+        tags: dict[str, Any] | None = None,
+    ) -> None:
         """记录指标"""
         if not self._monitoring_enabled:
             return
@@ -450,23 +457,27 @@ class CacheMonitor:
         ]
 
         for cache_name, stats in snapshot.cache_stats.items():
-            lines.extend([
-                f"  {cache_name}:",
-                f"    命中率: {stats.hit_rate:.2%} ({stats.hit_count}/{stats.total_requests})",
-                f"    当前大小: {stats.current_size}",
-                f"    内存使用: {stats.memory_usage / 1024 / 1024:.2f} MB",
-                f"    平均获取时间: {stats.avg_get_time:.3f}s",
-                f"    平均设置时间: {stats.avg_set_time:.3f}s",
-                f"    驱逐次数: {stats.eviction_count}",
-                "",
-            ])
+            lines.extend(
+                [
+                    f"  {cache_name}:",
+                    f"    命中率: {stats.hit_rate:.2%} ({stats.hit_count}/{stats.total_requests})",
+                    f"    当前大小: {stats.current_size}",
+                    f"    内存使用: {stats.memory_usage / 1024 / 1024:.2f} MB",
+                    f"    平均获取时间: {stats.avg_get_time:.3f}s",
+                    f"    平均设置时间: {stats.avg_set_time:.3f}s",
+                    f"    驱逐次数: {stats.eviction_count}",
+                    "",
+                ]
+            )
 
         monitoring_status = "启用" if snapshot.system_metrics.get("monitoring_enabled") else "禁用"
-        lines.extend([
-            "系统指标:",
-            f"  总缓存数: {snapshot.system_metrics.get('total_caches', 0)}",
-            f"  监控状态: {monitoring_status}",
-        ])
+        lines.extend(
+            [
+                "系统指标:",
+                f"  总缓存数: {snapshot.system_metrics.get('total_caches', 0)}",
+                f"  监控状态: {monitoring_status}",
+            ]
+        )
 
         return "\n".join(lines)
 

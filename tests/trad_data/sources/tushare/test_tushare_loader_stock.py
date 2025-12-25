@@ -3,6 +3,7 @@
 Tushare stock daily data loader submodule unit tests
 Test load_stock_daily functionality after main script mode refactoring
 """
+
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -28,12 +29,14 @@ class TestStockDataFetcher:
     def test_fetch_daily_data_success(self):
         """Test successful data fetching"""
         # Mock API return data
-        mock_df = pd.DataFrame({
-            'ts_code': ['000001.SZ', '000001.SZ'],
-            'trade_date': ['20240101', '20240102'],
-            'open': [10.0, 11.0],
-            'close': [10.5, 11.5]
-        })
+        mock_df = pd.DataFrame(
+            {
+                "ts_code": ["000001.SZ", "000001.SZ"],
+                "trade_date": ["20240101", "20240102"],
+                "open": [10.0, 11.0],
+                "close": [10.5, 11.5],
+            }
+        )
         self.pro_api.daily.return_value = mock_df
 
         result = self.fetcher.fetch_daily_data("000001.SZ", "20240101", "20240102")
@@ -59,11 +62,8 @@ class TestStockDataFetcher:
     def test_fetch_daily_data_with_retry(self):
         """Test retry mechanism"""
         # First call fails, second call succeeds
-        mock_df = pd.DataFrame({'ts_code': ['000001.SZ'], 'trade_date': ['20240101']})
-        self.pro_api.daily.side_effect = [
-            Exception("Rate limit error"),
-            mock_df
-        ]
+        mock_df = pd.DataFrame({"ts_code": ["000001.SZ"], "trade_date": ["20240101"]})
+        self.pro_api.daily.side_effect = [Exception("Rate limit error"), mock_df]
 
         result = self.fetcher.fetch_daily_data("000001.SZ", "20240101", "20240102")
 
@@ -95,7 +95,7 @@ class TestFallbackDataHandler:
 
     def test_try_recent_data_found(self):
         """Test finding recent data"""
-        mock_df = pd.DataFrame({'ts_code': ['000001.SZ'], 'trade_date': ['20240101']})
+        mock_df = pd.DataFrame({"ts_code": ["000001.SZ"], "trade_date": ["20240101"]})
         self.fetcher.fetch_daily_data.return_value = mock_df
 
         result = self.handler.try_recent_data("000001.SZ")
@@ -128,18 +128,18 @@ class TestDataProcessor:
     def test_process_data_success(self):
         """Test successful data processing"""
         # Input data
-        input_df = pd.DataFrame({
-            'ts_code': ['000001.SZ', '000001.SZ'],
-            'trade_date': ['20240102', '20240101'],  # Intentionally out of order
-            'open': [10.0, 11.0]
-        })
+        input_df = pd.DataFrame(
+            {
+                "ts_code": ["000001.SZ", "000001.SZ"],
+                "trade_date": ["20240102", "20240101"],  # Intentionally out of order
+                "open": [10.0, 11.0],
+            }
+        )
 
         # Mapped data
-        mapped_df = pd.DataFrame({
-            'symbol': ['000001', '000001'],
-            'date': ['20240102', '20240101'],
-            'open': [10.0, 11.0]
-        })
+        mapped_df = pd.DataFrame(
+            {"symbol": ["000001", "000001"], "date": ["20240102", "20240101"], "open": [10.0, 11.0]}
+        )
         self.mapper.map_general_fields.return_value = mapped_df
         self.schema_validator.validate_standard_schema.return_value = True
 
@@ -149,8 +149,8 @@ class TestDataProcessor:
         assert result is not None
         assert len(result) == 2
         # Verify date sorting (should be ascending)
-        assert result.iloc[0]['date'] == '20240101'
-        assert result.iloc[1]['date'] == '20240102'
+        assert result.iloc[0]["date"] == "20240101"
+        assert result.iloc[1]["date"] == "20240102"
 
         # Verify calls
         self.mapper.map_general_fields.assert_called_once_with(input_df, "tushare")
@@ -164,7 +164,7 @@ class TestDataProcessor:
 
     def test_process_data_schema_fail(self):
         """Test schema validation failure"""
-        input_df = pd.DataFrame({'ts_code': ['000001.SZ']})
+        input_df = pd.DataFrame({"ts_code": ["000001.SZ"]})
         self.mapper.map_general_fields.return_value = input_df
         self.schema_validator.validate_standard_schema.return_value = False
 
@@ -193,21 +193,25 @@ class TestLoadStockDailyImpl:
     def test_load_stock_daily_impl_success(self):
         """Test successful data loading"""
         # Mock API return data
-        mock_df = pd.DataFrame({
-            'ts_code': ['000001.SZ', '000001.SZ'],
-            'trade_date': ['20240101', '20240102'],
-            'open': [10.0, 11.0],
-            'close': [10.5, 11.5]
-        })
+        mock_df = pd.DataFrame(
+            {
+                "ts_code": ["000001.SZ", "000001.SZ"],
+                "trade_date": ["20240101", "20240102"],
+                "open": [10.0, 11.0],
+                "close": [10.5, 11.5],
+            }
+        )
         self.pro_api.daily.return_value = mock_df
 
         # Mock mapped data
-        mapped_df = pd.DataFrame({
-            'symbol': ['000001', '000001'],
-            'date': ['20240101', '20240102'],
-            'open': [10.0, 11.0],
-            'close': [10.5, 11.5]
-        })
+        mapped_df = pd.DataFrame(
+            {
+                "symbol": ["000001", "000001"],
+                "date": ["20240101", "20240102"],
+                "open": [10.0, 11.0],
+                "close": [10.5, 11.5],
+            }
+        )
         self.mapper.map_general_fields.return_value = mapped_df
 
         result = load_stock_daily_impl(
@@ -218,13 +222,13 @@ class TestLoadStockDailyImpl:
             self.symbol_converter,
             "000001",
             "20240101",
-            "20240102"
+            "20240102",
         )
 
         # Verify results
         assert result is not None
         assert len(result) == 2
-        assert result.iloc[0]['symbol'] == '000001'
+        assert result.iloc[0]["symbol"] == "000001"
 
         # Verify API call
         self.pro_api.daily.assert_called_once_with(
@@ -243,7 +247,7 @@ class TestLoadStockDailyImpl:
             self.symbol_converter,
             "000001",
             "20240101",
-            "20240102"
+            "20240102",
         )
 
         # Should return empty DataFrame
@@ -256,29 +260,27 @@ class TestLoadStockDailyImpl:
         self.pro_api.daily.return_value = pd.DataFrame()
 
         # Mock fallback data
-        fallback_df = pd.DataFrame({
-            'ts_code': ['000001.SZ'],
-            'trade_date': ['20240101'],
-            'open': [10.0],
-            'close': [10.5]
-        })
+        fallback_df = pd.DataFrame(
+            {"ts_code": ["000001.SZ"], "trade_date": ["20240101"], "open": [10.0], "close": [10.5]}
+        )
 
         # Mock mapped data
-        mapped_df = pd.DataFrame({
-            'symbol': ['000001'],
-            'date': ['20240101'],
-            'open': [10.0],
-            'close': [10.5]
-        })
+        mapped_df = pd.DataFrame(
+            {"symbol": ["000001"], "date": ["20240101"], "open": [10.0], "close": [10.5]}
+        )
 
         # Mock fallback handler to return True and set fallback data
-        with patch('trad_data.sources.tushare.tushare_loader_stock.FallbackDataHandler') as MockFallback:
+        with patch(
+            "trad_data.sources.tushare.tushare_loader_stock.FallbackDataHandler"
+        ) as MockFallback:
             mock_handler = Mock()
             mock_handler.try_recent_data.return_value = True
             MockFallback.return_value = mock_handler
 
             # Mock the fetcher to return fallback data
-            with patch('trad_data.sources.tushare.tushare_loader_stock.StockDataFetcher') as MockFetcher:
+            with patch(
+                "trad_data.sources.tushare.tushare_loader_stock.StockDataFetcher"
+            ) as MockFetcher:
                 mock_fetcher = Mock()
                 mock_fetcher.fetch_daily_data.return_value = fallback_df
                 MockFetcher.return_value = mock_fetcher
@@ -293,7 +295,7 @@ class TestLoadStockDailyImpl:
                     self.symbol_converter,
                     "000001",
                     "20240101",
-                    "20240102"
+                    "20240102",
                 )
 
         # Should return fallback data
@@ -312,7 +314,7 @@ class TestLoadStockDailyImpl:
             self.symbol_converter,
             "INVALID",
             "20240101",
-            "20240102"
+            "20240102",
         )
 
         # Should return empty DataFrame
@@ -321,21 +323,15 @@ class TestLoadStockDailyImpl:
 
     def test_load_stock_daily_impl_schema_validation_fail(self):
         """Test schema validation failure"""
-        mock_df = pd.DataFrame({
-            'ts_code': ['000001.SZ'],
-            'trade_date': ['20240101'],
-            'open': [10.0],
-            'close': [10.5]
-        })
+        mock_df = pd.DataFrame(
+            {"ts_code": ["000001.SZ"], "trade_date": ["20240101"], "open": [10.0], "close": [10.5]}
+        )
         self.pro_api.daily.return_value = mock_df
 
         # Mock mapped data
-        mapped_df = pd.DataFrame({
-            'symbol': ['000001'],
-            'date': ['20240101'],
-            'open': [10.0],
-            'close': [10.5]
-        })
+        mapped_df = pd.DataFrame(
+            {"symbol": ["000001"], "date": ["20240101"], "open": [10.0], "close": [10.5]}
+        )
         self.mapper.map_general_fields.return_value = mapped_df
 
         # Schema validation fails
@@ -349,7 +345,7 @@ class TestLoadStockDailyImpl:
             self.symbol_converter,
             "000001",
             "20240101",
-            "20240102"
+            "20240102",
         )
 
         # Should return empty DataFrame

@@ -31,19 +31,19 @@ logger = get_logger(__name__)
 class DataQuality(Enum):
     """数据质量等级"""
 
-    HIGH = "high"           # 高质量：完整、准确、及时
-    MEDIUM = "medium"       # 中等质量：基本完整，可能有少量缺失
-    LOW = "low"            # 低质量：数据不完整或过时
-    INVALID = "invalid"     # 无效数据：不可用
+    HIGH = "high"  # 高质量：完整、准确、及时
+    MEDIUM = "medium"  # 中等质量：基本完整，可能有少量缺失
+    LOW = "low"  # 低质量：数据不完整或过时
+    INVALID = "invalid"  # 无效数据：不可用
 
 
 class LabelType(Enum):
     """标签类型"""
 
-    RETURN = "return"                    # 收益率标签
-    RANKING = "ranking"                  # 排名标签
-    CLASSIFICATION = "classification"    # 分类标签
-    REGRESSION = "regression"           # 回归标签
+    RETURN = "return"  # 收益率标签
+    RANKING = "ranking"  # 排名标签
+    CLASSIFICATION = "classification"  # 分类标签
+    REGRESSION = "regression"  # 回归标签
 
 
 @dataclass
@@ -292,7 +292,10 @@ class TrainingSampleGenerator:
                 # 为每只选中的股票生成样本
                 for stock_code in record.selected_stocks:
                     sample = self._generate_stock_sample(
-                        stock_code, record, market_data, trace_id,
+                        stock_code,
+                        record,
+                        market_data,
+                        trace_id,
                     )
                     if sample:
                         samples.append(sample)
@@ -385,12 +388,14 @@ class TrainingSampleGenerator:
                 features[feature.metadata.name] = feature.value
 
             # 添加上下文特征
-            features.update({
-                "trader_type": record.trader_type,
-                "selection_method": record.selection_method,
-                "timestamp_hour": record.timestamp.hour,
-                "timestamp_weekday": record.timestamp.weekday(),
-            })
+            features.update(
+                {
+                    "trader_type": record.trader_type,
+                    "selection_method": record.selection_method,
+                    "timestamp_hour": record.timestamp.hour,
+                    "timestamp_weekday": record.timestamp.weekday(),
+                }
+            )
 
         except Exception as e:
             logger.warning(f"构建特征失败 [stock: {stock_code}]: {e}")
@@ -504,7 +509,9 @@ class MoEDataPipeline:
         try:
             # 1. 收集历史选股记录
             selection_records = self.selection_collector.collect_from_selector(
-                stock_selector, start_date, end_date,
+                stock_selector,
+                start_date,
+                end_date,
             )
 
             if not selection_records:
@@ -513,12 +520,15 @@ class MoEDataPipeline:
 
             # 2. 补充性能数据
             enriched_records = self.selection_collector.enrich_with_performance(
-                selection_records, market_data,
+                selection_records,
+                market_data,
             )
 
             # 3. 生成训练样本
             training_samples = self.sample_generator.generate_samples(
-                enriched_records, market_data, trace_id,
+                enriched_records,
+                market_data,
+                trace_id,
             )
 
             # 4. 生成统计信息
@@ -544,19 +554,16 @@ class MoEDataPipeline:
         stats = {
             "trace_id": trace_id,
             "timestamp": datetime.utcnow().isoformat(),
-
             # 记录统计
             "total_records": len(records),
             "records_by_method": {},
             "records_by_trader_type": {},
             "records_by_quality": {},
-
             # 样本统计
             "total_samples": len(samples),
             "samples_by_stock": {},
             "feature_count_stats": {},
             "label_count_stats": {},
-
             # 时间范围
             "date_range": {
                 "start": min(r.timestamp for r in records).isoformat() if records else None,

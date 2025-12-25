@@ -217,8 +217,10 @@ class WebPerformanceMonitor(IPerformanceMonitor):
         for rule in self._alert_rules.values():
             try:
                 # 检查冷却时间
-                if (rule.last_triggered and
-                    (current_time - rule.last_triggered).total_seconds() < rule.cooldown):
+                if (
+                    rule.last_triggered
+                    and (current_time - rule.last_triggered).total_seconds() < rule.cooldown
+                ):
                     continue
 
                 # 获取最新指标值
@@ -289,40 +291,43 @@ class WebPerformanceMonitor(IPerformanceMonitor):
         with self._lock:
             for metric_name, metrics in self._metrics.items():
                 # 过滤掉过期数据
-                self._metrics[metric_name] = [
-                    m for m in metrics if m.timestamp > cutoff_time
-                ]
+                self._metrics[metric_name] = [m for m in metrics if m.timestamp > cutoff_time]
 
                 # 限制每种指标的数量
                 if len(self._metrics[metric_name]) > self._max_metrics_per_type:
-                    self._metrics[metric_name] = self._metrics[
-                        metric_name
-                    ][-self._max_metrics_per_type:]
+                    self._metrics[metric_name] = self._metrics[metric_name][
+                        -self._max_metrics_per_type :
+                    ]
 
     # IPerformanceMonitor 接口实现
 
-    async def record_counter(self, name: str, value: float = 1.0,
-                           tags: dict[str, Any] | None = None) -> bool:
+    async def record_counter(
+        self, name: str, value: float = 1.0, tags: dict[str, Any] | None = None
+    ) -> bool:
         """记录计数器指标"""
         return await self._record_metric(name, MetricType.COUNTER, value, tags)
 
-    async def record_gauge(self, name: str, value: float,
-                          tags: dict[str, Any] | None = None) -> bool:
+    async def record_gauge(
+        self, name: str, value: float, tags: dict[str, Any] | None = None
+    ) -> bool:
         """记录仪表盘指标"""
         return await self._record_metric(name, MetricType.GAUGE, value, tags)
 
-    async def record_histogram(self, name: str, value: float,
-                             tags: dict[str, Any] | None = None) -> bool:
+    async def record_histogram(
+        self, name: str, value: float, tags: dict[str, Any] | None = None
+    ) -> bool:
         """记录直方图指标"""
         return await self._record_metric(name, MetricType.HISTOGRAM, value, tags)
 
-    async def record_timer(self, name: str, duration: float,
-                          tags: dict[str, Any] | None = None) -> bool:
+    async def record_timer(
+        self, name: str, duration: float, tags: dict[str, Any] | None = None
+    ) -> bool:
         """记录计时器指标"""
         return await self._record_metric(name, MetricType.TIMER, duration, tags)
 
-    async def _record_metric(self, name: str, metric_type: MetricType,
-                           value: float, tags: dict[str, Any] | None = None) -> bool:
+    async def _record_metric(
+        self, name: str, metric_type: MetricType, value: float, tags: dict[str, Any] | None = None
+    ) -> bool:
         """记录指标的通用方法"""
         try:
             metric = PerformanceMetric(
@@ -343,9 +348,14 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self.logger.error(f"记录指标 {name} 失败: {e}")
             return False
 
-    async def set_alert_threshold(self, metric_name: str, threshold: float,
-                                level: AlertLevel, comparison: str = "gt",
-                                message_template: str | None = None) -> bool:
+    async def set_alert_threshold(
+        self,
+        metric_name: str,
+        threshold: float,
+        level: AlertLevel,
+        comparison: str = "gt",
+        message_template: str | None = None,
+    ) -> bool:
         """设置告警阈值"""
         try:
             if message_template is None:
@@ -384,8 +394,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                     self._active_alerts.clear()
                 else:
                     self._active_alerts = [
-                        alert for alert in self._active_alerts
-                        if alert.metric_name != metric_name
+                        alert for alert in self._active_alerts if alert.metric_name != metric_name
                     ]
             return True
 
@@ -393,9 +402,9 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self.logger.error(f"清除告警失败: {e}")
             return False
 
-    async def get_performance_report(self,
-                                   start_time: datetime | None = None,
-                                   end_time: datetime | None = None) -> dict[str, Any]:
+    async def get_performance_report(
+        self, start_time: datetime | None = None, end_time: datetime | None = None
+    ) -> dict[str, Any]:
         """生成性能报告"""
         try:
             if start_time is None:
@@ -417,10 +426,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             with self._lock:
                 for _metric_name, metrics in self._metrics.items():
                     # 过滤时间范围内的指标
-                    period_metrics = [
-                        m for m in metrics
-                        if start_time <= m.timestamp <= end_time
-                    ]
+                    period_metrics = [m for m in metrics if start_time <= m.timestamp <= end_time]
 
                     if period_metrics:
                         values = [m.value for m in period_metrics]
@@ -434,7 +440,8 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
                 # 生成告警摘要
                 period_alerts = [
-                    alert for alert in self._alert_history
+                    alert
+                    for alert in self._alert_history
                     if start_time <= alert.timestamp <= end_time
                 ]
 
@@ -447,13 +454,15 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 for alert in period_alerts:
                     # 按级别统计
                     level_key = alert.level.value
-                    report["alerts_summary"]["by_level"][level_key] = \
+                    report["alerts_summary"]["by_level"][level_key] = (
                         report["alerts_summary"]["by_level"].get(level_key, 0) + 1
+                    )
 
                     # 按指标统计
                     metric_key = alert.metric_name
-                    report["alerts_summary"]["by_metric"][metric_key] = \
+                    report["alerts_summary"]["by_metric"][metric_key] = (
                         report["alerts_summary"]["by_metric"].get(metric_key, 0) + 1
+                    )
 
             return report
 
@@ -461,9 +470,12 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self.logger.error(f"生成性能报告失败: {e}")
             return {}
 
-    async def export_metrics(self, format_type: str = "json",
-                           start_time: datetime | None = None,
-                           end_time: datetime | None = None) -> str | None:
+    async def export_metrics(
+        self,
+        format_type: str = "json",
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> str | None:
         """导出指标数据"""
         try:
             if start_time is None:
@@ -477,22 +489,27 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 for _metric_name, metrics in self._metrics.items():
                     for metric in metrics:
                         if start_time <= metric.timestamp <= end_time:
-                            export_data.append({
-                                "name": metric.name,
-                                "type": metric.type.value,
-                                "value": metric.value,
-                                "tags": metric.tags,
-                                "timestamp": metric.timestamp.isoformat(),
-                            })
+                            export_data.append(
+                                {
+                                    "name": metric.name,
+                                    "type": metric.type.value,
+                                    "value": metric.value,
+                                    "tags": metric.tags,
+                                    "timestamp": metric.timestamp.isoformat(),
+                                }
+                            )
 
             if format_type.lower() == "json":
                 import json
+
                 return json.dumps(export_data, indent=2, ensure_ascii=False)
             if format_type.lower() == "csv":
                 # 简化的CSV导出
                 lines = ["name,type,value,timestamp"]
                 for item in export_data:
-                    lines.append(f"{item['name']},{item['type']},{item['value']},{item['timestamp']}")
+                    lines.append(
+                        f"{item['name']},{item['type']},{item['value']},{item['timestamp']}"
+                    )
                 return "\n".join(lines)
             self.logger.error(f"不支持的导出格式: {format_type}")
             return None
@@ -501,9 +518,9 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self.logger.error(f"导出指标数据失败: {e}")
             return None
 
-    async def register_custom_collector(self, name: str,
-                                      collect_func: Callable[[], dict[str, Any]],
-                                      interval: float = 60.0) -> bool:
+    async def register_custom_collector(
+        self, name: str, collect_func: Callable[[], dict[str, Any]], interval: float = 60.0
+    ) -> bool:
         """注册自定义指标收集器"""
         try:
             collector = MetricCollector(

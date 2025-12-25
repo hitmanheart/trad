@@ -1,5 +1,4 @@
-"""数据管理相关UI组件
-"""
+"""数据管理相关UI组件"""
 
 from .data_operations import DataOperationsComponent
 from .data_overview import DataOverviewComponent

@@ -145,11 +145,17 @@ class ZonedEvolutionRunner:
             # 2. 分区进化
             if parallel and len(partitions) > 1:
                 results = self._run_parallel_evolution(
-                    partitions, max_generations, population_size, symbol,
+                    partitions,
+                    max_generations,
+                    population_size,
+                    symbol,
                 )
             else:
                 results = self._run_sequential_evolution(
-                    partitions, max_generations, population_size, symbol,
+                    partitions,
+                    max_generations,
+                    population_size,
+                    symbol,
                 )
             logger.info(f"成功注册 {len(results)} 个环境专家策略")
             return results
@@ -174,7 +180,11 @@ class ZonedEvolutionRunner:
                     continue
                 # 执行进化
                 evolved_strategy = self._evolve_single_environment(
-                    env, env_data, max_generations, population_size, symbol,
+                    env,
+                    env_data,
+                    max_generations,
+                    population_size,
+                    symbol,
                 )
                 results.append(evolved_strategy)
                 logger.info(f"环境 {env} 进化完成，策略ID: {evolved_strategy.strategy_id}")
@@ -282,7 +292,10 @@ class ZonedEvolutionRunner:
             )
 
     def _evaluate_strategy(
-        self, strategy_config: dict[str, Any], env_data: pd.DataFrame, symbol: str,
+        self,
+        strategy_config: dict[str, Any],
+        env_data: pd.DataFrame,
+        symbol: str,
     ) -> dict[str, float]:
         """评估策略性能"""
         try:

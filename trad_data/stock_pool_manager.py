@@ -34,7 +34,7 @@ class StockPoolManager(UnifiedBaseManager):
     def _stop_impl(self) -> None:
         """UnifiedBaseManager要求的停止实现"""
         # 停止自动重试调度器（仅在已初始化时）
-        if hasattr(self, '_retry_lock'):
+        if hasattr(self, "_retry_lock"):
             self.stop_auto_retry()
 
     def _initialize(self, data_cache: Any | None = None, **kwargs) -> None:
@@ -50,7 +50,7 @@ class StockPoolManager(UnifiedBaseManager):
         # 使用__init__中传入的data_cache或参数中的data_cache
         self.data_cache = data_cache or getattr(self, "_init_data_cache", None)
         # 只在data_loader未设置时才初始化为None（保留工厂注入的DataLoader）
-        if not hasattr(self, 'data_loader') or self.data_loader is None:
+        if not hasattr(self, "data_loader") or self.data_loader is None:
             self.data_loader: DataLoader | None = None
 
         # 获取股票池特定配置，如果不存在则使用默认值
@@ -187,25 +187,34 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.info("🔍 [StockPoolManager] 使用 DataLoader 获取股票基本信息")
             self.logger.info("获取所有A股股票基本信息")
             stock_basic = self.data_loader.get_stock_basic()
-            self.logger.info(f"🔍 [StockPoolManager] DataLoader 返回结果: {stock_basic is not None}, empty={stock_basic.empty if stock_basic is not None else 'N/A'}")
+            self.logger.info(
+                f"🔍 [StockPoolManager] DataLoader 返回结果: {stock_basic is not None}, "
+                f"empty={stock_basic.empty if stock_basic is not None else 'N/A'}"
+            )
 
             # 检查返回结果是否有效
             if stock_basic is None or (isinstance(stock_basic, pd.DataFrame) and stock_basic.empty):
                 error_msg = "DataLoader返回空数据"
                 self.logger.warning(f"{error_msg}，尝试使用本地文件备用方案")
-                self.logger.info("🔍 [StockPoolManager] DataLoader 失败，调用 _try_local_fallback()")
+                self.logger.info(
+                    "🔍 [StockPoolManager] DataLoader 失败，调用 _try_local_fallback()"
+                )
                 self._record_error(error_msg)
                 return self._try_local_fallback()
 
             # 成功获取数据，缓存当前数据并记录成功状态
-            self.logger.info(f"🔍 [StockPoolManager] DataLoader 成功，返回 {len(stock_basic)} 只股票")
+            self.logger.info(
+                f"🔍 [StockPoolManager] DataLoader 成功，返回 {len(stock_basic)} 只股票"
+            )
             self._cache_current_data(stock_basic)
             self._record_success()
             return stock_basic
         except Exception as e:
             error_msg = f"获取股票基本信息失败: {e}"
             self.logger.error(f"{error_msg}，尝试使用本地文件备用方案")
-            self.logger.info(f"🔍 [StockPoolManager] DataLoader 异常: {e}，调用 _try_local_fallback()")
+            self.logger.info(
+                f"🔍 [StockPoolManager] DataLoader 异常: {e}，调用 _try_local_fallback()"
+            )
             self._record_error(error_msg)
             return self._try_local_fallback()
 
@@ -224,7 +233,10 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.info(f"🔍 [StockPoolManager] LocalLoader 实例创建成功: {local_loader}")
 
             stock_basic = local_loader.get_stock_basic()
-            self.logger.info(f"🔍 [StockPoolManager] LocalLoader 返回结果: {stock_basic is not None}, empty={stock_basic.empty if stock_basic is not None else 'N/A'}")
+            self.logger.info(
+                f"🔍 [StockPoolManager] LocalLoader 返回结果: {stock_basic is not None}, "
+                f"empty={stock_basic.empty if stock_basic is not None else 'N/A'}"
+            )
 
             if stock_basic is not None and not stock_basic.empty:
                 self.logger.info(f"LocalLoader成功获取{len(stock_basic)}只股票信息")
@@ -244,6 +256,7 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.error(error_msg)
             self.logger.error(f"🔍 [StockPoolManager] LocalLoader 异常: {e}")
             import traceback
+
             self.logger.error(f"🔍 [StockPoolManager] 异常堆栈:\n{traceback.format_exc()}")
             self._record_error(error_msg)
             # 尝试使用历史数据作为最后的降级方案

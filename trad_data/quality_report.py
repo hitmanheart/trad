@@ -8,8 +8,7 @@ import pandas as pd
 
 
 class DataQualityReport:
-    """生成和管理数据质量报告。
-    """
+    """生成和管理数据质量报告。"""
 
     def __init__(self, data_type: str, config: dict[str, Any]):
         self.report: dict[str, Any] = {

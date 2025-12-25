@@ -1319,8 +1319,8 @@ class ExpertModelFactory:
         if isinstance(expert_type, str):
             try:
                 expert_type = ExpertType(expert_type)
-            except Exception:
-                raise ValueError(f"不支持的专家类型: {expert_type}")
+            except Exception as e:
+                raise ValueError(f"不支持的专家类型: {expert_type}") from e
 
         # 对尚无专用实现的专家类型使用兼容专家
         if expert_type in {ExpertType.VALUE, ExpertType.MOMENTUM, ExpertType.VOLATILITY}:
@@ -1353,7 +1353,6 @@ class ExpertModelFactory:
             cfg.setdefault("enable_news_policy_features", False)
             return StableTrader(cfg)
         raise ValueError(f"不支持的专家类型: {getattr(expert_type, 'value', expert_type)}")
-
 
     @staticmethod
     def create_all_experts(config: dict[str, Any] | None = None) -> dict[str, IExpertModel]:

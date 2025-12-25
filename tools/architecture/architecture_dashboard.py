@@ -5,6 +5,7 @@
 3. 大文件统计
 4. 健康度评估历史
 """
+
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -113,38 +114,46 @@ class ArchitectureDashboard:
 
         # 创建子图
         fig = make_subplots(
-            rows=2, cols=2,
+            rows=2,
+            cols=2,
             subplot_titles=("架构违规趋势", "复杂度趋势", "健康度趋势", "综合指标"),
-            specs=[[{"secondary_y": False}, {"secondary_y": False}],
-                   [{"secondary_y": False}, {"secondary_y": True}]],
+            specs=[
+                [{"secondary_y": False}, {"secondary_y": False}],
+                [{"secondary_y": False}, {"secondary_y": True}],
+            ],
         )
 
         # 违规趋势
         fig.add_trace(
             go.Scatter(x=dates, y=violations, name="违规数量", line=dict(color="red")),
-            row=1, col=1,
+            row=1,
+            col=1,
         )
 
         # 复杂度趋势
         fig.add_trace(
             go.Scatter(x=dates, y=complexities, name="平均复杂度", line=dict(color="orange")),
-            row=1, col=2,
+            row=1,
+            col=2,
         )
 
         # 健康度趋势
         fig.add_trace(
             go.Scatter(x=dates, y=health_scores, name="健康度评分", line=dict(color="green")),
-            row=2, col=1,
+            row=2,
+            col=1,
         )
 
         # 综合指标
         fig.add_trace(
             go.Scatter(x=dates, y=violations, name="违规", line=dict(color="red")),
-            row=2, col=2,
+            row=2,
+            col=2,
         )
         fig.add_trace(
             go.Scatter(x=dates, y=health_scores, name="健康度", line=dict(color="green")),
-            row=2, col=2,
+            row=2,
+            col=2,
         )
 
         fig.update_layout(height=600, showlegend=False)
@@ -214,29 +223,35 @@ class ArchitectureDashboard:
         recommendations = []
 
         if violations:
-            recommendations.append({
-                "优先级": "高",
-                "类型": "架构违规",
-                "建议": f"修复 {len(violations)} 个架构违规问题",
-                "影响": "架构稳定性",
-            })
+            recommendations.append(
+                {
+                    "优先级": "高",
+                    "类型": "架构违规",
+                    "建议": f"修复 {len(violations)} 个架构违规问题",
+                    "影响": "架构稳定性",
+                }
+            )
 
         if complexity.get("high_complexity_functions"):
             high_complex = len(complexity["high_complexity_functions"])
-            recommendations.append({
-                "优先级": "中",
-                "类型": "复杂度优化",
-                "建议": f"重构 {high_complex} 个高复杂度函数",
-                "影响": "代码可维护性",
-            })
+            recommendations.append(
+                {
+                    "优先级": "中",
+                    "类型": "复杂度优化",
+                    "建议": f"重构 {high_complex} 个高复杂度函数",
+                    "影响": "代码可维护性",
+                }
+            )
 
         if duplicates.get("total_duplicate_lines", 0) > 100:
-            recommendations.append({
-                "优先级": "中",
-                "类型": "代码重复",
-                "建议": "消除重复代码，提取公共函数",
-                "影响": "代码质量",
-            })
+            recommendations.append(
+                {
+                    "优先级": "中",
+                    "类型": "代码重复",
+                    "建议": "消除重复代码，提取公共函数",
+                    "影响": "代码质量",
+                }
+            )
 
         if recommendations:
             df = pd.DataFrame(recommendations)

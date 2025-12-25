@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""政策影响评估器
-"""
+"""政策影响评估器"""
 
 
 class PolicyImpactEvaluator:

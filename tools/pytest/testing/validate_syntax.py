@@ -14,7 +14,6 @@ ALL_FILES = [
     # 基础设施
     "zinfra/base/lifecycle_hooks_mixin.py",
     "zinfra/base/__init__.py",
-
     # UI页面
     "zui/pages/alert_center_page.py",
     "zui/pages/background_service_page.py",
@@ -24,14 +23,12 @@ ALL_FILES = [
     "zui/pages/stock_pool_stats_page.py",
     "zui/pages/system_overview_page.py",
     "zui/pages/backtest_training/btp_main.py",
-
     # 服务组件
     "zservices/data/data_operation_service.py",
     "zservices/data/gap_analysis_service.py",
     "zinfra/base/unified_base_manager.py",
     "zinfra/persistence/unified_data_manager.py",
     "zcore/training/reward_mechanism.py",
-
     # 元数据管理器
     "trad_data/metadata/dragon_tiger_list_meta_manager.py",
     "trad_data/metadata/fund_data_meta_manager.py",

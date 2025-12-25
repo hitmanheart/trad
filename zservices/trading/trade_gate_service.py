@@ -31,7 +31,9 @@ class TradeGateService:
     def __init__(self, *, gate_version_id: str = "gate_v0") -> None:
         self.gate_version_id = str(gate_version_id)
 
-    def decide(self, *, as_of_date: str, trader_type: str, selected_symbols: list[str]) -> dict[str, Any]:
+    def decide(
+        self, *, as_of_date: str, trader_type: str, selected_symbols: list[str]
+    ) -> dict[str, Any]:
         if not as_of_date:
             raise ValueError("as_of_date is required")
         if not trader_type:

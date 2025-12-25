@@ -24,11 +24,11 @@ class MarketEnvironment(Enum):
     为不同交易员类型提供环境适应性分析基础。
     """
 
-    BULL_MARKET = "bull_market"      # 牛市 - 持续上涨趋势
-    BEAR_MARKET = "bear_market"      # 熊市 - 持续下跌趋势
-    SIDEWAYS_MARKET = "sideways"     # 震荡市 - 横盘整理
-    HIGH_VOLATILITY = "high_vol"     # 高波动 - 价格剧烈波动
-    LOW_VOLATILITY = "low_vol"       # 低波动 - 价格相对稳定
+    BULL_MARKET = "bull_market"  # 牛市 - 持续上涨趋势
+    BEAR_MARKET = "bear_market"  # 熊市 - 持续下跌趋势
+    SIDEWAYS_MARKET = "sideways"  # 震荡市 - 横盘整理
+    HIGH_VOLATILITY = "high_vol"  # 高波动 - 价格剧烈波动
+    LOW_VOLATILITY = "low_vol"  # 低波动 - 价格相对稳定
 
     def __str__(self) -> str:
         return self.value
@@ -65,17 +65,18 @@ class MarketEnvJudge:
         self.config_manager = config_manager or UnifiedConfigManagerV2()
         # 使用向后兼容的配置获取方式
         from config.unified_config_v2 import get_config
+
         self.env_config = get_config("market_environment", {})
 
         # 默认配置参数
         self._default_config = {
-            "trend_window": 20,           # 趋势判断窗口期
-            "volatility_window": 10,      # 波动率计算窗口期
-            "bull_threshold": 0.05,       # 牛市判断阈值（5%涨幅）
-            "bear_threshold": -0.05,      # 熊市判断阈值（5%跌幅）
-            "high_vol_threshold": 0.02,   # 高波动阈值（2%日波动率）
-            "low_vol_threshold": 0.005,   # 低波动阈值（0.5%日波动率）
-            "sideways_range": 0.03,       # 震荡市判断范围（3%）
+            "trend_window": 20,  # 趋势判断窗口期
+            "volatility_window": 10,  # 波动率计算窗口期
+            "bull_threshold": 0.05,  # 牛市判断阈值（5%涨幅）
+            "bear_threshold": -0.05,  # 熊市判断阈值（5%跌幅）
+            "high_vol_threshold": 0.02,  # 高波动阈值（2%日波动率）
+            "low_vol_threshold": 0.005,  # 低波动阈值（0.5%日波动率）
+            "sideways_range": 0.03,  # 震荡市判断范围（3%）
         }
 
         # 合并配置
@@ -83,8 +84,9 @@ class MarketEnvJudge:
 
         self.logger.info(f"市场环境识别器初始化完成，配置: {self.config}")
 
-    def identify_market_environment(self, data: pd.DataFrame,
-                                  window: int = 20) -> MarketEnvironment:
+    def identify_market_environment(
+        self, data: pd.DataFrame, window: int = 20
+    ) -> MarketEnvironment:
         """识别市场环境
 
         基于价格数据和技术指标识别当前市场环境类型。
@@ -126,7 +128,8 @@ class MarketEnvJudge:
             return MarketEnvironment.SIDEWAYS_MARKET
 
     def partition_data_by_environment(
-        self, data: pd.DataFrame,
+        self,
+        data: pd.DataFrame,
     ) -> dict[MarketEnvironment, pd.DataFrame]:
         """按环境分区数据
 
@@ -149,7 +152,7 @@ class MarketEnvJudge:
         environments = []
 
         for i in range(window, len(data)):
-            window_data = data.iloc[i-window:i+1]
+            window_data = data.iloc[i - window : i + 1]
             env = self.identify_market_environment(window_data, window)
             environments.append((data.index[i], env))
 
@@ -248,7 +251,8 @@ class MarketEnvJudge:
         return features
 
     def validate_environment_partition(
-        self, partitions: dict[MarketEnvironment, pd.DataFrame],
+        self,
+        partitions: dict[MarketEnvironment, pd.DataFrame],
     ) -> bool:
         """验证环境分区有效性
 
@@ -323,8 +327,9 @@ class MarketEnvJudge:
             return MarketEnvironment.BEAR_MARKET
         return MarketEnvironment.SIDEWAYS_MARKET
 
-    def get_trader_environment_affinity(self, trader_type: TraderType,
-                                      environment: MarketEnvironment) -> float:
+    def get_trader_environment_affinity(
+        self, trader_type: TraderType, environment: MarketEnvironment
+    ) -> float:
         """获取交易员类型对特定环境的适应性评分
 
         Args:

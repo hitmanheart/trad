@@ -58,7 +58,9 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
     """
 
     def __init__(
-        self, component_name: str = None, config_manager=None,
+        self,
+        component_name: str = None,
+        config_manager=None,
         metadata: ComponentMetadata | None = None,
     ):
         """初始化UI组件
@@ -105,7 +107,8 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             effective_component_name = component_name or self.__class__.__name__
             self._metadata = None
 
-        # UnifiedBaseManager(=UnifiedManager) 的契约是 (name, config, logger)，不接受 config_manager。
+        # UnifiedBaseManager(=UnifiedManager) 的契约是 (name, config, logger)，
+        # 不接受 config_manager。
         super().__init__(effective_component_name, config=None)
         self._config_manager = config_manager
         self.component_name = effective_component_name
@@ -134,7 +137,9 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
                     user_permissions=list(injected_context.user_permissions or []),
                     session_data=dict(injected_context.session_data or {}),
                 )
-            if isinstance(injected_context, RenderContext) and isinstance(injected_context.session_data, dict):
+            if isinstance(injected_context, RenderContext) and isinstance(
+                injected_context.session_data, dict
+            ):
                 for service_name, service_instance in injected_context.session_data.items():
                     self.inject_service(service_name, service_instance)
 
@@ -279,10 +284,12 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
         # 更新会话状态
         if f"{self.component_name}_state" in st.session_state:
-            st.session_state[f"{self.component_name}_state"].update({
-                "last_update": self._last_render_time,
-                "render_count": self._render_count,
-            })
+            st.session_state[f"{self.component_name}_state"].update(
+                {
+                    "last_update": self._last_render_time,
+                    "render_count": self._render_count,
+                }
+            )
 
     def _set_status(self, status_value: ComponentStatus | ContractComponentStatus) -> None:
         """同步设置内部状态，确保 types 与 contracts 两侧保持一致。"""

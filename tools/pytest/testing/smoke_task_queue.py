@@ -23,8 +23,7 @@ def test_task_queue():
     # 1. 创建测试任务
     print("\n1. 创建测试任务...")
     task_id = task_manager.create_task(
-        task_type="data_download",
-        metadata={"test": True, "total_gaps": 100}
+        task_type="data_download", metadata={"test": True, "total_gaps": 100}
     )
     print(f"✅ 任务已创建: {task_id}")
 
@@ -41,10 +40,7 @@ def test_task_queue():
     # 3. 更新任务状态
     print("\n3. 更新任务状态为running...")
     success = task_manager.update_task_status(
-        task_id=task_id,
-        status="running",
-        progress=50,
-        current_step="正在下载数据..."
+        task_id=task_id, status="running", progress=50, current_step="正在下载数据..."
     )
     print(f"{'✅' if success else '❌'} 更新状态: {success}")
 
@@ -60,10 +56,7 @@ def test_task_queue():
 
     # 5. 完成任务
     print("\n5. 标记任务为完成...")
-    success = task_manager.update_task_status(
-        task_id=task_id,
-        status="completed"
-    )
+    success = task_manager.update_task_status(task_id=task_id, status="completed")
     print(f"{'✅' if success else '❌'} 任务完成: {success}")
 
     # 6. 获取最近任务列表
@@ -79,6 +72,7 @@ def test_task_queue():
 
     # 清理
     task_manager.close()
+
 
 if __name__ == "__main__":
     test_task_queue()

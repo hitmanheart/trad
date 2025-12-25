@@ -182,9 +182,7 @@ def render_config_tab(page_instance) -> None:
             st.write("**存储策略**")
             for config in storage_config[3:]:  # 后3个配置项
                 if config["type"] == "selectbox":
-                    storage_values[config["key"]] = st.selectbox(
-                        config["label"], config["options"]
-                    )
+                    storage_values[config["key"]] = st.selectbox(config["label"], config["options"])
                 elif config["type"] == "checkbox":
                     storage_values[config["key"]] = st.checkbox(
                         config["label"], value=config.get("value", False)

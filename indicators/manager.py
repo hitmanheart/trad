@@ -9,8 +9,7 @@ from .base import BaseIndicator
 
 
 class IndicatorManager:
-    """Manages the loading and calculation of technical indicators.
-    """
+    """Manages the loading and calculation of technical indicators."""
 
     def __init__(self, indicators_dir: str = "indicators", auto_load: bool = False):
         """Initializes the IndicatorManager.
@@ -36,7 +35,9 @@ class IndicatorManager:
         df = data.copy()
         for name, indicator in self.indicators.items():
             try:
-                indicator_instance = indicator if isinstance(indicator, BaseIndicator) else indicator()
+                indicator_instance = (
+                    indicator if isinstance(indicator, BaseIndicator) else indicator()
+                )
                 result = indicator_instance.calculate(df)
                 if isinstance(result, pd.Series):
                     df[name] = result
@@ -62,7 +63,8 @@ class IndicatorManager:
                     continue
                 try:
                     module = importlib.import_module(
-                        f".{module_name}", package=self.indicators_package_name,
+                        f".{module_name}",
+                        package=self.indicators_package_name,
                     )
                     for name, obj in inspect.getmembers(module):
                         if (
@@ -80,7 +82,9 @@ class IndicatorManager:
         return indicators
 
     def calculate(
-        self, data: pd.DataFrame, indicator_configs: list[dict[str, Any]],
+        self,
+        data: pd.DataFrame,
+        indicator_configs: list[dict[str, Any]],
     ) -> pd.DataFrame:
         """Calculates the specified indicators on the given data.
 
@@ -121,7 +125,9 @@ class IndicatorManager:
         return df
 
     def calculate_indicators(
-        self, data: pd.DataFrame, indicators: list[str],
+        self,
+        data: pd.DataFrame,
+        indicators: list[str],
     ) -> dict[str, pd.Series]:
         """计算指定的技术指标（为测试兼容性添加的方法）
 

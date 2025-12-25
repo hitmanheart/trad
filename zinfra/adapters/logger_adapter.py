@@ -27,9 +27,7 @@ class LoggerAdapter(ILogger):
         # Add console handler if no handlers exist
         if not self._logger.handlers:
             handler = logging.StreamHandler()
-            formatter = logging.Formatter(
-                '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-            )
+            formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
             handler.setFormatter(formatter)
             self._logger.addHandler(handler)
 
@@ -52,16 +50,16 @@ class LoggerAdapter(ILogger):
         """Log error message."""
         extra = {**self._context, **kwargs}
         if exception:
-            extra['exception'] = str(exception)
-            extra['exception_type'] = type(exception).__name__
+            extra["exception"] = str(exception)
+            extra["exception_type"] = type(exception).__name__
         self._logger.error(message, extra=extra, exc_info=exception)
 
     def critical(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:
         """Log critical message."""
         extra = {**self._context, **kwargs}
         if exception:
-            extra['exception'] = str(exception)
-            extra['exception_type'] = type(exception).__name__
+            extra["exception"] = str(exception)
+            extra["exception_type"] = type(exception).__name__
         self._logger.critical(message, extra=extra, exc_info=exception)
 
     def log(self, level: str, message: str, **kwargs: Any) -> None:

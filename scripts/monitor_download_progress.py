@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """实时监控下载进度"""
+
 import re
 import sys
 import time
@@ -13,19 +14,17 @@ from zservices.jobs.task_queue_manager import get_task_queue_manager
 def get_latest_progress_from_logs():
     """从日志中提取最新进度"""
     import subprocess
+
     try:
         result = subprocess.run(
             ["docker-compose", "logs", "--tail=50", "app"],
             capture_output=True,
             text=True,
-            cwd="/app"
+            cwd="/app",
         )
 
         # 查找进度信息: Progress: 1110/5260 (21.1%)
-        progress_lines = re.findall(
-            r'Progress: (\d+)/(\d+) \((\d+\.\d+)%\)',
-            result.stdout
-        )
+        progress_lines = re.findall(r"Progress: (\d+)/(\d+) \((\d+\.\d+)%\)", result.stdout)
 
         if progress_lines:
             current, total, percent = progress_lines[-1]
@@ -35,6 +34,7 @@ def get_latest_progress_from_logs():
     except Exception as e:
         print(f"获取日志失败: {e}")
         return None, None, None
+
 
 def monitor_download():
     """监控下载进度"""
@@ -60,7 +60,7 @@ def monitor_download():
             break
 
         task = running_tasks[0]
-        task_id = str(task['_id'])[:8]
+        task_id = str(task["_id"])[:8]
 
         # 2. 从日志获取实际进度
         current, total, percent = get_latest_progress_from_logs()
@@ -103,6 +103,7 @@ def monitor_download():
     tm.close()
     print("\n✅ 监控结束")
 
+
 if __name__ == "__main__":
     try:
         monitor_download()
@@ -111,4 +112,5 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"\n\n❌ 监控失败: {e}")
         import traceback
+
         traceback.print_exc()

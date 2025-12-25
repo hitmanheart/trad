@@ -17,35 +17,39 @@ class TestSymbolFormatContract:
 
     def test_baostock_symbol_format_contract(self):
         """测试BaostockLoader的symbol格式契约"""
-        with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs:
+        with patch("trad_data.sources.baostock.baostock_loader.bs") as mock_bs:
             # Mock login
             mock_bs.login.return_value = Mock(error_code="0")
 
             # Mock load_stock_daily
             mock_result = Mock()
             mock_result.error_code = "0"
-            mock_result.get_data.return_value = pd.DataFrame({
-                'date': ['2024-01-01'],
-                'open': ['10.0'],
-                'high': ['11.0'],
-                'low': ['9.0'],
-                'close': ['10.5'],
-                'volume': ['1000'],
-                'amount': ['10500']
-            })
+            mock_result.get_data.return_value = pd.DataFrame(
+                {
+                    "date": ["2024-01-01"],
+                    "open": ["10.0"],
+                    "high": ["11.0"],
+                    "low": ["9.0"],
+                    "close": ["10.5"],
+                    "volume": ["1000"],
+                    "amount": ["10500"],
+                }
+            )
             mock_bs.query_history_k_data_plus.return_value = mock_result
 
             # Mock load_stock_basic
             mock_basic_result = Mock()
             mock_basic_result.error_code = "0"
-            mock_basic_result.get_data.return_value = pd.DataFrame({
-                'code': ['sh.600000', 'sz.000001'],
-                'code_name': ['浦发银行', '平安银行'],
-                'ipoDate': ['1999-11-10', '1991-04-03'],
-                'outDate': ['', ''],
-                'type': ['1', '1'],
-                'status': ['1', '1']
-            })
+            mock_basic_result.get_data.return_value = pd.DataFrame(
+                {
+                    "code": ["sh.600000", "sz.000001"],
+                    "code_name": ["浦发银行", "平安银行"],
+                    "ipoDate": ["1999-11-10", "1991-04-03"],
+                    "outDate": ["", ""],
+                    "type": ["1", "1"],
+                    "status": ["1", "1"],
+                }
+            )
             mock_bs.query_stock_basic.return_value = mock_basic_result
 
             loader = BaostockLoader()
@@ -54,103 +58,113 @@ class TestSymbolFormatContract:
             # 测试load_stock_daily的symbol格式
             daily_result = loader.load_stock_daily("000001.SZ", "20240101", "20240131")
             assert daily_result is not None, "load_stock_daily返回None"
-            assert 'symbol' in daily_result.columns, "缺少symbol字段"
+            assert "symbol" in daily_result.columns, "缺少symbol字段"
 
             # 契约验证：symbol必须包含交易所后缀
-            symbol = daily_result['symbol'].iloc[0]
-            assert '.' in symbol, f"symbol缺少交易所后缀: {symbol}"
-            assert symbol.endswith(('.SH', '.SZ')), f"symbol交易所后缀格式错误: {symbol}"
-            assert len(symbol.split('.')[0]) == 6, f"symbol代码部分长度错误: {symbol}"
+            symbol = daily_result["symbol"].iloc[0]
+            assert "." in symbol, f"symbol缺少交易所后缀: {symbol}"
+            assert symbol.endswith((".SH", ".SZ")), f"symbol交易所后缀格式错误: {symbol}"
+            assert len(symbol.split(".")[0]) == 6, f"symbol代码部分长度错误: {symbol}"
 
             # 测试load_stock_basic的symbol格式
             basic_result = loader.load_stock_basic()
             assert basic_result is not None, "load_stock_basic返回None"
-            assert 'symbol' in basic_result.columns, "缺少symbol字段"
+            assert "symbol" in basic_result.columns, "缺少symbol字段"
 
             # 契约验证：所有symbol都必须包含交易所后缀
-            for symbol in basic_result['symbol']:
-                assert '.' in symbol, f"symbol缺少交易所后缀: {symbol}"
-                assert symbol.endswith(('.SH', '.SZ')), f"symbol交易所后缀格式错误: {symbol}"
-                assert len(symbol.split('.')[0]) == 6, f"symbol代码部分长度错误: {symbol}"
+            for symbol in basic_result["symbol"]:
+                assert "." in symbol, f"symbol缺少交易所后缀: {symbol}"
+                assert symbol.endswith((".SH", ".SZ")), f"symbol交易所后缀格式错误: {symbol}"
+                assert len(symbol.split(".")[0]) == 6, f"symbol代码部分长度错误: {symbol}"
 
     def test_akshare_symbol_format_contract(self):
         """测试AkshareLoader的symbol格式契约"""
-        with patch('akshare.stock_zh_a_spot_em') as mock_spot, \
-             patch('akshare.stock_zh_a_hist') as mock_hist:
-
+        with (
+            patch("akshare.stock_zh_a_spot_em") as mock_spot,
+            patch("akshare.stock_zh_a_hist") as mock_hist,
+        ):
             # Mock fetch_stock_list - 添加所有必需的列
-            mock_spot.return_value = pd.DataFrame({
-                '代码': ['000001', '600000'],
-                '名称': ['平安银行', '浦发银行'],
-                '最新价': [10.5, 11.2],
-                '涨跌幅': [1.5, 2.1],
-                '成交量': [1000, 2000],
-                '成交额': [10500, 22400]
-            })
+            mock_spot.return_value = pd.DataFrame(
+                {
+                    "代码": ["000001", "600000"],
+                    "名称": ["平安银行", "浦发银行"],
+                    "最新价": [10.5, 11.2],
+                    "涨跌幅": [1.5, 2.1],
+                    "成交量": [1000, 2000],
+                    "成交额": [10500, 22400],
+                }
+            )
 
             # Mock fetch_stock_data
-            mock_hist.return_value = pd.DataFrame({
-                '日期': ['2024-01-01'],
-                '开盘': [10.0],
-                '最高': [11.0],
-                '最低': [9.0],
-                '收盘': [10.5],
-                '成交量': [1000],
-                '成交额': [10500]
-            })
+            mock_hist.return_value = pd.DataFrame(
+                {
+                    "日期": ["2024-01-01"],
+                    "开盘": [10.0],
+                    "最高": [11.0],
+                    "最低": [9.0],
+                    "收盘": [10.5],
+                    "成交量": [1000],
+                    "成交额": [10500],
+                }
+            )
 
             loader = AkshareLoader()
 
             # 测试fetch_stock_list的symbol格式
             list_result = loader.fetch_stock_list()
             assert list_result is not None, "fetch_stock_list返回None"
-            assert 'symbol' in list_result.columns, "缺少symbol字段"
+            assert "symbol" in list_result.columns, "缺少symbol字段"
 
             # 契约验证：所有symbol都必须包含交易所后缀
-            for symbol in list_result['symbol']:
-                assert '.' in symbol, f"symbol缺少交易所后缀: {symbol}"
-                assert symbol.endswith(('.SH', '.SZ')), f"symbol交易所后缀格式错误: {symbol}"
-                assert len(symbol.split('.')[0]) == 6, f"symbol代码部分长度错误: {symbol}"
+            for symbol in list_result["symbol"]:
+                assert "." in symbol, f"symbol缺少交易所后缀: {symbol}"
+                assert symbol.endswith((".SH", ".SZ")), f"symbol交易所后缀格式错误: {symbol}"
+                assert len(symbol.split(".")[0]) == 6, f"symbol代码部分长度错误: {symbol}"
 
             # 测试fetch_stock_data的symbol格式
             data_result = loader.fetch_stock_data("000001.SZ")
             assert data_result is not None, "fetch_stock_data返回None"
-            assert 'symbol' in data_result.columns, "缺少symbol字段"
+            assert "symbol" in data_result.columns, "缺少symbol字段"
 
             # 契约验证：symbol必须包含交易所后缀
-            symbol = data_result['symbol'].iloc[0]
-            assert '.' in symbol, f"symbol缺少交易所后缀: {symbol}"
-            assert symbol.endswith(('.SH', '.SZ')), f"symbol交易所后缀格式错误: {symbol}"
-            assert len(symbol.split('.')[0]) == 6, f"symbol代码部分长度错误: {symbol}"
+            symbol = data_result["symbol"].iloc[0]
+            assert "." in symbol, f"symbol缺少交易所后缀: {symbol}"
+            assert symbol.endswith((".SH", ".SZ")), f"symbol交易所后缀格式错误: {symbol}"
+            assert len(symbol.split(".")[0]) == 6, f"symbol代码部分长度错误: {symbol}"
 
     def test_cross_loader_symbol_consistency(self):
         """测试跨数据源symbol格式一致性契约"""
-        with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs, \
-             patch('akshare.stock_zh_a_spot_em') as mock_spot:
-
+        with (
+            patch("trad_data.sources.baostock.baostock_loader.bs") as mock_bs,
+            patch("akshare.stock_zh_a_spot_em") as mock_spot,
+        ):
             # Mock BaostockLoader
             mock_bs.login.return_value = Mock(error_code="0")
             mock_basic_result = Mock()
             mock_basic_result.error_code = "0"
-            mock_basic_result.get_data.return_value = pd.DataFrame({
-                'code': ['sz.000001'],
-                'code_name': ['平安银行'],
-                'ipoDate': ['1991-04-03'],
-                'outDate': [''],
-                'type': ['1'],
-                'status': ['1']
-            })
+            mock_basic_result.get_data.return_value = pd.DataFrame(
+                {
+                    "code": ["sz.000001"],
+                    "code_name": ["平安银行"],
+                    "ipoDate": ["1991-04-03"],
+                    "outDate": [""],
+                    "type": ["1"],
+                    "status": ["1"],
+                }
+            )
             mock_bs.query_stock_basic.return_value = mock_basic_result
 
             # Mock AkshareLoader - 添加所有必需的列
-            mock_spot.return_value = pd.DataFrame({
-                '代码': ['000001'],
-                '名称': ['平安银行'],
-                '最新价': [10.5],
-                '涨跌幅': [1.5],
-                '成交量': [1000],
-                '成交额': [10500]
-            })
+            mock_spot.return_value = pd.DataFrame(
+                {
+                    "代码": ["000001"],
+                    "名称": ["平安银行"],
+                    "最新价": [10.5],
+                    "涨跌幅": [1.5],
+                    "成交量": [1000],
+                    "成交额": [10500],
+                }
+            )
 
             baostock_loader = BaostockLoader()
             baostock_loader.bs_connected = True
@@ -161,8 +175,8 @@ class TestSymbolFormatContract:
             akshare_result = akshare_loader.fetch_stock_list()
 
             # 契约验证：两个数据源的symbol格式必须一致
-            baostock_symbol = baostock_result['symbol'].iloc[0]
-            akshare_symbol = akshare_result['symbol'].iloc[0]
+            baostock_symbol = baostock_result["symbol"].iloc[0]
+            akshare_symbol = akshare_result["symbol"].iloc[0]
 
             # 验证格式一致
             assert baostock_symbol == akshare_symbol, (
@@ -171,37 +185,39 @@ class TestSymbolFormatContract:
 
             # 验证都符合统一格式规范
             for symbol in [baostock_symbol, akshare_symbol]:
-                assert '.' in symbol, f"symbol缺少交易所后缀: {symbol}"
-                assert symbol.endswith(('.SH', '.SZ')), f"symbol交易所后缀格式错误: {symbol}"
-                assert len(symbol.split('.')[0]) == 6, f"symbol代码部分长度错误: {symbol}"
+                assert "." in symbol, f"symbol缺少交易所后缀: {symbol}"
+                assert symbol.endswith((".SH", ".SZ")), f"symbol交易所后缀格式错误: {symbol}"
+                assert len(symbol.split(".")[0]) == 6, f"symbol代码部分长度错误: {symbol}"
 
     def test_symbol_format_regression(self):
         """测试symbol格式回归契约 - 确保不会退回到6位数字格式"""
-        with patch('trad_data.sources.baostock.baostock_loader.bs') as mock_bs:
+        with patch("trad_data.sources.baostock.baostock_loader.bs") as mock_bs:
             mock_bs.login.return_value = Mock(error_code="0")
             mock_result = Mock()
             mock_result.error_code = "0"
-            mock_result.get_data.return_value = pd.DataFrame({
-                'date': ['2024-01-01'],
-                'open': ['10.0'],
-                'high': ['11.0'],
-                'low': ['9.0'],
-                'close': ['10.5'],
-                'volume': ['1000'],
-                'amount': ['10500']
-            })
+            mock_result.get_data.return_value = pd.DataFrame(
+                {
+                    "date": ["2024-01-01"],
+                    "open": ["10.0"],
+                    "high": ["11.0"],
+                    "low": ["9.0"],
+                    "close": ["10.5"],
+                    "volume": ["1000"],
+                    "amount": ["10500"],
+                }
+            )
             mock_bs.query_history_k_data_plus.return_value = mock_result
 
             loader = BaostockLoader()
             loader.bs_connected = True
 
             result = loader.load_stock_daily("000001.SZ", "20240101", "20240131")
-            symbol = result['symbol'].iloc[0]
+            symbol = result["symbol"].iloc[0]
 
             # 回归测试：确保不是6位数字格式
             assert not (len(symbol) == 6 and symbol.isdigit()), f"symbol退回到6位数字格式 {symbol}"
 
             # 确保是完整格式
-            assert '.' in symbol and symbol.endswith(('.SH', '.SZ')), (
+            assert "." in symbol and symbol.endswith((".SH", ".SZ")), (
                 f"symbol不是完整格式: {symbol}"
             )

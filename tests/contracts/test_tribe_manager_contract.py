@@ -3,7 +3,6 @@
 验证部落管理器的核心功能和接口兼容性。
 """
 
-
 from share.types.business_types import TraderType
 from zcore.domain.market_env_judge import MarketEnvironment
 from zcore.rules.governance.tribe_manager import TribeManager
@@ -19,19 +18,17 @@ class TestTribeManagerContract:
     def test_tribe_manager_initialization(self):
         """测试部落管理器初始化"""
         assert isinstance(self.tribe_manager, TribeManager)
-        assert hasattr(self.tribe_manager, '_tribes')
-        assert hasattr(self.tribe_manager, '_environment_tribes')
-        assert hasattr(self.tribe_manager, '_tribe_performance')
-        assert hasattr(self.tribe_manager, '_tribe_strategies')
+        assert hasattr(self.tribe_manager, "_tribes")
+        assert hasattr(self.tribe_manager, "_environment_tribes")
+        assert hasattr(self.tribe_manager, "_tribe_performance")
+        assert hasattr(self.tribe_manager, "_tribe_strategies")
 
     def test_create_environment_tribe(self):
         """测试创建环境特定部落"""
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
 
-        tribe_id = self.tribe_manager.create_environment_tribe(
-            trader_type, environment
-        )
+        tribe_id = self.tribe_manager.create_environment_tribe(trader_type, environment)
 
         assert tribe_id is not None
         assert isinstance(tribe_id, str)
@@ -63,9 +60,7 @@ class TestTribeManagerContract:
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
 
-        tribe_id = self.tribe_manager.create_environment_tribe(
-            trader_type, environment
-        )
+        tribe_id = self.tribe_manager.create_environment_tribe(trader_type, environment)
 
         strategy = {"name": "test_strategy", "params": {"window": 20}}
 
@@ -80,16 +75,12 @@ class TestTribeManagerContract:
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
 
-        tribe_id = self.tribe_manager.create_environment_tribe(
-            trader_type, environment
-        )
+        tribe_id = self.tribe_manager.create_environment_tribe(trader_type, environment)
 
         returns = [0.05, 0.03, 0.02, -0.01, 0.04]
         metrics = {"sharpe_ratio": 1.5, "max_drawdown": 0.05}
 
-        result = self.tribe_manager.update_tribe_performance(
-            tribe_id, returns, metrics
-        )
+        result = self.tribe_manager.update_tribe_performance(tribe_id, returns, metrics)
 
         assert result is True
         assert tribe_id in self.tribe_manager._tribe_performance
@@ -105,9 +96,7 @@ class TestTribeManagerContract:
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
 
-        tribe_id = self.tribe_manager.create_environment_tribe(
-            trader_type, environment
-        )
+        tribe_id = self.tribe_manager.create_environment_tribe(trader_type, environment)
 
         tribe_info = self.tribe_manager.get_tribe_info(tribe_id)
 
@@ -170,15 +159,11 @@ class TestTribeManagerContract:
         assert tribe_info is None
 
         # 测试向不存在的部落注册策略
-        result = self.tribe_manager.register_tribe_strategy(
-            "non_existent_tribe", {"name": "test"}
-        )
+        result = self.tribe_manager.register_tribe_strategy("non_existent_tribe", {"name": "test"})
         assert result is False
 
         # 测试更新不存在的部落性能
-        result = self.tribe_manager.update_tribe_performance(
-            "non_existent_tribe", [0.01], {}
-        )
+        result = self.tribe_manager.update_tribe_performance("non_existent_tribe", [0.01], {})
         assert result is False
 
     def test_environment_performance_caching(self):
@@ -189,9 +174,7 @@ class TestTribeManagerContract:
         tribe_id = self.tribe_manager.create_environment_tribe(
             trader_type, MarketEnvironment.BULL_MARKET
         )
-        self.tribe_manager.update_tribe_performance(
-            tribe_id, [0.05, 0.03], {"sharpe_ratio": 1.5}
-        )
+        self.tribe_manager.update_tribe_performance(tribe_id, [0.05, 0.03], {"sharpe_ratio": 1.5})
 
         # 第一次获取性能数据
         performance1 = self.tribe_manager.get_environment_performance(trader_type)
@@ -208,12 +191,8 @@ class TestTribeManagerContract:
         environment = MarketEnvironment.BULL_MARKET
 
         # 创建同样类型和环境的部落应该返回相同的ID
-        tribe_id1 = self.tribe_manager.create_environment_tribe(
-            trader_type, environment
-        )
-        tribe_id2 = self.tribe_manager.create_environment_tribe(
-            trader_type, environment
-        )
+        tribe_id1 = self.tribe_manager.create_environment_tribe(trader_type, environment)
+        tribe_id2 = self.tribe_manager.create_environment_tribe(trader_type, environment)
 
         assert tribe_id1 == tribe_id2
 
@@ -222,17 +201,11 @@ class TestTribeManagerContract:
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
 
-        tribe_id = self.tribe_manager.create_environment_tribe(
-            trader_type, environment
-        )
+        tribe_id = self.tribe_manager.create_environment_tribe(trader_type, environment)
 
         # 多次更新性能
-        self.tribe_manager.update_tribe_performance(
-            tribe_id, [0.05], {"sharpe_ratio": 1.5}
-        )
-        self.tribe_manager.update_tribe_performance(
-            tribe_id, [0.03], {"sharpe_ratio": 1.6}
-        )
+        self.tribe_manager.update_tribe_performance(tribe_id, [0.05], {"sharpe_ratio": 1.5})
+        self.tribe_manager.update_tribe_performance(tribe_id, [0.03], {"sharpe_ratio": 1.6})
 
         # 检查历史记录
         assert tribe_id in self.tribe_manager._performance_history

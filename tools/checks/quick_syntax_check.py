@@ -40,6 +40,7 @@ EXCLUDE_DIRS = {
     "models",
 }
 
+
 def find_python_files(directories, exclude_dirs=None, modified_since=None):
     """查找Python文件"""
     exclude_dirs = exclude_dirs or set()
@@ -66,6 +67,7 @@ def find_python_files(directories, exclude_dirs=None, modified_since=None):
 
     return python_files
 
+
 def check_syntax(file_path):
     """检查单个文件语法"""
     try:
@@ -76,14 +78,12 @@ def check_syntax(file_path):
     except Exception as e:
         return False, f"Unexpected error: {e}"
 
+
 def main():
     parser = argparse.ArgumentParser(description="快速Python语法检查")
-    parser.add_argument("--incremental", "-i", action="store_true",
-                       help="只检查24小时内修改的文件")
-    parser.add_argument("--hours", type=int, default=24,
-                       help="增量检查的时间范围（小时）")
-    parser.add_argument("--dirs", nargs="+", default=CORE_DIRS,
-                       help="要检查的目录列表")
+    parser.add_argument("--incremental", "-i", action="store_true", help="只检查24小时内修改的文件")
+    parser.add_argument("--hours", type=int, default=24, help="增量检查的时间范围（小时）")
+    parser.add_argument("--dirs", nargs="+", default=CORE_DIRS, help="要检查的目录列表")
 
     args = parser.parse_args()
 
@@ -136,6 +136,7 @@ def main():
         return 1
     print("\n🎉 所有文件语法检查通过!")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

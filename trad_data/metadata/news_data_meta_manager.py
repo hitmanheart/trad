@@ -36,7 +36,8 @@ class NewsDataMetaManager(DataMetaManager):
 
         # 支持的文件模式
         self.file_patterns = config.get(
-            "file_patterns", ["*.csv", "*.json", "*news*.csv", "*announcement*.csv"],
+            "file_patterns",
+            ["*.csv", "*.json", "*news*.csv", "*announcement*.csv"],
         )
 
         # 日期列名候选

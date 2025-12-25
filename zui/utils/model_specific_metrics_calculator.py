@@ -41,18 +41,10 @@ class ModelSpecificMetricsCalculator:
         self.model_predictions = (
             model_predictions if model_predictions is not None else pd.DataFrame()
         )
-        self.actual_returns = (
-            actual_returns if actual_returns is not None else pd.DataFrame()
-        )
-        self.feature_importance = (
-            feature_importance if feature_importance is not None else {}
-        )
-        self.training_history = (
-            training_history if training_history is not None else []
-        )
-        self.model_confidence = (
-            model_confidence if model_confidence is not None else pd.DataFrame()
-        )
+        self.actual_returns = actual_returns if actual_returns is not None else pd.DataFrame()
+        self.feature_importance = feature_importance if feature_importance is not None else {}
+        self.training_history = training_history if training_history is not None else []
+        self.model_confidence = model_confidence if model_confidence is not None else pd.DataFrame()
 
         # 预处理数据
         self._preprocess_data()
@@ -64,8 +56,7 @@ class ModelSpecificMetricsCalculator:
             if not self.model_predictions.empty:
                 required_columns = ["predicted", "actual", "timestamp"]
                 missing_columns = [
-                    col for col in required_columns
-                    if col not in self.model_predictions.columns
+                    col for col in required_columns if col not in self.model_predictions.columns
                 ]
                 if missing_columns:
                     logger.warning(f"模型预测数据缺少列: {missing_columns}")
@@ -105,7 +96,7 @@ class ModelSpecificMetricsCalculator:
                 "recall": 0.0,
                 "f1_score": 0.0,
                 "mape": 0.0,  # Mean Absolute Percentage Error
-                "rmse": 0.0,   # Root Mean Square Error
+                "rmse": 0.0,  # Root Mean Square Error
             }
 
         try:
@@ -198,18 +189,16 @@ class ModelSpecificMetricsCalculator:
 
             # 计算重要性集中度（前20%特征的重要性占比）
             top_20_percent_count = max(1, len(sorted_features) // 5)
-            top_20_percent_importance = sum([
-                imp for _, imp in sorted_features[:top_20_percent_count]
-            ])
+            top_20_percent_importance = sum(
+                [imp for _, imp in sorted_features[:top_20_percent_count]]
+            )
             importance_concentration = (
-                top_20_percent_importance / total_importance
-                if total_importance > 0 else 0.0
+                top_20_percent_importance / total_importance if total_importance > 0 else 0.0
             )
 
             return {
                 "top_features": [
-                    {"name": name, "importance": float(imp)}
-                    for name, imp in top_features
+                    {"name": name, "importance": float(imp)} for name, imp in top_features
                 ],
                 "importance_distribution": importance_distribution,
                 "feature_count": len(self.feature_importance),
@@ -241,8 +230,9 @@ class ModelSpecificMetricsCalculator:
         try:
             # 获取门控网络特征重要性
             gating_importance = {}
-            if (hasattr(moe_coordinator, "gating_network") and
-                hasattr(moe_coordinator.gating_network, "get_feature_importance")):
+            if hasattr(moe_coordinator, "gating_network") and hasattr(
+                moe_coordinator.gating_network, "get_feature_importance"
+            ):
                 gating_importance = moe_coordinator.gating_network.get_feature_importance()
 
             # 获取各专家特征重要性
@@ -262,7 +252,8 @@ class ModelSpecificMetricsCalculator:
 
             # 计算综合特征重要性（加权平均）
             combined_importance = self._combine_feature_importance(
-                gating_importance, expert_importance,
+                gating_importance,
+                expert_importance,
             )
             combined_ranking = self._rank_features(combined_importance)
 
@@ -401,8 +392,7 @@ class ModelSpecificMetricsCalculator:
 
                 # 计算训练和验证损失的差距
                 loss_gaps = [
-                    val - train
-                    for train, val in zip(train_losses, val_losses, strict=False)
+                    val - train for train, val in zip(train_losses, val_losses, strict=False)
                 ]
                 training_validation_gap = float(
                     np.mean(loss_gaps[-5:]) if len(loss_gaps) >= 5 else np.mean(loss_gaps),
@@ -567,9 +557,7 @@ class ModelSpecificMetricsCalculator:
 
                             # 校准评分：高置信度预测的错误率应该更低
                     if low_conf_error > high_conf_error:
-                        calibration_score = 1.0 - (
-                            high_conf_error / (low_conf_error + 1e-8)
-                        )
+                        calibration_score = 1.0 - (high_conf_error / (low_conf_error + 1e-8))
                     else:
                         calibration_score = 0.0
 

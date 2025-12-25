@@ -86,7 +86,9 @@ class PolicyImpactFeatureEngineer:
         return np.array(features)
 
     def create_sequence_features(
-        self, policy_history: list[dict], window_size: int = 7,
+        self,
+        policy_history: list[dict],
+        window_size: int = 7,
     ) -> np.ndarray:
         """从政策历史中创建序列特征"""
         sequences = []
@@ -122,7 +124,9 @@ class PolicyImpactPredictor:
         if model_file.exists() and scaler_file.exists():
             try:
                 self.model = LSTMPolicyImpactModel(
-                    self.input_size, self.hidden_size, self.num_layers,
+                    self.input_size,
+                    self.hidden_size,
+                    self.num_layers,
                 )
                 self.model.load_state_dict(torch.load(model_file, map_location="cpu"))
                 self.model.eval()
@@ -229,7 +233,9 @@ class PolicyDataGenerator:
         self.feature_engineer = PolicyImpactFeatureEngineer()
 
     def generate_synthetic_data(
-        self, num_samples: int, window_size: int,
+        self,
+        num_samples: int,
+        window_size: int,
     ) -> tuple[np.ndarray, np.ndarray]:
         """生成合成数据"""
         num_features = len(self.feature_engineer.feature_columns)
@@ -268,7 +274,10 @@ def train_model(
 
     # 3. 数据分割
     x_train, x_test, y_train, y_test = train_test_split(
-        x_scaled, y_data, test_size=0.2, random_state=42,
+        x_scaled,
+        y_data,
+        test_size=0.2,
+        random_state=42,
     )
 
     # 4. 创建Tensor

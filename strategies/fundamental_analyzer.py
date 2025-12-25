@@ -44,7 +44,9 @@ class FundamentalAnalyzer:
         self.tushare_loader = tushare_loader
 
         if self.tushare_loader is None:
-            logger.warning("未注入 tushare_loader，FundamentalAnalyzer 将处于无数据模式（返回空数据）")
+            logger.warning(
+                "未注入 tushare_loader，FundamentalAnalyzer 将处于无数据模式（返回空数据）"
+            )
         logger.info("基本面分析模块初始化完成")
 
     def get_fundamental_data(

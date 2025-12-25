@@ -167,9 +167,14 @@ class AICommitTool:
             print(f"❌ 执行提交失败: {e}")
             return False
 
-    def auto_commit(self, force: bool = False, use_powershell: bool = False,
-                   use_python_native: bool = True, skip_analysis: bool = False,
-                   skip_safety: bool = False) -> bool:
+    def auto_commit(
+        self,
+        force: bool = False,
+        use_powershell: bool = False,
+        use_python_native: bool = True,
+        skip_analysis: bool = False,
+        skip_safety: bool = False,
+    ) -> bool:
         """自动提交流程"""
         try:
             print("🎯 开始AI智能提交流程...")
@@ -278,8 +283,9 @@ def main() -> None:
 
         else:
             # 默认执行完整的自动提交流程
-            success = tool.auto_commit(args.force, args.powershell,
-                                     args.skip_analysis, args.skip_safety)
+            success = tool.auto_commit(
+                args.force, args.powershell, args.skip_analysis, args.skip_safety
+            )
 
     except KeyboardInterrupt:
         print("\n⚠️ 用户中断操作")

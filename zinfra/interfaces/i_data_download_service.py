@@ -14,6 +14,7 @@ class DownloadMode(Enum):
     DRY_RUN = "dry_run"  # 预演模式, 仅分析不下载
     EXECUTE = "execute"  # 执行模式, 实际下载数据
 
+
 class DataTypeEnum(Enum):
     """数据类型枚举"""
 
@@ -23,6 +24,7 @@ class DataTypeEnum(Enum):
     INDEX = "index"  # 指数数据
     NEWS = "news"  # 新闻数据 (舆情)
     FINANCIAL = "financial"  # 财报数据 (舆情)
+
 
 class IDataDownloadService(ABC):
     """数据下载服务接口"""

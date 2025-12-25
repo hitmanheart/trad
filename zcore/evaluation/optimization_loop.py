@@ -11,11 +11,12 @@ logger = get_global_registry().get_service(ILogger)
 
 
 class OptimizationLoop:
-    """编排反馈分析和参数调整, 形成一个完整的自优化循环.
-    """
+    """编排反馈分析和参数调整, 形成一个完整的自优化循环."""
 
     def __init__(
-        self, feedback_analyzer: FeedbackAnalyzer, parameter_adjuster: DynamicParameterAdjuster,
+        self,
+        feedback_analyzer: FeedbackAnalyzer,
+        parameter_adjuster: DynamicParameterAdjuster,
     ):
         """初始化优化循环.
 
@@ -27,7 +28,9 @@ class OptimizationLoop:
         self.feedback_analyzer = feedback_analyzer
         self.parameter_adjuster = parameter_adjuster
 
-    def run_cycle(self, trace_id: str | None = None, current_market_data: Any | None = None) -> dict[str, Any]:
+    def run_cycle(
+        self, trace_id: str | None = None, current_market_data: Any | None = None
+    ) -> dict[str, Any]:
         """执行一个完整的优化周期.
 
         1. 从日志中分析反馈.
@@ -36,7 +39,8 @@ class OptimizationLoop:
 
         Args:
             trace_id (str, optional): 如果提供, 则只分析与此追踪ID相关的周期.
-            current_market_data (Any, optional): 当前市场数据, 用于生成参数建议. 如果未提供, 则跳过参数建议生成.
+            current_market_data (Any, optional): 当前市场数据, 用于生成参数建议.
+                如果未提供, 则跳过参数建议生成.
 
         Returns:
             dict[str, Any]: 包含优化周期结果的字典, 包括:
@@ -45,7 +49,7 @@ class OptimizationLoop:
                 - feedback_applied: 是否成功应用了反馈
 
         """
-        logger.info(f"开始执行优化周期 (Trace ID: {trace_id or 'All'}). ")
+        logger.info("开始执行优化周期 (Trace ID: %s). ", trace_id or "All")
 
         result: dict[str, Any] = {
             "insights": {},
@@ -85,7 +89,9 @@ class OptimizationLoop:
         return result
 
     def _extract_insights_from_analysis(
-        self, rebalance_cycles: dict, gating_decisions: dict,
+        self,
+        rebalance_cycles: dict,
+        gating_decisions: dict,
     ) -> dict[str, Any]:
         """从分析结果中提取结构化的见解.
         （此为简化实现, 未来可扩展）

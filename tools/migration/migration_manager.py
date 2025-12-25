@@ -236,7 +236,7 @@ class MigrationManager:
             self.result.import_results = []
 
             for i in range(0, len(files_to_process), self.config.batch_size):
-                batch = files_to_process[i:i + self.config.batch_size]
+                batch = files_to_process[i : i + self.config.batch_size]
 
                 for file_path in batch:
                     result = self.import_updater.update_imports_in_file(file_path)
@@ -313,7 +313,8 @@ class MigrationManager:
 
             # 检查严重问题
             error_issues = [
-                issue for issue in self.result.compatibility_report.issues
+                issue
+                for issue in self.result.compatibility_report.issues
                 if issue.severity == "error"
             ]
 
@@ -329,7 +330,8 @@ class MigrationManager:
 
                 # 重新检查
                 remaining_errors = [
-                    issue for issue in self.result.compatibility_report.issues
+                    issue
+                    for issue in self.result.compatibility_report.issues
                     if issue.severity == "error"
                 ]
 
@@ -570,10 +572,9 @@ class MigrationManager:
         # 导入更新结果
         if self.result.import_results:
             lines.append("## 导入更新结果")
-            successful_imports = len([
-                r for r in self.result.import_results
-                if r.success and r.old_imports
-            ])
+            successful_imports = len(
+                [r for r in self.result.import_results if r.success and r.old_imports]
+            )
             failed_imports = len([r for r in self.result.import_results if not r.success])
 
             lines.append(f"- 成功更新: {successful_imports}")
@@ -584,9 +585,7 @@ class MigrationManager:
         if self.result.conversion_results:
             lines.append("## 方法调用转换结果")
             total_conversions = sum(
-                r.conversions_made
-                for r in self.result.conversion_results
-                if r.success
+                r.conversions_made for r in self.result.conversion_results if r.success
             )
             failed_conversions = len([r for r in self.result.conversion_results if not r.success])
 
@@ -600,7 +599,7 @@ class MigrationManager:
             report = self.result.compatibility_report
             lines.append(f"- 检查项: {report.total_checks}")
             lines.append(f"- 通过: {report.passed_checks}")
-            lines.append(f"- 成功率: {report.passed_checks/report.total_checks*100:.1f}%")
+            lines.append(f"- 成功率: {report.passed_checks / report.total_checks * 100:.1f}%")
 
             error_count = len([i for i in report.issues if i.severity == "error"])
             warning_count = len([i for i in report.issues if i.severity == "warning"])
@@ -666,8 +665,7 @@ class MigrationManager:
                 "failed_files": self.progress.failed_files,
             },
             "start_time": (
-                self.progress.start_time.isoformat()
-                if self.progress.start_time else None
+                self.progress.start_time.isoformat() if self.progress.start_time else None
             ),
             "error_message": self.progress.error_message,
         }

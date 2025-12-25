@@ -29,7 +29,9 @@ class NewsFeatureProvider(INewsFeatureProvider):
         )
         return self._analyzer
 
-    def get_news_policy_impact(self, symbol: str, start_date: str, end_date: str) -> dict[str, dict[str, float]]:
+    def get_news_policy_impact(
+        self, symbol: str, start_date: str, end_date: str
+    ) -> dict[str, dict[str, float]]:
         if not symbol:
             raise ValueError("symbol is required")
         if not start_date:

@@ -35,7 +35,9 @@ logger = logging.getLogger(__name__)
 
 
 def evaluate_rl_enhanced(
-    model_or_engine: Any, test_env: Any, config: EvaluationConfig,
+    model_or_engine: Any,
+    test_env: Any,
+    config: EvaluationConfig,
     enhanced_config: dict[str, Any] | None = None,
 ) -> EvaluationResult:
     """强化学习模型增强评估
@@ -61,6 +63,10 @@ def evaluate_rl_enhanced(
         logger.warning("测试环境缺失或不符合 Gym 接口，返回失败结果")
         return _create_fallback_result(config, model_or_engine, "invalid evaluation environment")
 
+    if model_or_engine is None:
+        logger.warning("模型/训练引擎为空，返回失败结果")
+        return _create_fallback_result(config, model_or_engine, "invalid rl model")
+
     # 检查依赖
     if not GYM_AVAILABLE:
         logger.warning("gym未安装，RL评估功能受限")
@@ -75,18 +81,26 @@ def evaluate_rl_enhanced(
 
         # 执行策略评估
         n_episodes = enhanced_config.get(
-            "n_episodes", config.evaluator_specific_config.get("n_episodes", 10),
+            "n_episodes",
+            config.evaluator_specific_config.get("n_episodes", 10),
         )
         mean_reward, std_reward = _evaluate_policy_safe(model, test_env, n_episodes)
 
         # 收集详细的回合数据
         portfolio_history, trade_history = _collect_episode_data_enhanced(
-            model, test_env, n_episodes, enhanced_config,
+            model,
+            test_env,
+            n_episodes,
+            enhanced_config,
         )
 
         # 计算增强性能指标
         metrics = _calculate_rl_enhanced_metrics(
-            portfolio_history, trade_history, mean_reward, std_reward, enhanced_config,
+            portfolio_history,
+            trade_history,
+            mean_reward,
+            std_reward,
+            enhanced_config,
         )
 
         # 创建增强评估结果
@@ -161,7 +175,10 @@ def _evaluate_policy_safe(model: Any, test_env: Any, n_episodes: int) -> tuple[f
 
 
 def _collect_episode_data_enhanced(
-    model: Any, env: Any, n_episodes: int, enhanced_config: dict[str, Any],
+    model: Any,
+    env: Any,
+    n_episodes: int,
+    enhanced_config: dict[str, Any],
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
     """收集增强的回合数据"""
     if not GYM_AVAILABLE:
@@ -316,18 +333,17 @@ def _calculate_rl_enhanced_metrics(
             # 下行偏差
             negative_returns = returns[returns < 0]
             downside_deviation = (
-                negative_returns.std() * np.sqrt(252)
-                if len(negative_returns) > 0 else 0.0
+                negative_returns.std() * np.sqrt(252) if len(negative_returns) > 0 else 0.0
             )
 
             # EFFICIENCY类指标
             sharpe_ratio = (
-                returns.mean() / returns.std() * np.sqrt(252)
-                if returns.std() > 0 else 0.0
+                returns.mean() / returns.std() * np.sqrt(252) if returns.std() > 0 else 0.0
             )
             sortino_ratio = (
                 returns.mean() / downside_deviation * np.sqrt(252)
-                if downside_deviation > 0 else 0.0
+                if downside_deviation > 0
+                else 0.0
             )
             calmar_ratio = annualized_return / abs(max_drawdown) if max_drawdown != 0 else 0.0
             information_ratio = sharpe_ratio  # 简化版本
@@ -370,18 +386,18 @@ def _calculate_rl_enhanced_metrics(
 
     # OVERALL指标
     overall_fitness = (
-        sharpe_ratio * 0.3 + win_rate * 0.2 +
-        consistency_score * 0.2 + (1.0 - abs(max_drawdown)) * 0.3
+        sharpe_ratio * 0.3
+        + win_rate * 0.2
+        + consistency_score * 0.2
+        + (1.0 - abs(max_drawdown)) * 0.3
     )
 
     # 按MetricType分类的日志记录
     logger.debug("RL指标按类型生成完成")
     logger.debug(f"RETURN类: total_return={total_return:.4f}, alpha={alpha:.4f}")
     logger.debug(f"RISK类: volatility={volatility:.4f}, max_drawdown={max_drawdown:.4f}")
-    logger.debug(f"EFFICIENCY类: sharpe_ratio={sharpe_ratio:.4f}, "
-                f"calmar_ratio={calmar_ratio:.4f}")
-    logger.debug(f"STABILITY类: win_rate={win_rate:.4f}, "
-                f"consistency_score={consistency_score:.4f}")
+    logger.debug(f"EFFICIENCY类: sharpe_ratio={sharpe_ratio:.4f}, calmar_ratio={calmar_ratio:.4f}")
+    logger.debug(f"STABILITY类: win_rate={win_rate:.4f}, consistency_score={consistency_score:.4f}")
     logger.debug(f"OVERALL类: overall_fitness={overall_fitness:.4f}")
 
     return PerformanceMetrics(

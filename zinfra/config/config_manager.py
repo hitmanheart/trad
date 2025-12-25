@@ -74,14 +74,12 @@ class IConfigManager(ABC):
 
     @abstractmethod
     def reload(self) -> None:
-        """重新加载配置
-        """
+        """重新加载配置"""
         pass
 
     @abstractmethod
     def save(self) -> None:
-        """保存配置
-        """
+        """保存配置"""
         pass
 
 
@@ -110,7 +108,7 @@ class ConfigManager(IConfigManager):
         Returns:
             Any: 配置值
         """
-        keys = key.split('.')
+        keys = key.split(".")
         config = self._config
 
         for k in keys:
@@ -128,7 +126,7 @@ class ConfigManager(IConfigManager):
             key: 配置键
             value: 配置值
         """
-        keys = key.split('.')
+        keys = key.split(".")
         config = self._config
 
         # 遍历到最后一个键的父级
@@ -154,7 +152,7 @@ class ConfigManager(IConfigManager):
         Returns:
             bool: 是否存在
         """
-        keys = key.split('.')
+        keys = key.split(".")
         config = self._config
 
         for k in keys:
@@ -174,7 +172,7 @@ class ConfigManager(IConfigManager):
         Returns:
             bool: 是否删除成功
         """
-        keys = key.split('.')
+        keys = key.split(".")
         config = self._config
 
         # 遍历到最后一个键的父级
@@ -280,6 +278,7 @@ class ConfigManagerFactory:
         """
         try:
             from zinfra.config.file_config_manager import FileConfigManager
+
             return FileConfigManager(file_path)
         except ImportError:
             logger.warning("文件配置管理器不可用，使用内存配置管理器")
@@ -294,6 +293,7 @@ class ConfigManagerFactory:
         """
         try:
             from zinfra.config.environment_config_manager import EnvironmentConfigManager
+
             return EnvironmentConfigManager()
         except ImportError:
             logger.warning("环境变量配置管理器不可用，使用内存配置管理器")
@@ -327,7 +327,6 @@ def set_global_config_manager(config_manager: ConfigManager) -> None:
 
 
 def reset_global_config_manager() -> None:
-    """重置全局配置管理器
-    """
+    """重置全局配置管理器"""
     global _global_config_manager
     _global_config_manager = None

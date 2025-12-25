@@ -11,6 +11,7 @@ def get_strategy_generation_service():
     """获取策略生成服务实例"""
     return StrategyGenerationService()
 
+
 __all__ = [
     "StrategyGenerationService",
     "get_strategy_generation_service",

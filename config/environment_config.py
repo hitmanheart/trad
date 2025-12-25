@@ -421,7 +421,9 @@ class EnvironmentConfig:
             self._current_profile.config_items[key].source = source
         else:
             self._current_profile.config_items[key] = ConfigItem(
-                key=key, value=value, source=source,
+                key=key,
+                value=value,
+                source=source,
             )
 
         self._logger.info(f"配置更新: {key} = {value} (来源: {source.value})")

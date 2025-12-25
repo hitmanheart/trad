@@ -94,8 +94,7 @@ class NewsAuditTrail:
             logger.error(f"无法写入审计日志文件 {filepath}: {e}", exc_info=True)
 
     def __str__(self) -> str:
-        """返回审计追踪的字符串表示。
-        """
+        """返回审计追踪的字符串表示。"""
         duration = (datetime.now() - self.start_time).total_seconds()
         return (
             f"NewsAuditTrail(trace_id='{self.trace_id}', "

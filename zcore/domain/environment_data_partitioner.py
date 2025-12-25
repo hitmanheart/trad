@@ -97,6 +97,7 @@ class EnvironmentDataPartitioner:
         """创建市场环境判断器实例，使用服务注册机制避免循环依赖"""
         try:
             from share.di import get_global_registry
+
             registry = get_global_registry()
             market_judge_service = registry.get_service("market_env_judge_service")
             if market_judge_service:
@@ -164,7 +165,8 @@ class EnvironmentDataPartitioner:
             return {MarketEnvironment.SIDEWAYS_MARKET: data}
 
     def merge_partitions(
-        self, partitions: dict[MarketEnvironment, pd.DataFrame],
+        self,
+        partitions: dict[MarketEnvironment, pd.DataFrame],
     ) -> pd.DataFrame:
         """合并分区数据为单一 DataFrame，并带上 environment 标签。
 
@@ -230,12 +232,15 @@ class EnvironmentDataPartitioner:
 
         partitions: dict[MarketEnvironment, pd.DataFrame] = {}
         for env in set(normalized_envs):
-            partitions[env] = df[df["environment"] == env].drop(columns=["environment"]).reset_index(drop=True)
+            partitions[env] = (
+                df[df["environment"] == env].drop(columns=["environment"]).reset_index(drop=True)
+            )
 
         return partitions
 
     def validate_partition_consistency(
-        self, partitions: dict[MarketEnvironment, pd.DataFrame],
+        self,
+        partitions: dict[MarketEnvironment, pd.DataFrame],
     ) -> bool:
         """验证分区结果的一致性。"""
         if not isinstance(partitions, dict) or not partitions:

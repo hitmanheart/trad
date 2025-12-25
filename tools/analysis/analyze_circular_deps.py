@@ -23,37 +23,37 @@ class CircularDependencyAnalyzer:
 
         # 五层架构依赖规则
         self.layer_hierarchy = {
-            'zui': 0,      # UI层
-            'zapi': 1,     # API层
-            'zservices': 2, # 服务层
-            'zcore': 3,    # 核心层
-            'zinfra': 4,   # 基础设施层
-            'trad_data': 5, # 数据层
-            'share': 6,    # 共享层
-            'strategies': 2, # 策略层（等同服务层）
-            'tests': 7,    # 测试层（可依赖任何层）
-            'scripts': 7,  # 脚本层（可依赖任何层）
-            'tools': 7,    # 工具层（可依赖任何层）
+            "zui": 0,  # UI层
+            "zapi": 1,  # API层
+            "zservices": 2,  # 服务层
+            "zcore": 3,  # 核心层
+            "zinfra": 4,  # 基础设施层
+            "trad_data": 5,  # 数据层
+            "share": 6,  # 共享层
+            "strategies": 2,  # 策略层（等同服务层）
+            "tests": 7,  # 测试层（可依赖任何层）
+            "scripts": 7,  # 脚本层（可依赖任何层）
+            "tools": 7,  # 工具层（可依赖任何层）
         }
 
     def get_module_layer(self, module_path: str) -> str:
         """获取模块所属层级"""
-        parts = module_path.replace('\\', '/').split('/')
+        parts = module_path.replace("\\", "/").split("/")
         for part in parts:
             if part in self.layer_hierarchy:
                 return part
-        return 'unknown'
+        return "unknown"
 
     def is_factory_file(self, file_path: str) -> bool:
         """判断是否为工厂文件"""
         file_name = os.path.basename(file_path).lower()
-        return 'factory' in file_name
+        return "factory" in file_name
 
     def extract_imports(self, file_path: str) -> set[str]:
         """提取文件中的导入依赖"""
         imports = set()
         try:
-            with open(file_path, encoding='utf-8') as f:
+            with open(file_path, encoding="utf-8") as f:
                 content = f.read()
 
             tree = ast.parse(content)
@@ -76,15 +76,16 @@ class CircularDependencyAnalyzer:
         for root, dirs, files in os.walk(self.project_root):
             # 跳过不必要的目录
             dirs[:] = [
-                d for d in dirs
-                if not d.startswith('.') and d not in ['__pycache__', 'node_modules']
+                d
+                for d in dirs
+                if not d.startswith(".") and d not in ["__pycache__", "node_modules"]
             ]
 
             for file in files:
-                if file.endswith('.py'):
+                if file.endswith(".py"):
                     file_path = os.path.join(root, file)
                     rel_path = os.path.relpath(file_path, self.project_root)
-                    module_name = rel_path.replace('\\', '.').replace('/', '.').replace('.py', '')
+                    module_name = rel_path.replace("\\", ".").replace("/", ".").replace(".py", "")
 
                     if self.is_factory_file(file_path):
                         self.factory_files.add(module_name)
@@ -101,8 +102,17 @@ class CircularDependencyAnalyzer:
 
     def is_internal_module(self, module_name: str) -> bool:
         """判断是否为项目内部模块"""
-        internal_prefixes = ['zui', 'zapi', 'zservices', 'zcore', 'zinfra',
-                           'trad_data', 'share', 'strategies', 'contracts']
+        internal_prefixes = [
+            "zui",
+            "zapi",
+            "zservices",
+            "zcore",
+            "zinfra",
+            "trad_data",
+            "share",
+            "strategies",
+            "contracts",
+        ]
         return any(module_name.startswith(prefix) for prefix in internal_prefixes)
 
     def check_layer_violation(self, from_module: str, to_module: str):
@@ -115,8 +125,12 @@ class CircularDependencyAnalyzer:
             to_level = self.layer_hierarchy[to_layer]
 
             # 上层不能依赖下层（数字越小层级越高）
-            if (from_level < to_level and from_layer != 'tests'
-                and from_layer != 'scripts' and from_layer != 'tools'):
+            if (
+                from_level < to_level
+                and from_layer != "tests"
+                and from_layer != "scripts"
+                and from_layer != "tools"
+            ):
                 self.layer_violations.append(
                     (from_module, to_module, f"{from_layer} -> {to_layer}")
                 )

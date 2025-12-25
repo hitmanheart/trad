@@ -5,7 +5,11 @@ import pandas as pd
 
 
 def postprocess_and_validate(
-    df: pd.DataFrame, config, logger: Logger, data_type: str, symbol: str,
+    df: pd.DataFrame,
+    config,
+    logger: Logger,
+    data_type: str,
+    symbol: str,
 ) -> pd.DataFrame:
     """对加载的数据进行后处理和校验
     :param df: 待处理的数据

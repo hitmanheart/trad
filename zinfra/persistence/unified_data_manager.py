@@ -33,7 +33,9 @@ class StockDataLoader:
         self._data_loader = data_loader
 
     def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
-        return self._data_loader.load_stock_data(symbol=symbol, start_date=start_date, end_date=end_date)
+        return self._data_loader.load_stock_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
 
 
 class IndexDataLoader:
@@ -43,7 +45,9 @@ class IndexDataLoader:
         self._data_loader = data_loader
 
     def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
-        return self._data_loader.load_index_data(symbol=symbol, start_date=start_date, end_date=end_date)
+        return self._data_loader.load_index_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
 
 
 class FundDataLoader:
@@ -57,7 +61,9 @@ class FundDataLoader:
         self._manager = manager
 
     def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
-        fund_data = self._manager.get_fund_data(symbol=symbol, start_date=start_date, end_date=end_date)
+        fund_data = self._manager.get_fund_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
         if not fund_data:
             return pd.DataFrame()
 
@@ -566,7 +572,11 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
             # 优先使用兼容性加载器（便于测试 patch）
             try:
-                loader = StockDataLoader(self.data_loader) if self.data_loader is not None else StockDataLoader(None)
+                loader = (
+                    StockDataLoader(self.data_loader)
+                    if self.data_loader is not None
+                    else StockDataLoader(None)
+                )
                 data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
             except Exception:
                 data = None
@@ -1034,7 +1044,11 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             data = None
 
             try:
-                loader = IndexDataLoader(self.data_loader) if self.data_loader is not None else IndexDataLoader(None)
+                loader = (
+                    IndexDataLoader(self.data_loader)
+                    if self.data_loader is not None
+                    else IndexDataLoader(None)
+                )
                 data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
             except Exception:
                 data = None
@@ -1314,9 +1328,10 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         try:
             # 使用服务注册机制获取技术指标服务
             from share.di import get_global_registry
+
             registry = get_global_registry()
             indicators_service = registry.get_service("technical_indicators_service")
-            if indicators_service and hasattr(indicators_service, 'get_available_indicators'):
+            if indicators_service and hasattr(indicators_service, "get_available_indicators"):
                 return indicators_service.get_available_indicators()
         except Exception as e:
             self.logger.warning(f"获取技术指标列表失败 {e}")
@@ -1356,7 +1371,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
     def _get_cache(self, key: str) -> Any:
         """获取缓存数据"""
-        cache_enabled = self.get_config_value("enable_cache", self.get_config_value("cache_enabled", True))
+        cache_enabled = self.get_config_value(
+            "enable_cache", self.get_config_value("cache_enabled", True)
+        )
         if not cache_enabled:
             return None
 
@@ -1376,7 +1393,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
     def _set_cache(self, key: str, data: Any) -> None:
         """设置缓存数据"""
-        cache_enabled = self.get_config_value("enable_cache", self.get_config_value("cache_enabled", True))
+        cache_enabled = self.get_config_value(
+            "enable_cache", self.get_config_value("cache_enabled", True)
+        )
         if not cache_enabled:
             return
 
@@ -1559,7 +1578,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
                 start_date=start_date,
                 end_date=end_date,
                 with_indicators=with_indicators,
-                indicator_configs=indicator_configs if isinstance(indicator_configs, list) else None,
+                indicator_configs=indicator_configs
+                if isinstance(indicator_configs, list)
+                else None,
                 use_cache=use_cache,
                 force_refresh=force_refresh,
                 **kwargs,
@@ -1635,7 +1656,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
             symbols = []
             for file in os.listdir(data_dir):
-                if file.endswith('.csv'):
+                if file.endswith(".csv"):
                     symbols.append(file[:-4])  # 移除.csv后缀
 
             return sorted(symbols)
@@ -1708,10 +1729,11 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             # 使用服务注册机制获取技术指标服务
             try:
                 from share.di import get_global_registry
+
                 registry = get_global_registry()
                 indicators_service = registry.get_service("technical_indicators_service")
 
-                if indicators_service and hasattr(indicators_service, 'get_technical_indicators'):
+                if indicators_service and hasattr(indicators_service, "get_technical_indicators"):
                     # 使用默认配置或提供的配置
                     configs = indicator_configs or {
                         "ma": {"periods": [5, 10, 20, 60]},
@@ -1733,7 +1755,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             self.logger.error(f"添加技术指标失败: {e}")
             return data
 
-    def calculate_sma(self, data: pd.DataFrame | pd.Series, period: int = 20, column: str = "close") -> pd.Series:
+    def calculate_sma(
+        self, data: pd.DataFrame | pd.Series, period: int = 20, column: str = "close"
+    ) -> pd.Series:
         """计算简单移动平均线（兼容 period/window 口径）"""
         series = self._ensure_series(data, column)
         calculator = self._get_indicator_calculator()
@@ -1742,12 +1766,18 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
                 return calculator.calculate_sma(series, window=period)
         except TypeError:
             # 兼容 span/period 不同参数名
-            return calculator.calculate_sma(series, period=period) if calculator else pd.Series(dtype=float, index=series.index)
+            return (
+                calculator.calculate_sma(series, period=period)
+                if calculator
+                else pd.Series(dtype=float, index=series.index)
+            )
         except Exception as e:
             self.logger.error(f"SMA 计算失败: {e}")
         return pd.Series(dtype=float, index=series.index)
 
-    def calculate_ema(self, data: pd.DataFrame | pd.Series, period: int = 20, column: str = "close") -> pd.Series:
+    def calculate_ema(
+        self, data: pd.DataFrame | pd.Series, period: int = 20, column: str = "close"
+    ) -> pd.Series:
         """计算指数移动平均线"""
         series = self._ensure_series(data, column)
         calculator = self._get_indicator_calculator()
@@ -1755,7 +1785,11 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             if calculator and hasattr(calculator, "calculate_ema"):
                 return calculator.calculate_ema(series, span=period)
         except TypeError:
-            return calculator.calculate_ema(series, period=period) if calculator else pd.Series(dtype=float, index=series.index)
+            return (
+                calculator.calculate_ema(series, period=period)
+                if calculator
+                else pd.Series(dtype=float, index=series.index)
+            )
         except Exception as e:
             self.logger.error(f"EMA 计算失败: {e}")
         # 最小回退实现
@@ -1764,7 +1798,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         except Exception:
             return pd.Series(dtype=float, index=series.index)
 
-    def calculate_rsi(self, data: pd.DataFrame | pd.Series, period: int = 14, column: str = "close") -> pd.Series:
+    def calculate_rsi(
+        self, data: pd.DataFrame | pd.Series, period: int = 14, column: str = "close"
+    ) -> pd.Series:
         """计算 RSI 指标"""
         series = self._ensure_series(data, column)
         calculator = self._get_indicator_calculator()
@@ -1851,7 +1887,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         if name not in self._custom_indicators:
             raise KeyError(f"未注册的自定义指标: {name}")
         series = self._ensure_series(data)
-        return self._custom_indicators[name](series if isinstance(data, pd.Series) else data, **kwargs)
+        return self._custom_indicators[name](
+            series if isinstance(data, pd.Series) else data, **kwargs
+        )
 
     def _get_current_time(self) -> float:
         """返回当前时间戳（秒）"""
@@ -1874,7 +1912,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         symbols: list[str] | str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs
+        **kwargs,
     ) -> pd.DataFrame | dict[str, pd.DataFrame]:
         """获取回测数据
 
@@ -1891,10 +1929,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             if isinstance(symbols, str):
                 # 单个股票
                 return self.load_stock_data(
-                    symbol=symbols,
-                    start_date=start_date,
-                    end_date=end_date,
-                    **kwargs
+                    symbol=symbols, start_date=start_date, end_date=end_date, **kwargs
                 )
             else:
                 # 多个股票
@@ -1902,10 +1937,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
                 for symbol in symbols:
                     try:
                         data = self.load_stock_data(
-                            symbol=symbol,
-                            start_date=start_date,
-                            end_date=end_date,
-                            **kwargs
+                            symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
                         )
                         if data is not None and not data.empty:
                             result[symbol] = data
@@ -1931,7 +1963,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         """
         try:
             # 更新内存中的配置
-            if hasattr(self, 'config') and self.config:
+            if hasattr(self, "config") and self.config:
                 self.config[key] = value
             else:
                 self.config = {key: value}
@@ -1983,6 +2015,7 @@ def get_unified_data_manager(
     import importlib
 
     from share.interfaces.i_data_manager_factory import IDataManagerFactory
+
     factory_mod = importlib.import_module("zinfra.persistence.unified_data_manager_factory")
     get_unified_data_manager_factory = factory_mod.get_unified_data_manager_factory
 
@@ -2000,6 +2033,7 @@ def reset_unified_data_manager():
     import importlib
 
     from share.interfaces.i_data_manager_factory import IDataManagerFactory
+
     factory_mod = importlib.import_module("zinfra.persistence.unified_data_manager_factory")
     get_unified_data_manager_factory = factory_mod.get_unified_data_manager_factory
 
@@ -2049,15 +2083,16 @@ def get_technical_indicators(*args, **kwargs):
     # 使用服务注册机制获取技术指标服务
     try:
         from share.di import get_global_registry
+
         registry = get_global_registry()
         indicators_service = registry.get_service("technical_indicators_service")
 
-        if indicators_service and hasattr(indicators_service, 'get_technical_indicators'):
+        if indicators_service and hasattr(indicators_service, "get_technical_indicators"):
             return indicators_service.get_technical_indicators(*args, **kwargs)
     except Exception:
         pass
 
-    # 如果技术指标服务不可用, 返回空DataFrame
+        # 如果技术指标服务不可用, 返回空DataFrame
         import pandas as pd
 
         return pd.DataFrame()

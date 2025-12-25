@@ -29,7 +29,10 @@ class DataStatusDisplay:
             self.status_service = status_service
 
     def render_status_card(
-        self, status_info: DataStatusInfo, title: str = "数据状态", show_details: bool = True,
+        self,
+        status_info: DataStatusInfo,
+        title: str = "数据状态",
+        show_details: bool = True,
     ) -> None:
         """渲染状态卡片
 
@@ -153,7 +156,9 @@ class DataStatusDisplay:
             # 缺口详情（可选展开）
             if show_gap_details and hasattr(analysis_result, "gaps") and analysis_result.gaps:
                 self._render_gap_details(
-                    analysis_result.gaps, sample_size, analysis_result.bucket_stats.total_gaps,
+                    analysis_result.gaps,
+                    sample_size,
+                    analysis_result.bucket_stats.total_gaps,
                 )
 
         elif hasattr(analysis_result, "total_gaps") and analysis_result.total_gaps > 0:
@@ -180,7 +185,9 @@ class DataStatusDisplay:
             # 缺口详情
             if show_gap_details and hasattr(analysis_result, "gaps") and analysis_result.gaps:
                 self._render_gap_details(
-                    analysis_result.gaps, sample_size, analysis_result.total_gaps,
+                    analysis_result.gaps,
+                    sample_size,
+                    analysis_result.total_gaps,
                 )
 
         elif analysis_result.gaps:  # 兼容版本
@@ -206,7 +213,10 @@ class DataStatusDisplay:
             st.info("✅ 未发现数据缺口，数据完整良好")
 
     def render_quick_status_check(
-        self, symbols: list[str], data_type: str = "stock", container_key: str | None = None,
+        self,
+        symbols: list[str],
+        data_type: str = "stock",
+        container_key: str | None = None,
     ) -> DataStatusInfo | None:
         """渲染快速状态检查
 
@@ -362,7 +372,10 @@ class DataStatusDisplay:
                     st.write(f"**缺失天数**: {status_info.total_missing_days}")
 
     def _render_gap_details(
-        self, gaps: list, sample_size: int = 20, total_gaps: int | None = None,
+        self,
+        gaps: list,
+        sample_size: int = 20,
+        total_gaps: int | None = None,
     ) -> None:
         """渲染缺失详细信息
 
@@ -380,8 +393,7 @@ class DataStatusDisplay:
         ):
             if actual_total > sample_size:
                 st.info(
-                    f"💡 缺失数量较多，共计 {actual_total} 个，"
-                    f"仅显示前 {sample_size} 个作为示例",
+                    f"💡 缺失数量较多，共计 {actual_total} 个，仅显示前 {sample_size} 个作为示例",
                 )
                 display_gaps = gaps[:sample_size]
             else:

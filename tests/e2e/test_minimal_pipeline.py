@@ -65,7 +65,9 @@ def test_minimal_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     # 3) Get entry
     entry = _get_entry_from_env()
     if not entry:
-        pytest.skip("E2E_PIPELINE_ENTRY not set, skipping E2E (will auto-activate after configuration)")
+        pytest.skip(
+            "E2E_PIPELINE_ENTRY not set, skipping E2E (will auto-activate after configuration)"
+        )
 
     fn = _import_callable(entry)
 
@@ -81,7 +83,9 @@ def test_minimal_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     for k in ("artifacts", "metrics", "trace_id"):
         assert k in result, f"Missing key return: {k}"
 
-    assert result["trace_id"] == trace_id, "trace_id must be consistent with environment variable TRACE_ID"
+    assert result["trace_id"] == trace_id, (
+        "trace_id must be consistent with environment variable TRACE_ID"
+    )
 
     artifacts: list[str] | tuple[str, ...] = result["artifacts"]
     assert isinstance(artifacts, list | tuple), "artifacts must be list or tuple"

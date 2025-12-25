@@ -199,9 +199,9 @@ class CodeAnalyzer:
 
             # 判断是否需要迁移
             needs_migration = (
-                len(imports) > 0 or
-                len(method_calls) > 0 or
-                any(dep.dependency_type in ["import", "method_call"] for dep in dependencies)
+                len(imports) > 0
+                or len(method_calls) > 0
+                or any(dep.dependency_type in ["import", "method_call"] for dep in dependencies)
             )
 
             return {
@@ -230,32 +230,39 @@ class CodeAnalyzer:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if any(alias.name.startswith(module) for module in self.legacy_modules):
-                        imports.append(ImportInfo(
-                            module=alias.name,
-                            alias=alias.asname,
-                            file_path=file_path,
-                            line_number=node.lineno,
-                            is_from_import=False,
-                        ))
+                        imports.append(
+                            ImportInfo(
+                                module=alias.name,
+                                alias=alias.asname,
+                                file_path=file_path,
+                                line_number=node.lineno,
+                                is_from_import=False,
+                            )
+                        )
 
             elif isinstance(node, ast.ImportFrom):
                 if node.module and any(
                     node.module.startswith(module) for module in self.legacy_modules
                 ):
                     for alias in node.names:
-                        imports.append(ImportInfo(
-                            module=node.module,
-                            name=alias.name,
-                            alias=alias.asname,
-                            file_path=file_path,
-                            line_number=node.lineno,
-                            is_from_import=True,
-                        ))
+                        imports.append(
+                            ImportInfo(
+                                module=node.module,
+                                name=alias.name,
+                                alias=alias.asname,
+                                file_path=file_path,
+                                line_number=node.lineno,
+                                is_from_import=True,
+                            )
+                        )
 
         return imports
 
     def _analyze_method_calls(
-        self, tree: ast.AST, file_path: str, content: str,
+        self,
+        tree: ast.AST,
+        file_path: str,
+        content: str,
     ) -> list[MethodCallInfo]:
         """分析方法调用"""
         method_calls = []
@@ -274,14 +281,16 @@ class CodeAnalyzer:
                         if hasattr(node, "lineno") and node.lineno <= len(lines):
                             context = lines[node.lineno - 1].strip()
 
-                        method_calls.append(MethodCallInfo(
-                            object_name=object_name,
-                            method_name=method_name,
-                            file_path=file_path,
-                            line_number=node.lineno,
-                            column=node.col_offset,
-                            context=context,
-                        ))
+                        method_calls.append(
+                            MethodCallInfo(
+                                object_name=object_name,
+                                method_name=method_name,
+                                file_path=file_path,
+                                line_number=node.lineno,
+                                column=node.col_offset,
+                                context=context,
+                            )
+                        )
 
         return method_calls
 
@@ -300,25 +309,29 @@ class CodeAnalyzer:
                     module_name = node.module
 
                 if any(module_name.startswith(legacy) for legacy in self.legacy_modules):
-                    dependencies.append(DependencyInfo(
-                        source_file=file_path,
-                        target_module=module_name,
-                        dependency_type="import",
-                        line_number=node.lineno,
-                        details={"module": module_name},
-                    ))
+                    dependencies.append(
+                        DependencyInfo(
+                            source_file=file_path,
+                            target_module=module_name,
+                            dependency_type="import",
+                            line_number=node.lineno,
+                            details={"module": module_name},
+                        )
+                    )
 
             # 继承依赖
             elif isinstance(node, ast.ClassDef):
                 for base in node.bases:
                     if isinstance(base, ast.Name) and base.id in self.target_interfaces:
-                        dependencies.append(DependencyInfo(
-                            source_file=file_path,
-                            target_module=base.id,
-                            dependency_type="inheritance",
-                            line_number=node.lineno,
-                            details={"class": node.name, "base": base.id},
-                        ))
+                        dependencies.append(
+                            DependencyInfo(
+                                source_file=file_path,
+                                target_module=base.id,
+                                dependency_type="inheritance",
+                                line_number=node.lineno,
+                                details={"class": node.name, "base": base.id},
+                            )
+                        )
 
         return dependencies
 
@@ -353,10 +366,19 @@ class CodeAnalyzer:
         """检查是否是目标方法调用"""
         # 检查常见的接口方法
         target_methods = {
-            "get_data", "save_data", "delete_data",  # IDataManager
-            "get", "set", "delete", "exists",  # ICacheManager
-            "register_service", "get_service", "list_services",  # IServiceRegistry
-            "get_config", "set_config", "reload_config",  # IConfigManager
+            "get_data",
+            "save_data",
+            "delete_data",  # IDataManager
+            "get",
+            "set",
+            "delete",
+            "exists",  # ICacheManager
+            "register_service",
+            "get_service",
+            "list_services",  # IServiceRegistry
+            "get_config",
+            "set_config",
+            "reload_config",  # IConfigManager
         }
 
         return method_name in target_methods
@@ -394,8 +416,9 @@ class CodeAnalyzer:
 
         return complex_calls
 
-    def _calculate_complexity(self, files_count: int, imports_count: int,
-                            calls_count: int, deps_count: int) -> float:
+    def _calculate_complexity(
+        self, files_count: int, imports_count: int, calls_count: int, deps_count: int
+    ) -> float:
         """计算迁移复杂度分数"""
         # 权重系数
         weights = {
@@ -407,10 +430,10 @@ class CodeAnalyzer:
 
         # 计算加权分数
         score = (
-            files_count * weights["files"] +
-            imports_count * weights["imports"] +
-            calls_count * weights["calls"] +
-            deps_count * weights["deps"]
+            files_count * weights["files"]
+            + imports_count * weights["imports"]
+            + calls_count * weights["calls"]
+            + deps_count * weights["deps"]
         )
 
         # 归一化到0-100范围
@@ -419,8 +442,9 @@ class CodeAnalyzer:
 
         return round(normalized_score, 2)
 
-    def _determine_migration_order(self, dependencies: list[DependencyInfo],
-                                 files_to_migrate: list[str]) -> list[str]:
+    def _determine_migration_order(
+        self, dependencies: list[DependencyInfo], files_to_migrate: list[str]
+    ) -> list[str]:
         """确定迁移顺序"""
         # 构建依赖图
         dependency_graph = defaultdict(set)

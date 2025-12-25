@@ -32,7 +32,9 @@ class ThresholdMapper:
         logger.info("阈值映射器初始化完成")
 
     def map_environment_to_threshold(
-        self, env_indicators: dict[str, float], strategy: str = "default",
+        self,
+        env_indicators: dict[str, float],
+        strategy: str = "default",
     ) -> dict[str, float]:
         """将环境指标映射到策略阈值
 
@@ -78,7 +80,10 @@ class ThresholdMapper:
             raise MappingError(f"映射环境指标到阈值失败: {e}", source=strategy) from e
 
     def _apply_mapping_rule(
-        self, env_indicators: dict[str, float], rule: dict[str, Any], threshold_name: str,
+        self,
+        env_indicators: dict[str, float],
+        rule: dict[str, Any],
+        threshold_name: str,
     ) -> float:
         """应用映射规则
 
@@ -130,7 +135,9 @@ class ThresholdMapper:
         return result
 
     def _apply_polynomial_rule(
-        self, env_indicators: dict[str, float], rule: dict[str, Any],
+        self,
+        env_indicators: dict[str, float],
+        rule: dict[str, Any],
     ) -> float:
         """应用多项式映射规则
 
@@ -160,7 +167,9 @@ class ThresholdMapper:
         return result
 
     def _apply_piecewise_rule(
-        self, env_indicators: dict[str, float], rule: dict[str, Any],
+        self,
+        env_indicators: dict[str, float],
+        rule: dict[str, Any],
     ) -> float:
         """应用分段映射规则
 
@@ -199,7 +208,10 @@ class ThresholdMapper:
         return default_value
 
     def _apply_scaled_rule(
-        self, env_indicators: dict[str, float], rule: dict[str, Any], threshold_name: str,
+        self,
+        env_indicators: dict[str, float],
+        rule: dict[str, Any],
+        threshold_name: str,
     ) -> float:
         """应用缩放映射规则
 
@@ -256,7 +268,9 @@ class ThresholdMapper:
         return scaled_value
 
     def _apply_conditional_rule(
-        self, env_indicators: dict[str, float], rule: dict[str, Any],
+        self,
+        env_indicators: dict[str, float],
+        rule: dict[str, Any],
     ) -> float:
         """应用条件映射规则
 
@@ -278,7 +292,9 @@ class ThresholdMapper:
         return default_value
 
     def _evaluate_condition(
-        self, env_indicators: dict[str, float], condition: dict[str, Any],
+        self,
+        env_indicators: dict[str, float],
+        condition: dict[str, Any],
     ) -> bool:
         """评估条件
 
@@ -314,7 +330,9 @@ class ThresholdMapper:
         raise MappingError(f"不支持的条件操作符: {operator}")
 
     def _apply_constraints(
-        self, thresholds: dict[str, float], strategy_config: dict[str, Any],
+        self,
+        thresholds: dict[str, float],
+        strategy_config: dict[str, Any],
     ) -> dict[str, float]:
         """应用阈值约束
 

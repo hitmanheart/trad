@@ -64,7 +64,8 @@ def start_cli_mode(args):
 
         # Create new trading session
         session = session_manager.create_session(
-            session_type="cli", description=f"CLI mode - {args.mode}",
+            session_type="cli",
+            description=f"CLI mode - {args.mode}",
         )
 
         try:
@@ -128,6 +129,7 @@ def main():
     """Main entry function"""
     # Set global random seed - lazy import to reduce startup time
     from zcore.utils.random_utils import set_global_seed
+
     set_global_seed()
     parser = argparse.ArgumentParser(
         description="AI Intelligent Trading System",
@@ -147,7 +149,9 @@ def main():
     mode_group.add_argument("--web", action="store_true", help="Start Web interface")
     mode_group.add_argument("--cli", action="store_true", help="Start CLI command line mode")
     mode_group.add_argument(
-        "--generate-strategy", action="store_true", help="Start automatic strategy generation",
+        "--generate-strategy",
+        action="store_true",
+        help="Start automatic strategy generation",
     )
 
     # CLI mode parameters
@@ -163,13 +167,18 @@ def main():
     cli_group.add_argument("--end_date", type=str, help="End date (YYYY-MM-DD)")
     cli_group.add_argument("--symbols", type=str, help="Stock code list, comma separated")
     cli_group.add_argument(
-        "--require-services", action="store_true", help="Force check service health status",
+        "--require-services",
+        action="store_true",
+        help="Force check service health status",
     )
 
     # Strategy generation parameters
     gen_group = parser.add_argument_group("Strategy generation options")
     gen_group.add_argument(
-        "--strategy-config", type=str, default="default", help="Strategy configuration file",
+        "--strategy-config",
+        type=str,
+        default="default",
+        help="Strategy configuration file",
     )
     gen_group.add_argument(
         "--hpo-config",
@@ -178,7 +187,10 @@ def main():
         help="Hyperparameter optimization configuration",
     )
     gen_group.add_argument(
-        "--population-size", type=int, default=20, help="Number of strategies per generation",
+        "--population-size",
+        type=int,
+        default=20,
+        help="Number of strategies per generation",
     )
     gen_group.add_argument("--top-k", type=int, default=3, help="Number of top strategies")
 

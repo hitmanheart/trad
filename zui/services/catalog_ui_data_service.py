@@ -94,7 +94,7 @@ class CatalogUIDataService:
         _ = include_detailed_coverage, cache_key_suffix  # 参数占位，保持签名兼容
         return self.get_catalog_data(force_refresh=force_refresh)
 
-    def _build_catalog_data(self) -> CatalogUIDataModel:
+    def _build_catalog_data(self) -> dict[str, Any]:
         """构建Catalog数据模型（兼容旧调用，改为返回字典以避免类型依赖）"""
         try:
             return self.get_catalog_data()
@@ -102,7 +102,7 @@ class CatalogUIDataService:
             self.logger.error(f"构建Catalog数据模型失败: {e}")
             return self._get_empty_catalog_data()
 
-    def _get_data_coverage_info(self) -> DataCoverageInfo:
+    def _get_data_coverage_info(self) -> dict[str, Any]:
         """获取数据覆盖信息"""
         try:
             return {
@@ -155,7 +155,7 @@ class CatalogUIDataService:
             self.logger.error(f"获取所有基金类型统计失败: {e}")
             return {}
 
-    def _get_empty_catalog_data(self) -> CatalogUIDataModel:
+    def _get_empty_catalog_data(self) -> dict[str, Any]:
         """获取空的Catalog数据模型（降级策略）"""
         return {
             "data_coverage": {},
@@ -211,10 +211,12 @@ class CatalogUIDataService:
 # 全局Catalog UI数据服务实例
 catalog_ui_data_service = CatalogUIDataService()
 
+
 # 便捷函数
-def get_catalog_data(force_refresh: bool = False) -> CatalogUIDataModel:
+def get_catalog_data(force_refresh: bool = False) -> dict[str, Any]:
     """便捷的获取Catalog数据函数"""
     return catalog_ui_data_service.get_catalog_data(force_refresh)
+
 
 def clear_catalog_cache() -> None:
     """便捷的清理缓存函数"""

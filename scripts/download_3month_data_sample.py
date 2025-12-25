@@ -125,9 +125,7 @@ class DataSampleDownloader:
             logger.error(f"❌ TushareLoader初始化失败: {e}")
             raise
 
-    def download_stock_daily_sample(
-        self, symbols: list[str], start_date: str, end_date: str
-    ):
+    def download_stock_daily_sample(self, symbols: list[str], start_date: str, end_date: str):
         """下载股票日线数据样本
 
         Args:
@@ -168,9 +166,7 @@ class DataSampleDownloader:
 
         self.monitor.finish_task(success=True)
 
-    def download_index_daily_sample(
-        self, index_codes: list[str], start_date: str, end_date: str
-    ):
+    def download_index_daily_sample(self, index_codes: list[str], start_date: str, end_date: str):
         """下载指数日线数据样本"""
         task_name = "指数日线数据样本"
         output_dir = self.data_root / "index" / "daily"
@@ -305,9 +301,7 @@ class DataSampleDownloader:
 
         self.monitor.finish_task(success=True)
 
-    def download_stock_technical_sample(
-        self, symbols: list[str], start_date: str, end_date: str
-    ):
+    def download_stock_technical_sample(self, symbols: list[str], start_date: str, end_date: str):
         """下载技术指标数据样本"""
         task_name = "技术指标数据样本"
         output_dir = self.data_root / "stock" / "technical"
@@ -418,9 +412,7 @@ class DataSampleDownloader:
 
         self.monitor.finish_task(success=True)
 
-    def download_stock_fundamental_sample(
-        self, symbols: list[str], start_date: str, end_date: str
-    ):
+    def download_stock_fundamental_sample(self, symbols: list[str], start_date: str, end_date: str):
         """下载基本面指标数据样本"""
         task_name = "基本面指标数据样本"
         output_dir = self.data_root / "stock" / "fundamental"
@@ -511,9 +503,7 @@ def main():
             spm.initialize()
 
         stock_pool = spm.get_stock_pool(lightweight=True)
-        stock_symbols = (
-            stock_pool["symbol"].tolist() if not stock_pool.empty else []
-        )
+        stock_symbols = stock_pool["symbol"].tolist() if not stock_pool.empty else []
         logger.info(f"📊 获取股票列表成功: {len(stock_symbols)} 只\n")
 
     except Exception as e:

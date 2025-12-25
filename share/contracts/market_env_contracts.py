@@ -22,17 +22,17 @@ class IndexDataContract:
     """指数数据契约"""
 
     # 必需字段
-    trade_date: str                     # 交易日期 YYYYMMDD
-    close: float                        # 收盘价
-    open: float                         # 开盘价
-    high: float                         # 最高价
-    low: float                          # 最低价
-    volume: float                       # 成交量
+    trade_date: str  # 交易日期 YYYYMMDD
+    close: float  # 收盘价
+    open: float  # 开盘价
+    high: float  # 最高价
+    low: float  # 最低价
+    volume: float  # 成交量
 
     # 可选字段
-    pct_chg: float | None = None     # 涨跌幅
-    amount: float | None = None      # 成交额
-    pre_close: float | None = None   # 前收盘价
+    pct_chg: float | None = None  # 涨跌幅
+    amount: float | None = None  # 成交额
+    pre_close: float | None = None  # 前收盘价
 
     def __post_init__(self):
         """数据验证"""
@@ -47,17 +47,17 @@ class ConceptDataContract:
     """概念板块数据契约"""
 
     # 必需字段
-    concept_name: str                   # 概念名称
-    trade_date: str                     # 交易日期 YYYYMMDD
-    close: float                        # 收盘价
-    pct_chg: float                      # 涨跌幅
-    volume: float                       # 成交量
+    concept_name: str  # 概念名称
+    trade_date: str  # 交易日期 YYYYMMDD
+    close: float  # 收盘价
+    pct_chg: float  # 涨跌幅
+    volume: float  # 成交量
 
     # 可选字段
-    open: float | None = None        # 开盘价
-    high: float | None = None        # 最高价
-    low: float | None = None         # 最低价
-    amount: float | None = None      # 成交额
+    open: float | None = None  # 开盘价
+    high: float | None = None  # 最高价
+    low: float | None = None  # 最低价
+    amount: float | None = None  # 成交额
     turnover_rate: float | None = None  # 换手率
 
     def __post_init__(self):
@@ -73,14 +73,14 @@ class MacroDataContract:
     """宏观数据契约"""
 
     # 必需字段
-    trade_date: str                     # 交易日期 YYYYMMDD
-    indicator_name: str                 # 指标名称
-    value: float                        # 指标值
+    trade_date: str  # 交易日期 YYYYMMDD
+    indicator_name: str  # 指标名称
+    value: float  # 指标值
 
     # 可选字段
-    unit: str | None = None          # 单位
-    source: str | None = None        # 数据源
-    frequency: str | None = None     # 频率: daily/weekly/monthly
+    unit: str | None = None  # 单位
+    source: str | None = None  # 数据源
+    frequency: str | None = None  # 频率: daily/weekly/monthly
 
     def __post_init__(self):
         """数据验证"""
@@ -93,16 +93,16 @@ class IndustryDataContract:
     """行业数据契约"""
 
     # 必需字段
-    industry_name: str                  # 行业名称
-    trade_date: str                     # 交易日期 YYYYMMDD
-    close: float                        # 收盘价
-    pct_chg: float                      # 涨跌幅
-    volume: float                       # 成交量
+    industry_name: str  # 行业名称
+    trade_date: str  # 交易日期 YYYYMMDD
+    close: float  # 收盘价
+    pct_chg: float  # 涨跌幅
+    volume: float  # 成交量
 
     # 可选字段
     market_cap: float | None = None  # 市值
-    pe_ratio: float | None = None    # 市盈率
-    pb_ratio: float | None = None    # 市净率
+    pe_ratio: float | None = None  # 市盈率
+    pb_ratio: float | None = None  # 市净率
 
     def __post_init__(self):
         """数据验证"""
@@ -116,11 +116,11 @@ class IndustryDataContract:
 class MarketEnvJudgeInputContract:
     """MarketEnvJudge输入数据契约"""
 
-    index_data: pd.DataFrame            # 指数数据
+    index_data: pd.DataFrame  # 指数数据
     concept_data: pd.DataFrame | None = None  # 概念数据
-    macro_data: pd.DataFrame | None = None    # 宏观数据
-    industry_data: pd.DataFrame | None = None # 行业数据
-    timestamp: datetime | None = None         # 时间戳
+    macro_data: pd.DataFrame | None = None  # 宏观数据
+    industry_data: pd.DataFrame | None = None  # 行业数据
+    timestamp: datetime | None = None  # 时间戳
 
     def __post_init__(self):
         """输入数据验证"""
@@ -130,8 +130,7 @@ class MarketEnvJudgeInputContract:
 
         required_index_columns = ["trade_date", "close", "open", "high", "low", "volume"]
         missing_columns = [
-            col for col in required_index_columns
-            if col not in self.index_data.columns
+            col for col in required_index_columns if col not in self.index_data.columns
         ]
         if missing_columns:
             raise ValueError(f"指数数据缺少必需列: {missing_columns}")
@@ -140,8 +139,7 @@ class MarketEnvJudgeInputContract:
         if self.concept_data is not None and not self.concept_data.empty:
             required_concept_columns = ["concept_name", "trade_date", "close", "pct_chg", "volume"]
             missing_columns = [
-                col for col in required_concept_columns
-                if col not in self.concept_data.columns
+                col for col in required_concept_columns if col not in self.concept_data.columns
             ]
             if missing_columns:
                 raise ValueError(f"概念数据缺少必需列: {missing_columns}")
@@ -151,18 +149,18 @@ class MarketEnvJudgeInputContract:
 class MarketEnvJudgeOutputContract:
     """MarketEnvJudge输出数据契约"""
 
-    environment: MarketEnvironment      # 市场环境
-    confidence: float                   # 置信度 [0, 1]
+    environment: MarketEnvironment  # 市场环境
+    confidence: float  # 置信度 [0, 1]
     probability_distribution: dict[MarketEnvironment, float]  # 概率分布
-    volatility_state: VolatilityState   # 波动性状态
-    trend_direction: TrendDirection     # 趋势方向
-    trend_strength: float               # 趋势强度 [-1, 1]
-    timestamp: datetime                 # 时间戳
+    volatility_state: VolatilityState  # 波动性状态
+    trend_direction: TrendDirection  # 趋势方向
+    trend_strength: float  # 趋势强度 [-1, 1]
+    timestamp: datetime  # 时间戳
 
     # 可选字段
     features: dict[str, float] | None = None  # 特征值
-    model_version: str | None = None          # 模型版本
-    processing_time_ms: float | None = None   # 处理时间（毫秒）
+    model_version: str | None = None  # 模型版本
+    processing_time_ms: float | None = None  # 处理时间（毫秒）
 
     def __post_init__(self):
         """输出数据验证"""
@@ -183,13 +181,13 @@ class MarketEnvJudgeOutputContract:
 class TraderAdaptationContract:
     """交易员适应性契约"""
 
-    trader_type: TraderType             # 交易员类型
-    environment: MarketEnvironment      # 市场环境
-    adaptation_score: float             # 适应性评分 [0, 1]
-    performance_expectation: float      # 预期表现 [-1, 1]
-    risk_level: str                     # 风险等级
-    recommended_position_size: float    # 建议仓位 [0, 1]
-    timestamp: datetime                 # 时间戳
+    trader_type: TraderType  # 交易员类型
+    environment: MarketEnvironment  # 市场环境
+    adaptation_score: float  # 适应性评分 [0, 1]
+    performance_expectation: float  # 预期表现 [-1, 1]
+    risk_level: str  # 风险等级
+    recommended_position_size: float  # 建议仓位 [0, 1]
+    timestamp: datetime  # 时间戳
 
     def __post_init__(self):
         """数据验证"""
@@ -210,18 +208,18 @@ class TraderAdaptationContract:
 class ConceptHeatContract:
     """概念热度契约"""
 
-    concept_name: str                   # 概念名称
-    heat_score: float                   # 热度得分
-    heat_level: str                     # 热度等级
-    price_change_pct: float             # 涨跌幅
-    volume_rank: float                  # 成交量排名 [0, 1]
-    trend_signal: str                   # 趋势信号
-    timestamp: datetime                 # 时间戳
+    concept_name: str  # 概念名称
+    heat_score: float  # 热度得分
+    heat_level: str  # 热度等级
+    price_change_pct: float  # 涨跌幅
+    volume_rank: float  # 成交量排名 [0, 1]
+    trend_signal: str  # 趋势信号
+    timestamp: datetime  # 时间戳
 
     # 可选字段
-    macd_signal: float | None = None # MACD信号
-    ma_short: float | None = None    # 短期均线
-    ma_long: float | None = None     # 长期均线
+    macd_signal: float | None = None  # MACD信号
+    ma_short: float | None = None  # 短期均线
+    ma_long: float | None = None  # 长期均线
 
     def __post_init__(self):
         """数据验证"""

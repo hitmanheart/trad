@@ -11,14 +11,16 @@ logger = get_logger(__name__)
 
 
 class AkShareNewsLoader(BaseNewsLoader):
-    """AkShare新闻数据加载器，实现了NewsPolicyBaseLoader接口。
-    """
+    """AkShare新闻数据加载器，实现了NewsPolicyBaseLoader接口。"""
 
     def __init__(self):
         """初始化AkShare新闻加载器"""
 
     def fetch_latest_news(
-        self, start_date: str | None = None, end_date: str | None = None, **kwargs,
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
     ) -> list[dict[str, Any]]:
         """从AkShare获取新闻数据。
         注意：AkShare 的部分新闻接口不支持按日期范围精确查询，

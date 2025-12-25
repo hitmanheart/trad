@@ -48,7 +48,9 @@ def test_unified_download_dry_run_returns_expected_keys():
     from zservices.data.data_operation_service import DataOperationService
 
     service = DataOperationService()
-    with patch("zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()):
+    with patch(
+        "zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()
+    ):
         result = service.trigger_unified_download(dry_run=True)
 
     assert isinstance(result, dict)
@@ -71,7 +73,9 @@ def test_unified_download_execute_gap_only_fields_present():
     from zservices.data.data_operation_service import DataOperationService
 
     service = DataOperationService()
-    with patch("zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()):
+    with patch(
+        "zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()
+    ):
         result = service.trigger_unified_download(dry_run=False)
 
     assert isinstance(result, dict)

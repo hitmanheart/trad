@@ -9,7 +9,9 @@ from typing import Any
 class ConfigFieldValidator:
     """配置字段验证器，处理基础字段验证逻辑"""
 
-    def validate_required_fields(self, config: dict[str, Any], required_fields: list[str]) -> list[str]:
+    def validate_required_fields(
+        self, config: dict[str, Any], required_fields: list[str]
+    ) -> list[str]:
         """验证必填字段
 
         Args:
@@ -30,7 +32,9 @@ class ConfigFieldValidator:
 
         return errors
 
-    def validate_field_types(self, config: dict[str, Any], type_rules: dict[str, type]) -> list[str]:
+    def validate_field_types(
+        self, config: dict[str, Any], type_rules: dict[str, type]
+    ) -> list[str]:
         """验证字段类型
 
         Args:
@@ -53,8 +57,9 @@ class ConfigFieldValidator:
 
         return errors
 
-    def validate_numeric_ranges(self, config: dict[str, Any],
-                              range_rules: dict[str, dict[str, float]]) -> list[str]:
+    def validate_numeric_ranges(
+        self, config: dict[str, Any], range_rules: dict[str, dict[str, float]]
+    ) -> list[str]:
         """验证数值范围
 
         Args:
@@ -85,8 +90,9 @@ class ConfigFieldValidator:
 
         return errors
 
-    def validate_enum_values(self, config: dict[str, Any],
-                           enum_rules: dict[str, list[Any]]) -> list[str]:
+    def validate_enum_values(
+        self, config: dict[str, Any], enum_rules: dict[str, list[Any]]
+    ) -> list[str]:
         """验证枚举值
 
         Args:
@@ -108,8 +114,9 @@ class ConfigFieldValidator:
 
         return errors
 
-    def validate_string_patterns(self, config: dict[str, Any],
-                               pattern_rules: dict[str, str]) -> list[str]:
+    def validate_string_patterns(
+        self, config: dict[str, Any], pattern_rules: dict[str, str]
+    ) -> list[str]:
         """验证字符串模式
 
         Args:

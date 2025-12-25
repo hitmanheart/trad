@@ -76,12 +76,14 @@ class PositionSizer:
 
             # 6. 组合优化逻辑
             optimized_positions = self._apply_portfolio_optimization(
-                final_positions, adjusted_signals,
+                final_positions,
+                adjusted_signals,
             )
 
             # 7. 转换为DataFrame格式
             final_positions_df = pd.DataFrame(
-                list(optimized_positions.items()), columns=["symbol", "target_position"],
+                list(optimized_positions.items()),
+                columns=["symbol", "target_position"],
             )
 
             self.logger.info(f"最终仓位计算完成，共{len(final_positions_df)}个标的")
@@ -93,7 +95,9 @@ class PositionSizer:
             return pd.DataFrame(columns=["symbol", "target_position"])
 
     def _apply_portfolio_optimization(
-        self, positions: dict[str, float], signals: pd.DataFrame,
+        self,
+        positions: dict[str, float],
+        signals: pd.DataFrame,
     ) -> dict[str, float]:
         """应用组合优化算法调整仓位。
 
@@ -143,7 +147,10 @@ class PositionSizer:
             return positions
 
     def _mean_variance_optimization(
-        self, symbols: list, weights: np.ndarray, signals: pd.DataFrame,
+        self,
+        symbols: list,
+        weights: np.ndarray,
+        signals: pd.DataFrame,
     ) -> np.ndarray:
         """均值方差优化算法。
 
@@ -187,7 +194,11 @@ class PositionSizer:
 
             # 优化求解
             result = minimize(
-                objective, weights, method="SLSQP", bounds=bounds, constraints=constraints,
+                objective,
+                weights,
+                method="SLSQP",
+                bounds=bounds,
+                constraints=constraints,
             )
 
             if result.success:

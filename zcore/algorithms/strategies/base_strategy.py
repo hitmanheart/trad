@@ -4,8 +4,7 @@ from typing import Any
 
 
 class BaseStrategy(ABC):
-    """所有策略的抽象基类.
-    """
+    """所有策略的抽象基类."""
 
     def __init__(self, config: dict):
         """初始化策略.
@@ -20,7 +19,10 @@ class BaseStrategy(ABC):
 
     @abstractmethod
     def generate_signals(
-        self, timestamp: datetime, market_snapshot: dict[str, Any], market_data: Any,
+        self,
+        timestamp: datetime,
+        market_snapshot: dict[str, Any],
+        market_data: Any,
     ) -> dict[str, float]:
         """根据市场数据生成交易信号.
 

@@ -34,7 +34,9 @@ def get_stock_symbols_for_download() -> list[str]:
             _module_logger.info(f"✅ 初始化完成，data_loader = {spm.data_loader}")
 
         stock_pool = spm.get_stock_pool(lightweight=True)
-        _module_logger.info(f"✅ 获取股票池，行数 = {len(stock_pool) if stock_pool is not None else 0}")
+        _module_logger.info(
+            f"✅ 获取股票池，行数 = {len(stock_pool) if stock_pool is not None else 0}"
+        )
 
         if stock_pool is not None and not stock_pool.empty:
             symbols = stock_pool["symbol"].tolist()
@@ -49,6 +51,7 @@ def get_stock_symbols_for_download() -> list[str]:
         _module_logger.error(f"❌ 获取股票池失败: {e}", exc_info=True)
         # ✅ 在Streamlit界面显示详细错误
         import traceback
+
         error_detail = traceback.format_exc()
         st.error(f"获取股票池失败: {str(e)}")
         with st.expander("查看详细错误"):
@@ -124,8 +127,7 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
         # 开始下载
         with st.spinner(f"🔄 正在下载近{years}年数据..."):
             result = web_service.download_initial_data(
-                years=years,
-                progress_callback=progress_callback
+                years=years, progress_callback=progress_callback
             )
 
         # 清除进度显示
@@ -154,7 +156,8 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
                             st.success(f"✅ {data_type}: 全部成功 ({success_count}/{total_count})")
                         else:
                             st.warning(
-                                f"⚠️ {data_type}: 成功 {success_count}, 失败 {failed_count} ({success_count}/{total_count})"
+                                f"⚠️ {data_type}: 成功 {success_count}, "
+                                f"失败 {failed_count} ({success_count}/{total_count})"
                             )
 
             st.info("💡 数据已保存到 trad_data/unified/ 目录")
@@ -169,6 +172,7 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
         st.error(f"❌ **初始数据下载失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
             import traceback
+
             st.code(traceback.format_exc())
 
 
@@ -206,7 +210,9 @@ def execute_unified_data_download(data_adapter=None) -> None:
         with col1:
             st.info("💡 **已强制刷新分析**: 每次点击都会重新计算缺口")
         with col2:
-            if st.button("🔄 强制刷新", key="force_refresh_gap_analysis", help="清除所有缓存并重新分析"):
+            if st.button(
+                "🔄 强制刷新", key="force_refresh_gap_analysis", help="清除所有缓存并重新分析"
+            ):
                 # 清除所有可能的缓存
                 for key in ["gap_analysis_result", "show_download_confirmation", "analyzing_gaps"]:
                     if key in st.session_state:
@@ -223,7 +229,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
 
             # ✅ 计算近3年日期范围（从今日往前推3年）
             end_date = datetime.now()
-            start_date = end_date - timedelta(days=3*365)  # 3年
+            start_date = end_date - timedelta(days=3 * 365)  # 3年
             start_date_str = start_date.strftime("%Y-%m-%d")
             end_date_str = end_date.strftime("%Y-%m-%d")
 
@@ -236,7 +242,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
                 enable_integrity_check=True,
                 use_cache=False,
                 start_date=start_date_str,  # ✅ 添加开始日期
-                end_date=end_date_str,      # ✅ 添加结束日期
+                end_date=end_date_str,  # ✅ 添加结束日期
             )
 
             if not orchestration_result.get("success", False):
@@ -254,6 +260,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
 
         # ✅ 显示调试信息（临时）
         from datetime import datetime
+
         st.info(f"🔍 **调试**: 本次分析时间 {datetime.now().strftime('%H:%M:%S')}")
 
         # 从 session_state 读取分析结果
@@ -270,7 +277,11 @@ def execute_unified_data_download(data_adapter=None) -> None:
         _module_logger.info(f"   预估时间: {summary['total_estimated_time_minutes']:.1f} 分钟")
         _module_logger.info(f"   预估数据量: {summary['total_estimated_volume_mb']} MB")
         _module_logger.info(f"   数据类型数: {summary['data_types_count']}")
-        _module_logger.info(f"   Gate状态: PASS={gate_summary['pass_count']}, WARN={gate_summary['warn_count']}, BLOCK={gate_summary['block_count']}")
+        _module_logger.info(
+            f"   Gate状态: PASS={gate_summary['pass_count']}, "
+            f"WARN={gate_summary['warn_count']}, "
+            f"BLOCK={gate_summary['block_count']}"
+        )
 
         # 打印每种数据类型的缺口数
         _module_logger.info("   各数据类型缺口分布:")
@@ -316,8 +327,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
 
         if gate_summary["block_count"] > 0:
             st.error(
-                f"⚠️ 有 {gate_summary['block_count']} 种数据类型被Gate阻塞，"
-                "请检查后再决定是否下载。"
+                f"⚠️ 有 {gate_summary['block_count']} 种数据类型被Gate阻塞，请检查后再决定是否下载。"
             )
 
         st.warning(
@@ -393,6 +403,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
         st.error(f"❌ 智能下载失败: {str(e)}")
         with st.expander("查看详细错误信息"):
             import traceback
+
             st.code(traceback.format_exc())
 
 
@@ -410,12 +421,12 @@ def _create_background_download_task(summary: dict) -> None:
         task_id = task_manager.create_task(
             task_type="data_download",
             metadata={
-                "total_gaps": summary['total_gaps'],
-                "estimated_time_minutes": summary['total_estimated_time_minutes'],
-                "estimated_volume_mb": summary['total_estimated_volume_mb'],
-                "data_types_count": summary['data_types_count'],
+                "total_gaps": summary["total_gaps"],
+                "estimated_time_minutes": summary["total_estimated_time_minutes"],
+                "estimated_volume_mb": summary["total_estimated_volume_mb"],
+                "data_types_count": summary["data_types_count"],
                 "trigger_source": "web_ui",
-            }
+            },
         )
 
         _module_logger.info(f"创建后台下载任务成功: {task_id}")
@@ -451,6 +462,7 @@ def _create_background_download_task(summary: dict) -> None:
         st.error(f"❌ **创建下载任务失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
             import traceback
+
             st.code(traceback.format_exc())
 
 
@@ -472,11 +484,10 @@ def _start_sync_download() -> None:
 
         # 创建进度容器
         progress_container = st.empty()
-        status_container = st.empty()
 
         with progress_container:
             st.info("🔄 **正在下载数据，请稍候...**")
-            progress_bar = st.progress(0)
+            st.progress(0)
 
         try:
             # 调用统一的下载任务
@@ -492,8 +503,7 @@ def _start_sync_download() -> None:
             if download_result["success"]:
                 # 显示成功信息
                 st.success(
-                    f"✅ **数据下载完成！**\n\n"
-                    f"耗时：{download_result['duration_minutes']:.1f} 分钟"
+                    f"✅ **数据下载完成！**\n\n耗时：{download_result['duration_minutes']:.1f} 分钟"
                 )
 
                 # 显示下载详情
@@ -511,7 +521,11 @@ def _start_sync_download() -> None:
                     with st.expander("📊 各数据类型下载详情", expanded=False):
                         for data_type, detail in download_details.items():
                             if detail.get("skipped"):
-                                reason = "分析失败" if detail.get("reason") == "analysis_failed" else "无缺口"
+                                reason = (
+                                    "分析失败"
+                                    if detail.get("reason") == "analysis_failed"
+                                    else "无缺口"
+                                )
                                 st.info(f"⏭️ {data_type}: 跳过 ({reason})")
                             elif detail.get("success"):
                                 st.success(
@@ -536,6 +550,7 @@ def _start_sync_download() -> None:
             st.error(f"❌ **调用下载任务失败**\n\n{str(e)}")
             with st.expander("查看详细错误"):
                 import traceback
+
                 st.code(traceback.format_exc())
 
     except Exception as e:
@@ -607,7 +622,7 @@ def execute_today_data_update() -> None:
 
         # 检查今日是否已下载
         today_status = web_service.get_today_status()
-        today = datetime.now().strftime('%Y-%m-%d')
+        today = datetime.now().strftime("%Y-%m-%d")
 
         if today_status.get("is_completed"):
             st.success(
@@ -619,6 +634,7 @@ def execute_today_data_update() -> None:
 
         # 检查今天是否为交易日
         from zservices.trading.calendar_service import get_calendar_service
+
         calendar = get_calendar_service()
 
         if not calendar.is_trading_day(today):
@@ -673,6 +689,7 @@ def execute_today_data_update() -> None:
         st.error(f"❌ **今日数据更新失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
             import traceback
+
             st.code(traceback.format_exc())
 
 
@@ -710,10 +727,7 @@ def execute_fill_missing_data() -> None:
             return
 
         # 显示缺失数据信息（显著展示）
-        st.warning(
-            f"⚠️ **发现 {missing_count} 个缺失交易日**\n\n"
-            f"建议立即补全以保证数据完整性"
-        )
+        st.warning(f"⚠️ **发现 {missing_count} 个缺失交易日**\n\n建议立即补全以保证数据完整性")
 
         # 显著展示缺失日期
         with st.container():
@@ -794,4 +808,5 @@ def execute_fill_missing_data() -> None:
         st.error(f"❌ **补全缺失数据失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
             import traceback
+
             st.code(traceback.format_exc())

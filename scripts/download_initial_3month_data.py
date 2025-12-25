@@ -29,8 +29,7 @@ from zservices.data.unified_symbol_service import get_unified_symbol_service
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -41,13 +40,11 @@ DATA_TYPES_CONFIG = [
     {"data_type": DataType.STOCK, "name": "股票日线数据", "priority": 1},
     {"data_type": DataType.INDEX_DAILY, "name": "指数日线数据", "priority": 1},
     {"data_type": DataType.FUND_DATA, "name": "资金数据", "priority": 1},
-
     # 增强数据（4种）
     {"data_type": DataType.STOCK_TECHNICAL, "name": "技术指标数据", "priority": 2},
     {"data_type": DataType.DRAGON_TIGER_LIST, "name": "龙虎榜数据", "priority": 2},
     {"data_type": DataType.ENHANCED_MONEY_FLOW, "name": "增强资金流数据", "priority": 2},
     {"data_type": DataType.INSTITUTIONAL_FLOW, "name": "机构资金流数据", "priority": 2},
-
     # 基本面数据（3种）
     {"data_type": DataType.STOCK_FUNDAMENTAL, "name": "基本面指标数据", "priority": 3},
     {"data_type": DataType.STOCK_BASIC, "name": "股票基本信息", "priority": 3},
@@ -110,11 +107,11 @@ def download_data_by_type(
     Returns:
         dict: 下载结果
     """
-    logger.info(f"\n{'='*60}")
+    logger.info(f"\n{'=' * 60}")
     logger.info(f"开始下载: {data_type.value}")
     logger.info(f"标的数量: {len(symbols)}")
     logger.info(f"日期范围: {start_date} 至 {end_date}")
-    logger.info(f"{'='*60}")
+    logger.info(f"{'=' * 60}")
 
     try:
         # 记录审计日志
@@ -291,10 +288,7 @@ def main():
                 f"耗时 {result['duration']:.1f}秒"
             )
         else:
-            logger.info(
-                f"  ❌ {result['data_type']}: "
-                f"{result.get('error', '未知错误')}"
-            )
+            logger.info(f"  ❌ {result['data_type']}: {result.get('error', '未知错误')}")
 
     # 记录审计日志
     audit_logger.log(

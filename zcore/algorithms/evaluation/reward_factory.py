@@ -42,7 +42,10 @@ class RewardFunctionFactory:
     }
 
     def _create_instance(
-        self, function_type: str, parameters: dict[str, Any] | None = None, **kwargs,
+        self,
+        function_type: str,
+        parameters: dict[str, Any] | None = None,
+        **kwargs,
     ) -> Any:
         """创建奖励函数实例
 
@@ -60,8 +63,11 @@ class RewardFunctionFactory:
             raise ValueError(f"不支持的奖励函数类型: {function_type}")
 
         # 安全访问function_class
-        function_class = (self._FUNCTION_CLASSES.get(function_type)
-                         if hasattr(self, "_FUNCTION_CLASSES") else None)
+        function_class = (
+            self._FUNCTION_CLASSES.get(function_type)
+            if hasattr(self, "_FUNCTION_CLASSES")
+            else None
+        )
         if function_class is None:
             raise ValueError(f"无法创建奖励函数类型: {function_type}")
 
@@ -99,7 +105,8 @@ class RewardFunctionFactory:
         return rewards
 
     def create_preset_registry(
-        self, trader_types: list | None = None,
+        self,
+        trader_types: list | None = None,
     ) -> Any:
         """创建预设注册表"""
         try:
@@ -123,7 +130,9 @@ class RewardFunctionFactory:
             return None
 
     def create_function(
-        self, function_type: str, parameters: dict[str, Any] | None = None,
+        self,
+        function_type: str,
+        parameters: dict[str, Any] | None = None,
     ) -> Any:
         """创建奖励函数实例"""
         return self.create(function_type=function_type, parameters=parameters)
@@ -200,7 +209,9 @@ class RewardFunctionFactory:
         # 这是一个简化的注册方法
 
     def create_trader_type_registry(
-        self, trader_type: str, base_preset: str = "balanced",
+        self,
+        trader_type: str,
+        base_preset: str = "balanced",
     ) -> Any:
         """为特定交易者类型创建优化的注册表"""
         try:
@@ -228,7 +239,8 @@ class RewardFunctionFactory:
             return None
 
     def create_custom_registry(
-        self, function_configs: list[dict[str, Any]],
+        self,
+        function_configs: list[dict[str, Any]],
     ) -> Any:
         """使用自定义配置创建注册表"""
         # 创建简单的注册表对象

@@ -70,6 +70,7 @@ class TestIndicatorServiceContract:
             # 验证注册的服务名称 - 修复：使用接口类型而不是字符串
             register_calls = self.container.register.call_args_list
             from share.interfaces import IIndicatorCalculator
+
             service_keys = [call[0][0] for call in register_calls]
             assert IIndicatorCalculator in service_keys
 
@@ -81,6 +82,7 @@ class TestIndicatorServiceContract:
         # 获取注册的工厂函数 - 修复：使用接口类型而不是字符串
         register_calls = self.container.register.call_args_list
         from share.interfaces import IIndicatorCalculator
+
         indicator_call = None
         for call in register_calls:
             if call[0][0] == IIndicatorCalculator:
@@ -104,6 +106,7 @@ class TestIndicatorServiceContract:
         # 获取注册的工厂函数 - 修复：使用接口类型而不是字符串
         register_calls = self.container.register.call_args_list
         from share.interfaces import IIndicatorCalculator
+
         indicator_call = None
         for call in register_calls:
             if call[0][0] == IIndicatorCalculator:
@@ -131,6 +134,7 @@ class TestIndicatorServiceContract:
             # 获取注册的工厂函数 - 修复：使用接口类型而不是字符串
             register_calls = self.container.register.call_args_list
             from share.interfaces import IIndicatorCalculator
+
             indicator_call = None
             for call in register_calls:
                 if call[0][0] == IIndicatorCalculator:
@@ -154,6 +158,7 @@ class TestApplicationConfigContract:
         """测试前设置"""
         # 重置所有单例和工厂状态
         from ..base.test_mixins import TestSetupMixin
+
         mixin = TestSetupMixin()
         mixin.reset_singletons()
 

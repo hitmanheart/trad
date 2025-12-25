@@ -104,7 +104,8 @@ class TrainingEvaluatorSelector:
 
         # 保持向后兼容：添加传统函数式奖励函数
         def risk_adjusted_return_reward(
-            returns: list[float], risk_free_rate: float = 0.02,
+            returns: list[float],
+            risk_free_rate: float = 0.02,
         ) -> float:
             if not returns:
                 return 0.0
@@ -157,7 +158,9 @@ class TrainingEvaluatorSelector:
             return {}
 
         test_stocks = np.random.choice(
-            stock_pool, size=min(len(stock_pool), 20), replace=False,
+            stock_pool,
+            size=min(len(stock_pool), 20),
+            replace=False,
         ).tolist()
 
         test_data = {}
@@ -237,7 +240,9 @@ class TrainingEvaluatorSelector:
             return {}
 
         sorted_strategies = sorted(
-            strategy_performance.items(), key=lambda item: item[1]["score"], reverse=True,
+            strategy_performance.items(),
+            key=lambda item: item[1]["score"],
+            reverse=True,
         )
 
         if sorted_strategies:

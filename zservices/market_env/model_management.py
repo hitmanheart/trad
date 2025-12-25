@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class ModelVersion:
     """模型版本信息"""
+
     version_id: str
     model_type: str
     config_hash: str
@@ -42,6 +43,7 @@ class ModelVersion:
 @dataclass
 class TrainingJob:
     """训练任务信息"""
+
     job_id: str
     model_type: str
     config: dict[str, Any]
@@ -58,6 +60,7 @@ class TrainingJob:
 @dataclass
 class ModelEvaluation:
     """模型评估结果"""
+
     version_id: str
     evaluation_id: str
     evaluation_type: str  # validation, test, production
@@ -126,7 +129,7 @@ class ModelRegistry:
         """获取最佳模型版本"""
 
         best_version = None
-        best_score = -float('inf')
+        best_score = -float("inf")
 
         for version in self.versions.values():
             if version.model_type != model_type:
@@ -134,7 +137,8 @@ class ModelRegistry:
 
             # 查找对应的评估结果
             version_evaluations = [
-                e for e in self.evaluations.values()
+                e
+                for e in self.evaluations.values()
                 if e.version_id == version.version_id and e.evaluation_type == evaluation_type
             ]
 
@@ -166,7 +170,8 @@ class ModelRegistry:
 
             # 删除相关评估
             evaluations_to_delete = [
-                eval_id for eval_id, evaluation in self.evaluations.items()
+                eval_id
+                for eval_id, evaluation in self.evaluations.items()
                 if evaluation.version_id == version_id
             ]
             for eval_id in evaluations_to_delete:
@@ -221,10 +226,7 @@ class ModelRegistry:
 
     def get_evaluations(self, version_id: str) -> list[ModelEvaluation]:
         """获取模型的评估结果"""
-        return [
-            e for e in self.evaluations.values()
-            if e.version_id == version_id
-        ]
+        return [e for e in self.evaluations.values() if e.version_id == version_id]
 
     def _get_model_path(self, version_id: str) -> Path:
         """获取模型文件路径"""
@@ -236,12 +238,12 @@ class ModelRegistry:
             return {}
 
         try:
-            with open(self.versions_file, encoding='utf-8') as f:
+            with open(self.versions_file, encoding="utf-8") as f:
                 data = json.load(f)
 
             versions = {}
             for version_id, version_data in data.items():
-                version_data['created_at'] = datetime.fromisoformat(version_data['created_at'])
+                version_data["created_at"] = datetime.fromisoformat(version_data["created_at"])
                 versions[version_id] = ModelVersion(**version_data)
 
             return versions
@@ -255,10 +257,10 @@ class ModelRegistry:
             data = {}
             for version_id, version in self.versions.items():
                 version_dict = asdict(version)
-                version_dict['created_at'] = version.created_at.isoformat()
+                version_dict["created_at"] = version.created_at.isoformat()
                 data[version_id] = version_dict
 
-            with open(self.versions_file, 'w', encoding='utf-8') as f:
+            with open(self.versions_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
         except Exception as e:
             logger.error(f"保存版本信息失败: {e}")
@@ -269,16 +271,16 @@ class ModelRegistry:
             return {}
 
         try:
-            with open(self.jobs_file, encoding='utf-8') as f:
+            with open(self.jobs_file, encoding="utf-8") as f:
                 data = json.load(f)
 
             jobs = {}
             for job_id, job_data in data.items():
-                job_data['created_at'] = datetime.fromisoformat(job_data['created_at'])
-                if job_data.get('started_at'):
-                    job_data['started_at'] = datetime.fromisoformat(job_data['started_at'])
-                if job_data.get('completed_at'):
-                    job_data['completed_at'] = datetime.fromisoformat(job_data['completed_at'])
+                job_data["created_at"] = datetime.fromisoformat(job_data["created_at"])
+                if job_data.get("started_at"):
+                    job_data["started_at"] = datetime.fromisoformat(job_data["started_at"])
+                if job_data.get("completed_at"):
+                    job_data["completed_at"] = datetime.fromisoformat(job_data["completed_at"])
                 jobs[job_id] = TrainingJob(**job_data)
 
             return jobs
@@ -292,14 +294,14 @@ class ModelRegistry:
             data = {}
             for job_id, job in self.training_jobs.items():
                 job_dict = asdict(job)
-                job_dict['created_at'] = job.created_at.isoformat()
+                job_dict["created_at"] = job.created_at.isoformat()
                 if job.started_at:
-                    job_dict['started_at'] = job.started_at.isoformat()
+                    job_dict["started_at"] = job.started_at.isoformat()
                 if job.completed_at:
-                    job_dict['completed_at'] = job.completed_at.isoformat()
+                    job_dict["completed_at"] = job.completed_at.isoformat()
                 data[job_id] = job_dict
 
-            with open(self.jobs_file, 'w', encoding='utf-8') as f:
+            with open(self.jobs_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
         except Exception as e:
             logger.error(f"保存训练任务失败: {e}")
@@ -310,12 +312,12 @@ class ModelRegistry:
             return {}
 
         try:
-            with open(self.evaluations_file, encoding='utf-8') as f:
+            with open(self.evaluations_file, encoding="utf-8") as f:
                 data = json.load(f)
 
             evaluations = {}
             for eval_id, eval_data in data.items():
-                eval_data['evaluation_time'] = datetime.fromisoformat(eval_data['evaluation_time'])
+                eval_data["evaluation_time"] = datetime.fromisoformat(eval_data["evaluation_time"])
                 evaluations[eval_id] = ModelEvaluation(**eval_data)
 
             return evaluations
@@ -329,10 +331,10 @@ class ModelRegistry:
             data = {}
             for eval_id, evaluation in self.evaluations.items():
                 eval_dict = asdict(evaluation)
-                eval_dict['evaluation_time'] = evaluation.evaluation_time.isoformat()
+                eval_dict["evaluation_time"] = evaluation.evaluation_time.isoformat()
                 data[eval_id] = eval_dict
 
-            with open(self.evaluations_file, 'w', encoding='utf-8') as f:
+            with open(self.evaluations_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
         except Exception as e:
             logger.error(f"保存评估结果失败: {e}")
@@ -377,10 +379,13 @@ class ModelManager:
 
         try:
             # 更新任务状态
-            self.registry.update_training_job(job_id, {
-                'status': 'running',
-                'started_at': datetime.now(),
-            })
+            self.registry.update_training_job(
+                job_id,
+                {
+                    "status": "running",
+                    "started_at": datetime.now(),
+                },
+            )
 
             # 创建模型实例
             model = KMeansTransformerModel(model_config)
@@ -423,13 +428,16 @@ class ModelManager:
                 self._evaluate_model(version_id, validation_data, "validation")
 
             # 更新任务状态
-            self.registry.update_training_job(job_id, {
-                'status': 'completed',
-                'completed_at': datetime.now(),
-                'progress': 1.0,
-                'metrics': asdict(metrics),
-                'output_version_id': version_id,
-            })
+            self.registry.update_training_job(
+                job_id,
+                {
+                    "status": "completed",
+                    "completed_at": datetime.now(),
+                    "progress": 1.0,
+                    "metrics": asdict(metrics),
+                    "output_version_id": version_id,
+                },
+            )
 
             logger.info(f"模型训练完成，版本ID: {version_id}")
             return version_id
@@ -438,11 +446,14 @@ class ModelManager:
             logger.error(f"模型训练失败: {e}")
 
             # 更新任务状态
-            self.registry.update_training_job(job_id, {
-                'status': 'failed',
-                'completed_at': datetime.now(),
-                'error_message': str(e),
-            })
+            self.registry.update_training_job(
+                job_id,
+                {
+                    "status": "failed",
+                    "completed_at": datetime.now(),
+                    "error_message": str(e),
+                },
+            )
 
             raise
 
@@ -461,7 +472,7 @@ class ModelManager:
 
         try:
             # 重建配置
-            config_data = version.performance_metrics.get('config', {})
+            config_data = version.performance_metrics.get("config", {})
             if isinstance(config_data, dict):
                 config = ModelConfig(**config_data)
             else:
@@ -497,7 +508,7 @@ class ModelManager:
         """比较多个模型"""
 
         if metrics is None:
-            metrics = ['accuracy', 'precision', 'recall', 'f1_score']
+            metrics = ["accuracy", "precision", "recall", "f1_score"]
 
         results = {}
 
@@ -511,8 +522,7 @@ class ModelManager:
                 evaluation = self._evaluate_model(version_id, test_data, "comparison")
                 if evaluation:
                     results[version_id] = {
-                        metric: evaluation.metrics.get(metric, 0.0)
-                        for metric in metrics
+                        metric: evaluation.metrics.get(metric, 0.0) for metric in metrics
                     }
             except Exception as e:
                 logger.error(f"评估模型 {version_id} 失败: {e}")
@@ -538,10 +548,10 @@ class ModelManager:
         evaluations = self.registry.get_evaluations(version_id)
 
         return {
-            'version': asdict(version),
-            'training_job': asdict(training_job) if training_job else None,
-            'evaluations': [asdict(e) for e in evaluations],
-            'model_path': str(self.models_dir / f"{version_id}.pkl"),
+            "version": asdict(version),
+            "training_job": asdict(training_job) if training_job else None,
+            "evaluations": [asdict(e) for e in evaluations],
+            "model_path": str(self.models_dir / f"{version_id}.pkl"),
         }
 
     def cleanup_old_models(self, keep_count: int = 5) -> int:
@@ -583,11 +593,11 @@ class ModelManager:
 
             # 导出元数据
             metadata = {
-                'version': asdict(version),
-                'lineage': self.get_model_lineage(version_id),
+                "version": asdict(version),
+                "lineage": self.get_model_lineage(version_id),
             }
 
-            with open(export_dir / f"{version_id}_metadata.json", 'w', encoding='utf-8') as f:
+            with open(export_dir / f"{version_id}_metadata.json", "w", encoding="utf-8") as f:
                 json.dump(metadata, f, indent=2, ensure_ascii=False, default=str)
 
             logger.info(f"模型导出成功: {export_path}")
@@ -613,11 +623,11 @@ class ModelManager:
             version_id = metadata_file.stem.replace("_metadata", "")
 
             # 加载元数据
-            with open(metadata_file, encoding='utf-8') as f:
+            with open(metadata_file, encoding="utf-8") as f:
                 metadata = json.load(f)
 
-            version_data = metadata['version']
-            version_data['created_at'] = datetime.fromisoformat(version_data['created_at'])
+            version_data = metadata["version"]
+            version_data["created_at"] = datetime.fromisoformat(version_data["created_at"])
             version = ModelVersion(**version_data)
 
             # 复制模型文件
@@ -698,7 +708,7 @@ class ModelManager:
             )
 
             # 生成评估ID
-            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             eval_id = f"eval_{version_id}_{evaluation_type}_{timestamp}"
 
             # 创建评估结果
@@ -710,7 +720,7 @@ class ModelManager:
                 metrics=metrics,
                 evaluation_time=datetime.now(),
                 environment_breakdown={},  # 简化实现
-                feature_importance={},     # 简化实现
+                feature_importance={},  # 简化实现
             )
 
             # 保存评估结果
@@ -732,23 +742,23 @@ class ModelManager:
 
         # 简化实现，计算基本指标
         metrics = {
-            'sample_count': len(cluster_labels),
-            'cluster_count': len(np.unique(cluster_labels)),
-            'avg_confidence': float(np.mean(np.max(transformer_probs, axis=1))),
-            'min_confidence': float(np.min(np.max(transformer_probs, axis=1))),
-            'max_confidence': float(np.max(np.max(transformer_probs, axis=1))),
+            "sample_count": len(cluster_labels),
+            "cluster_count": len(np.unique(cluster_labels)),
+            "avg_confidence": float(np.mean(np.max(transformer_probs, axis=1))),
+            "min_confidence": float(np.min(np.max(transformer_probs, axis=1))),
+            "max_confidence": float(np.max(np.max(transformer_probs, axis=1))),
         }
 
         # 如果有真实标签，计算更多指标
-        if 'true_label' in test_data.columns:
+        if "true_label" in test_data.columns:
             # 修复：移除未使用的true_labels变量
             # true_labels = test_data['true_label'].values
 
             # 计算准确率（需要标签映射）
             # 这里简化处理
-            metrics['accuracy'] = 0.8  # 占位值
-            metrics['precision'] = 0.75
-            metrics['recall'] = 0.82
-            metrics['f1_score'] = 0.78
+            metrics["accuracy"] = 0.8  # 占位值
+            metrics["precision"] = 0.75
+            metrics["recall"] = 0.82
+            metrics["f1_score"] = 0.78
 
         return metrics

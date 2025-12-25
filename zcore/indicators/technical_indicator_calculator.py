@@ -55,7 +55,9 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         self._data_manager = data_manager
 
     def calculate_single_indicator(
-        self, data: pd.DataFrame, config: dict[str, Any],
+        self,
+        data: pd.DataFrame,
+        config: dict[str, Any],
     ) -> pd.DataFrame:
         """计算单个技术指标
 
@@ -93,7 +95,9 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             raise ValueError(f"计算指标 {config['name']} 时出错: {e!s}") from e
 
     def calculate_multiple_indicators(
-        self, data: pd.DataFrame, configs: list[dict[str, Any]],
+        self,
+        data: pd.DataFrame,
+        configs: list[dict[str, Any]],
     ) -> dict[str, pd.DataFrame]:
         """计算多个技术指标
 
@@ -148,7 +152,11 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             future_to_symbol = {}
             for symbol in symbols:
                 future = executor.submit(
-                    self._calculate_single_symbol, symbol, configs, start_date, end_date,
+                    self._calculate_single_symbol,
+                    symbol,
+                    configs,
+                    start_date,
+                    end_date,
                 )
                 future_to_symbol[future] = symbol
 
@@ -166,7 +174,10 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         return results
 
     def calculate_indicator(
-        self, data: pd.DataFrame, indicator_name: str, **params,
+        self,
+        data: pd.DataFrame,
+        indicator_name: str,
+        **params,
     ) -> pd.DataFrame:
         """计算单一技术指标
 
@@ -197,7 +208,9 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             raise ValueError(f"计算指标 {indicator_name} 时出错: {e!s}") from e
 
     def calculate_indicators(
-        self, data: pd.DataFrame, indicators: dict[str, dict[str, Any]],
+        self,
+        data: pd.DataFrame,
+        indicators: dict[str, dict[str, Any]],
     ) -> pd.DataFrame:
         """批量计算多个技术指标
 

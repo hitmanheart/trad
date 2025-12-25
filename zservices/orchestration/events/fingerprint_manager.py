@@ -52,6 +52,7 @@ class FileFingerprint:
 
 class FingerprintManager:
     """文件指纹管理器"""
+
     """功能:
     1. 高效生成文件指纹
     2. 智能缓存策略

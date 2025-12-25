@@ -46,7 +46,7 @@ def _normalize_signature(text: str, *, max_len: int = 200) -> str:
     text = re.sub(r"\b\d+\b", "N", text)
     # Long quoted payloads tend to include paths or big dicts.
     text = re.sub(r"'[^']{30,}'", "'<long>'", text)
-    text = re.sub(r"\"[^\"]{30,}\"", "\"<long>\"", text)
+    text = re.sub(r"\"[^\"]{30,}\"", '"<long>"', text)
     return text[:max_len]
 
 
@@ -78,7 +78,7 @@ def summarize(items: list[FailItem], *, top: int) -> dict:
     by_loc = collections.Counter(i.node_key or "<unknown>" for i in items)
     by_sig = collections.Counter(_normalize_signature(i.message) for i in items if i.message)
 
-    coarse = collections.Counter()
+    coarse: collections.Counter[str] = collections.Counter()
     for i in items:
         key = i.node_key or "<unknown>"
         if "/" in key or key.endswith(".py"):
@@ -90,7 +90,7 @@ def summarize(items: list[FailItem], *, top: int) -> dict:
         coarse[key] += 1
 
     # tests.* area clustering (useful for planning)
-    tests_area = collections.Counter()
+    tests_area: collections.Counter[str] = collections.Counter()
     for i in items:
         key = i.node_key or ""
         if key.startswith("tests."):

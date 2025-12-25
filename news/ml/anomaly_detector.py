@@ -1,5 +1,4 @@
-"""新闻政策异常检测模型？实时异常事件预警系统？
-"""
+"""新闻政策异常检测模型？实时异常事件预警系统？"""
 
 import logging
 from collections import deque
@@ -61,7 +60,8 @@ class NewsAnomalyDetector:
         self.contamination = contamination
         self.random_state = random_state
         self.isolation_forest = IsolationForest(
-            contamination=self.contamination, random_state=self.random_state,
+            contamination=self.contamination,
+            random_state=self.random_state,
         )
         self.scaler = StandardScaler()
         self.pca = PCA(n_components=0.95)

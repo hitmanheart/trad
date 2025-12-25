@@ -8,22 +8,19 @@ import logging
 import sys
 from pathlib import Path
 
-# 添加项目根目录到路径
-project_root = Path(__file__).parent.parent
-sys.path.insert(0, str(project_root))
-
-from trad_data.metadata.manager_factory import MetaManagerFactory
-
 # 配置日志
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 
 def rebuild_metadata():
     """重建所有元数据"""
+    # 添加项目根目录到路径（脚本工具：避免要求用户手动设置 PYTHONPATH）
+    project_root = Path(__file__).parent.parent
+    sys.path.insert(0, str(project_root))
+
+    # 需要先添加路径再导入项目模块
+    from trad_data.metadata.manager_factory import MetaManagerFactory
 
     data_types = ["stock", "index_daily", "fund_data", "stock_technical"]
 
@@ -51,8 +48,8 @@ def rebuild_metadata():
 
             # 获取统计信息
             metadata = manager.get_metadata()
-            symbol_count = len(metadata.get('symbol_index', {}))
-            total_size_mb = metadata.get('statistics', {}).get('total_size_mb', 0)
+            symbol_count = len(metadata.get("symbol_index", {}))
+            total_size_mb = metadata.get("statistics", {}).get("total_size_mb", 0)
 
             print(f"✅ {data_type} 元数据已重建")
             print(f"   - 标的数量: {symbol_count}")

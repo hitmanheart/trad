@@ -13,19 +13,9 @@ class TestVisualizationManager(BaseTestCase):
         """Test setup"""
         super().setUp()
         self.mock_config = {
-            "service_config": {
-                "auto_initialize": True,
-                "retry_attempts": 3,
-                "timeout_seconds": 30
-            },
-            "performance_monitoring": {
-                "enabled": True,
-                "metrics_interval": 60
-            },
-            "health_check": {
-                "enabled": True,
-                "check_interval": 30
-            }
+            "service_config": {"auto_initialize": True, "retry_attempts": 3, "timeout_seconds": 30},
+            "performance_monitoring": {"enabled": True, "metrics_interval": 60},
+            "health_check": {"enabled": True, "check_interval": 30},
         }
 
     def test_manager_initialization(self):
@@ -53,10 +43,10 @@ class TestVisualizationManager(BaseTestCase):
             manager = VisualizationManager(config=self.mock_config)
 
             # Test service initialization method exists
-            self.assertTrue(hasattr(manager, '_initialize'))
+            self.assertTrue(hasattr(manager, "_initialize"))
 
             # Test configuration retrieval
-            if hasattr(manager, 'get_config'):
+            if hasattr(manager, "get_config"):
                 config = manager.get_config()
                 self.assertIsNotNone(config)
 
@@ -71,10 +61,10 @@ class TestVisualizationManager(BaseTestCase):
             manager = VisualizationManager(config=self.mock_config)
 
             # Test health check method exists
-            if hasattr(manager, 'health_check'):
+            if hasattr(manager, "health_check"):
                 health_status = manager.health_check()
                 self.assertIsInstance(health_status, dict)
-                self.assertIn('status', health_status)
+                self.assertIn("status", health_status)
 
         except ImportError as e:
             self.skipTest(f"Cannot import VisualizationManager: {e}")
@@ -95,5 +85,5 @@ class TestVisualizationManager(BaseTestCase):
         # Expected possible configuration errors, but should not cause complete initialization failure
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""创建最小化文件替换有问题的文件
-"""
+"""创建最小化文件替换有问题的文件"""
 
 import os
 
@@ -59,7 +58,6 @@ class UnifiedTrainingCoordinator:
         """协调训练过程"""
         pass
 ''',
-
         "strategies/capital/fund_event_listener.py": '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """

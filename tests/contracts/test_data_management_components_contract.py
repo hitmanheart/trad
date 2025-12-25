@@ -1,7 +1,10 @@
+#!/usr/bin/env python3
+# mypy: ignore-errors
 """DataManagement 组件契约测试
 
 验证数据管理页面组件是否符合契约定义，确保组件重构后的接口一致性和功能完整性。
 """
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -156,6 +159,7 @@ class TestDataOverviewComponentContract:
 
         # 验证render方法签名
         import inspect
+
         sig = inspect.signature(component.render)
         assert len(sig.parameters) == 1  # render方法应该接受context参数
 
@@ -242,8 +246,7 @@ class TestDataStatisticsComponentContract:
         mock_context = MagicMock(spec=RenderContext)
 
         # 验证render方法接受RenderContext参数
-        with patch("streamlit.subheader"), \
-             patch("streamlit.error"):
+        with patch("streamlit.subheader"), patch("streamlit.error"):
             try:
                 component.render(mock_context)
             except Exception as e:
@@ -290,6 +293,7 @@ class TestDataManagementPageContract:
 
         # 验证render方法签名
         import inspect
+
         sig = inspect.signature(page.render)
         assert len(sig.parameters) == 0  # render方法不应该有参数
 
@@ -297,6 +301,7 @@ class TestDataManagementPageContract:
         """测试组件初始化契约"""
         # 测试DataOverviewComponent初始化
         from zui.components.data_management.data_overview import DataOverviewComponent
+
         overview_component = DataOverviewComponent()
         assert overview_component is not None
         assert hasattr(overview_component, "metadata")

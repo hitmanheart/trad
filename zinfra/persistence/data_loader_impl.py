@@ -1,6 +1,7 @@
 """数据加载器实现
 提供统一的数据加载接口实现, 支持股票, 指数等多种数据类型的加载和缓存.
 """
+
 import logging
 from datetime import datetime
 from typing import Any
@@ -27,7 +28,7 @@ class DataLoaderImpl(IDataManager):
     def __init__(
         self,
         data_loader: DataLoader | None = None,
-        cache_manager = None,
+        cache_manager=None,
         validation_provider=None,
         config_manager=None,
     ):
@@ -53,6 +54,7 @@ class DataLoaderImpl(IDataManager):
         if self._cache_manager is None:
             try:
                 from zinfra.di.service_locator import get_service_locator
+
                 service_locator = get_service_locator()
 
                 def try_get_service(service_type):
@@ -308,7 +310,9 @@ class DataLoaderImpl(IDataManager):
         """Load stock data (compatibility wrapper for tests)."""
         try:
             if getattr(self, "_data_source", None) is not None:
-                return self._fetch_from_source(symbol, start_date=start_date, end_date=end_date, **kwargs)
+                return self._fetch_from_source(
+                    symbol, start_date=start_date, end_date=end_date, **kwargs
+                )
             return self.get_stock_data(symbol, start_date, end_date, frequency=frequency, **kwargs)
         except Exception as e:
             self._logger.warning(f"load_stock_data failed: {e}")

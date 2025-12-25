@@ -139,8 +139,12 @@ filterwarnings =
             ]
 
             result = subprocess.run(
-                cmd, check=False, cwd=self.project_root,
-                capture_output=True, text=True, timeout=60,
+                cmd,
+                check=False,
+                cwd=self.project_root,
+                capture_output=True,
+                text=True,
+                timeout=60,
             )
 
             if result.returncode == 0:
@@ -172,7 +176,8 @@ filterwarnings =
             try:
                 result = subprocess.run(
                     ["python", "-c", test_import],
-                    check=False, cwd=self.project_root,
+                    check=False,
+                    cwd=self.project_root,
                     capture_output=True,
                     text=True,
                     timeout=10,
@@ -198,9 +203,12 @@ filterwarnings =
         try:
             # çæä¾èµå¿«ç§
             result = subprocess.run(
-            ["pip", "freeze"], check=False, cwd=self.project_root,
-            capture_output=True, text=True,
-        )
+                ["pip", "freeze"],
+                check=False,
+                cwd=self.project_root,
+                capture_output=True,
+                text=True,
+            )
 
             if result.returncode == 0:
                 snapshot_file = self.project_root / "scripts" / "environment_snapshot.txt"
@@ -209,7 +217,10 @@ filterwarnings =
                 with open(snapshot_file, "w", encoding="utf-8") as f:
                     f.write(f"# ç¯å¢å¿«ç§ - {sys.version}\n")
                     date_out = subprocess.run(
-                        ['date'], check=False, capture_output=True, text=True,
+                        ["date"],
+                        check=False,
+                        capture_output=True,
+                        text=True,
                     ).stdout
                     f.write(f"# åå»ºæ¶é´: {date_out}\n")
                     f.write(result.stdout)

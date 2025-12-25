@@ -41,11 +41,15 @@ class AdaptiveMutationStrategy:
         improvement_factor = 1.0 + max(0.0, 0.01 - improvement) * 50.0
         generation_decay = 1.0 / (1.0 + (generation / 200.0))
 
-        mutation_rate = self.base_mutation_rate * diversity_factor * improvement_factor * generation_decay
+        mutation_rate = (
+            self.base_mutation_rate * diversity_factor * improvement_factor * generation_decay
+        )
         mutation_strength = self.base_mutation_strength * diversity_factor * generation_decay
 
         mutation_rate = min(self.max_mutation_rate, max(self.min_mutation_rate, mutation_rate))
-        mutation_strength = min(self.max_mutation_strength, max(self.min_mutation_strength, mutation_strength))
+        mutation_strength = min(
+            self.max_mutation_strength, max(self.min_mutation_strength, mutation_strength)
+        )
         return float(mutation_rate), float(mutation_strength)
 
 

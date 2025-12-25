@@ -16,8 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import logging
 
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -46,27 +45,24 @@ def test_price_data_获取():
                     "status": "success",
                     "rows": len(price_data),
                     "columns": list(price_data.columns),
-                    "date_range": f"{price_data.index[0]} to {price_data.index[-1]}" if len(price_data) > 0 else "N/A",
-                    "has_required_fields": all(col in price_data.columns for col in ['open', 'high', 'low', 'close', 'volume'])
+                    "date_range": f"{price_data.index[0]} to {price_data.index[-1]}"
+                    if len(price_data) > 0
+                    else "N/A",
+                    "has_required_fields": all(
+                        col in price_data.columns
+                        for col in ["open", "high", "low", "close", "volume"]
+                    ),
                 }
                 logger.info(f"✅ [{symbol}] 成功获取{len(price_data)}天数据")
             else:
-                result = {
-                    "symbol": symbol,
-                    "status": "failed",
-                    "error": "数据为空"
-                }
+                result = {"symbol": symbol, "status": "failed", "error": "数据为空"}
                 logger.warning(f"❌ [{symbol}] 获取数据失败")
 
             results.append(result)
 
         except Exception as e:
             logger.error(f"❌ [{symbol}] 测试失败: {e}")
-            results.append({
-                "symbol": symbol,
-                "status": "error",
-                "error": str(e)
-            })
+            results.append({"symbol": symbol, "status": "error", "error": str(e)})
 
     # 统计
     success_count = sum(1 for r in results if r.get("status") == "success")
@@ -108,7 +104,7 @@ def test_technical_pattern_分析():
                 "has_required_fields": all(
                     key in tech_pattern
                     for key in ["breakout_signal", "next_day_retreat", "volume_surge", "trend"]
-                )
+                ),
             }
 
             logger.info(f"✅ [{symbol}] 技术形态分析完成:")
@@ -121,11 +117,7 @@ def test_technical_pattern_分析():
 
         except Exception as e:
             logger.error(f"❌ [{symbol}] 测试失败: {e}", exc_info=True)
-            results.append({
-                "symbol": symbol,
-                "status": "error",
-                "error": str(e)
-            })
+            results.append({"symbol": symbol, "status": "error", "error": str(e)})
 
     # 统计
     success_count = sum(1 for r in results if r.get("status") == "success")
@@ -166,11 +158,7 @@ def test_price_change_计算():
                 period_results[f"{days}d"] = price_change
                 logger.info(f"   - {days}天涨跌幅: {price_change:.2%}")
 
-            result = {
-                "symbol": symbol,
-                "status": "success",
-                "price_changes": period_results
-            }
+            result = {"symbol": symbol, "status": "success", "price_changes": period_results}
 
             logger.info(f"✅ [{symbol}] 价格变化计算完成")
 
@@ -178,11 +166,7 @@ def test_price_change_计算():
 
         except Exception as e:
             logger.error(f"❌ [{symbol}] 测试失败: {e}", exc_info=True)
-            results.append({
-                "symbol": symbol,
-                "status": "error",
-                "error": str(e)
-            })
+            results.append({"symbol": symbol, "status": "error", "error": str(e)})
 
     # 统计
     success_count = sum(1 for r in results if r.get("status") == "success")
@@ -222,7 +206,13 @@ def main():
         if results:
             success_count = sum(1 for r in results if r.get("status") == "success")
             total = len(results)
-            status = "✅ PASS" if success_count == total else "⚠️  PARTIAL" if success_count > 0 else "❌ FAIL"
+            status = (
+                "✅ PASS"
+                if success_count == total
+                else "⚠️  PARTIAL"
+                if success_count > 0
+                else "❌ FAIL"
+            )
             logger.info(f"{status} {test_name}: {success_count}/{total}")
 
     logger.info("=" * 80)

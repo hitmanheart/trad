@@ -150,7 +150,8 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             return self._services.get(service_id)
 
     def list_services(
-        self, service_type: ServiceType | None = None,
+        self,
+        service_type: ServiceType | None = None,
     ) -> list[ServiceRegistration[Any]]:
         """列出所有服务
         Args:

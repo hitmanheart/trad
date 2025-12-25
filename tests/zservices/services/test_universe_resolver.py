@@ -79,7 +79,10 @@ class TestAssetInfo(unittest.TestCase):
     def test_asset_info_post_init(self):
         """Test AssetInfo post-initialization"""
         asset = AssetInfo(
-            symbol="000001.SH", name="SSE Composite Index", asset_type=AssetType.INDEX, exchange="SSE"
+            symbol="000001.SH",
+            name="SSE Composite Index",
+            asset_type=AssetType.INDEX,
+            exchange="SSE",
         )
 
         # Verify metadata default initialization

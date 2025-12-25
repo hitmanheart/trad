@@ -81,7 +81,9 @@ class DataMapperRefactorExample:
 
     # 使用新异常处理机制重构后的版本
     @data_exception_handler(
-        "map_akshare_fields", strategy=ExceptionHandlingStrategy.FALLBACK, fallback_value=None,
+        "map_akshare_fields",
+        strategy=ExceptionHandlingStrategy.FALLBACK,
+        fallback_value=None,
     )
     def map_akshare_fields_new(self, df: pd.DataFrame) -> pd.DataFrame:
         """使用新异常处理机制的版本 - 消除重复推断"""
@@ -143,7 +145,9 @@ class DataMapperRefactorExample:
         return False
 
     @data_exception_handler(
-        "convert_date_column", strategy=ExceptionHandlingStrategy.SILENT, fallback_value=None,
+        "convert_date_column",
+        strategy=ExceptionHandlingStrategy.SILENT,
+        fallback_value=None,
     )
     def _convert_date_column(self, df: pd.DataFrame) -> pd.DataFrame:
         """转换日期列格式"""

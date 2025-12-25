@@ -1,6 +1,7 @@
 """数据验证框架
 提供全面的数据质量检查和连续性验证功能，确保下载的数据资产符合质量标准。
 """
+
 import logging
 from pathlib import Path
 from typing import Any
@@ -29,11 +30,13 @@ class DataValidationFramework:
     def validate_stock_data_directory(self, data_dir: Path) -> ValidationReport:
         """验证股票数据目录"""
         if not data_dir.exists():
-            issues = [ValidationIssue(
-                severity=ValidationSeverity.ERROR,
-                message="数据目录不存在",
-                file_path=str(data_dir),
-            )]
+            issues = [
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message="数据目录不存在",
+                    file_path=str(data_dir),
+                )
+            ]
             return ValidationReport(
                 total_files=0,
                 passed_files=0,
@@ -58,31 +61,37 @@ class DataValidationFramework:
         try:
             # 检查文件是否存在
             if not file_path.exists():
-                issues.append(ValidationIssue(
-                    severity=ValidationSeverity.ERROR,
-                    message="文件不存在",
-                    file_path=str(file_path),
-                ))
+                issues.append(
+                    ValidationIssue(
+                        severity=ValidationSeverity.ERROR,
+                        message="文件不存在",
+                        file_path=str(file_path),
+                    )
+                )
                 return issues
 
             # 检查文件大小
             if file_path.stat().st_size == 0:
-                issues.append(ValidationIssue(
-                    severity=ValidationSeverity.ERROR,
-                    message="文件为空",
-                    file_path=str(file_path),
-                ))
+                issues.append(
+                    ValidationIssue(
+                        severity=ValidationSeverity.ERROR,
+                        message="文件为空",
+                        file_path=str(file_path),
+                    )
+                )
                 return issues
 
             # 读取数据
             try:
                 df = pd.read_csv(file_path)
             except Exception as e:
-                issues.append(ValidationIssue(
-                    severity=ValidationSeverity.ERROR,
-                    message=f"读取文件失败: {e!s}",
-                    file_path=str(file_path),
-                ))
+                issues.append(
+                    ValidationIssue(
+                        severity=ValidationSeverity.ERROR,
+                        message=f"读取文件失败: {e!s}",
+                        file_path=str(file_path),
+                    )
+                )
                 return issues
 
             # 基础验证
@@ -96,11 +105,13 @@ class DataValidationFramework:
                 issues.extend(self._validate_data_continuity(df, file_path))
 
         except Exception as e:
-            issues.append(ValidationIssue(
-                severity=ValidationSeverity.ERROR,
-                message=f"验证过程出错: {e!s}",
-                file_path=str(file_path),
-            ))
+            issues.append(
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message=f"验证过程出错: {e!s}",
+                    file_path=str(file_path),
+                )
+            )
 
         return issues
 
@@ -110,33 +121,39 @@ class DataValidationFramework:
 
         # 检查行数
         if len(df) < self.validation_rules["min_rows"]:
-            issues.append(ValidationIssue(
-                severity=ValidationSeverity.WARNING,
-                message="数据行数过少",
-                file_path=str(file_path),
-            ))
+            issues.append(
+                ValidationIssue(
+                    severity=ValidationSeverity.WARNING,
+                    message="数据行数过少",
+                    file_path=str(file_path),
+                )
+            )
 
         # 检查必需列
         required_columns = ["date", "open", "high", "low", "close", "volume"]
         missing_columns = [col for col in required_columns if col not in df.columns]
         if missing_columns:
-            issues.append(ValidationIssue(
-                severity=ValidationSeverity.ERROR,
-                message="缺少必需列",
-                file_path=str(file_path),
-                details={"missing_columns": missing_columns},
-            ))
+            issues.append(
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message="缺少必需列",
+                    file_path=str(file_path),
+                    details={"missing_columns": missing_columns},
+                )
+            )
 
         # 检查数据类型
         numeric_columns = ["open", "high", "low", "close", "volume"]
         for col in numeric_columns:
             if col in df.columns and not pd.api.types.is_numeric_dtype(df[col]):
-                issues.append(ValidationIssue(
-                    severity=ValidationSeverity.WARNING,
-                    message=f"列 {col} 不是数值类型",
-                    file_path=str(file_path),
-                    details={"column": col},
-                ))
+                issues.append(
+                    ValidationIssue(
+                        severity=ValidationSeverity.WARNING,
+                        message=f"列 {col} 不是数值类型",
+                        file_path=str(file_path),
+                        details={"column": col},
+                    )
+                )
 
         return issues
 
@@ -162,30 +179,36 @@ class DataValidationFramework:
             # 检查日期重复
             duplicate_dates = df[df["date"].duplicated()]
             if not duplicate_dates.empty:
-                issues.append(ValidationIssue(
-                    severity=ValidationSeverity.WARNING,
-                    message="发现重复日期",
-                    file_path=str(file_path),
-                    details={"duplicate_count": len(duplicate_dates)},
-                ))
+                issues.append(
+                    ValidationIssue(
+                        severity=ValidationSeverity.WARNING,
+                        message="发现重复日期",
+                        file_path=str(file_path),
+                        details={"duplicate_count": len(duplicate_dates)},
+                    )
+                )
 
             # 检查日期间隔
             date_diff = df["date"].diff().dt.days
             large_gaps = date_diff[date_diff > 7]  # 超过7天的间隔
             if not large_gaps.empty:
-                issues.append(ValidationIssue(
-                    severity=ValidationSeverity.WARNING,
-                    message="发现较大日期间隔",
-                    file_path=str(file_path),
-                    details={"max_gap": large_gaps.max()},
-                ))
+                issues.append(
+                    ValidationIssue(
+                        severity=ValidationSeverity.WARNING,
+                        message="发现较大日期间隔",
+                        file_path=str(file_path),
+                        details={"max_gap": large_gaps.max()},
+                    )
+                )
 
         except Exception as e:
-            issues.append(ValidationIssue(
-                severity=ValidationSeverity.ERROR,
-                message=f"日期连续性验证失败: {e!s}",
-                file_path=str(file_path),
-            ))
+            issues.append(
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message=f"日期连续性验证失败: {e!s}",
+                    file_path=str(file_path),
+                )
+            )
 
         return issues
 

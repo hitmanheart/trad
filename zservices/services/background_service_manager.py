@@ -25,15 +25,17 @@ from share.types.config_types import RestartPolicy
 try:
     # 延迟导入，避免启动时加载
     _config_cache = None
+
     def get_config():
         global _config_cache
         if _config_cache is None:
             from zinfra.config import get_config as _get_config
+
             # 获取服务相关配置，如果没有则返回空字典
             _config_cache = {}
             try:
                 # 尝试获取服务配置
-                services_config = _get_config('services', {})
+                services_config = _get_config("services", {})
                 _config_cache.update(services_config)
             except Exception:
                 pass
@@ -43,11 +45,13 @@ except ImportError:
     def get_config():
         return {}
 
+
 logger = logging.getLogger(__name__)
 
 
 class ServiceType(Enum):
     """Service type enumeration"""
+
     DATA_UPDATE_SCHEDULER = "data_update_scheduler"
     TRAINING_SCHEDULER = "training_scheduler"
     MONITORING_SERVICE = "monitoring_service"
@@ -56,14 +60,13 @@ class ServiceType(Enum):
     SYSTEM_MONITOR = "system_monitor"
 
 
-
-
 # 向后兼容导入
 
 
 @dataclass
 class ServiceConfig:
     """Service configuration class"""
+
     service_id: str
     service_type: ServiceType
     display_name: str
@@ -81,6 +84,7 @@ class ServiceConfig:
 @dataclass
 class ServiceInfo:
     """Service information class"""
+
     config: ServiceConfig
     status: ServiceLifecycleState = ServiceLifecycleState.STOPPED
     last_start_time: float | None = None
@@ -109,10 +113,10 @@ class ServiceInfo:
 class BackgroundServiceManager:
     """Background service manager with singleton pattern"""
 
-    _instance: Optional['BackgroundServiceManager'] = None
+    _instance: Optional["BackgroundServiceManager"] = None
     _lock = threading.Lock()
 
-    def __new__(cls) -> 'BackgroundServiceManager':
+    def __new__(cls) -> "BackgroundServiceManager":
         """Thread-safe singleton implementation"""
         if cls._instance is None:
             with cls._lock:
@@ -122,7 +126,7 @@ class BackgroundServiceManager:
 
     def __init__(self):
         """Initialize background service manager"""
-        if hasattr(self, '_initialized'):
+        if hasattr(self, "_initialized"):
             return
 
         self._initialized = True
@@ -142,7 +146,9 @@ class BackgroundServiceManager:
 
     def _register_default_services(self) -> None:
         """Register built-in services from config (no-op if none)."""
-        services_cfg = self._config.get("default_services") if isinstance(self._config, dict) else None
+        services_cfg = (
+            self._config.get("default_services") if isinstance(self._config, dict) else None
+        )
         if not isinstance(services_cfg, list):
             return
 
@@ -162,12 +168,16 @@ class BackgroundServiceManager:
                     display_name=str(display_name),
                     description=str(item.get("description") or ""),
                     auto_start=bool(item.get("auto_start", False)),
-                    restart_policy=RestartPolicy(str(item.get("restart_policy", RestartPolicy.ON_FAILURE.value))),
+                    restart_policy=RestartPolicy(
+                        str(item.get("restart_policy", RestartPolicy.ON_FAILURE.value))
+                    ),
                     max_restart_attempts=int(item.get("max_restart_attempts", 3)),
                     restart_delay=float(item.get("restart_delay", 5.0)),
                     health_check_interval=float(item.get("health_check_interval", 30.0)),
                     timeout=float(item.get("timeout", 60.0)),
-                    dependencies=[str(x) for x in (item.get("dependencies") or []) if x is not None],
+                    dependencies=[
+                        str(x) for x in (item.get("dependencies") or []) if x is not None
+                    ],
                     config=dict(item.get("config") or {}),
                 )
                 self.register_service(config)
@@ -178,9 +188,7 @@ class BackgroundServiceManager:
         """Start service monitoring thread"""
         if self._monitor_thread is None or not self._monitor_thread.is_alive():
             self._monitor_thread = threading.Thread(
-                target=self._monitor_services,
-                name="service-monitor",
-                daemon=True
+                target=self._monitor_services, name="service-monitor", daemon=True
             )
             self._monitor_thread.start()
             logger.info("Service monitor thread started")
@@ -297,7 +305,7 @@ class BackgroundServiceManager:
                 target=self._run_service,
                 args=(service_id, service_info),
                 name=f"service-{service_id}",
-                daemon=True
+                daemon=True,
             )
             service_info._thread.start()
 

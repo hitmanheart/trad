@@ -86,7 +86,9 @@ class ITechnicalIndicatorsFactory(ABC):
 
     @abstractmethod
     def create_technical_indicators(
-        self, cache_dir: str = "cache/indicators", enable_cache: bool = True,
+        self,
+        cache_dir: str = "cache/indicators",
+        enable_cache: bool = True,
     ) -> ITechnicalIndicators:
         """创建技术指标实例
         Args:

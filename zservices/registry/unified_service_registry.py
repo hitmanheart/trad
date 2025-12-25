@@ -155,9 +155,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
 
         service_ids = self._service_types[service_type]
         return [
-            self._services[service_id]
-            for service_id in service_ids
-            if service_id in self._services
+            self._services[service_id] for service_id in service_ids if service_id in self._services
         ]
 
     def update_service_state(self, service_id: str, state: ServiceLifecycleState) -> bool:
@@ -289,8 +287,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             "service_count": self.get_service_count(),
             "service_types": list(self._service_types.keys()),
             "service_count_by_type": {
-                st.value: count
-                for st, count in self.get_service_count_by_type().items()
+                st.value: count for st, count in self.get_service_count_by_type().items()
             },
             "health_check_enabled": self._health_check_enabled,
         }
@@ -315,9 +312,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
 
         """
         return [
-            registration
-            for registration in self._services.values()
-            if registration.state == state
+            registration for registration in self._services.values() if registration.state == state
         ]
 
     def batch_update_state(

@@ -33,7 +33,9 @@ class TestEnhancedEvaluationPipeline:
     def temp_artifacts_dir(self):
         """Create temporary artifacts directory"""
         with tempfile.TemporaryDirectory() as temp_dir:
-            artifacts_dir = os.path.join(temp_dir, "artifacts", "evaluation", datetime.now().strftime("%Y%m%d"))
+            artifacts_dir = os.path.join(
+                temp_dir, "artifacts", "evaluation", datetime.now().strftime("%Y%m%d")
+            )
             os.makedirs(artifacts_dir, exist_ok=True)
             yield artifacts_dir
 
@@ -47,7 +49,7 @@ class TestEnhancedEvaluationPipeline:
             "random_seed": 42,
             "episodes": 10,
             "max_steps": 100,
-            "test_size": 0.2
+            "test_size": 0.2,
         }
 
     @pytest.fixture
@@ -83,7 +85,7 @@ class TestEnhancedEvaluationPipeline:
             info = {
                 "portfolio_value": 10000 + np.random.normal(0, 500),
                 "position": np.random.uniform(-1, 1),
-                "cash": 5000 + np.random.normal(0, 200)
+                "cash": 5000 + np.random.normal(0, 200),
             }
             return observation, reward, done, truncated, info
 
@@ -103,17 +105,21 @@ class TestEnhancedEvaluationPipeline:
         for ret in returns:
             prices.append(prices[-1] * (1 + ret))
 
-        market_data = pd.DataFrame({
-            "timestamp": dates,
-            "close": prices[1:],
-            "volume": np.random.randint(1000, 10000, 100),
-            "high": [p * (1 + np.random.uniform(0, 0.02)) for p in prices[1:]],
-            "low": [p * (1 - np.random.uniform(0, 0.02)) for p in prices[1:]],
-        })
+        market_data = pd.DataFrame(
+            {
+                "timestamp": dates,
+                "close": prices[1:],
+                "volume": np.random.randint(1000, 10000, 100),
+                "high": [p * (1 + np.random.uniform(0, 0.02)) for p in prices[1:]],
+                "low": [p * (1 - np.random.uniform(0, 0.02)) for p in prices[1:]],
+            }
+        )
 
         return market_data
 
-    def test_end_to_end_rl_evaluation_pipeline(self, enhanced_evaluator_config, mock_rl_model, mock_trading_env, temp_artifacts_dir):
+    def test_end_to_end_rl_evaluation_pipeline(
+        self, enhanced_evaluator_config, mock_rl_model, mock_trading_env, temp_artifacts_dir
+    ):
         """End-to-end RL evaluation pipeline test"""
         # Initialize enhanced evaluator
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
@@ -121,9 +127,7 @@ class TestEnhancedEvaluationPipeline:
         # Execute RL evaluation
         if evaluator.rl_evaluator is not None:
             result = evaluator.evaluate_rl_enhanced(
-                model=mock_rl_model,
-                env=mock_trading_env,
-                episodes=5
+                model=mock_rl_model, env=mock_trading_env, episodes=5
             )
 
             # Verify evaluation result structure
@@ -135,7 +139,9 @@ class TestEnhancedEvaluationPipeline:
             # Verify metric completeness
             assert isinstance(result.metrics, PerformanceMetrics)
             metrics_dict = result.metrics.to_dict()
-            assert len(metrics_dict) == 40, f"Metric count should be 40, actual is {len(metrics_dict)}"
+            assert len(metrics_dict) == 40, (
+                f"Metric count should be 40, actual is {len(metrics_dict)}"
+            )
 
             # Verify RL-specific metrics
             assert result.metrics.mean_reward is not None
@@ -151,20 +157,20 @@ class TestEnhancedEvaluationPipeline:
 
             # Verify trading statistics consistency
             if result.metrics.total_trades > 0:
-                assert result.metrics.total_trades == (result.metrics.winning_trades + result.metrics.losing_trades)
+                assert result.metrics.total_trades == (
+                    result.metrics.winning_trades + result.metrics.losing_trades
+                )
                 assert 0 <= result.metrics.win_rate <= 1
 
-    def test_end_to_end_supervised_evaluation_pipeline(self, enhanced_evaluator_config, mock_supervised_model, test_market_data, temp_artifacts_dir):
+    def test_end_to_end_supervised_evaluation_pipeline(
+        self, enhanced_evaluator_config, mock_supervised_model, test_market_data, temp_artifacts_dir
+    ):
         """End-to-end supervised learning evaluation pipeline test"""
         # Prepare test data
         X_test = test_market_data[["close", "volume"]].values[-20:]
         y_test = test_market_data["close"].pct_change().dropna().values[-20:]
 
-        test_data = {
-            "X_test": X_test,
-            "y_test": y_test,
-            "price_data": test_market_data.tail(20)
-        }
+        test_data = {"X_test": X_test, "y_test": y_test, "price_data": test_market_data.tail(20)}
 
         # Initialize enhanced evaluator
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
@@ -172,8 +178,7 @@ class TestEnhancedEvaluationPipeline:
         # Execute supervised learning evaluation
         if evaluator.supervised_evaluator is not None:
             result = evaluator.evaluate_supervised_enhanced(
-                model=mock_supervised_model,
-                test_data=test_data
+                model=mock_supervised_model, test_data=test_data
             )
 
             # Verify evaluation result structure
@@ -183,12 +188,14 @@ class TestEnhancedEvaluationPipeline:
             # Verify metric completeness
             assert isinstance(result.metrics, PerformanceMetrics)
             metrics_dict = result.metrics.to_dict()
-            assert len(metrics_dict) == 40, f"Metric count should be 40, actual is {len(metrics_dict)}"
+            assert len(metrics_dict) == 40, (
+                f"Metric count should be 40, actual is {len(metrics_dict)}"
+            )
 
             # Verify prediction accuracy metrics (passed through metadata)
-            if hasattr(result, 'metadata') and result.metadata:
-                prediction_metrics = result.metadata.get('prediction_accuracy', {})
-                assert 'mse' in prediction_metrics or 'mae' in prediction_metrics
+            if hasattr(result, "metadata") and result.metadata:
+                prediction_metrics = result.metadata.get("prediction_accuracy", {})
+                assert "mse" in prediction_metrics or "mae" in prediction_metrics
 
             # Verify trading simulation metrics
             assert result.metrics.total_return is not None
@@ -196,7 +203,14 @@ class TestEnhancedEvaluationPipeline:
             assert isinstance(result.metrics.total_return, float)
             assert isinstance(result.metrics.volatility, float)
 
-    def test_end_to_end_model_comparison_pipeline(self, enhanced_evaluator_config, mock_rl_model, mock_supervised_model, test_market_data, temp_artifacts_dir):
+    def test_end_to_end_model_comparison_pipeline(
+        self,
+        enhanced_evaluator_config,
+        mock_rl_model,
+        mock_supervised_model,
+        test_market_data,
+        temp_artifacts_dir,
+    ):
         """End-to-end model comparison pipeline test"""
         # Prepare multiple models
         models = [mock_rl_model, mock_supervised_model]
@@ -205,7 +219,7 @@ class TestEnhancedEvaluationPipeline:
         test_data = {
             "X_test": test_market_data[["close", "volume"]].values[-20:],
             "y_test": test_market_data["close"].pct_change().dropna().values[-20:],
-            "price_data": test_market_data.tail(20)
+            "price_data": test_market_data.tail(20),
         }
 
         # Initialize enhanced evaluator
@@ -213,7 +227,7 @@ class TestEnhancedEvaluationPipeline:
 
         # Execute model comparison
         if evaluator.model_comparator is not None:
-            with patch.object(evaluator, 'evaluate') as mock_eval:
+            with patch.object(evaluator, "evaluate") as mock_eval:
                 # Mock evaluation results
                 def mock_evaluation(config, model_or_engine, test_data):
                     return EvaluationResult(
@@ -224,8 +238,8 @@ class TestEnhancedEvaluationPipeline:
                             total_return=np.random.uniform(0.05, 0.25),
                             sharpe_ratio=np.random.uniform(0.8, 2.0),
                             max_drawdown=np.random.uniform(0.02, 0.15),
-                            win_rate=np.random.uniform(0.5, 0.8)
-                        )
+                            win_rate=np.random.uniform(0.5, 0.8),
+                        ),
                     )
 
                 mock_eval.side_effect = mock_evaluation
@@ -249,16 +263,16 @@ class TestEnhancedEvaluationPipeline:
                 assert "total_return" in summary.columns
                 assert "sharpe_ratio" in summary.columns
 
-    def test_evaluation_result_persistence(self, enhanced_evaluator_config, mock_rl_model, mock_trading_env, temp_artifacts_dir):
+    def test_evaluation_result_persistence(
+        self, enhanced_evaluator_config, mock_rl_model, mock_trading_env, temp_artifacts_dir
+    ):
         """Test evaluation result persistence"""
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
         if evaluator.rl_evaluator is not None:
             # Execute evaluation
             result = evaluator.evaluate_rl_enhanced(
-                model=mock_rl_model,
-                env=mock_trading_env,
-                episodes=3
+                model=mock_rl_model, env=mock_trading_env, episodes=3
             )
 
             # Mock saving evaluation results
@@ -271,17 +285,17 @@ class TestEnhancedEvaluationPipeline:
                 "success": result.success,
                 "metrics": result.metrics.to_dict() if result.metrics else None,
                 "evaluator_type": result.evaluator_type.value,
-                "evaluation_mode": result.evaluation_mode.value
+                "evaluation_mode": result.evaluation_mode.value,
             }
 
-            with open(result_file, 'w', encoding='utf-8') as f:
+            with open(result_file, "w", encoding="utf-8") as f:
                 json.dump(result_data, f, indent=2, ensure_ascii=False)
 
             # Verify file exists
             assert os.path.exists(result_file)
 
             # Verify file content
-            with open(result_file, encoding='utf-8') as f:
+            with open(result_file, encoding="utf-8") as f:
                 loaded_data = json.load(f)
 
             assert loaded_data["success"] is True
@@ -289,16 +303,16 @@ class TestEnhancedEvaluationPipeline:
             assert loaded_data["metrics"] is not None
             assert len(loaded_data["metrics"]) == 40
 
-    def test_evaluation_traceability(self, enhanced_evaluator_config, mock_rl_model, mock_trading_env):
+    def test_evaluation_traceability(
+        self, enhanced_evaluator_config, mock_rl_model, mock_trading_env
+    ):
         """Test evaluation traceability"""
         evaluator = UnifiedTrainingEvaluator(config=enhanced_evaluator_config)
 
         if evaluator.rl_evaluator is not None:
             # Execute evaluation
             result = evaluator.evaluate_rl_enhanced(
-                model=mock_rl_model,
-                env=mock_trading_env,
-                episodes=3
+                model=mock_rl_model, env=mock_trading_env, episodes=3
             )
 
             # Verify evaluation result contains traceability information
@@ -316,10 +330,14 @@ class TestEnhancedEvaluationPipeline:
         if evaluator.rl_evaluator is not None:
             # Create test data with known results
             portfolio_values = [10000, 10100, 10200, 10150, 10300, 10250]
-            portfolio_history = pd.DataFrame({
-                "portfolio_value": portfolio_values,
-                "timestamp": pd.date_range("2024-01-01", periods=len(portfolio_values), freq="D")
-            })
+            portfolio_history = pd.DataFrame(
+                {
+                    "portfolio_value": portfolio_values,
+                    "timestamp": pd.date_range(
+                        "2024-01-01", periods=len(portfolio_values), freq="D"
+                    ),
+                }
+            )
 
             trade_history = [
                 {"action": "buy", "quantity": 100, "price": 50.0, "profit": 100},
@@ -331,7 +349,9 @@ class TestEnhancedEvaluationPipeline:
             metrics = evaluator.rl_evaluator.calculate_rl_metrics(portfolio_history, trade_history)
 
             # Verify total return
-            expected_total_return = (portfolio_values[-1] - portfolio_values[0]) / portfolio_values[0]
+            expected_total_return = (portfolio_values[-1] - portfolio_values[0]) / portfolio_values[
+                0
+            ]
             assert abs(metrics.total_return - expected_total_return) < 1e-6
 
             # Verify maximum drawdown
@@ -362,9 +382,7 @@ class TestEnhancedEvaluationPipeline:
         if evaluator.rl_evaluator is not None:
             try:
                 result = evaluator.evaluate_rl_enhanced(
-                    model=mock_rl_model,
-                    env=invalid_env,
-                    episodes=1
+                    model=mock_rl_model, env=invalid_env, episodes=1
                 )
                 # Should return failure result instead of throwing exception
                 assert isinstance(result, EvaluationResult)
@@ -373,7 +391,9 @@ class TestEnhancedEvaluationPipeline:
                 # If exception is thrown, it should be of expected type
                 assert isinstance(e, (ValueError, TypeError, AttributeError))
 
-    def test_concurrent_evaluation_safety(self, enhanced_evaluator_config, mock_rl_model, mock_trading_env):
+    def test_concurrent_evaluation_safety(
+        self, enhanced_evaluator_config, mock_rl_model, mock_trading_env
+    ):
         """Test concurrent evaluation safety"""
         import threading
 
@@ -385,9 +405,7 @@ class TestEnhancedEvaluationPipeline:
             try:
                 if evaluator.rl_evaluator is not None:
                     result = evaluator.evaluate_rl_enhanced(
-                        model=mock_rl_model,
-                        env=mock_trading_env,
-                        episodes=2
+                        model=mock_rl_model, env=mock_trading_env, episodes=2
                     )
                     results.append(result)
             except Exception as e:
@@ -446,8 +464,7 @@ class TestEvaluationQualityGates:
 
         # Create metrics instance
         metrics = PerformanceMetrics(
-            total_return=expected_total_return,
-            volatility=expected_volatility
+            total_return=expected_total_return, volatility=expected_volatility
         )
 
         # Verify calculation accuracy (tolerance 1e-6)
@@ -457,10 +474,7 @@ class TestEvaluationQualityGates:
     def test_business_logic_consistency_gate(self):
         """Test business logic consistency gate"""
         metrics = PerformanceMetrics(
-            total_trades=100,
-            winning_trades=65,
-            losing_trades=35,
-            win_rate=0.65
+            total_trades=100, winning_trades=65, losing_trades=35, win_rate=0.65
         )
 
         # Verify trading statistics consistency

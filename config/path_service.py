@@ -172,7 +172,9 @@ class PathService:
         return results
 
     def ensure_path_exists(
-        self, path_identifier: str | PathType, sub_path: str | None = None,
+        self,
+        path_identifier: str | PathType,
+        sub_path: str | None = None,
     ) -> Path:
         """确保路径存在，如果不存在则创建
 
@@ -219,7 +221,9 @@ class PathService:
             return target_path
 
     def validate_path(
-        self, path_identifier: str | PathType, sub_path: str | None = None,
+        self,
+        path_identifier: str | PathType,
+        sub_path: str | None = None,
     ) -> dict[str, bool | str]:
         """验证路径
 

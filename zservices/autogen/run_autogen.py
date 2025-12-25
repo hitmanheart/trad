@@ -2,6 +2,7 @@
 """
 自动策略生成和评估主程序
 """
+
 import json
 import logging
 from pathlib import Path
@@ -33,11 +34,12 @@ def main():
     logging.info("开始自动生成和评估流程...")
     # 0. 初始化配置和核心组件
     from config.unified_config_v2 import _unified_config_manager
+
     config_manager = _unified_config_manager
     # 解决循环依赖 先创建实例再相互注入
-    data_loader = get_unified_data_manager_factory().get_instance(
-        source="local"
-    ).get_loader()  # 使用本地数据
+    data_loader = (
+        get_unified_data_manager_factory().get_instance(source="local").get_loader()
+    )  # 使用本地数据
     stock_pool_manager = StockPoolManager(config_manager=config_manager)
     # 需要将data_loader注入到stock_pool_manager
     stock_pool_manager.set_data_loader(data_loader)
@@ -94,14 +96,12 @@ def main():
     generator = StrategyGenerator(search_space)
     evaluator = StrategyEvaluator(backtesting_engine, fitness_weights)
     from zservices.autogen.persistence import MongoPersistenceAdapter
+
     persistence = MongoPersistenceAdapter()
     monitor = StrategyEvolutionMonitor()
     # 初始化AutogenService
     autogen_service = AutogenService(
-        generator=generator,
-        evaluator=evaluator,
-        persistence=persistence,
-        monitor=monitor
+        generator=generator, evaluator=evaluator, persistence=persistence, monitor=monitor
     )
     # 3. 运行区域进化
     logging.info("开始运行分区域进化...")

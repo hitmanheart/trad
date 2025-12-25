@@ -31,7 +31,8 @@ DEFAULT_SCHEDULE_CONFIG = {
     # RL / MoE 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
     # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
     "training_schedule_runner": "0 4 * * *",
-    # CandidateGeneration shadow 治理：每周六运行一次（不影响生产选股，自动晋升通过门槛的 challenger）
+    # CandidateGeneration shadow 治理：每周六运行一次（不影响生产选股）
+    # 自动晋升通过门槛的 challenger
     "candidate_generation_governance": "0 6 * * 6",
     # MoE Canary 治理：每 6 小时运行一次（低风险守护：必要时自动回滚）
     "moe_canary_governance": "20 */6 * * *",

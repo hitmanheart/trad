@@ -27,7 +27,9 @@ def create_snapshot():
 
     # Find the most recent snapshot to compare against
     existing_snapshots = sorted(
-        DOCS_DIR.glob("README_*.md"), key=lambda p: p.stat().st_mtime, reverse=True,
+        DOCS_DIR.glob("README_*.md"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
     )
 
     if existing_snapshots:

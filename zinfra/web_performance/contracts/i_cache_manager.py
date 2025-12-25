@@ -11,27 +11,29 @@ from typing import Any
 class CacheLevel(Enum):
     """缓存级别"""
 
-    MEMORY = "memory"           # 内存缓存
-    SESSION = "session"         # 会话缓存
-    PERSISTENT = "persistent"   # 持久化缓存
-    DISTRIBUTED = "distributed" # 分布式缓存
+    MEMORY = "memory"  # 内存缓存
+    SESSION = "session"  # 会话缓存
+    PERSISTENT = "persistent"  # 持久化缓存
+    DISTRIBUTED = "distributed"  # 分布式缓存
+
 
 class CacheStrategy(Enum):
     """缓存策略"""
 
-    LRU = "lru"                # 最近最少使用
-    LFU = "lfu"                # 最少使用频率
-    FIFO = "fifo"              # 先进先出
-    TTL = "ttl"                # 基于时间
-    ADAPTIVE = "adaptive"       # 自适应
+    LRU = "lru"  # 最近最少使用
+    LFU = "lfu"  # 最少使用频率
+    FIFO = "fifo"  # 先进先出
+    TTL = "ttl"  # 基于时间
+    ADAPTIVE = "adaptive"  # 自适应
 
 
 class ICacheManager(ABC):
     """缓存管理器接口"""
 
     @abstractmethod
-    def set(self, key: str, value: Any, ttl: int | None = None,
-            level: CacheLevel = CacheLevel.MEMORY) -> bool:
+    def set(
+        self, key: str, value: Any, ttl: int | None = None, level: CacheLevel = CacheLevel.MEMORY
+    ) -> bool:
         """设置缓存
 
         Args:
@@ -46,8 +48,7 @@ class ICacheManager(ABC):
         """
 
     @abstractmethod
-    def get(self, key: str, default: Any = None,
-            level: CacheLevel | None = None) -> Any:
+    def get(self, key: str, default: Any = None, level: CacheLevel | None = None) -> Any:
         """获取缓存
 
         Args:
@@ -69,8 +70,7 @@ class ICacheManager(ABC):
         """检查缓存是否存在"""
 
     @abstractmethod
-    def clear(self, pattern: str | None = None,
-              level: CacheLevel | None = None) -> int:
+    def clear(self, pattern: str | None = None, level: CacheLevel | None = None) -> int:
         """清除缓存
 
         Args:
@@ -83,9 +83,13 @@ class ICacheManager(ABC):
         """
 
     @abstractmethod
-    def get_or_set(self, key: str, factory: Callable[[], Any],
-                   ttl: int | None = None,
-                   level: CacheLevel = CacheLevel.MEMORY) -> Any:
+    def get_or_set(
+        self,
+        key: str,
+        factory: Callable[[], Any],
+        ttl: int | None = None,
+        level: CacheLevel = CacheLevel.MEMORY,
+    ) -> Any:
         """获取缓存，不存在则通过工厂函数创建
 
         Args:

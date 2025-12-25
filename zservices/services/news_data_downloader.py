@@ -29,6 +29,7 @@ class NewsDataDownloader:
     def _setup_http_client(self) -> None:
         """设置HTTP客户端"""
         import httpx
+
         self.client = httpx.AsyncClient(
             timeout=self.timeout,
             headers={
@@ -37,8 +38,13 @@ class NewsDataDownloader:
             },
         )
 
-    async def download_news(self, query: str, from_date: str | None = None,
-                          to_date: str | None = None, language: str = "zh") -> list[dict]:
+    async def download_news(
+        self,
+        query: str,
+        from_date: str | None = None,
+        to_date: str | None = None,
+        language: str = "zh",
+    ) -> list[dict]:
         """下载新闻数据
 
         Args:
@@ -78,8 +84,9 @@ class NewsDataDownloader:
             logger.error(f"下载新闻数据时出错: {e}")
             return []
 
-    async def download_headlines(self, country: str = "cn",
-                                category: str | None = None) -> list[dict]:
+    async def download_headlines(
+        self, country: str = "cn", category: str | None = None
+    ) -> list[dict]:
         """下载头条新闻
 
         Args:

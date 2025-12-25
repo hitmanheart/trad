@@ -30,7 +30,12 @@ class EastMoneyNewsLoader(BaseNewsLoader):
         self.category = "股票"
 
     def fetch_news_data(
-        self, symbol: str, start_date: str = None, end_date: str = None, limit: int = 50, **kwargs,
+        self,
+        symbol: str,
+        start_date: str = None,
+        end_date: str = None,
+        limit: int = 50,
+        **kwargs,
     ) -> list[dict[str, Any]]:
         """获取指定股票的新闻数据
 
@@ -104,7 +109,10 @@ class EastMoneyNewsLoader(BaseNewsLoader):
         return self.validate_news_data(news_list)
 
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, **kwargs,
+        self,
+        start_date: str = None,
+        end_date: str = None,
+        **kwargs,
     ) -> list[dict[str, Any]]:
         """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 
@@ -122,5 +130,9 @@ class EastMoneyNewsLoader(BaseNewsLoader):
         limit = kwargs.get("limit", 50)
 
         return self.fetch_news_data(
-            symbol=symbol, start_date=start_date, end_date=end_date, limit=limit, **kwargs,
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            **kwargs,
         )

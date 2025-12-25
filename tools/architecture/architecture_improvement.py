@@ -5,7 +5,8 @@
 功能：基于架构报告与复杂度报告生成“改进计划/行动项/优先级”（落盘到 reports/improvement）。
 
 注意：
-- 本脚本会读取 reports/architecture 与 reports/complexity 的最新报告（按 mtime），并生成改进计划 JSON。
+- 本脚本会读取 reports/architecture 与 reports/complexity 的最新报告（按 mtime），
+- 并生成改进计划 JSON。
 """
 
 from __future__ import annotations
@@ -43,7 +44,8 @@ class ArchitectureImprovement:
             "violation_fixes": self._generate_violation_fixes(arch_report),
             "complexity_improvements": self._generate_complexity_improvements(complexity_report),
             "refactoring_priorities": self._calculate_refactoring_priorities(
-                arch_report, complexity_report,
+                arch_report,
+                complexity_report,
             ),
             "action_items": [],
             "progress_tracking": self._load_progress_tracking(),
@@ -107,12 +109,10 @@ class ArchitectureImprovement:
         violations = arch_report["import_linter"]["violations"]
 
         # 按违规类型分组
-        violation_groups = {}
+        violation_groups: dict[str, list[dict]] = {}
         for violation in violations:
             contract = violation.get("contract", "Unknown")
-            if contract not in violation_groups:
-                violation_groups[contract] = []
-            violation_groups[contract].append(violation)
+            violation_groups.setdefault(contract, []).append(violation)
 
         for contract, contract_violations in violation_groups.items():
             fix_suggestion = self._suggest_violation_fix(contract, contract_violations)
@@ -122,16 +122,16 @@ class ArchitectureImprovement:
         return fixes
 
     def _suggest_violation_fix(
-        self, contract: str, violations: list[dict[str, Any]],
+        self,
+        contract: str,
+        violations: list[dict[str, Any]],
     ) -> dict[str, Any]:
         """为特定违规类型建议修复方案"""
         fix = {
             "contract": contract,
             "violation_count": len(violations),
             "priority": (
-                "high" if len(violations) > 10
-                else "medium" if len(violations) > 5
-                else "low"
+                "high" if len(violations) > 10 else "medium" if len(violations) > 5 else "low"
             ),
             "suggestions": [],
             "estimated_effort": "unknown",
@@ -163,7 +163,8 @@ class ArchitectureImprovement:
         return fix
 
     def _generate_complexity_improvements(
-        self, complexity_report: dict[str, Any] | None,
+        self,
+        complexity_report: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
         """生成复杂度改进建议"""
         if not complexity_report:
@@ -228,7 +229,9 @@ class ArchitectureImprovement:
         return improvements
 
     def _calculate_refactoring_priorities(
-        self, arch_report: dict[str, Any] | None, complexity_report: dict[str, Any] | None,
+        self,
+        arch_report: dict[str, Any] | None,
+        complexity_report: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
         """计算重构优先级"""
         priorities = []
@@ -296,7 +299,7 @@ class ArchitectureImprovement:
 
     def _generate_action_items(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
         """生成行动项"""
-        action_items = []
+        action_items: list[dict] = []
 
         # 对于违规修复生成行动项
         for fix in plan.get("violation_fixes", []):

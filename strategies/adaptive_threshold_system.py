@@ -57,8 +57,7 @@ class AdaptiveThresholdSystem:
         logger.info(f"Configuration: {self.config}")
 
     def _initialize_model(self):
-        """初始化阈值预测模型
-        """
+        """初始化阈值预测模型"""
         if self.config["model_type"] == "ridge":
             return Ridge(alpha=1.0)
         logger.warning(
@@ -87,8 +86,7 @@ class AdaptiveThresholdSystem:
         logger.info("Hyperparameter optimizer setup complete")
 
     def _create_mock_trader(self, params: dict) -> BaseTrader:
-        """创建一个用于优化的模拟交易器
-        """
+        """创建一个用于优化的模拟交易器"""
 
         class MockTrader(BaseTrader):
             def __init__(self, **kwargs):
@@ -124,7 +122,10 @@ class AdaptiveThresholdSystem:
         return best_params
 
     def train_model(
-        self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame, threshold_data: pd.DataFrame,
+        self,
+        market_data: pd.DataFrame,
+        risk_metrics: pd.DataFrame,
+        threshold_data: pd.DataFrame,
     ) -> bool:
         """训练自适应阈值模型
         :param market_data: 市场数据
@@ -165,7 +166,10 @@ class AdaptiveThresholdSystem:
                 y = state_data[target]
 
                 X_train, X_test, y_train, y_test = train_test_split(
-                    X, y, test_size=1 - self.config["train_ratio"], random_state=42,
+                    X,
+                    y,
+                    test_size=1 - self.config["train_ratio"],
+                    random_state=42,
                 )
 
                 model = self._initialize_model()
@@ -186,7 +190,9 @@ class AdaptiveThresholdSystem:
             return False
 
     def get_adaptive_threshold(
-        self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame,
+        self,
+        market_data: pd.DataFrame,
+        risk_metrics: pd.DataFrame,
     ) -> tuple[float, dict]:
         """获取自适应阈值
         :param market_data: 当前市场数据
@@ -198,8 +204,7 @@ class AdaptiveThresholdSystem:
             market_state = market_state_result.environment.value
             confidence = market_state_result.confidence
             state_probs = {
-                k.value: v for k, v
-                in market_state_result.probability_distribution.items()
+                k.value: v for k, v in market_state_result.probability_distribution.items()
             }
             logger.info(f"Current market state: {market_state} (confidence: {confidence:.2f})")
 
@@ -247,7 +252,10 @@ class AdaptiveThresholdSystem:
             }
 
     def update_models_if_needed(
-        self, market_data: pd.DataFrame, risk_metrics: pd.DataFrame, threshold_data: pd.DataFrame,
+        self,
+        market_data: pd.DataFrame,
+        risk_metrics: pd.DataFrame,
+        threshold_data: pd.DataFrame,
     ):
         """根据更新频率判断是否需要更新模型
         :param market_data: 市场数据

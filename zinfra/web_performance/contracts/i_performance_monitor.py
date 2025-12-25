@@ -13,10 +13,10 @@ from typing import Any
 class MetricType(Enum):
     """指标类型"""
 
-    COUNTER = "counter"         # 计数器
-    GAUGE = "gauge"             # 仪表盘
-    HISTOGRAM = "histogram"     # 直方图
-    TIMER = "timer"             # 计时器
+    COUNTER = "counter"  # 计数器
+    GAUGE = "gauge"  # 仪表盘
+    HISTOGRAM = "histogram"  # 直方图
+    TIMER = "timer"  # 计时器
 
 
 @dataclass
@@ -64,10 +64,14 @@ class IPerformanceMonitor(ABC):
         """停止监控"""
 
     @abstractmethod
-    def record_metric(self, name: str, value: float,
-                     metric_type: MetricType = MetricType.GAUGE,
-                     tags: dict[str, str] | None = None,
-                     unit: str = "") -> None:
+    def record_metric(
+        self,
+        name: str,
+        value: float,
+        metric_type: MetricType = MetricType.GAUGE,
+        tags: dict[str, str] | None = None,
+        unit: str = "",
+    ) -> None:
         """记录性能指标
 
         Args:
@@ -80,41 +84,46 @@ class IPerformanceMonitor(ABC):
         """
 
     @abstractmethod
-    def increment_counter(self, name: str, value: float = 1.0,
-                         tags: dict[str, str] | None = None) -> None:
+    def increment_counter(
+        self, name: str, value: float = 1.0, tags: dict[str, str] | None = None
+    ) -> None:
         """增加计数器"""
 
     @abstractmethod
-    def set_gauge(self, name: str, value: float,
-                  tags: dict[str, str] | None = None) -> None:
+    def set_gauge(self, name: str, value: float, tags: dict[str, str] | None = None) -> None:
         """设置仪表盘值"""
 
     @abstractmethod
-    def record_timer(self, name: str, duration: float,
-                    tags: dict[str, str] | None = None) -> None:
+    def record_timer(self, name: str, duration: float, tags: dict[str, str] | None = None) -> None:
         """记录计时器"""
 
     @abstractmethod
-    def create_timer_context(self, name: str,
-                           tags: dict[str, str] | None = None) -> Any:
+    def create_timer_context(self, name: str, tags: dict[str, str] | None = None) -> Any:
         """创建计时器上下文管理器"""
 
     @abstractmethod
-    def get_metrics(self, name_pattern: str | None = None,
-                   start_time: datetime | None = None,
-                   end_time: datetime | None = None) -> list[PerformanceMetric]:
+    def get_metrics(
+        self,
+        name_pattern: str | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> list[PerformanceMetric]:
         """获取性能指标"""
 
     @abstractmethod
-    def get_metric_summary(self, name: str,
-                          start_time: datetime | None = None,
-                          end_time: datetime | None = None) -> dict[str, Any]:
+    def get_metric_summary(
+        self, name: str, start_time: datetime | None = None, end_time: datetime | None = None
+    ) -> dict[str, Any]:
         """获取指标摘要"""
 
     @abstractmethod
-    def set_alert_threshold(self, metric_name: str, threshold: float,
-                           level: AlertLevel = AlertLevel.WARNING,
-                           condition: str = "greater_than") -> None:
+    def set_alert_threshold(
+        self,
+        metric_name: str,
+        threshold: float,
+        level: AlertLevel = AlertLevel.WARNING,
+        condition: str = "greater_than",
+    ) -> None:
         """设置告警阈值
 
         Args:
@@ -126,9 +135,12 @@ class IPerformanceMonitor(ABC):
         """
 
     @abstractmethod
-    def get_alerts(self, level: AlertLevel | None = None,
-                  start_time: datetime | None = None,
-                  end_time: datetime | None = None) -> list[PerformanceAlert]:
+    def get_alerts(
+        self,
+        level: AlertLevel | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> list[PerformanceAlert]:
         """获取告警"""
 
     @abstractmethod
@@ -136,14 +148,18 @@ class IPerformanceMonitor(ABC):
         """清除告警"""
 
     @abstractmethod
-    def generate_report(self, start_time: datetime | None = None,
-                       end_time: datetime | None = None) -> dict[str, Any]:
+    def generate_report(
+        self, start_time: datetime | None = None, end_time: datetime | None = None
+    ) -> dict[str, Any]:
         """生成性能报告"""
 
     @abstractmethod
-    def export_metrics(self, format: str = "json",
-                      start_time: datetime | None = None,
-                      end_time: datetime | None = None) -> str:
+    def export_metrics(
+        self,
+        format: str = "json",
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> str:
         """导出指标数据"""
 
     @abstractmethod

@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 try:
     from stable_baselines3 import A2C, DQN, PPO, SAC, TD3
     from stable_baselines3.common.base_class import BaseAlgorithm
+
     HAS_SB3_SUPPORT = True
 
     # 算法映射
@@ -375,7 +376,7 @@ class RLModelManager:
                 # 创建对比配置
                 comp_config = EnhancedRLModelConfig(
                     algorithm=config.algorithm,
-                    model_name=f"{config.model_name}_comparison_{i+1}",
+                    model_name=f"{config.model_name}_comparison_{i + 1}",
                     **comparison_config,
                 )
 
@@ -403,12 +404,14 @@ class RLModelManager:
         }
 
         if HAS_SB3_SUPPORT and isinstance(model, BaseAlgorithm):
-            info.update({
-                "algorithm": model.__class__.__name__,
-                "policy": type(model.policy).__name__,
-                "learning_rate": getattr(model, "learning_rate", None),
-                "n_steps": getattr(model, "n_steps", None),
-            })
+            info.update(
+                {
+                    "algorithm": model.__class__.__name__,
+                    "policy": type(model.policy).__name__,
+                    "learning_rate": getattr(model, "learning_rate", None),
+                    "n_steps": getattr(model, "n_steps", None),
+                }
+            )
 
         return info
 

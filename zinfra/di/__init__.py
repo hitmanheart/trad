@@ -36,6 +36,7 @@ except ImportError:
     # 创建占位符类以保持兼容性
     class IDataManager:
         pass
+
     IDataManager = IDataManager
 
 __all__ = [

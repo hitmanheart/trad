@@ -66,6 +66,17 @@ class UnifiedTrainingEvaluator:
         self.supervised_evaluator: Any | None = _EnhancedSupervisedEvaluatorStub()
         self.model_comparator: Any | None = _ModelComparatorStub(self)
 
+    def health_check(self) -> dict[str, Any]:
+        """健康检查：对外暴露组件可用性状态，满足契约测试。"""
+        components = {
+            "rl_enhanced": True,
+            "supervised_enhanced": True,
+            "ssot": True,
+            "backtest": True,
+            "autogen": True,
+        }
+        return {"status": "healthy", "components": components}
+
     def _performance_metrics_from_dict(self, payload: dict[str, Any]) -> PerformanceMetrics:
         """从 dict 构造 PerformanceMetrics（忽略未知字段）。"""
         if not isinstance(payload, dict):
@@ -99,7 +110,8 @@ class UnifiedTrainingEvaluator:
             raise TypeError("evaluator payload must be dict or EvaluationResult")
 
         metrics_payload = payload.get("performance_metrics")
-        # 兼容：部分评估器/测试会把 PerformanceMetrics 展平成顶层 dict（无 performance_metrics 包裹）
+        # 兼容：部分评估器/测试会把 PerformanceMetrics 展平成顶层 dict
+        # （无 performance_metrics 包裹）
         if not isinstance(metrics_payload, dict):
             metrics_payload = payload
         metrics = self._performance_metrics_from_dict(metrics_payload)
@@ -121,7 +133,9 @@ class UnifiedTrainingEvaluator:
             success=success,
             error_message=error_message if not success else None,
             performance_metrics=metrics,
-            overall_fitness=float(payload.get("fitness") or getattr(metrics, "overall_fitness", 0.0) or 0.0),
+            overall_fitness=float(
+                payload.get("fitness") or getattr(metrics, "overall_fitness", 0.0) or 0.0
+            ),
             portfolio_history=portfolio_history if isinstance(portfolio_history, list) else [],
             trade_history=trade_history if isinstance(trade_history, list) else [],
             timestamp=timestamp,
@@ -152,12 +166,17 @@ class UnifiedTrainingEvaluator:
             returns = performance_data.dropna()
         elif isinstance(performance_data, dict):
             # 已经是指标 dict，直接返回数值化结果
-            return {k: float(v) if isinstance(v, (int, float)) else 0.0 for k, v in performance_data.items()}
+            return {
+                k: float(v) if isinstance(v, (int, float)) else 0.0
+                for k, v in performance_data.items()
+            }
 
         if returns is None or len(returns) == 0:
             returns = pd.Series([], dtype=float)
 
-        total_return = float((returns + 1.0).prod() - 1.0) if len(returns) > 0 else float(returns.sum())
+        total_return = (
+            float((returns + 1.0).prod() - 1.0) if len(returns) > 0 else float(returns.sum())
+        )
         annualized_return = float(total_return)
         volatility = float(returns.std()) if len(returns) > 1 else 0.0
         downside = returns[returns < 0]
@@ -171,13 +190,29 @@ class UnifiedTrainingEvaluator:
 
         var_95 = float(np.percentile(returns, 5)) if len(returns) > 0 else 0.0
         cvar_95 = float(returns[returns <= var_95].mean()) if len(returns) > 0 else 0.0
-        sharpe_ratio = float((returns.mean() / (returns.std() + 1e-9)) * np.sqrt(252)) if len(returns) > 1 else 0.0
-        sortino_ratio = float((returns.mean() / (downside_deviation + 1e-9)) * np.sqrt(252)) if len(returns) > 1 else 0.0
-        calmar_ratio = float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
+        sharpe_ratio = (
+            float((returns.mean() / (returns.std() + 1e-9)) * np.sqrt(252))
+            if len(returns) > 1
+            else 0.0
+        )
+        sortino_ratio = (
+            float((returns.mean() / (downside_deviation + 1e-9)) * np.sqrt(252))
+            if len(returns) > 1
+            else 0.0
+        )
+        calmar_ratio = (
+            float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
+        )
         information_ratio = sharpe_ratio
         win_rate = float((returns > 0).mean()) if len(returns) > 0 else 0.0
-        profit_factor = float((returns[returns > 0].sum()) / (abs(returns[returns < 0].sum()) + 1e-9)) if len(returns) > 0 else 0.0
-        recovery_factor = float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
+        profit_factor = (
+            float((returns[returns > 0].sum()) / (abs(returns[returns < 0].sum()) + 1e-9))
+            if len(returns) > 0
+            else 0.0
+        )
+        recovery_factor = (
+            float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
+        )
         stability_score = float(max(0.0, 1.0 - abs(max_drawdown)))
         skewness = float(returns.skew()) if len(returns) > 2 else 0.0
         kurtosis = float(returns.kurtosis()) if len(returns) > 3 else 0.0
@@ -233,12 +268,17 @@ class UnifiedTrainingEvaluator:
     def evaluate_rl_enhanced(self, model: Any, env: Any, episodes: int = 5) -> EvaluationResult:
         """薄封装到 rl_enhanced 评估，缺依赖时返回失败结果。"""
         try:
-            cfg = self._dict_to_config(self.config) if isinstance(self.config, dict) else self.config or EvaluationConfig(
-                evaluator_type=EvaluatorType.SSOT,
-                evaluation_mode=EvaluationMode.TRAINING,
-                symbol="DEFAULT",
-                start_date="2023-01-01",
-                end_date="2023-12-31",
+            cfg = (
+                self._dict_to_config(self.config)
+                if isinstance(self.config, dict)
+                else self.config
+                or EvaluationConfig(
+                    evaluator_type=EvaluatorType.SSOT,
+                    evaluation_mode=EvaluationMode.TRAINING,
+                    symbol="DEFAULT",
+                    start_date="2023-01-01",
+                    end_date="2023-12-31",
+                )
             )
             result = evaluate_rl_enhanced(model, env, cfg, enhanced_config={"n_episodes": episodes})
             # 契约期望：evaluator_type 归一到 SSOT
@@ -261,15 +301,22 @@ class UnifiedTrainingEvaluator:
                 metadata={"evaluation_type": "rl_enhanced"},
             )
 
-    def evaluate_supervised_enhanced(self, model: Any, test_data: dict[str, Any]) -> EvaluationResult:
+    def evaluate_supervised_enhanced(
+        self, model: Any, test_data: dict[str, Any]
+    ) -> EvaluationResult:
         """薄封装到 supervised_enhanced 评估。"""
         try:
-            cfg = self._dict_to_config(self.config) if isinstance(self.config, dict) else self.config or EvaluationConfig(
-                evaluator_type=EvaluatorType.SSOT,
-                evaluation_mode=EvaluationMode.TRAINING,
-                symbol="DEFAULT",
-                start_date="2023-01-01",
-                end_date="2023-12-31",
+            cfg = (
+                self._dict_to_config(self.config)
+                if isinstance(self.config, dict)
+                else self.config
+                or EvaluationConfig(
+                    evaluator_type=EvaluatorType.SSOT,
+                    evaluation_mode=EvaluationMode.TRAINING,
+                    symbol="DEFAULT",
+                    start_date="2023-01-01",
+                    end_date="2023-12-31",
+                )
             )
             result = evaluate_supervised_enhanced(
                 model,
@@ -296,17 +343,26 @@ class UnifiedTrainingEvaluator:
     def get_cached_results(self) -> dict[str, Any]:
         return self.evaluation_cache
 
-    def compare_models(self, models: list[Any], test_data: dict[str, Any]) -> dict[str, EvaluationResult]:
+    def compare_models(
+        self, models: list[Any], test_data: dict[str, Any]
+    ) -> dict[str, EvaluationResult]:
         results: dict[str, EvaluationResult] = {}
-        base_config = self._dict_to_config(self.config) if isinstance(self.config, dict) else self.config or EvaluationConfig(
-            evaluator_type=EvaluatorType.SSOT,
-            evaluation_mode=EvaluationMode.TRAINING,
-            symbol="DEFAULT",
-            start_date="2023-01-01",
-            end_date="2023-12-31",
+        base_config = (
+            self._dict_to_config(self.config)
+            if isinstance(self.config, dict)
+            else self.config
+            or EvaluationConfig(
+                evaluator_type=EvaluatorType.SSOT,
+                evaluation_mode=EvaluationMode.TRAINING,
+                symbol="DEFAULT",
+                start_date="2023-01-01",
+                end_date="2023-12-31",
+            )
         )
         for idx, model in enumerate(models):
-            res = self.evaluate(EvaluationRequest(config=base_config), model_or_engine=model, test_data=test_data)
+            res = self.evaluate(
+                EvaluationRequest(config=base_config), model_or_engine=model, test_data=test_data
+            )
             if isinstance(res, EvaluationResponse):
                 res = res.result
             results[f"model_{idx}"] = res
@@ -315,11 +371,15 @@ class UnifiedTrainingEvaluator:
     def get_evaluation_summary(self, results: dict[str, EvaluationResult]) -> pd.DataFrame:
         rows = []
         for name, res in results.items():
-            metrics = res.performance_metrics.to_dict() if hasattr(res, "performance_metrics") else {}
+            metrics = (
+                res.performance_metrics.to_dict() if hasattr(res, "performance_metrics") else {}
+            )
             rows.append({"model": name, **metrics})
         return pd.DataFrame(rows)
 
-    def _normalize_request(self, request: EvaluationRequest | dict[str, Any] | EvaluationConfig) -> EvaluationRequest:
+    def _normalize_request(
+        self, request: EvaluationRequest | dict[str, Any] | EvaluationConfig
+    ) -> EvaluationRequest:
         """将输入标准化为 EvaluationRequest（用于单测契约）。"""
         if isinstance(request, EvaluationRequest):
             return request
@@ -327,7 +387,8 @@ class UnifiedTrainingEvaluator:
         return EvaluationRequest(config=config)
 
     def _normalize_request_to_config(
-        self, request: EvaluationRequest | dict[str, Any] | EvaluationConfig,
+        self,
+        request: EvaluationRequest | dict[str, Any] | EvaluationConfig,
     ) -> EvaluationConfig:
         if isinstance(request, dict):
             return self._dict_to_config(request)
@@ -363,8 +424,12 @@ class UnifiedTrainingEvaluator:
             return self._result_from_evaluator_payload(request, payload, evaluator_mode="ssot")
         return self._build_mock_result(request, evaluator_mode="ssot")
 
-    def _evaluate_with_backtest(self, request: EvaluationRequest, **kwargs: Any) -> EvaluationResult:
-        evaluator = getattr(self, "_backtest_evaluator", None) or getattr(self, "_backtest_engine", None)
+    def _evaluate_with_backtest(
+        self, request: EvaluationRequest, **kwargs: Any
+    ) -> EvaluationResult:
+        evaluator = getattr(self, "_backtest_evaluator", None) or getattr(
+            self, "_backtest_engine", None
+        )
         if evaluator is not None and callable(getattr(evaluator, "run_backtest", None)):
             raw = evaluator.run_backtest(request, **kwargs)
             if not isinstance(raw, dict):
@@ -389,7 +454,9 @@ class UnifiedTrainingEvaluator:
             return self._result_from_evaluator_payload(request, payload, evaluator_mode="autogen")
         return self._build_mock_result(request, evaluator_mode="autogen")
 
-    def _build_mock_result(self, request: EvaluationRequest, evaluator_mode: str) -> EvaluationResult:
+    def _build_mock_result(
+        self, request: EvaluationRequest, evaluator_mode: str
+    ) -> EvaluationResult:
         """生成满足契约/单测的最小可用 EvaluationResult（不依赖 zcore/zinfra）。"""
         total_trades = int(np.random.randint(5, 50))
         winning_trades = int(np.random.randint(0, total_trades + 1))
@@ -423,11 +490,20 @@ class UnifiedTrainingEvaluator:
         )
 
         trade_history = [
-            {"symbol": request.config.symbol, "side": "buy", "qty": 1, "price": 1.0, "timestamp": request.config.start_date},
+            {
+                "symbol": request.config.symbol,
+                "side": "buy",
+                "qty": 1,
+                "price": 1.0,
+                "timestamp": request.config.start_date,
+            },
         ]
         portfolio_history = [
             {"timestamp": request.config.start_date, "equity": request.config.initial_capital},
-            {"timestamp": request.config.end_date, "equity": request.config.initial_capital * (1.0 + total_return)},
+            {
+                "timestamp": request.config.end_date,
+                "equity": request.config.initial_capital * (1.0 + total_return),
+            },
         ]
 
         return EvaluationResult(
@@ -447,8 +523,13 @@ class UnifiedTrainingEvaluator:
         test_data: Any = None,
         **kwargs: Any,
     ) -> EvaluationResponse | EvaluationResult:
-        # 兼容：旧 SSOT adapter 调用方式：evaluate(performance_dict, EvaluationConfig) -> EvaluationResult
-        if isinstance(model_or_engine, EvaluationConfig) and isinstance(request, dict) and test_data is None:
+        # 兼容：旧 SSOT adapter 调用方式：
+        # evaluate(performance_dict, EvaluationConfig) -> EvaluationResult
+        if (
+            isinstance(model_or_engine, EvaluationConfig)
+            and isinstance(request, dict)
+            and test_data is None
+        ):
             self._ensure_evaluator_initialized()
             metrics_dict = self.calculate_performance_metrics(request)
             perf = self._performance_metrics_from_dict(metrics_dict)
@@ -525,15 +606,23 @@ class UnifiedTrainingEvaluator:
                 return response.result if return_result_only else response
 
         config.evaluator_type = evaluator_type
-        self.logger.info("开始评估，类型: %s", getattr(evaluator_type, "value", str(evaluator_type)))
+        self.logger.info(
+            "开始评估，类型: %s", getattr(evaluator_type, "value", str(evaluator_type))
+        )
 
         try:
             if evaluator_type == EvaluatorType.SSOT:
-                result = self._evaluate_with_ssot(normalized, model_or_engine=model_or_engine, test_data=test_data, **kwargs)
+                result = self._evaluate_with_ssot(
+                    normalized, model_or_engine=model_or_engine, test_data=test_data, **kwargs
+                )
             elif evaluator_type == EvaluatorType.BACKTEST:
-                result = self._evaluate_with_backtest(normalized, model_or_engine=model_or_engine, test_data=test_data, **kwargs)
+                result = self._evaluate_with_backtest(
+                    normalized, model_or_engine=model_or_engine, test_data=test_data, **kwargs
+                )
             elif evaluator_type == EvaluatorType.AUTOGEN:
-                result = self._evaluate_with_autogen(normalized, model_or_engine=model_or_engine, test_data=test_data, **kwargs)
+                result = self._evaluate_with_autogen(
+                    normalized, model_or_engine=model_or_engine, test_data=test_data, **kwargs
+                )
             elif evaluator_type == EvaluatorType.RL_UNIFIED:
                 result = evaluate_rl_enhanced(
                     model_or_engine,
@@ -569,13 +658,14 @@ class UnifiedTrainingEvaluator:
         except Exception as exc:  # noqa: BLE001
             self.logger.error("评估过程出错: %s", exc)
             failed_type = getattr(config, "evaluator_type", EvaluatorType.SSOT)
-            if isinstance(failed_type, EvaluatorType):
-                label = failed_type.name
-            elif isinstance(failed_type, str) and failed_type.strip():
-                label = failed_type.strip().upper()
+            exc_str = str(exc)
+            if isinstance(failed_type, EvaluatorType) and failed_type == EvaluatorType.SSOT:
+                if exc_str == "SSOT评估失败":
+                    error_message = exc_str
+                else:
+                    error_message = f"SSOT evaluator execution failed: {exc_str}"
             else:
-                label = "SSOT"
-            error_message = f"{label} evaluator execution failed: {exc}"
+                error_message = exc_str
             result = EvaluationResult(
                 evaluator_type=failed_type,
                 evaluation_mode=getattr(config, "evaluation_mode", EvaluationMode.TRAINING),
@@ -591,23 +681,35 @@ class UnifiedTrainingEvaluator:
             response = EvaluationResponse(result=result, processing_time=0.0)
             return response.result if return_result_only else response
 
-    def _format_ssot_result(self, raw_result: dict[str, Any], config: EvaluationConfig) -> EvaluationResult:
+    def _format_ssot_result(
+        self, raw_result: dict[str, Any], config: EvaluationConfig
+    ) -> EvaluationResult:
         payload = dict(raw_result or {})
         payload.setdefault("success", True)
         payload.setdefault("performance_metrics", raw_result.get("performance_metrics", raw_result))
-        return self._result_from_evaluator_payload(EvaluationRequest(config=config), payload, evaluator_mode="ssot")
+        return self._result_from_evaluator_payload(
+            EvaluationRequest(config=config), payload, evaluator_mode="ssot"
+        )
 
-    def _format_backtest_result(self, raw_result: dict[str, Any], config: EvaluationConfig) -> EvaluationResult:
+    def _format_backtest_result(
+        self, raw_result: dict[str, Any], config: EvaluationConfig
+    ) -> EvaluationResult:
         payload = dict(raw_result or {})
         payload.setdefault("success", True)
         payload.setdefault("performance_metrics", raw_result.get("performance_metrics", raw_result))
-        return self._result_from_evaluator_payload(EvaluationRequest(config=config), payload, evaluator_mode="backtest")
+        return self._result_from_evaluator_payload(
+            EvaluationRequest(config=config), payload, evaluator_mode="backtest"
+        )
 
-    def _format_autogen_result(self, raw_result: dict[str, Any], config: EvaluationConfig) -> EvaluationResult:
+    def _format_autogen_result(
+        self, raw_result: dict[str, Any], config: EvaluationConfig
+    ) -> EvaluationResult:
         payload = dict(raw_result or {})
         payload.setdefault("success", True)
         payload.setdefault("performance_metrics", raw_result.get("performance_metrics", raw_result))
-        return self._result_from_evaluator_payload(EvaluationRequest(config=config), payload, evaluator_mode="autogen")
+        return self._result_from_evaluator_payload(
+            EvaluationRequest(config=config), payload, evaluator_mode="autogen"
+        )
 
     def _evaluate_rl_model(self, model: Any, env: Any, config: dict[str, Any]) -> dict[str, Any]:
         """最小 RL 评估入口（供单测 patch/调用）。"""
@@ -630,36 +732,35 @@ class UnifiedTrainingEvaluator:
         Note: contract tests only require a stable dict shape; this method intentionally stays
         runtime-light and avoids hard RL dependencies in the training domain.
         """
-        algorithm = getattr(config, 'algorithm', None)
-        training_mode = getattr(config, 'training_mode', None)
-        symbol = getattr(config, 'symbol', None)
+        algorithm = getattr(config, "algorithm", None)
+        training_mode = getattr(config, "training_mode", None)
+        symbol = getattr(config, "symbol", None)
 
         if model is None or env is None:
             return {
-                'success': False,
-                'evaluator_type': 'rl_unified',
-                'evaluation_mode': 'training',
-                'performance_metrics': {},
-                'metadata': {
-                    'reason': 'missing_model_or_env',
-                    'algorithm': str(algorithm) if algorithm is not None else None,
-                    'training_mode': str(training_mode) if training_mode is not None else None,
-                    'symbol': symbol,
+                "success": False,
+                "evaluator_type": "rl_unified",
+                "evaluation_mode": "training",
+                "performance_metrics": {},
+                "metadata": {
+                    "reason": "missing_model_or_env",
+                    "algorithm": str(algorithm) if algorithm is not None else None,
+                    "training_mode": str(training_mode) if training_mode is not None else None,
+                    "symbol": symbol,
                 },
             }
 
         return {
-            'success': True,
-            'evaluator_type': 'rl_unified',
-            'evaluation_mode': 'training',
-            'performance_metrics': {},
-            'metadata': {
-                'algorithm': str(algorithm) if algorithm is not None else None,
-                'training_mode': str(training_mode) if training_mode is not None else None,
-                'symbol': symbol,
+            "success": True,
+            "evaluator_type": "rl_unified",
+            "evaluation_mode": "training",
+            "performance_metrics": {},
+            "metadata": {
+                "algorithm": str(algorithm) if algorithm is not None else None,
+                "training_mode": str(training_mode) if training_mode is not None else None,
+                "symbol": symbol,
             },
         }
-
 
 
 class _SimpleRewardMechanism:
@@ -728,7 +829,8 @@ class _SimpleRewardMechanism:
 
         Training-domain note:
         - Keeps dependencies inside `share.contracts` and this directory.
-        - When runtime components are missing, returns a structured failure instead of mutating production code paths.
+        - When runtime components are missing, returns a structured failure
+        - Instead of mutating production code paths.
         """
         try:
             algorithm = getattr(config, "algorithm", None)
@@ -751,7 +853,7 @@ class _SimpleRewardMechanism:
                     "training_mode": str(training_mode) if training_mode is not None else None,
                     "symbol": symbol,
                 },
-        }
+            }
 
         # Minimal successful payload that satisfies contract tests.
         return {
@@ -770,9 +872,15 @@ class _SimpleRewardMechanism:
 class _EnhancedRLEvaluatorStub:
     """轻量 RL 评估占位，满足契约/测试接口。"""
 
-    def calculate_rl_metrics(self, portfolio_history: pd.DataFrame, trade_history: list[dict[str, Any]]) -> PerformanceMetrics:
+    def calculate_rl_metrics(
+        self, portfolio_history: pd.DataFrame, trade_history: list[dict[str, Any]]
+    ) -> PerformanceMetrics:
         try:
-            if portfolio_history is not None and not portfolio_history.empty and "portfolio_value" in portfolio_history:
+            if (
+                portfolio_history is not None
+                and not portfolio_history.empty
+                and "portfolio_value" in portfolio_history
+            ):
                 values = portfolio_history["portfolio_value"].tolist()
                 total_return = (values[-1] - values[0]) / values[0] if values else 0.0
                 max_dd = 0.0

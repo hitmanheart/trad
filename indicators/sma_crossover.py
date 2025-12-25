@@ -5,8 +5,7 @@ from indicators.base import BaseIndicator
 
 
 class SMACrossover(BaseIndicator):
-    """计算快慢两条移动平均线的交叉信号。
-    """
+    """计算快慢两条移动平均线的交叉信号。"""
 
     def __init__(self, fast_period: int = 10, slow_period: int = 30):
         """初始化 SMA 交叉指标。

@@ -145,6 +145,7 @@ class TestCacheUnificationContract:
         # UnifiedDataManager接口兼容性
         # 使用工厂方法获取实例而不是直接实例化抽象类
         from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+
         factory = get_unified_data_manager_factory()
         manager = factory.get_instance("test_manager")
 

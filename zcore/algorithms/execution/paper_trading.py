@@ -188,7 +188,11 @@ class PaperTradingPortfolio:
         return float(self.cash)
 
     def add_position_lot(
-        self, asset_id: str, quantity: float, cost_price: float, purchase_date: date,
+        self,
+        asset_id: str,
+        quantity: float,
+        cost_price: float,
+        purchase_date: date,
     ) -> None:
         lots = self.positions.setdefault(asset_id, [])
         lots.append(
@@ -218,6 +222,7 @@ class PaperTradingPortfolio:
             # 注意:这里需要获取execution_time,但我们无法从to_dict中获取
             # 我们需要假设一个默认日期
             from datetime import date
+
             self.add_position_lot(asset_id, qty, price, date.today())
         elif side == "sell":
             self.cash += qty * price - fee

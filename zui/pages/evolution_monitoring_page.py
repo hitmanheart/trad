@@ -1,4 +1,3 @@
-
 """进化监控页面模块
 
 提供进化监控页面的渲染功能，包括：
@@ -8,7 +7,6 @@
 - 趋势分析
 - 增强版可视化功能（适应度趋势、部落对比、收敛分析、多样性追踪）
 """
-
 
 import pandas as pd
 import plotly.express as px
@@ -28,6 +26,7 @@ from zui.base import ZBasePage
 try:
     from zinfra.di.service_locator import get_service_locator
     from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
+
     ENHANCED_FEATURES_AVAILABLE = True
 except ImportError:
     ENHANCED_FEATURES_AVAILABLE = False
@@ -83,14 +82,16 @@ class EvolutionMonitoringPage(ZBasePage):
     def _render_enhanced_tabs(self) -> None:
         """渲染增强版标签页"""
         # 创建增强版标签页
-        tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-            "📊 概览仪表盘",
-            "📈 适应度趋势",
-            "🏆 部落对比",
-            "🎯 收敛分析",
-            "🌈 多样性追踪",
-            "📋 传统监控",
-        ])
+        tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
+            [
+                "📊 概览仪表盘",
+                "📈 适应度趋势",
+                "🏆 部落对比",
+                "🎯 收敛分析",
+                "🌈 多样性追踪",
+                "📋 传统监控",
+            ]
+        )
 
         with tab1:
             self._render_overview_dashboard()
@@ -377,13 +378,15 @@ class EvolutionMonitoringPage(ZBasePage):
         fitness_data = [0.3 + 0.5 * (1 - 1 / ((g / 10) + 1)) for g in generations]
 
         fig = go.Figure()
-        fig.add_trace(go.Scatter(
-            x=generations,
-            y=fitness_data,
-            mode="lines",
-            name="平均适应度",
-            line=dict(color="#1f77b4", width=2),
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=generations,
+                y=fitness_data,
+                mode="lines",
+                name="平均适应度",
+                line=dict(color="#1f77b4", width=2),
+            )
+        )
 
         fig.update_layout(
             title="进化趋势概览",
@@ -431,17 +434,26 @@ class EvolutionMonitoringPage(ZBasePage):
         fig = go.Figure()
         fig.add_trace(
             go.Scatter(
-                x=generations, y=best_fitness, name="最佳适应度", line=dict(color="red", width=3),
+                x=generations,
+                y=best_fitness,
+                name="最佳适应度",
+                line=dict(color="red", width=3),
             ),
         )
         fig.add_trace(
             go.Scatter(
-                x=generations, y=avg_fitness, name="平均适应度", line=dict(color="blue", width=2),
+                x=generations,
+                y=avg_fitness,
+                name="平均适应度",
+                line=dict(color="blue", width=2),
             ),
         )
 
         fig.update_layout(
-            title="策略进化历史", xaxis_title="代数", yaxis_title="适应度", hovermode="x unified",
+            title="策略进化历史",
+            xaxis_title="代数",
+            yaxis_title="适应度",
+            hovermode="x unified",
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -543,7 +555,10 @@ class EvolutionMonitoringPage(ZBasePage):
         fig.add_trace(go.Scatter(x=days, y=recall, name="召回率", line=dict(color="red")))
 
         fig.update_layout(
-            title="模型性能趋势", xaxis_title="日期", yaxis_title="性能指标", hovermode="x unified",
+            title="模型性能趋势",
+            xaxis_title="日期",
+            yaxis_title="性能指标",
+            hovermode="x unified",
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -811,7 +826,9 @@ class EvolutionMonitoringPage(ZBasePage):
             st.error(f"重置种群失败: {e!s}")
             self.logger.error(f"重置种群失败: {e}")
 
-    def _render_metrics_grid(self, title: str | None, metrics_data: list[dict], num_columns: int) -> None:
+    def _render_metrics_grid(
+        self, title: str | None, metrics_data: list[dict], num_columns: int
+    ) -> None:
         """渲染指标网格
 
         Args:
@@ -830,7 +847,7 @@ class EvolutionMonitoringPage(ZBasePage):
                     label=metric["label"],
                     value=metric["value"],
                     delta=delta if delta else None,
-                    help=metric.get("help", "")
+                    help=metric.get("help", ""),
                 )
 
 

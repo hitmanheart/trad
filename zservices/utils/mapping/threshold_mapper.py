@@ -140,7 +140,9 @@ class ThresholdMapper:
             self._mapping_configs["default"] = MappingConfig()
 
     def map_environment_to_threshold(
-        self, env_indicators: dict[str, float], strategy: str = "default",
+        self,
+        env_indicators: dict[str, float],
+        strategy: str = "default",
     ) -> dict[str, float]:
         """映射环境指标到策略阈值
 
@@ -163,7 +165,10 @@ class ThresholdMapper:
             for threshold_name, base_value in config.base_thresholds.items():
                 # 根据映射策略计算调整后的阈值
                 adjusted_value = self._calculate_adjusted_threshold(
-                    threshold_name, base_value, env_indicators, config,
+                    threshold_name,
+                    base_value,
+                    env_indicators,
+                    config,
                 )
 
                 # 应用阈值范围限制
@@ -237,7 +242,8 @@ class ThresholdMapper:
 
         # 应用调整比例限制
         adjustment_factor = max(
-            config.min_adjustment_ratio, min(config.max_adjustment_ratio, adjustment_factor),
+            config.min_adjustment_ratio,
+            min(config.max_adjustment_ratio, adjustment_factor),
         )
         return base_value * adjustment_factor
 
@@ -331,10 +337,10 @@ class ThresholdMapper:
 
         # 加权平均
         adjustment = (
-            volatility_factor * 0.3 +
-            trend_factor * 0.3 +
-            volume_factor * 0.2 +
-            momentum_factor * 0.2
+            volatility_factor * 0.3
+            + trend_factor * 0.3
+            + volume_factor * 0.2
+            + momentum_factor * 0.2
         )
 
         # 应用平滑因子
@@ -391,7 +397,10 @@ class ThresholdMapper:
         return False
 
     def validate_threshold(
-        self, threshold_name: str, value: float, strategy: str = "default",
+        self,
+        threshold_name: str,
+        value: float,
+        strategy: str = "default",
     ) -> bool:
         """验证阈值是否有用
 
@@ -414,7 +423,9 @@ class ThresholdMapper:
         return threshold_range.min_value <= value <= threshold_range.max_value
 
     def get_threshold_range(
-        self, threshold_name: str, strategy: str = "default",
+        self,
+        threshold_name: str,
+        strategy: str = "default",
     ) -> ThresholdRange | None:
         """获取阈值范围
 
@@ -433,7 +444,10 @@ class ThresholdMapper:
         return config.threshold_ranges.get(threshold_name)
 
     def update_base_threshold(
-        self, threshold_name: str, value: float, strategy: str = "default",
+        self,
+        threshold_name: str,
+        value: float,
+        strategy: str = "default",
     ) -> bool:
         """更新基准阈值
 

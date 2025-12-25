@@ -12,21 +12,21 @@ class MarketEnvironment(Enum):
     """市场环境类型枚举"""
 
     # 趋势环境
-    BULL_MARKET = "bull_market"          # 牛市
-    BEAR_MARKET = "bear_market"          # 熊市
-    TREND_UP = "trend_up"                # 上升趋势
-    TREND_DOWN = "trend_down"            # 下降趋势
+    BULL_MARKET = "bull_market"  # 牛市
+    BEAR_MARKET = "bear_market"  # 熊市
+    TREND_UP = "trend_up"  # 上升趋势
+    TREND_DOWN = "trend_down"  # 下降趋势
 
     # 震荡环境
     VOLATILE_SIDEWAYS = "volatile_sideways"  # 高波动震荡
-    CALM_SIDEWAYS = "calm_sideways"          # 低波动震荡
-    RANGE_BOUND = "range_bound"              # 区间震荡
+    CALM_SIDEWAYS = "calm_sideways"  # 低波动震荡
+    RANGE_BOUND = "range_bound"  # 区间震荡
 
     # 特殊环境
     HIGH_VOLATILITY = "high_volatility"  # 高波动
-    LOW_VOLATILITY = "low_volatility"    # 低波动
-    NEUTRAL = "neutral"                  # 中性
-    UNKNOWN = "unknown"                  # 未知
+    LOW_VOLATILITY = "low_volatility"  # 低波动
+    NEUTRAL = "neutral"  # 中性
+    UNKNOWN = "unknown"  # 未知
 
 
 class VolatilityState(Enum):
@@ -49,12 +49,12 @@ class TrendDirection(Enum):
 class TraderType(Enum):
     """交易员类型枚举"""
 
-    TREND_FOLLOWER = "trend_follower"    # 趋势跟随者
-    MEAN_REVERTER = "mean_reverter"      # 均值回归者
-    MOMENTUM = "momentum"                # 动量交易者
-    CONTRARIAN = "contrarian"            # 逆向交易者
-    SWING = "swing"                      # 摆动交易者
-    SCALPER = "scalper"                  # 剥头皮交易者
+    TREND_FOLLOWER = "trend_follower"  # 趋势跟随者
+    MEAN_REVERTER = "mean_reverter"  # 均值回归者
+    MOMENTUM = "momentum"  # 动量交易者
+    CONTRARIAN = "contrarian"  # 逆向交易者
+    SWING = "swing"  # 摆动交易者
+    SCALPER = "scalper"  # 剥头皮交易者
 
 
 @dataclass
@@ -62,11 +62,11 @@ class MarketEnvironmentScore:
     """市场环境评分"""
 
     environment: MarketEnvironment
-    confidence: float                    # 置信度 [0, 1]
+    confidence: float  # 置信度 [0, 1]
     probability_distribution: dict[MarketEnvironment, float]  # 概率分布
     volatility_state: VolatilityState
     trend_direction: TrendDirection
-    trend_strength: float               # 趋势强度 [-1, 1]
+    trend_strength: float  # 趋势强度 [-1, 1]
     timestamp: datetime
 
 
@@ -75,12 +75,12 @@ class ConceptHeatInfo:
     """概念板块热度信息"""
 
     concept_name: str
-    heat_score: float                   # 热度得分
-    heat_level: str                     # 热度等级: high/medium/low
-    price_change_pct: float             # 涨跌幅
-    volume_rank: float                  # 成交量排名 [0, 1]
-    trend_signal: str                   # 趋势信号: bullish/bearish/neutral
-    macd_signal: float | None = None # MACD信号
+    heat_score: float  # 热度得分
+    heat_level: str  # 热度等级: high/medium/low
+    price_change_pct: float  # 涨跌幅
+    volume_rank: float  # 成交量排名 [0, 1]
+    trend_signal: str  # 趋势信号: bullish/bearish/neutral
+    macd_signal: float | None = None  # MACD信号
 
 
 @dataclass
@@ -131,7 +131,7 @@ class UnifiedMarketFeatures:
     policy_impact_score: float | None = None
     macro_indicators: dict[str, float] | None = None
     industry_metrics: dict[str, float] | None = None
-    feature_version: str = "1.0"        # 特征版本号
+    feature_version: str = "1.0"  # 特征版本号
 
     def get_completeness_score(self) -> float:
         """获取数据完整性评分"""
@@ -153,12 +153,12 @@ class FeatureCacheConfig:
     """特征缓存配置"""
 
     enable_cache: bool = True
-    cache_ttl_minutes: int = 30         # 缓存生存时间（分钟）
-    max_cache_size: int = 1000          # 最大缓存条目数
-    news_optional: bool = True          # 新闻数据是否可选
-    concept_optional: bool = True       # 概念数据是否可选
-    macro_optional: bool = True         # 宏观数据是否可选
-    industry_optional: bool = True      # 行业数据是否可选
+    cache_ttl_minutes: int = 30  # 缓存生存时间（分钟）
+    max_cache_size: int = 1000  # 最大缓存条目数
+    news_optional: bool = True  # 新闻数据是否可选
+    concept_optional: bool = True  # 概念数据是否可选
+    macro_optional: bool = True  # 宏观数据是否可选
+    industry_optional: bool = True  # 行业数据是否可选
 
 
 @dataclass
@@ -167,10 +167,10 @@ class TraderEnvironmentAdaptation:
 
     trader_type: TraderType
     environment: MarketEnvironment
-    adaptation_score: float             # 适应性评分 [0, 1]
-    performance_expectation: float      # 预期表现 [-1, 1]
-    risk_level: str                     # 风险等级: low/medium/high
-    recommended_position_size: float    # 建议仓位 [0, 1]
+    adaptation_score: float  # 适应性评分 [0, 1]
+    performance_expectation: float  # 预期表现 [-1, 1]
+    risk_level: str  # 风险等级: low/medium/high
+    recommended_position_size: float  # 建议仓位 [0, 1]
 
 
 # 常量定义

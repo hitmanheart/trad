@@ -28,8 +28,11 @@ class ZonedEvolutionRunner:
     与现有AIEvolutionaryFramework和EvolutionMonitor深度集成
     """
 
-    def __init__(self, ai_framework: AIEvolutionaryFramework = None,
-                 evolution_monitor: EvolutionMonitor = None):
+    def __init__(
+        self,
+        ai_framework: AIEvolutionaryFramework = None,
+        evolution_monitor: EvolutionMonitor = None,
+    ):
         """初始化分区进化运行器
 
         Args:
@@ -37,6 +40,7 @@ class ZonedEvolutionRunner:
             evolution_monitor: 进化监控器实例，如果为None则从服务定位器获取
         """
         from zinfra.di.service_locator import get_service_locator
+
         service_locator = get_service_locator()
 
         # 使用依赖注入获取服务实例
@@ -68,9 +72,9 @@ class ZonedEvolutionRunner:
 
         self.logger.info("ZonedEvolutionRunner初始化完成")
 
-    def run_zoned_evolution(self, trader_type: TraderType,
-                          data: pd.DataFrame,
-                          parallel_mode: bool = True) -> dict[MarketEnvironment, Any]:
+    def run_zoned_evolution(
+        self, trader_type: TraderType, data: pd.DataFrame, parallel_mode: bool = True
+    ) -> dict[MarketEnvironment, Any]:
         """运行分区进化
 
         Args:
@@ -83,14 +87,12 @@ class ZonedEvolutionRunner:
         """
         try:
             self.logger.info(
-                f"开始分区进化 trader_type={trader_type}, "
-                f"parallel_mode={parallel_mode}"
+                f"开始分区进化 trader_type={trader_type}, parallel_mode={parallel_mode}"
             )
 
             # 1. 创建环境分区
             partitions = self.data_partitioner.create_environment_partitions(
-                data=data,
-                trader_type=trader_type
+                data=data, trader_type=trader_type
             )
 
             if not partitions:
@@ -121,8 +123,9 @@ class ZonedEvolutionRunner:
             self.logger.error(f"分区进化执行失败: {e}")
             return {}
 
-    def run_parallel_evolution(self, partitions: dict[MarketEnvironment, pd.DataFrame],
-                             trader_type: TraderType) -> dict[MarketEnvironment, Any]:
+    def run_parallel_evolution(
+        self, partitions: dict[MarketEnvironment, pd.DataFrame], trader_type: TraderType
+    ) -> dict[MarketEnvironment, Any]:
         """并行分区进化
 
         Args:
@@ -156,8 +159,9 @@ class ZonedEvolutionRunner:
 
         return results
 
-    def run_serial_evolution(self, partitions: dict[MarketEnvironment, pd.DataFrame],
-                           trader_type: TraderType) -> dict[MarketEnvironment, Any]:
+    def run_serial_evolution(
+        self, partitions: dict[MarketEnvironment, pd.DataFrame], trader_type: TraderType
+    ) -> dict[MarketEnvironment, Any]:
         """串行分区进化
 
         Args:
@@ -182,9 +186,9 @@ class ZonedEvolutionRunner:
 
         return results
 
-    def _run_single_environment_evolution(self, env: MarketEnvironment,
-                                        data: pd.DataFrame,
-                                        trader_type: TraderType) -> dict[str, Any]:
+    def _run_single_environment_evolution(
+        self, env: MarketEnvironment, data: pd.DataFrame, trader_type: TraderType
+    ) -> dict[str, Any]:
         """运行单个环境的进化
         Args:
             env: 市场环境
@@ -206,15 +210,12 @@ class ZonedEvolutionRunner:
                 "learning_rate": 0.0003,
                 "batch_size": 64,
                 "policy_kwargs": {},
-                "algorithm_kwargs": {}
+                "algorithm_kwargs": {},
             }
 
             # 3. 使用环境特定评估
             fitness = self.ai_framework.evaluate_individual_with_environment(
-                individual=individual,
-                env_data=data,
-                env_tag=env,
-                **eval_config
+                individual=individual, env_data=data, env_tag=env, **eval_config
             )
 
             # 4. 构建环境特定模型
@@ -227,7 +228,7 @@ class ZonedEvolutionRunner:
                 "model": model,
                 "environment": env.value,
                 "data_size": len(data),
-                "timestamp": datetime.now()
+                "timestamp": datetime.now(),
             }
 
         except Exception as e:
@@ -236,7 +237,7 @@ class ZonedEvolutionRunner:
                 "success": False,
                 "error": str(e),
                 "environment": env.value,
-                "timestamp": datetime.now()
+                "timestamp": datetime.now(),
             }
 
     def aggregate_evolution_results(self, results: dict[MarketEnvironment, Any]) -> dict[str, Any]:
@@ -258,18 +259,22 @@ class ZonedEvolutionRunner:
             "total_environments": len(results),
             "successful_environments": len(successful_results),
             "failed_environments": len(failed_results),
-            "success_rate": len(successful_results) / len(results) if results else 0.0
+            "success_rate": len(successful_results) / len(results) if results else 0.0,
         }
 
         # 计算适应度统计
         if successful_results:
             fitness_scores = [r.get("fitness", 0.0) for r in successful_results]
-            aggregated.update({
-                "avg_fitness": sum(fitness_scores) / len(fitness_scores),
-                "max_fitness": max(fitness_scores),
-                "min_fitness": min(fitness_scores),
-                "fitness_std": pd.Series(fitness_scores).std() if len(fitness_scores) > 1 else 0.0
-            })
+            aggregated.update(
+                {
+                    "avg_fitness": sum(fitness_scores) / len(fitness_scores),
+                    "max_fitness": max(fitness_scores),
+                    "min_fitness": min(fitness_scores),
+                    "fitness_std": pd.Series(fitness_scores).std()
+                    if len(fitness_scores) > 1
+                    else 0.0,
+                }
+            )
 
         # 记录环境分布
         env_distribution = {}
@@ -277,7 +282,7 @@ class ZonedEvolutionRunner:
             env_distribution[env.value] = {
                 "success": result.get("success", False),
                 "fitness": result.get("fitness", 0.0),
-                "data_size": result.get("data_size", 0)
+                "data_size": result.get("data_size", 0),
             }
         aggregated["environment_distribution"] = env_distribution
 
@@ -324,9 +329,12 @@ class ZonedEvolutionRunner:
         self.logger.info("分区进化结果验证通过")
         return True
 
-    def _record_evolution_results(self, trader_type: TraderType,
-                                results: dict[MarketEnvironment, Any],
-                                aggregated_results: dict[str, Any]):
+    def _record_evolution_results(
+        self,
+        trader_type: TraderType,
+        results: dict[MarketEnvironment, Any],
+        aggregated_results: dict[str, Any],
+    ):
         """记录进化结果到监控器
 
         Args:
@@ -357,11 +365,11 @@ class ZonedEvolutionRunner:
                         "beta": 0.8 + result.get("fitness", 0.0) * 0.4,  # 模拟Beta
                         "volatility": 0.2 - result.get("fitness", 0.0) * 0.1,  # 模拟波动率
                         "novelty_score": result.get("fitness", 0.0) * 0.9,  # 模拟新颖性分数
-                        "timestamp": result.get("timestamp", datetime.now())
+                        "timestamp": result.get("timestamp", datetime.now()),
                     }
 
                     # 记录到监控器（假设有相应的方法）
-                    if hasattr(self.evolution_monitor, 'record_generation_performance'):
+                    if hasattr(self.evolution_monitor, "record_generation_performance"):
                         self.evolution_monitor.record_generation_performance(
                             trader_type, self._current_generation, performance_record
                         )
@@ -371,7 +379,7 @@ class ZonedEvolutionRunner:
                 "last_execution": datetime.now(),
                 "total_environments": aggregated_results.get("total_environments", 0),
                 "success_rate": aggregated_results.get("success_rate", 0.0),
-                "avg_fitness": aggregated_results.get("avg_fitness", 0.0)
+                "avg_fitness": aggregated_results.get("avg_fitness", 0.0),
             }
 
             self.logger.info(f"进化结果已记录到监控器: {trader_type}")
@@ -388,7 +396,7 @@ class ZonedEvolutionRunner:
         return {
             "current_generation": self._current_generation,
             "execution_stats": self._execution_stats.copy(),
-            "total_executions": len(self._execution_stats)
+            "total_executions": len(self._execution_stats),
         }
 
     def set_current_generation(self, generation: int):

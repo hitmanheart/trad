@@ -134,7 +134,8 @@ class ModelPersistenceManager:
     def __init__(self, artifact_store: IModelArtifactStore | None = None):
         """初始化模型持久化管理器。
         Args:
-            artifact_store: 由上层（zinfra/zservices）注入的模型产物存储实现；训练域不再直接依赖持久化实现层。
+            artifact_store: 由上层（zinfra/zservices）注入的模型产物存储实现；
+                训练域不再直接依赖持久化实现层。
         """
         self._artifact_store = artifact_store
         logger.info("初始化统一模型持久化管理器")
@@ -232,7 +233,10 @@ class ModelPersistenceManager:
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
     def load_model(
-        self, model_id: str, model_class: Any | None = None, device: str | None = None,
+        self,
+        model_id: str,
+        model_class: Any | None = None,
+        device: str | None = None,
     ) -> tuple[BaseAlgorithm | nn.Module | Any, ModelMetadata]:
         """加载模型及其元数据。
         Args:
@@ -386,7 +390,10 @@ class ModelPersistenceManager:
             return False
 
     def cleanup_old_models(
-        self, trainer_id: str, keep_count: int = 5, keep_production: bool = True,
+        self,
+        trainer_id: str,
+        keep_count: int = 5,
+        keep_production: bool = True,
     ) -> int:
         """清理指定训练器的旧模型。
         Args:
@@ -415,7 +422,9 @@ class ModelPersistenceManager:
 
             # 按创建时间排序非生产模型
             sorted_models = sorted(
-                non_production_models.items(), key=lambda x: x[1].created_at, reverse=True,
+                non_production_models.items(),
+                key=lambda x: x[1].created_at,
+                reverse=True,
             )
 
             # 确定要删除的模型
@@ -427,7 +436,9 @@ class ModelPersistenceManager:
             else:
                 # 不区分生产模型，按时间排序所有模型
                 all_sorted = sorted(
-                    trainer_models.items(), key=lambda x: x[1].created_at, reverse=True,
+                    trainer_models.items(),
+                    key=lambda x: x[1].created_at,
+                    reverse=True,
                 )
                 if len(all_sorted) > keep_count:
                     models_to_delete = [model_id for model_id, _ in all_sorted[keep_count:]]

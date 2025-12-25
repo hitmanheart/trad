@@ -3,6 +3,7 @@ SubPageComponent 依赖注入契约测试
 
 验证所有SubPageComponent 子类的依赖注入机制是否正确工作，确保服务注册、获取和依赖验证功能的一致性。
 """
+
 from unittest.mock import MagicMock
 
 import pytest
@@ -26,7 +27,7 @@ class TestSubPageComponentDependencyInjection:
             page_name="test_page",
             tab_name="test_tab",
             user_permissions=["read", "write"],
-            session_data=services
+            session_data=services,
         )
 
     def test_data_operations_component_dependency_injection(self) -> None:
@@ -39,9 +40,9 @@ class TestSubPageComponentDependencyInjection:
         component = DataOperationsComponent()
 
         # 通过依赖注入设置服务（如果组件支持）
-        if hasattr(component, 'inject_service'):
-            component.inject_service('data_adapter', mock_data_adapter)
-            component.inject_service('refresh_manager', mock_refresh_manager)
+        if hasattr(component, "inject_service"):
+            component.inject_service("data_adapter", mock_data_adapter)
+            component.inject_service("refresh_manager", mock_refresh_manager)
 
             # 验证服务注入
             assert component.get_service("data_adapter") is mock_data_adapter
@@ -49,8 +50,8 @@ class TestSubPageComponentDependencyInjection:
         else:
             # 如果组件不支持依赖注入，验证组件可以正常实例化
             assert component is not None
-            assert hasattr(component, 'render')
-            assert hasattr(component, 'validate_dependencies')
+            assert hasattr(component, "render")
+            assert hasattr(component, "validate_dependencies")
 
         # 验证依赖验证
         assert component.validate_dependencies() is True
@@ -65,9 +66,9 @@ class TestSubPageComponentDependencyInjection:
         component = DataOverviewComponent()
 
         # 通过依赖注入设置服务（如果组件支持）
-        if hasattr(component, 'inject_service'):
-            component.inject_service('catalog_ui_service', mock_catalog_ui_service)
-            component.inject_service('catalog_display', mock_catalog_display)
+        if hasattr(component, "inject_service"):
+            component.inject_service("catalog_ui_service", mock_catalog_ui_service)
+            component.inject_service("catalog_display", mock_catalog_display)
 
             # 验证服务注入
             assert component.get_service("catalog_ui_service") is mock_catalog_ui_service
@@ -75,8 +76,8 @@ class TestSubPageComponentDependencyInjection:
         else:
             # 如果组件不支持依赖注入，验证组件可以正常实例化
             assert component is not None
-            assert hasattr(component, 'render')
-            assert hasattr(component, 'validate_dependencies')
+            assert hasattr(component, "render")
+            assert hasattr(component, "validate_dependencies")
 
         # 验证依赖验证
         assert component.validate_dependencies() in [True, False]  # 允许依赖未满载
@@ -90,8 +91,8 @@ class TestSubPageComponentDependencyInjection:
         component = DataStatisticsComponent()
 
         # 通过依赖注入设置服务（如果组件支持）
-        if hasattr(component, 'inject_service'):
-            component.inject_service('catalog_ui_service', mock_catalog_ui_service)
+        if hasattr(component, "inject_service"):
+            component.inject_service("catalog_ui_service", mock_catalog_ui_service)
 
             # 验证服务注入
             assert component.get_service("catalog_ui_service") is mock_catalog_ui_service
@@ -101,8 +102,8 @@ class TestSubPageComponentDependencyInjection:
         else:
             # 如果组件不支持依赖注入，验证组件可以正常实例化
             assert component is not None
-            assert hasattr(component, 'render')
-            assert hasattr(component, 'validate_dependencies')
+            assert hasattr(component, "render")
+            assert hasattr(component, "validate_dependencies")
 
         # 验证依赖验证
         assert component.validate_dependencies() in [True, False]  # 允许依赖未满载
@@ -110,17 +111,13 @@ class TestSubPageComponentDependencyInjection:
     def test_component_without_context_initialization(self) -> None:
         """测试组件在没有上下文时的初始化"""
         # 测试所有组件都能在没有上下文时正常初始化
-        components = [
-            DataOperationsComponent(),
-            DataOverviewComponent(),
-            DataStatisticsComponent()
-        ]
+        components = [DataOperationsComponent(), DataOverviewComponent(), DataStatisticsComponent()]
 
         for component in components:
             # 验证组件正常创建
             # 这些组件继承自BaseUIComponent，而不是SubPageComponent
-            assert hasattr(component, 'render')
-            assert hasattr(component, 'validate_dependencies')
+            assert hasattr(component, "render")
+            assert hasattr(component, "validate_dependencies")
             assert component.metadata is not None
             assert component.status is not None
 
@@ -130,11 +127,7 @@ class TestSubPageComponentDependencyInjection:
     def test_component_with_empty_context(self) -> None:
         """测试组件在空上下文时的行为"""
         # 修复后：使用无参数构造函数，与实际实现一致
-        components = [
-            DataOperationsComponent(),
-            DataOverviewComponent(),
-            DataStatisticsComponent()
-        ]
+        components = [DataOperationsComponent(), DataOverviewComponent(), DataStatisticsComponent()]
 
         for component in components:
             # 验证组件正常创建
@@ -149,7 +142,7 @@ class TestSubPageComponentDependencyInjection:
 
         # DataOperationsComponent 测试
         ops_component = DataOperationsComponent()
-        if hasattr(ops_component, 'inject_service'):
+        if hasattr(ops_component, "inject_service"):
             ops_component.inject_service("data_adapter", MagicMock())
             # 缺少 refresh_manager，测试获取不存在的服务
             with pytest.raises(KeyError, match="Service 'refresh_manager' not registered"):
@@ -157,7 +150,7 @@ class TestSubPageComponentDependencyInjection:
 
         # DataOverviewComponent 测试
         overview_component = DataOverviewComponent()
-        if hasattr(overview_component, 'inject_service'):
+        if hasattr(overview_component, "inject_service"):
             overview_component.inject_service("catalog_ui_service", MagicMock())
             # 缺少 catalog_display，测试获取不存在的服务
             with pytest.raises(KeyError, match="Service 'catalog_display' not registered"):
@@ -165,7 +158,7 @@ class TestSubPageComponentDependencyInjection:
 
         # DataStatisticsComponent 测试
         stats_component = DataStatisticsComponent()
-        if hasattr(stats_component, 'inject_service'):
+        if hasattr(stats_component, "inject_service"):
             stats_component.inject_service("config_manager", MagicMock())
             # 缺少 logger，测试获取不存在的服务
             with pytest.raises(KeyError, match="Service 'logger' not registered"):
@@ -179,11 +172,11 @@ class TestSubPageComponentDependencyInjection:
         component = DataOperationsComponent()
         # DataOperationsComponent继承自BaseUIComponent，而不是SubPageComponent
         # 所以这里应该检查它是否实现了IUIComponent接口
-        assert hasattr(component, 'render')
-        assert hasattr(component, 'validate_dependencies')
+        assert hasattr(component, "render")
+        assert hasattr(component, "validate_dependencies")
 
         # 验证组件在没有依赖注入时的行为
-        if hasattr(component, 'validate_dependencies'):
+        if hasattr(component, "validate_dependencies"):
             # 没有注入依赖时，验证应该返回False
             assert component.validate_dependencies() is False
         else:
@@ -196,12 +189,12 @@ class TestSubPageComponentDependencyInjection:
         components = [
             (DataOperationsComponent(), ["data_adapter", "refresh_manager"]),
             (DataOverviewComponent(), ["catalog_ui_service", "catalog_display"]),
-            (DataStatisticsComponent(), ["catalog_ui_service"])
+            (DataStatisticsComponent(), ["catalog_ui_service"]),
         ]
 
         for component, expected_deps in components:
             # 验证元数据存在且格式正确（如果组件支持元数据）
-            if hasattr(component, 'metadata') and component.metadata is not None:
+            if hasattr(component, "metadata") and component.metadata is not None:
                 assert isinstance(component.metadata, ComponentMetadata)
                 assert component.metadata.name is not None
                 assert component.metadata.display_name is not None
@@ -212,14 +205,14 @@ class TestSubPageComponentDependencyInjection:
             else:
                 # 如果组件不支持元数据，至少验证它可以正常实例化
                 assert component is not None
-                assert hasattr(component, 'render')
+                assert hasattr(component, "render")
 
     def test_render_context_contract(self) -> None:
         """测试RenderContext契约"""
         # 创建带有空session_data的RenderContext
         context = RenderContext(
             page_name="test_page",
-            session_data={}  # 使用空字典而不是None
+            session_data={},  # 使用空字典而不是None
         )
         assert context.page_name == "test_page"
         assert context.tab_name is None
@@ -231,7 +224,7 @@ class TestSubPageComponentDependencyInjection:
             page_name="data_management",
             tab_name="operations",
             user_permissions=["admin"],
-            session_data={"test_service": MagicMock()}
+            session_data={"test_service": MagicMock()},
         )
         assert full_context.page_name == "data_management"
         assert full_context.tab_name == "operations"
@@ -246,8 +239,9 @@ class TestSubPageComponentDependencyInjection:
         ops_component = DataOperationsComponent()
 
         # 如果组件支持状态管理，测试激活功能
-        if hasattr(ops_component, 'status') and hasattr(ops_component, 'activate'):
+        if hasattr(ops_component, "status") and hasattr(ops_component, "activate"):
             from share.types.ui_types import ComponentStatus
+
             assert ops_component.status == ComponentStatus.INACTIVE
 
             # 修复：组件在没有注入依赖时，activate() 应该返回 False
@@ -261,28 +255,30 @@ class TestSubPageComponentDependencyInjection:
         else:
             # 如果组件不支持状态管理，验证组件可以正常实例化
             assert ops_component is not None
-            assert hasattr(ops_component, 'render')
+            assert hasattr(ops_component, "render")
 
         # 测试 DataOverviewComponent
         overview_component = DataOverviewComponent()
-        if hasattr(overview_component, 'status') and hasattr(overview_component, 'activate'):
+        if hasattr(overview_component, "status") and hasattr(overview_component, "activate"):
             from share.types.ui_types import ComponentStatus
+
             assert overview_component.status == ComponentStatus.INACTIVE
             # 修复：同样的逻辑，没有依赖注入时激活应该失败
             assert overview_component.activate() is False
             assert overview_component.status == ComponentStatus.ERROR
         else:
             assert overview_component is not None
-            assert hasattr(overview_component, 'render')
+            assert hasattr(overview_component, "render")
 
         # 测试 DataStatisticsComponent
         stats_component = DataStatisticsComponent()
-        if hasattr(stats_component, 'status') and hasattr(stats_component, 'activate'):
+        if hasattr(stats_component, "status") and hasattr(stats_component, "activate"):
             from share.types.ui_types import ComponentStatus
+
             assert stats_component.status == ComponentStatus.INACTIVE
             # 修复：同样的逻辑，没有依赖注入时激活应该失败
             assert stats_component.activate() is False
             assert stats_component.status == ComponentStatus.ERROR
         else:
             assert stats_component is not None
-            assert hasattr(stats_component, 'render')
+            assert hasattr(stats_component, "render")

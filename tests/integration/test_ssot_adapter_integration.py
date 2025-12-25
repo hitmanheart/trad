@@ -35,7 +35,7 @@ class TestSSOTAdapterIntegration:
                 {"timestamp": "2024-01-01", "action": "BUY", "symbol": "AAPL"},
                 {"timestamp": "2024-01-02", "action": "SELL", "symbol": "AAPL"},
             ],
-            "metadata": {"strategy_id": "test_strategy", "version": "1.0"}
+            "metadata": {"strategy_id": "test_strategy", "version": "1.0"},
         }
 
     def test_evaluator_initialization(self):
@@ -47,8 +47,8 @@ class TestSSOTAdapterIntegration:
         self.adapter._initialize_evaluators()
 
         # Verify evaluator components are set
-        assert hasattr(self.adapter, 'config')
-        assert hasattr(self.adapter, 'evaluation_cache')
+        assert hasattr(self.adapter, "config")
+        assert hasattr(self.adapter, "evaluation_cache")
 
     def test_reward_mechanism_setup(self):
         """Test reward mechanism setup"""
@@ -58,8 +58,8 @@ class TestSSOTAdapterIntegration:
         assert self.adapter.config is not None
 
         # Verify evaluator has necessary methods
-        assert hasattr(self.adapter, 'evaluate')
-        assert hasattr(self.adapter, 'calculate_performance_metrics')
+        assert hasattr(self.adapter, "evaluate")
+        assert hasattr(self.adapter, "calculate_performance_metrics")
 
     def test_reward_calculation_with_new_functions(self):
         """Test reward calculation using new reward functions"""
@@ -72,7 +72,7 @@ class TestSSOTAdapterIntegration:
         assert 0 <= reward <= 10, f"Reward value out of expected range: {reward}"
         assert isinstance(reward, (int, float)), f"Reward value type error: {type(reward)}"
 
-    @patch('zcore.evaluation.ssot_evaluator.SSOTEvaluator')
+    @patch("zcore.evaluation.ssot_evaluator.SSOTEvaluator")
     def test_ssot_evaluation_integration(self, mock_ssot_evaluator):
         """Test integration with SSOTEvaluator"""
         # Setup mock
@@ -87,6 +87,7 @@ class TestSSOTAdapterIntegration:
             EvaluationRequest,
             EvaluatorType,
         )
+
         mock_request = EvaluationRequest(
             config=EvaluationConfig(
                 evaluator_type=EvaluatorType.SSOT,
@@ -94,17 +95,17 @@ class TestSSOTAdapterIntegration:
                 symbol="TEST",
                 start_date="2023-01-01",
                 end_date="2023-12-31",
-                strategy_config={"param1": 1.0, "param2": 2.0}
+                strategy_config={"param1": 1.0, "param2": 2.0},
             ),
-            market_data=None
+            market_data=None,
         )
 
         # Execute evaluation
         result = self.adapter.evaluate(mock_request)
 
         # Verify result structure
-        assert hasattr(result, 'result'), "Result should contain result attribute"
-        assert hasattr(result.result, 'success'), "Result should contain success attribute"
+        assert hasattr(result, "result"), "Result should contain result attribute"
+        assert hasattr(result.result, "success"), "Result should contain success attribute"
 
         # Verify response type
         assert isinstance(result.processing_time_ms, (int, float))
@@ -139,9 +140,9 @@ class TestSSOTAdapterIntegration:
             EvaluationMode,
             EvaluatorType,
         )
+
         config = EvaluationConfig(
-            evaluator_type=EvaluatorType.SSOT,
-            evaluation_mode=EvaluationMode.TRAINING
+            evaluator_type=EvaluatorType.SSOT, evaluation_mode=EvaluationMode.TRAINING
         )
 
         # Simulate evaluation call
@@ -149,8 +150,9 @@ class TestSSOTAdapterIntegration:
         result2 = adapter2.evaluate(self.mock_performance_data, config)
 
         # Verify result consistency (compare overall_fitness)
-        assert abs(result1.overall_fitness - result2.overall_fitness) < 1e-6, \
+        assert abs(result1.overall_fitness - result2.overall_fitness) < 1e-6, (
             f"Adapter results inconsistent: {result1.overall_fitness} vs {result2.overall_fitness}"
+        )
 
     def test_error_handling(self):
         """Test error handling"""
@@ -162,26 +164,34 @@ class TestSSOTAdapterIntegration:
             EvaluationMode,
             EvaluatorType,
         )
+
         config = EvaluationConfig(
-            evaluator_type=EvaluatorType.SSOT,
-            evaluation_mode=EvaluationMode.TRAINING
+            evaluator_type=EvaluatorType.SSOT, evaluation_mode=EvaluationMode.TRAINING
         )
 
         empty_data = {}
         try:
             result_empty = self.adapter.evaluate(empty_data, config)
-            assert result_empty.overall_fitness >= 0, "Empty data should return non-negative fitness"
+            assert result_empty.overall_fitness >= 0, (
+                "Empty data should return non-negative fitness"
+            )
         except Exception as e:
             # If exception is thrown, verify it's expected error type
-            assert isinstance(e, (ValueError, KeyError)), f"Should throw expected exception type, actual: {type(e)}"
+            assert isinstance(e, (ValueError, KeyError)), (
+                f"Should throw expected exception type, actual: {type(e)}"
+            )
 
         # Test partial data missing
         partial_data = {"total_return": 0.1}
         try:
             result_partial = self.adapter.evaluate(partial_data, config)
-            assert result_partial.overall_fitness >= 0, "Partial data should return non-negative fitness"
+            assert result_partial.overall_fitness >= 0, (
+                "Partial data should return non-negative fitness"
+            )
         except Exception as e:
-            assert isinstance(e, (ValueError, KeyError)), f"Should throw expected exception type, actual: {type(e)}"
+            assert isinstance(e, (ValueError, KeyError)), (
+                f"Should throw expected exception type, actual: {type(e)}"
+            )
 
     def test_multiple_initialization_calls(self):
         """Test idempotency of multiple initialization calls"""
@@ -193,7 +203,9 @@ class TestSSOTAdapterIntegration:
         second_state = id(self.adapter)
 
         # Verify it's the same instance (idempotency)
-        assert first_state == second_state, "Multiple initializations should maintain instance consistency"
+        assert first_state == second_state, (
+            "Multiple initializations should maintain instance consistency"
+        )
 
     def test_reward_function_types(self):
         """Test reward function type correctness"""
@@ -211,7 +223,9 @@ class TestSSOTAdapterIntegration:
         for reward_func in reward_mechanism.reward_functions:
             try:
                 result = reward_func(self.mock_performance_data)
-                assert isinstance(result, (int, float)), f"Reward function return type error: {type(result)}"
+                assert isinstance(result, (int, float)), (
+                    f"Reward function return type error: {type(result)}"
+                )
                 assert result >= 0, f"Reward function returned negative value: {result}"
             except Exception as e:
                 pytest.fail(f"Reward function call failed: {e}")

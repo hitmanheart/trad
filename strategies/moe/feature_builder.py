@@ -39,13 +39,13 @@ def get_unified_config(key: str | None = None) -> dict[str, Any]:
 class FeatureType(Enum):
     """特征类型"""
 
-    TECHNICAL = "technical"        # 技术指标
-    FUNDAMENTAL = "fundamental"    # 基本面
-    MARKET_ENV = "market_env"     # 市场环境
-    SENTIMENT = "sentiment"       # 情绪指标
-    VOLUME = "volume"            # 成交量
-    VOLATILITY = "volatility"    # 波动率
-    MOMENTUM = "momentum"        # 动量
+    TECHNICAL = "technical"  # 技术指标
+    FUNDAMENTAL = "fundamental"  # 基本面
+    MARKET_ENV = "market_env"  # 市场环境
+    SENTIMENT = "sentiment"  # 情绪指标
+    VOLUME = "volume"  # 成交量
+    VOLATILITY = "volatility"  # 波动率
+    MOMENTUM = "momentum"  # 动量
     MEAN_REVERSION = "mean_reversion"  # 均值回归
 
 
@@ -53,13 +53,13 @@ class FeatureType(Enum):
 class FeatureMetadata:
     """特征元数据"""
 
-    name: str                      # 特征名称
-    feature_type: FeatureType      # 特征类型
-    description: str               # 特征描述
-    data_type: str                # 数据类型
+    name: str  # 特征名称
+    feature_type: FeatureType  # 特征类型
+    description: str  # 特征描述
+    data_type: str  # 数据类型
     valid_range: tuple[float, float]  # 有效范围
-    missing_value_strategy: str    # 缺失值处理策略
-    normalization_method: str      # 归一化方法
+    missing_value_strategy: str  # 缺失值处理策略
+    normalization_method: str  # 归一化方法
     importance_score: float = 0.0  # 重要性评分
     last_updated: datetime = field(default_factory=datetime.now)
 
@@ -102,18 +102,18 @@ class FeatureMetadata:
 class FeatureSet:
     """特征集合"""
 
-    features: dict[str, Any]                    # 特征值
-    metadata: dict[str, FeatureMetadata]        # 特征元数据
-    timestamp: datetime                         # 时间戳
-    trace_id: str                              # 审计追踪ID
+    features: dict[str, Any]  # 特征值
+    metadata: dict[str, FeatureMetadata]  # 特征元数据
+    timestamp: datetime  # 时间戳
+    trace_id: str  # 审计追踪ID
 
     # 质量指标
-    completeness_score: float = 1.0            # 完整性评分
-    quality_score: float = 1.0                 # 质量评分
+    completeness_score: float = 1.0  # 完整性评分
+    quality_score: float = 1.0  # 质量评分
 
     # 缓存信息
-    cache_key: str = ""                        # 缓存键
-    cache_hit: bool = False                    # 是否命中缓存
+    cache_key: str = ""  # 缓存键
+    cache_hit: bool = False  # 是否命中缓存
 
     # 调试信息
     debug_info: dict[str, Any] = field(default_factory=dict)
@@ -123,7 +123,7 @@ class FeatureSet:
         return {
             "completeness": self.completeness_score,
             "consistency": 1.0,  # 简化实现
-            "validity": 1.0,      # 简化实现
+            "validity": 1.0,  # 简化实现
         }
 
     def get_cache_key(self) -> str:
@@ -222,8 +222,7 @@ class FeatureBuilder:
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="sentiment")
 
         logger.info(
-            f"特征构建器初始化完成: 缓存TTL={self.cache_ttl}s, "
-            f"最大缓存={self.max_cache_size}",
+            f"特征构建器初始化完成: 缓存TTL={self.cache_ttl}s, 最大缓存={self.max_cache_size}",
         )
 
     def _load_feature_config(self):
@@ -355,7 +354,8 @@ class FeatureBuilder:
             # 技术指标特征
             if self.enable_technical:
                 tech_features, tech_metadata = self._build_technical_features(
-                    market_data, stock_code,
+                    market_data,
+                    stock_code,
                 )
                 features.update(tech_features)
                 metadata.update(tech_metadata)
@@ -363,7 +363,8 @@ class FeatureBuilder:
             # 基本面特征
             if self.enable_fundamental:
                 fund_features, fund_metadata = self._build_fundamental_features(
-                    market_data, stock_code,
+                    market_data,
+                    stock_code,
                 )
                 features.update(fund_features)
                 metadata.update(fund_metadata)
@@ -377,7 +378,8 @@ class FeatureBuilder:
             # 情绪特征（可选）
             if self.enable_sentiment:
                 sent_features, sent_metadata = self._build_sentiment_features(
-                    market_data, stock_code,
+                    market_data,
+                    stock_code,
                 )
                 features.update(sent_features)
                 metadata.update(sent_metadata)
@@ -400,12 +402,14 @@ class FeatureBuilder:
                     "stock_code": stock_code,
                     "feature_count": len(features),
                     "enabled_types": [
-                        t for t, enabled in [
+                        t
+                        for t, enabled in [
                             ("technical", self.enable_technical),
                             ("fundamental", self.enable_fundamental),
                             ("market_env", self.enable_market_env),
                             ("sentiment", self.enable_sentiment),
-                        ] if enabled
+                        ]
+                        if enabled
                     ],
                 },
             )
@@ -547,9 +551,11 @@ class FeatureBuilder:
         feature_dim = 10  # 固定维度，保证门控网络输入可用
 
         for code in dedup_codes:
-            stock_df = market_data[market_data.get("stock_code") == code] if hasattr(
-                market_data, "get"
-            ) else market_data[market_data["stock_code"] == code]
+            stock_df = (
+                market_data[market_data.get("stock_code") == code]
+                if hasattr(market_data, "get")
+                else market_data[market_data["stock_code"] == code]
+            )
 
             if stock_df.empty:
                 feature_vectors.append([0.0] * feature_dim)
@@ -570,18 +576,20 @@ class FeatureBuilder:
                 float(stock_df["profit_growth"].mean()) if "profit_growth" in stock_df else 0.0
             )
 
-            feature_vectors.append([
-                close_mean,
-                volume_mean,
-                high_max,
-                low_min,
-                pe_avg,
-                pb_avg,
-                roe_avg,
-                debt_avg,
-                revenue_growth,
-                profit_growth,
-            ])
+            feature_vectors.append(
+                [
+                    close_mean,
+                    volume_mean,
+                    high_max,
+                    low_min,
+                    pe_avg,
+                    pb_avg,
+                    roe_avg,
+                    debt_avg,
+                    revenue_growth,
+                    profit_growth,
+                ]
+            )
 
         features_tensor = torch.tensor(feature_vectors, dtype=torch.float32)
         return FeatureSet(
@@ -637,13 +645,10 @@ class FeatureBuilder:
                         features["debt_ratio"] = float(latest_data["debt_ratio"]) / 100.0
 
                     # 成长性指标
-                    if (
-                        "revenue_growth" in latest_data
-                        and not pd.isna(latest_data["revenue_growth"])
+                    if "revenue_growth" in latest_data and not pd.isna(
+                        latest_data["revenue_growth"]
                     ):
-                        features["revenue_growth"] = (
-                            float(latest_data["revenue_growth"]) / 100.0
-                        )
+                        features["revenue_growth"] = float(latest_data["revenue_growth"]) / 100.0
 
                     logger.debug(f"获取到基本面特征 [{stock_code}]: {list(features.keys())}")
                 else:
@@ -675,11 +680,11 @@ class FeatureBuilder:
                         if feature_name == "pe_ratio":
                             value = 15.0  # PE的合理默认值
                         elif feature_name == "pb_ratio":
-                            value = 2.0   # PB的合理默认值
+                            value = 2.0  # PB的合理默认值
                         elif feature_name == "roe":
-                            value = 0.1   # ROE的合理默认值
+                            value = 0.1  # ROE的合理默认值
                         elif feature_name == "debt_ratio":
-                            value = 0.4   # 负债率的合理默认值
+                            value = 0.4  # 负债率的合理默认值
                         else:
                             value = (min_val + max_val) / 2  # 使用范围中位数
 
@@ -876,7 +881,8 @@ class FeatureBuilder:
             # 指数退避（优化）
             if attempt < max_retries - 1:
                 import time
-                time.sleep(base_delay * (1.5 ** attempt))  # 更温和的退避策略
+
+                time.sleep(base_delay * (1.5**attempt))  # 更温和的退避策略
 
         # 所有重试失败，返回默认值
         logger.error(f"所有重试失败，使用默认情绪特征: {cache_key}")
@@ -933,10 +939,12 @@ class FeatureBuilder:
         try:
             # 并行获取数据
             future_impacts = self._executor.submit(
-                self._news_analyzer.get_impact_on_date, target_date.date(),
+                self._news_analyzer.get_impact_on_date,
+                target_date.date(),
             )
             future_signal = self._executor.submit(
-                self._news_analyzer.calculate_composite_signal, target_date.date(),
+                self._news_analyzer.calculate_composite_signal,
+                target_date.date(),
             )
 
             # 等待结果
@@ -961,9 +969,7 @@ class FeatureBuilder:
 
             # 综合情绪（加权平均）
             composite_sentiment = float(
-                0.4 * news_sentiment +
-                0.3 * policy_sentiment +
-                0.3 * composite_signal,
+                0.4 * news_sentiment + 0.3 * policy_sentiment + 0.3 * composite_signal,
             )
             composite_sentiment = max(min(composite_sentiment, 1.0), -1.0)  # 限制范围
 

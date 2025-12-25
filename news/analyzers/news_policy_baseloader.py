@@ -7,7 +7,10 @@ class BaseNewsLoader(ABC):
 
     @abstractmethod
     def fetch_latest_news(
-        self, start_date: str | None = None, end_date: str | None = None, **kwargs,
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs,
     ) -> list[dict[str, Any]]:
         """获取最新的新闻数据。
 

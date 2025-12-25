@@ -74,8 +74,8 @@ def validate_metric_mapping() -> dict[str, list[str]]:
     total_dataclass_fields = len(dataclass_fields)
     total_mapped_fields = len(mapped_fields)
     coverage_percentage = (
-        total_mapped_fields / total_dataclass_fields * 100
-    ) if total_dataclass_fields > 0 else 0
+        (total_mapped_fields / total_dataclass_fields * 100) if total_dataclass_fields > 0 else 0
+    )
 
     issues["mapping_completeness"].append(
         f"映射覆盖率: {coverage_percentage:.1f}% ({total_mapped_fields}/{total_dataclass_fields})",

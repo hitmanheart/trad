@@ -3,8 +3,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class TushareConfig:
-    """Tushare API的配置类。
-    """
+    """Tushare API的配置类。"""
 
     token: str = ""
     supported_frequencies: list[str] | None = field(default=None)
@@ -28,9 +27,9 @@ class TushareConfig:
 
     @staticmethod
     def from_unified_config(config: dict) -> "TushareConfig":
-        """从统一配置字典中创建TushareConfig实例。
-        """
+        """从统一配置字典中创建TushareConfig实例。"""
         import os
+
         tushare_section = config.get("tushare", {})
         # 优先从tushare配置节获取token，其次是环境变量
         token = tushare_section.get("token") or os.getenv("TUSHARE_TOKEN", "")

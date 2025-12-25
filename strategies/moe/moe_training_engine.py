@@ -197,21 +197,14 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
     # ==================== UnifiedTrainingEngine 抽象方法实现（最小契约） ====================
 
-    def prepare_training_data(self, **kwargs) -> pd.DataFrame | tuple[DataLoader, DataLoader]:
-        data = kwargs.get("training_data") or kwargs.get("data")
-        if isinstance(data, pd.DataFrame):
-            return data
-        return pd.DataFrame()
-
-    def create_model(self, **kwargs) -> nn.Module:
-        # 复用已创建的 gating_network 作为“模型入口”（满足契约：返回 nn.Module）
-        if isinstance(getattr(self, "gating_network", None), nn.Module):
-            return self.gating_network
-        # 最小占位模型
-        return nn.Sequential(nn.Linear(1, 1))
+    def prepare_training_data(self, **kwargs) -> MoETrainingData:
+        """按 MoE 契约准备训练数据（统一走扩展实现）。"""
+        return self.prepare_training_data_extended(**kwargs)
 
     def _execute_rl_training(self, **kwargs) -> TrainingResult:
-        return TrainingResult(success=False, error_message="MoETrainingEngine does not support RL training")
+        return TrainingResult(
+            success=False, error_message="MoETrainingEngine does not support RL training"
+        )
 
     def _execute_sl_training(
         self,
@@ -219,7 +212,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         val_loader: DataLoader,
         **kwargs,
     ) -> TrainingResult:
-        return TrainingResult(success=False, error_message="MoETrainingEngine does not support unified SL training")
+        return TrainingResult(
+            success=False, error_message="MoETrainingEngine does not support unified SL training"
+        )
 
     def evaluate(self, test_data: Any, **kwargs) -> dict[str, float]:
         # 最小实现：返回空评估指标，避免抽象类无法实例化
@@ -274,8 +269,14 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 self.expert_models = experts
 
         # 走统一训练入口（实际实现或测试桩均可）
+        training_df = (
+            self._flatten_training_data(prepared)
+            if isinstance(prepared, MoETrainingData)
+            else prepared if isinstance(prepared, pd.DataFrame)
+            else pd.DataFrame()
+        )
         return self.train(
-            prepared if isinstance(prepared, pd.DataFrame) else pd.DataFrame(),
+            training_df,
             validation_data=validation_data,
             training_mode=training_mode,
             **kwargs,
@@ -359,7 +360,6 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             cb(progress_data)
 
     # ==================== 契约测试要求的持久化/配置辅助方法（最小实现） ====================
-
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """Concrete override to satisfy abstract contract; delegates to base implementation."""
@@ -481,6 +481,11 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             MoETrainingResult: 训练结果
 
         """
+        if isinstance(training_data, MoETrainingData):
+            training_data = self._flatten_training_data(training_data)
+        if isinstance(validation_data, MoETrainingData):
+            validation_data = self._flatten_training_data(validation_data)
+
         logger.info(f"开始MoE训练，模式: {training_mode}")
 
         try:
@@ -797,6 +802,31 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             return MoETrainingResult(success=False, error_message=error_msg)
 
     # ==================== 辅助方法 ====================
+
+    def _flatten_training_data(self, training_data: MoETrainingData) -> pd.DataFrame:
+        """将 MoETrainingData 展平为单一 DataFrame 供训练管线使用。"""
+        if not isinstance(training_data, MoETrainingData):
+            return pd.DataFrame()
+
+        frames: list[pd.DataFrame] = []
+        if isinstance(training_data.market_features, pd.DataFrame) and not training_data.market_features.empty:
+            frames.append(training_data.market_features.reset_index(drop=True))
+        if isinstance(training_data.stock_features, pd.DataFrame) and not training_data.stock_features.empty:
+            frames.append(training_data.stock_features.reset_index(drop=True))
+
+        label_frame = None
+        if isinstance(training_data.labels, pd.Series) and not training_data.labels.empty:
+            label_frame = training_data.labels.reset_index(drop=True).to_frame("label")
+            frames.append(label_frame)
+
+        if not frames:
+            return pd.DataFrame()
+
+        merged = pd.concat(frames, axis=1, join="inner")
+        # 确保标签列存在（即便为空），便于下游 loader 校验
+        if label_frame is None:
+            merged["label"] = pd.Series([0] * len(merged))
+        return merged
 
     def _prepare_data_loaders(
         self,
@@ -1451,7 +1481,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             model_paths=merged_paths,
         )
 
-    def prepare_training_data(self, **kwargs) -> MoETrainingData:
+    def prepare_training_data_extended(self, **kwargs) -> MoETrainingData:
         """准备训练数据（兼容 UnifiedTrainingEngine 契约）。"""
         _ = kwargs
         fetch_fn = self._get_market_features
@@ -2147,10 +2177,14 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             training_config = self.config.__dict__ if hasattr(self.config, "__dict__") else {}
             moe_metadata = MoEModelMetadata(
                 num_experts=int(getattr(self.config, "num_experts", 0) or 0),
-                expert_types=[f"expert_{i}" for i in range(int(getattr(self.config, "num_experts", 0) or 0))],
+                expert_types=[
+                    f"expert_{i}" for i in range(int(getattr(self.config, "num_experts", 0) or 0))
+                ],
                 gating_strategy="unknown",
                 input_dim=int(getattr(self.moe_config, "input_dim", 0) or 0),
-                gating_network_config={"hidden_dims": getattr(self.config, "gating_hidden_dims", [])},
+                gating_network_config={
+                    "hidden_dims": getattr(self.config, "gating_hidden_dims", [])
+                },
                 expert_configs={"hidden_dims": getattr(self.config, "expert_hidden_dims", [])},
                 coordinator_config={"trainer_id": self.trader_id or "moe_trainer"},
                 training_mode="joint",

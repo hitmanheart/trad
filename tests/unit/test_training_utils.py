@@ -301,7 +301,7 @@ class TestTrainingConfig(unittest.TestCase):
             epochs=100,
             batch_size=32,
             learning_rate=0.01,
-            validation_split=0.2
+            validation_split=0.2,
         )
 
         self.assertEqual(config.model_type, "xgboost")
@@ -318,7 +318,7 @@ class TestTrainingConfig(unittest.TestCase):
             epochs=50,
             batch_size=16,
             learning_rate=0.001,
-            validation_split=0.1
+            validation_split=0.1,
         )
         self.assertTrue(valid_config.validate())
 
@@ -328,7 +328,7 @@ class TestTrainingConfig(unittest.TestCase):
             epochs=-1,  # Invalid epochs
             batch_size=0,  # Invalid batch size
             learning_rate=0.0,  # Invalid learning rate
-            validation_split=1.5  # Invalid validation split
+            validation_split=1.5,  # Invalid validation split
         )
         self.assertFalse(invalid_config.validate())
 
@@ -339,11 +339,7 @@ class TestTrainingResult(unittest.TestCase):
     def test_result_creation(self):
         """Test training result creation."""
         metrics = TrainingMetrics(
-            accuracy=0.95,
-            precision=0.92,
-            recall=0.88,
-            f1_score=0.90,
-            mse=0.05
+            accuracy=0.95, precision=0.92, recall=0.88, f1_score=0.90, mse=0.05
         )
 
         result = TrainingResult(
@@ -351,7 +347,7 @@ class TestTrainingResult(unittest.TestCase):
             metrics=metrics,
             model_path="/path/to/model.pkl",
             training_time=120.5,
-            error_message=None
+            error_message=None,
         )
 
         self.assertTrue(result.success)
@@ -367,7 +363,7 @@ class TestTrainingResult(unittest.TestCase):
             metrics=None,
             model_path=None,
             training_time=60.0,
-            error_message="Training failed due to invalid data"
+            error_message="Training failed due to invalid data",
         )
 
         self.assertFalse(result.success)

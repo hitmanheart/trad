@@ -42,7 +42,7 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
     print(f"\n运行测试: {test_file_path.relative_to(project_root)}")
     print("-" * 60)
 
-    result = {
+    result: dict[str, Any] = {
         "file": str(test_file_path.relative_to(project_root)),
         "tests_run": 0,
         "failures": 0,
@@ -131,8 +131,8 @@ def main():
     ]
 
     # 检查文件是否存在
-    existing_files = []
-    missing_files = []
+    existing_files: list[Path] = []
+    missing_files: list[Path] = []
 
     for test_file in test_files:
         if test_file.exists():
@@ -158,7 +158,7 @@ def main():
     total_failures = 0
     total_errors = 0
     total_passed = 0
-    all_results = []
+    all_results: list[dict[str, Any]] = []
 
     start_time = time.time()
 

@@ -12,7 +12,7 @@ from news.signal_fuser import NewsSignalFuser
 from zcore.adapters.market_env_trader_adapter import MarketEnvTrader
 
 # from zcore.enums import MarketRegime  # MarketRegime 不存在，此示例需要修复
-from zcore.mapping.unified_mapper import UnifiedMapper
+from zcore.mapping.unified_mapper import MarketEnv, UnifiedMapper
 
 
 def create_sample_market_data():
@@ -62,11 +62,11 @@ def demo_market_state_mapping():
     print("=== 市场状态映射演示 ===")
     mapper = UnifiedMapper()
     five_states = [
-        MarketRegime.TREND_UP,
-        MarketRegime.TREND_DOWN,
-        MarketRegime.VOLATILE,
-        MarketRegime.RANGE_BOUND,
-        MarketRegime.UNKNOWN,
+        MarketEnv.TREND_UP,
+        MarketEnv.TREND_DOWN,
+        MarketEnv.VOLATILE,
+        MarketEnv.RANGE_BOUND,
+        MarketEnv.NEUTRAL,
     ]
     for state in five_states:
         four_state = mapper.to_four_state(state)
@@ -113,7 +113,7 @@ def demo_signal_fuser_integration():
 
     # 演示传入市场状态
     print("1. 传入市场状态:")
-    result1 = fuser.fuse_signals(news_signal, policy_signal, market_regime=MarketRegime.TREND_UP)
+    result1 = fuser.fuse_signals(news_signal, policy_signal, market_regime=MarketEnv.TREND_UP)
     print(f"   融合结果: {result1['composite_signal'].iloc[0]}")
     print(f"   市场状态: {result1['audit_entry']['market_regime']}")
 
@@ -150,7 +150,9 @@ def demo_error_handling():
     # 测试空数据处理
     print("\n2. 空数据处理:")
     result_empty = fuser.fuse_signals(
-        pd.DataFrame(), pd.DataFrame(), target_date=datetime(2023, 1, 15),
+        pd.DataFrame(),
+        pd.DataFrame(),
+        target_date=datetime(2023, 1, 15),
     )
     print(f"   融合结果: {result_empty}")
 

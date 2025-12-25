@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """更新data_baseline_service导入路径的脚本"""
+
 import os
 import re
 
@@ -31,6 +32,7 @@ def update_file_imports(file_path: str) -> bool:
         return True
     return False
 
+
 def find_affected_files(root_dir: str) -> list:
     """查找包含data_baseline_service导入的文件"""
     affected_files = []
@@ -46,8 +48,8 @@ def find_affected_files(root_dir: str) -> list:
                     with open(file_path, encoding="utf-8") as f:
                         content = f.read()
                     if (
-                        "from zservices.data.data_baseline_service import" in content or
-                        "import zservices.data.data_baseline_service" in content
+                        "from zservices.data.data_baseline_service import" in content
+                        or "import zservices.data.data_baseline_service" in content
                     ):
                         affected_files.append(file_path)
                 except UnicodeDecodeError:
@@ -56,6 +58,7 @@ def find_affected_files(root_dir: str) -> list:
                     print(f"读取文件失败 {file_path}: {e}")
                     continue
     return affected_files
+
 
 def main():
     """主函数"""
@@ -68,6 +71,7 @@ def main():
         if update_file_imports(file_path):
             updated_count += 1
     print(f"\n更新完成!共更新 {updated_count} 个文件")
+
 
 if __name__ == "__main__":
     main()

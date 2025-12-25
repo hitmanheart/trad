@@ -12,6 +12,7 @@ class RefreshMode(Enum):
     FULL = "full"
     INCREMENTAL = "incremental"
 
+
 @dataclass
 class RefreshTask:
     """刷新任务类"""
@@ -21,6 +22,7 @@ class RefreshTask:
     start_time: float
     end_time: float | None = None
     status: str = "pending"
+
 
 class CatalogRefreshService:
     """目录刷新服务

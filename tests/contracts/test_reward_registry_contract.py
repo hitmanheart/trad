@@ -157,22 +157,26 @@ class TestRewardFunctionRegistryContract:
     def test_calculate_total_reward_signature(self, registry, sample_context):
         """测试calculate_total_reward方法签名"""
         # 创建测试配置和函数
-        func1 = SharpeRatioReward(RewardFunctionConfig(
-            name="test_sharpe",
-            function_type=RewardFunctionType.SHARPE_RATIO,
-            weight=0.6,
-        ))
+        func1 = SharpeRatioReward(
+            RewardFunctionConfig(
+                name="test_sharpe",
+                function_type=RewardFunctionType.SHARPE_RATIO,
+                weight=0.6,
+            )
+        )
         config1 = RewardFunctionConfig(
             name=func1.get_name(),  # 使用函数实际名称
             function_type=RewardFunctionType.SHARPE_RATIO,
             weight=0.6,
         )
 
-        func2 = MaxDrawdownPenalty(RewardFunctionConfig(
-            name="test_drawdown",
-            function_type=RewardFunctionType.MAX_DRAWDOWN,
-            weight=0.4,
-        ))
+        func2 = MaxDrawdownPenalty(
+            RewardFunctionConfig(
+                name="test_drawdown",
+                function_type=RewardFunctionType.MAX_DRAWDOWN,
+                weight=0.4,
+            )
+        )
         config2 = RewardFunctionConfig(
             name=func2.get_name(),  # 使用函数实际名称
             function_type=RewardFunctionType.MAX_DRAWDOWN,
@@ -221,7 +225,7 @@ class TestRewardFunctionRegistryContract:
         registry.update_weights({sample_config.name: new_weight})
 
         # 验证权重已更新（如果有get_config方法）
-        if hasattr(registry, 'get_config'):
+        if hasattr(registry, "get_config"):
             config = registry.get_config(sample_config.name)
             assert config.weight == new_weight
 
@@ -243,7 +247,7 @@ class TestRewardFunctionRegistryContract:
             "enabled_functions",
             "disabled_functions",
             "trader_type_distribution",
-            "function_names"
+            "function_names",
         ]
         for field in required_fields:
             assert field in stats, f"Missing required field: {field}"

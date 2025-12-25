@@ -16,7 +16,7 @@ class JsonConfigManager:
         """Load JSON configuration file"""
         config_file = Path(path)
         if config_file.exists():
-            with open(config_file, encoding='utf-8') as f:
+            with open(config_file, encoding="utf-8") as f:
                 self._config_data = json.load(f)
         return self._config_data
 
@@ -32,5 +32,5 @@ class JsonConfigManager:
         """Save configuration to file"""
         save_path = path or self.config_path
         if save_path:
-            with open(save_path, 'w', encoding='utf-8') as f:
+            with open(save_path, "w", encoding="utf-8") as f:
                 json.dump(self._config_data, f, indent=2, ensure_ascii=False)

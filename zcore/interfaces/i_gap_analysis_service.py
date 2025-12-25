@@ -123,7 +123,9 @@ class IGapAnalysisService(ABC):
 
     @abstractmethod
     def estimate_download_resources(
-        self, gaps: list[GapInfo], data_type: GapDataType = GapDataType.STOCK,
+        self,
+        gaps: list[GapInfo],
+        data_type: GapDataType = GapDataType.STOCK,
     ) -> dict[str, int | float]:
         """估算下载资需求
 
@@ -150,7 +152,9 @@ class IGapAnalysisService(ABC):
 
     @abstractmethod
     def get_gap_statistics(
-        self, data_type: GapDataType = GapDataType.STOCK, time_range_days: int = 30,
+        self,
+        data_type: GapDataType = GapDataType.STOCK,
+        time_range_days: int = 30,
     ) -> dict[str, Any]:
         """获取缺口统计信息
 
@@ -186,7 +190,9 @@ class IGapAnalysisService(ABC):
 
     @abstractmethod
     def clear_gap_cache(
-        self, data_type: GapDataType | None = None, symbols: list[str] | None = None,
+        self,
+        data_type: GapDataType | None = None,
+        symbols: list[str] | None = None,
     ) -> bool:
         """清理缺口分析缓存
 

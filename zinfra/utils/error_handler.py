@@ -219,6 +219,7 @@ class ErrorHandler:
         """检查是否为数据错误，使用延迟导入避免循环依赖"""
         try:
             from share.exceptions import DataError
+
             return isinstance(error, DataError)
         except ImportError:
             return False
@@ -227,6 +228,7 @@ class ErrorHandler:
         """检查是否为服务错误，使用延迟导入避免循环依赖"""
         try:
             from share.exceptions import ServiceError
+
             return isinstance(error, ServiceError)
         except ImportError:
             return False

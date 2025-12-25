@@ -48,8 +48,11 @@ class VisualizationManager(UnifiedManager):
             logger: 日志记录器（可选）
             **kwargs: 其他初始化参数
         """
-        effective_config = self._resolve_effective_config(config=config, config_manager=config_manager)
-        # UnifiedManager 默认会在构造期间 auto_initialize；这里显式关闭，避免子类属性尚未建立时触发 _initialize_impl。
+        effective_config = self._resolve_effective_config(
+            config=config, config_manager=config_manager
+        )
+        # UnifiedManager 默认会在构造期间 auto_initialize；这里显式关闭，
+        # 避免子类属性尚未建立时触发 _initialize_impl。
         super().__init__(
             name="visualization_manager",
             config=effective_config,
@@ -68,6 +71,9 @@ class VisualizationManager(UnifiedManager):
         self._service_components: dict[str, Any] = {}
 
         self._visualization_service = None
+        self._evolution_visualization_factory = kwargs.pop(
+            "evolution_visualization_factory", None
+        )
         self._component_status: dict[str, str] = {"visualization_service": "unknown"}
         self._performance_metrics: dict[str, Any] = {
             "last_update": time.time(),
@@ -265,6 +271,7 @@ class VisualizationManager(UnifiedManager):
             self._visualization_service = VisualizationService(
                 config=self._config.get("service_config", {}),
                 config_manager=self._config_manager,  # 仅作为依赖显式传递，不塞给 BaseManager
+                evolution_visualization_factory=self._evolution_visualization_factory,
             )
         except Exception as e:
             self._visualization_service = None
@@ -280,7 +287,9 @@ class VisualizationManager(UnifiedManager):
         if service is None:
             return None
         try:
-            return service.render_evolution_chart(evolution_data=evolution_data, chart_type=chart_type)
+            return service.render_evolution_chart(
+                evolution_data=evolution_data, chart_type=chart_type
+            )
         except TypeError:
             # 兼容：部分实现使用 data 作为参数名
             return service.render_evolution_chart(evolution_data, chart_type=chart_type)
@@ -306,10 +315,16 @@ class VisualizationManager(UnifiedManager):
         if service is None:
             return False
         try:
-            return bool(service.export_chart(chart_data=chart_data, file_path=file_path, format=format))
+            return bool(
+                service.export_chart(chart_data=chart_data, file_path=file_path, format=format)
+            )
         except TypeError:
             # 兼容：部分实现使用 (export_format, output_path)
-            return bool(service.export_chart(chart_data=chart_data, export_format=format, output_path=file_path))
+            return bool(
+                service.export_chart(
+                    chart_data=chart_data, export_format=format, output_path=file_path
+                )
+            )
 
     def clear_cache(self) -> bool:
         """委托清理缓存（服务不可用时返回 False）"""
@@ -351,11 +366,15 @@ class VisualizationManager(UnifiedManager):
 
         is_initialized_value = getattr(service, "is_initialized", False)
         try:
-            initialized = bool(is_initialized_value() if callable(is_initialized_value) else is_initialized_value)
+            initialized = bool(
+                is_initialized_value() if callable(is_initialized_value) else is_initialized_value
+            )
         except Exception:
             initialized = False
 
-        self._component_status["visualization_service"] = "running" if initialized else "not_available"
+        self._component_status["visualization_service"] = (
+            "running" if initialized else "not_available"
+        )
 
     def get_service(self, service_type: str, **kwargs: Any) -> Any:
         """获取可视化服务实例

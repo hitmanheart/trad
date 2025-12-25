@@ -16,14 +16,14 @@ class SymbolType(Enum):
 
     STOCK = "stock"  # 股票
     INDEX = "index"  # 指数
-    ALL = "all"      # 全部
+    ALL = "all"  # 全部
 
 
 class SymbolSource(Enum):
     """符号数据源枚举"""
 
     STOCK_POOL_MANAGER = "stock_pool_manager"  # 股票池管理器
-    UNIVERSE_RESOLVER = "universe_resolver"    # 宇宙解析器
+    UNIVERSE_RESOLVER = "universe_resolver"  # 宇宙解析器
 
 
 @dataclass
@@ -31,20 +31,27 @@ class SymbolServiceConfig:
     """符号服务配置"""
 
     source: SymbolSource = SymbolSource.STOCK_POOL_MANAGER  # 数据源
-    filter_st_stocks: bool = False    # 是否过滤ST股票
-    lightweight_mode: bool = True     # 是否使用轻量级模式
-    config_manager: Any = None        # 配置管理器实例
+    filter_st_stocks: bool = False  # 是否过滤ST股票
+    lightweight_mode: bool = True  # 是否使用轻量级模式
+    config_manager: Any = None  # 配置管理器实例
 
 
 @dataclass
 class SymbolResult:
     """符号获取结果"""
 
-    symbols: list[str]           # 符号列表
-    symbol_type: SymbolType      # 符号类型
-    total_count: int            # 总数量
-    source: str                 # 数据来源
-    cached: bool = False        # 是否来自缓存
+    symbols: list[str]  # 符号列表
+    symbol_type: SymbolType  # 符号类型
+    total_count: int = 0  # 总数量，缺省时按 symbols 长度回填
+    source: str = ""  # 数据来源
+    cached: bool = False  # 是否来自缓存
+    metadata: dict[str, Any] | None = None  # 额外信息
+
+    def __post_init__(self) -> None:
+        if self.total_count == 0:
+            self.total_count = len(self.symbols)
+        if self.metadata is None:
+            self.metadata = {}
 
 
 class IUnifiedSymbolService(ABC):

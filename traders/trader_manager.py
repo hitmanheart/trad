@@ -97,7 +97,8 @@ class TraderManager:
             self.logger.error(f"创建默认交易员失败: {e}")
 
     def get_trader(
-        self, trader_name: str,
+        self,
+        trader_name: str,
     ) -> StableTrader | TrendTrader | OpportunisticTrader | None:
         """获取指定名称的交易员
 
@@ -111,8 +112,7 @@ class TraderManager:
         trader = self.traders.get(trader_name)
         if trader is None:
             self.logger.warning(
-                f"未找到交易员: {trader_name}，"
-                f"可用的交易员: {list(self.traders.keys())}",
+                f"未找到交易员: {trader_name}，可用的交易员: {list(self.traders.keys())}",
             )
         return trader
 

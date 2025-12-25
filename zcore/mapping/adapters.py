@@ -327,7 +327,9 @@ class EnvThresholdMapperAdapter:
         logger.info("EnvThresholdMapper适配器初始化完成")
 
     def map_environment_to_threshold(
-        self, env_indicators: dict[str, float], strategy: str = "default",
+        self,
+        env_indicators: dict[str, float],
+        strategy: str = "default",
     ) -> dict[str, float]:
         """将环境指标映射到策略阈值
 

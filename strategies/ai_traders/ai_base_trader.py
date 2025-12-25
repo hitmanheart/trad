@@ -214,12 +214,14 @@ class BaseEnvTrader(IExpertModel):
             if not hasattr(self, "_performance_history"):
                 self._performance_history = []
 
-            self._performance_history.append({
-                "timestamp": performance_feedback.feedback_timestamp,
-                "accuracy": performance_feedback.prediction_accuracy,
-                "actual_return": performance_feedback.actual_return,
-                "risk_adjusted_return": performance_feedback.risk_adjusted_return,
-            })
+            self._performance_history.append(
+                {
+                    "timestamp": performance_feedback.feedback_timestamp,
+                    "accuracy": performance_feedback.prediction_accuracy,
+                    "actual_return": performance_feedback.actual_return,
+                    "risk_adjusted_return": performance_feedback.risk_adjusted_return,
+                }
+            )
 
             # 保持历史记录在合理范围内
             if len(self._performance_history) > 100:
@@ -243,9 +245,9 @@ class BaseEnvTrader(IExpertModel):
 
         # 根据历史表现调整阈值
         if hasattr(self, "_performance_history") and self._performance_history:
-            recent_accuracy = sum(
-                p["accuracy"] for p in self._performance_history[-10:]
-            ) / min(10, len(self._performance_history))
+            recent_accuracy = sum(p["accuracy"] for p in self._performance_history[-10:]) / min(
+                10, len(self._performance_history)
+            )
             # 表现好的模型可以降低阈值，表现差的提高阈值
             adjustment = (recent_accuracy - 0.5) * 0.2
             return max(0.1, min(0.9, base_threshold + adjustment))
@@ -337,15 +339,14 @@ class BaseEnvTrader(IExpertModel):
         if hasattr(self, "_performance_history") and self._performance_history:
             recent_performance = self._performance_history[-10:]
             return {
-                "avg_accuracy": sum(
-                    p["accuracy"] for p in recent_performance
-                ) / len(recent_performance),
-                "avg_return": sum(
-                    p["actual_return"] for p in recent_performance
-                ) / len(recent_performance),
+                "avg_accuracy": sum(p["accuracy"] for p in recent_performance)
+                / len(recent_performance),
+                "avg_return": sum(p["actual_return"] for p in recent_performance)
+                / len(recent_performance),
                 "avg_risk_adjusted_return": sum(
                     p["risk_adjusted_return"] for p in recent_performance
-                ) / len(recent_performance),
+                )
+                / len(recent_performance),
             }
         return {}
 
@@ -481,7 +482,7 @@ class BaseEnvTrader(IExpertModel):
                 try:
                     # 基础准确性评估（模拟）
                     metrics.accuracy = 0.75  # 默认基础准确率
-                    metrics.loss = 0.25      # 默认损失
+                    metrics.loss = 0.25  # 默认损失
 
                     # 财务指标（模拟）
                     metrics.sharpe_ratio = 1.2
@@ -561,30 +562,34 @@ class BaseEnvTrader(IExpertModel):
 
                     # 计算综合评分（可以根据业务需求调整权重）
                     composite_score = (
-                        evaluation.accuracy * 0.3 +
-                        evaluation.sharpe_ratio * 0.2 +
-                        (1.0 + evaluation.max_drawdown) * 0.2 +  # max_drawdown转正向指标
-                        evaluation.total_return * 0.15 +
-                        evaluation.win_rate * 0.15
+                        evaluation.accuracy * 0.3
+                        + evaluation.sharpe_ratio * 0.2
+                        + (1.0 + evaluation.max_drawdown) * 0.2  # max_drawdown转正向指标
+                        + evaluation.total_return * 0.15
+                        + evaluation.win_rate * 0.15
                     )
 
-                    model_evaluations.append({
-                        "index": i,
-                        "model": model,
-                        "evaluation": evaluation,
-                        "composite_score": composite_score,
-                    })
+                    model_evaluations.append(
+                        {
+                            "index": i,
+                            "model": model,
+                            "evaluation": evaluation,
+                            "composite_score": composite_score,
+                        }
+                    )
 
                     logger.debug(f"模型 {i} 评估完成: 综合评分 {composite_score:.3f}")
 
                 except Exception as eval_e:
                     logger.warning(f"模型 {i} 评估失败: {eval_e}")
-                    model_evaluations.append({
-                        "index": i,
-                        "model": model,
-                        "evaluation": EvaluationMetrics(),
-                        "composite_score": 0.0,
-                    })
+                    model_evaluations.append(
+                        {
+                            "index": i,
+                            "model": model,
+                            "evaluation": EvaluationMetrics(),
+                            "composite_score": 0.0,
+                        }
+                    )
 
             # 选择最高评分的模型
             best_evaluation = max(model_evaluations, key=lambda x: x["composite_score"])
@@ -599,8 +604,10 @@ class BaseEnvTrader(IExpertModel):
                 "all_scores": [eval_data["composite_score"] for eval_data in model_evaluations],
             }
 
-            logger.info(f"模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
-                       f"评分: {best_evaluation['composite_score']:.3f}")
+            logger.info(
+                f"模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
+                f"评分: {best_evaluation['composite_score']:.3f}"
+            )
 
             return best_model, selection_details
 
@@ -632,7 +639,9 @@ class BaseEnvTrader(IExpertModel):
             logger.warning(f"交易器 {self.trader_id} 训练后自动保存失败: {e!s}")
 
     def save_model(
-        self, model_id: str | None = None, metadata: dict[str, Any] | None = None,
+        self,
+        model_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> str:
         """保存训练好的模型到集中存储系统。
         Args:
@@ -713,7 +722,9 @@ class BaseEnvTrader(IExpertModel):
 
         try:
             if self._artifact_store is None:
-                logger.warning(f"交易器 {self.trader_id} 未注入 IModelArtifactStore，无法获取元数据")
+                logger.warning(
+                    f"交易器 {self.trader_id} 未注入 IModelArtifactStore，无法获取元数据"
+                )
                 return None
 
             models = self._artifact_store.list_models(prefix=load_id)
@@ -753,7 +764,9 @@ class BaseEnvTrader(IExpertModel):
         delete_id = model_id or self._model_id
 
         try:
-            logger.warning(f"delete_model 未实现（需要 IModelArtifactStore 扩展 delete 接口）: {delete_id}")
+            logger.warning(
+                f"delete_model 未实现（需要 IModelArtifactStore 扩展 delete 接口）: {delete_id}"
+            )
             return False
 
         except Exception as e:

@@ -18,7 +18,7 @@ def check_encoding():
         text=True,
     )
 
-    issues = [line for line in result.stdout.split('\n') if line and 'utf-8' not in line.lower()]
+    issues = [line for line in result.stdout.split("\n") if line and "utf-8" not in line.lower()]
 
     if issues:
         print("❌ 发现编码问题：")
@@ -39,7 +39,7 @@ def check_line_endings():
         text=True,
     )
 
-    issues = [line for line in result.stdout.split('\n') if 'CRLF' in line]
+    issues = [line for line in result.stdout.split("\n") if "CRLF" in line]
 
     if issues:
         print("❌ 发现 CRLF 行尾符：")

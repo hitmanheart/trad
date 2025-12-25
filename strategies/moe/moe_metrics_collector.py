@@ -166,8 +166,7 @@ class MoEMetricsCollector:
                     metrics.actual_performance = actual_performance
                     metrics.accuracy_score = accuracy_score
                     logger.debug(
-                        f"更新MoE表现反馈 - trace_id: {trace_id}, "
-                        f"准确率: {accuracy_score}",
+                        f"更新MoE表现反馈 - trace_id: {trace_id}, 准确率: {accuracy_score}",
                     )
                     break
             else:
@@ -279,8 +278,7 @@ class MoEMetricsCollector:
             "current": current_response_time,
             "baseline": baseline_response_time,
             "improvement_ratio": (
-                baseline_response_time / current_response_time
-                if current_response_time > 0 else 1.0
+                baseline_response_time / current_response_time if current_response_time > 0 else 1.0
             ),
         }
 
@@ -295,8 +293,8 @@ class MoEMetricsCollector:
 
         # 错误率对比
         current_error_rate = current_df["error_count"].sum() / len(current_df)
-        baseline_error_rate = (
-            baseline_metrics.get("error_count", pd.Series()).sum() / len(baseline_metrics)
+        baseline_error_rate = baseline_metrics.get("error_count", pd.Series()).sum() / len(
+            baseline_metrics
         )
         comparison["error_rate"] = {
             "current": current_error_rate,
@@ -332,9 +330,8 @@ class MoEMetricsCollector:
     def _should_flush_cache(self) -> bool:
         """检查是否应该刷新统计缓存"""
         return (
-            (datetime.now() - self._last_flush_time).total_seconds()
-            > self.flush_interval_seconds
-        )
+            datetime.now() - self._last_flush_time
+        ).total_seconds() > self.flush_interval_seconds
 
     def _flush_stats_cache(self) -> None:
         """刷新统计缓存"""

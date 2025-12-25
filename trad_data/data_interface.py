@@ -99,7 +99,8 @@ class StandardDataFormat:
                 try:
                     if not pd.api.types.is_datetime64_any_dtype(standardized_df[date_col]):
                         standardized_df[date_col] = pd.to_datetime(
-                            standardized_df[date_col], errors="coerce",
+                            standardized_df[date_col],
+                            errors="coerce",
                         )
                 except Exception as e:
                     logging.warning(f"Failed to convert {date_col} to datetime: {e}")

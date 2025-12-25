@@ -49,22 +49,20 @@ def check_zui_dependencies() -> dict[str, bool]:
 
     zui_modules = [
         # ZUI核心模块
-        'zui',
-        'zui.utils',
-        'zui.base',
-        'zui.base.base_page',
-        'zui.base.ui_base',
-
+        "zui",
+        "zui.utils",
+        "zui.base",
+        "zui.base.base_page",
+        "zui.base.ui_base",
         # 新增组件模块
-        'zui.components',
-        'zui.components.metrics_grid',
-        'zui.config',
-        'zui.config.metrics_config',
-
+        "zui.components",
+        "zui.components.metrics_grid",
+        "zui.config",
+        "zui.config.metrics_config",
         # 页面模块
-        'zui.pages',
-        'zui.pages.system_overview_page',
-        'zui.pages.background_service_page',
+        "zui.pages",
+        "zui.pages.system_overview_page",
+        "zui.pages.background_service_page",
     ]
 
     results = {}
@@ -109,34 +107,42 @@ def get_fix_suggestions(module: str, error: str) -> list[str]:
 
     if "cannot import name" in error:
         if "unified_refresh_manager" in error:
-            suggestions.extend([
-                "Check if zinfra.web_performance.smart_refresh_engine module exists",
-                "Consider adding try-except handling in zui/utils/__init__.py",
-                "Provide Mock implementation as fallback"
-            ])
+            suggestions.extend(
+                [
+                    "Check if zinfra.web_performance.smart_refresh_engine module exists",
+                    "Consider adding try-except handling in zui/utils/__init__.py",
+                    "Provide Mock implementation as fallback",
+                ]
+            )
 
         if "unified_base_manager" in error:
-            suggestions.extend([
-                "Check correct import path for zinfra.base module",
-                "Verify UnifiedBaseManager class name is correct",
-                "Consider using alias import: from zinfra.base.unified_base_manager "
-                "import UnifiedManager as UnifiedBaseManager"
-            ])
+            suggestions.extend(
+                [
+                    "Check correct import path for zinfra.base module",
+                    "Verify UnifiedBaseManager class name is correct",
+                    "Consider using alias import: from zinfra.base.unified_base_manager "
+                    "import UnifiedManager as UnifiedBaseManager",
+                ]
+            )
 
     elif "No module named" in error:
         if "zservices" in error:
-            suggestions.extend([
-                "Check if zservices module is installed",
-                "Verify module path is correct",
-                "Consider adding conditional import handling"
-            ])
+            suggestions.extend(
+                [
+                    "Check if zservices module is installed",
+                    "Verify module path is correct",
+                    "Consider adding conditional import handling",
+                ]
+            )
 
         if "zinfra" in error:
-            suggestions.extend([
-                "Check if zinfra module is in Python path",
-                "Verify project dependencies are fully installed",
-                "Check PYTHONPATH environment variable"
-            ])
+            suggestions.extend(
+                [
+                    "Check if zinfra module is in Python path",
+                    "Verify project dependencies are fully installed",
+                    "Check PYTHONPATH environment variable",
+                ]
+            )
 
     return suggestions
 
@@ -146,9 +152,9 @@ def check_problematic_imports() -> dict[str, bool]:
     print("\n=== Checking Known Problematic Imports ===")
 
     problematic_imports = [
-        'zinfra.base.unified_base_manager',
-        'zinfra.web_performance.smart_refresh_engine.unified_refresh_manager',
-        'zservices.services.data_type_specific_handler',
+        "zinfra.base.unified_base_manager",
+        "zinfra.web_performance.smart_refresh_engine.unified_refresh_manager",
+        "zservices.services.data_type_specific_handler",
     ]
 
     results = {}
@@ -282,19 +288,20 @@ def main() -> int:
 
     # Statistics
     total_checks = (
-        len(dep_results) + len(module_results) +
-        len(zui_results) + len(problematic_results)
+        len(dep_results) + len(module_results) + len(zui_results) + len(problematic_results)
     )
     successful_checks = (
-        sum(dep_results.values()) + sum(module_results.values()) +
-        sum(zui_results.values()) + sum(problematic_results.values())
+        sum(dep_results.values())
+        + sum(module_results.values())
+        + sum(zui_results.values())
+        + sum(problematic_results.values())
     )
 
     print("\n📊 Overall Statistics:")
     print(f"Total modules checked: {total_checks}")
     print(f"Successful imports: {successful_checks}")
     print(f"Failed imports: {total_checks - successful_checks}")
-    print(f"Success rate: {successful_checks/total_checks*100:.1f}%")
+    print(f"Success rate: {successful_checks / total_checks * 100:.1f}%")
 
     if not has_errors:
         print("✅ All checks passed!")

@@ -673,7 +673,9 @@ class OpponentAnalyzer:
 
             # 计算日期范围
             end_date = datetime.now().strftime("%Y-%m-%d")
-            start_date = (datetime.now() - timedelta(days=days + 10)).strftime("%Y-%m-%d")  # 多获取10天以应对非交易日
+            start_date = (datetime.now() - timedelta(days=days + 10)).strftime(
+                "%Y-%m-%d"
+            )  # 多获取10天以应对非交易日
 
             # 获取数据管理器
             data_manager = get_unified_data_manager()
@@ -683,7 +685,7 @@ class OpponentAnalyzer:
                 symbol=symbol,
                 start_date=start_date,
                 end_date=end_date,
-                with_indicators=False  # 不需要技术指标，只要价格数据
+                with_indicators=False,  # 不需要技术指标，只要价格数据
             )
 
             if price_data is None or price_data.empty:
@@ -722,25 +724,25 @@ class OpponentAnalyzer:
                     "breakout_signal": False,
                     "next_day_retreat": False,
                     "volume_spike": False,
-                    "price_trend": "unknown"
+                    "price_trend": "unknown",
                 }
 
             # 确保数据有必要的列
-            required_cols = ['close', 'volume']
+            required_cols = ["close", "volume"]
             if not all(col in price_data.columns for col in required_cols):
                 logger.warning("价格数据缺少必要的列（close, volume）")
                 return {
                     "breakout_signal": False,
                     "next_day_retreat": False,
                     "volume_spike": False,
-                    "price_trend": "unknown"
+                    "price_trend": "unknown",
                 }
 
             # 1. 检测突破信号（最新收盘价突破5日均线）
             if len(price_data) >= 5:
-                ma5 = price_data['close'].tail(5).mean()
-                latest_close = price_data['close'].iloc[-1]
-                prev_close = price_data['close'].iloc[-2] if len(price_data) >= 2 else latest_close
+                ma5 = price_data["close"].tail(5).mean()
+                latest_close = price_data["close"].iloc[-1]
+                prev_close = price_data["close"].iloc[-2] if len(price_data) >= 2 else latest_close
 
                 # 从下往上突破
                 breakout_signal = latest_close > ma5 and prev_close <= ma5
@@ -750,8 +752,15 @@ class OpponentAnalyzer:
             # 2. 检测次日回撤（诱多信号）
             # 如果昨天大涨，今天回撤，可能是诱多
             if len(price_data) >= 2:
-                latest_change = (price_data['close'].iloc[-1] - price_data['close'].iloc[-2]) / price_data['close'].iloc[-2]
-                prev_change = (price_data['close'].iloc[-2] - price_data['close'].iloc[-3]) / price_data['close'].iloc[-3] if len(price_data) >= 3 else 0
+                latest_change = (
+                    price_data["close"].iloc[-1] - price_data["close"].iloc[-2]
+                ) / price_data["close"].iloc[-2]
+                prev_change = (
+                    (price_data["close"].iloc[-2] - price_data["close"].iloc[-3])
+                    / price_data["close"].iloc[-3]
+                    if len(price_data) >= 3
+                    else 0
+                )
 
                 # 前一天涨超过3%，今天跌超过1%，可能是诱多
                 next_day_retreat = prev_change > 0.03 and latest_change < -0.01
@@ -760,8 +769,8 @@ class OpponentAnalyzer:
 
             # 3. 检测成交量异常放大
             if len(price_data) >= 5:
-                avg_volume = price_data['volume'].tail(5).mean()
-                latest_volume = price_data['volume'].iloc[-1]
+                avg_volume = price_data["volume"].tail(5).mean()
+                latest_volume = price_data["volume"].iloc[-1]
 
                 # 成交量超过5日均量的2倍
                 volume_spike = latest_volume > avg_volume * 2
@@ -770,7 +779,9 @@ class OpponentAnalyzer:
 
             # 4. 判断价格趋势（基于5日涨跌幅）
             if len(price_data) >= 5:
-                price_change_5d = (price_data['close'].iloc[-1] - price_data['close'].iloc[-5]) / price_data['close'].iloc[-5]
+                price_change_5d = (
+                    price_data["close"].iloc[-1] - price_data["close"].iloc[-5]
+                ) / price_data["close"].iloc[-5]
 
                 if price_change_5d > 0.05:
                     price_trend = "up"
@@ -785,7 +796,7 @@ class OpponentAnalyzer:
                 "breakout_signal": breakout_signal,
                 "next_day_retreat": next_day_retreat,
                 "volume_spike": volume_spike,
-                "price_trend": price_trend
+                "price_trend": price_trend,
             }
 
             logger.debug(f"技术形态分析结果: {result}")
@@ -797,7 +808,7 @@ class OpponentAnalyzer:
                 "breakout_signal": False,
                 "next_day_retreat": False,
                 "volume_spike": False,
-                "price_trend": "unknown"
+                "price_trend": "unknown",
             }
 
     def _calculate_price_change(self, price_data: pd.DataFrame | None, days: int) -> float:
@@ -814,7 +825,7 @@ class OpponentAnalyzer:
             if price_data is None or price_data.empty:
                 return 0.0
 
-            if 'close' not in price_data.columns:
+            if "close" not in price_data.columns:
                 logger.warning("价格数据缺少close列")
                 return 0.0
 
@@ -827,8 +838,8 @@ class OpponentAnalyzer:
                 return 0.0
 
             # 计算涨跌幅：(最新价 - N天前价格) / N天前价格
-            latest_price = price_data['close'].iloc[-1]
-            start_price = price_data['close'].iloc[-days]
+            latest_price = price_data["close"].iloc[-1]
+            start_price = price_data["close"].iloc[-days]
 
             if start_price == 0:
                 return 0.0

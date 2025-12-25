@@ -86,7 +86,11 @@ class ServiceRegistryManager:
             try:
                 from unittest.mock import MagicMock
 
-                if previous_facade is not None and facade is previous_facade and isinstance(facade, MagicMock):
+                if (
+                    previous_facade is not None
+                    and facade is previous_facade
+                    and isinstance(facade, MagicMock)
+                ):
                     facade = MagicMock(wraps=facade)
             except Exception:
                 pass
@@ -192,7 +196,11 @@ class ServiceRegistryManager:
             logger.error(f"策略服务适配器初始化失败: {e!s}")
 
     def register_service(
-        self, service_type: ServiceType, service_id: str, service_instance: Any, **kwargs,
+        self,
+        service_type: ServiceType,
+        service_id: str,
+        service_instance: Any,
+        **kwargs,
     ) -> bool:
         """注册服务
 
@@ -217,15 +225,22 @@ class ServiceRegistryManager:
                 return self._facade.register_ui_service(service_id, service_instance, **kwargs)
             if service_type == ServiceType.STRATEGY_SERVICE:
                 return self._facade.register_strategy_service(
-                    service_id, service_instance, **kwargs,
+                    service_id,
+                    service_instance,
+                    **kwargs,
                 )
             if service_type == ServiceType.BACKGROUND_SERVICE:
                 return self._facade.register_background_service(
-                    service_id, service_instance, **kwargs,
+                    service_id,
+                    service_instance,
+                    **kwargs,
                 )
             # 对于其他类型的服务, 使用通用注册方法
             return self._facade.register_service(
-                service_type, service_id, service_instance, **kwargs,
+                service_type,
+                service_id,
+                service_instance,
+                **kwargs,
             )
 
         except Exception as e:
@@ -241,10 +256,13 @@ class ServiceRegistryManager:
             return self._facade.get_legacy_registry()
         return self._legacy_registries
 
-    def get_service(self, service_id: str | ServiceType, service_type: ServiceType | str | None = None) -> Any:
+    def get_service(
+        self, service_id: str | ServiceType, service_type: ServiceType | str | None = None
+    ) -> Any:
         """获取服务实例（兼容迁移期参数顺序）。
 
-        推荐：`get_service(service_id, service_type)`；兼容：`get_service(service_type, service_id)`。
+        推荐：`get_service(service_id, service_type)`；
+        兼容：`get_service(service_type, service_id)`。
         """
         if self._facade is None:
             raise ServiceRegistrationError("Service registry manager is not initialized")

@@ -35,22 +35,45 @@ class EncodingCheckerEnhanced:
 
         # 需要检查的文件扩展名
         self.check_extensions = {
-            ".py", ".pyx", ".pyi",  # Python files
-            ".js", ".ts", ".jsx", ".tsx",  # JavaScript/TypeScript
-            ".html", ".htm", ".xml",  # Markup
-            ".css", ".scss", ".sass",  # Stylesheets
-            ".json", ".yaml", ".yml",  # Config files
-            ".md", ".rst", ".txt",  # Documentation
+            ".py",
+            ".pyx",
+            ".pyi",  # Python files
+            ".js",
+            ".ts",
+            ".jsx",
+            ".tsx",  # JavaScript/TypeScript
+            ".html",
+            ".htm",
+            ".xml",  # Markup
+            ".css",
+            ".scss",
+            ".sass",  # Stylesheets
+            ".json",
+            ".yaml",
+            ".yml",  # Config files
+            ".md",
+            ".rst",
+            ".txt",  # Documentation
             ".sql",  # Database
-            ".sh", ".bash",  # Shell scripts
+            ".sh",
+            ".bash",  # Shell scripts
         }
 
         # 排除的目录和文件模式
         self.exclude_patterns = [
-            ".git", "__pycache__", ".pytest_cache", "node_modules",
-            ".benchmarks", "vendor", "models/trained", "models/test",
-            ".coverage", ".mypy_cache", ".ruff_cache",
-            "backups", "artifacts",
+            ".git",
+            "__pycache__",
+            ".pytest_cache",
+            "node_modules",
+            ".benchmarks",
+            "vendor",
+            "models/trained",
+            "models/test",
+            ".coverage",
+            ".mypy_cache",
+            ".ruff_cache",
+            "backups",
+            "artifacts",
         ]
 
         # 初始化备份目录
@@ -101,10 +124,10 @@ class EncodingCheckerEnhanced:
                 if b"\r\n" in content:
                     return "\r\n"  # Windows
                 if b"\n" in content:
-                    return "\n"   # Unix/Linux
+                    return "\n"  # Unix/Linux
                 if b"\r" in content:
-                    return "\r"   # Old Mac
-                return "\n"   # 默认Unix格式
+                    return "\r"  # Old Mac
+                return "\n"  # 默认Unix格式
         except Exception:
             return "\n"  # 默认Unix格式
 
@@ -160,8 +183,9 @@ class EncodingCheckerEnhanced:
             for i, line in enumerate(lines[:3]):
                 line_stripped = line.strip()
                 for pattern in encoding_patterns:
-                    if (pattern in line_stripped or
-                        ("coding" in line_stripped and "utf-8" in line_stripped)):
+                    if pattern in line_stripped or (
+                        "coding" in line_stripped and "utf-8" in line_stripped
+                    ):
                         encoding_lines.append(i + 1)
                         break
 
@@ -243,10 +267,14 @@ class EncodingCheckerEnhanced:
             # 使用智能语法检查替代传统compileall
             result = subprocess.run(
                 [
-                    sys.executable, "tools/checks/smart_syntax_check.py",
-                    "--fast", "--file", str(file_path),
+                    sys.executable,
+                    "tools/checks/smart_syntax_check.py",
+                    "--fast",
+                    "--file",
+                    str(file_path),
                 ],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 timeout=30,
             )
@@ -254,7 +282,8 @@ class EncodingCheckerEnhanced:
                 # 回退到传统compileall作为保险
                 result = subprocess.run(
                     [sys.executable, "-m", "compileall", "-q", str(file_path)],
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                     timeout=30,
                 )
@@ -432,7 +461,8 @@ class EncodingCheckerEnhanced:
             # 使用智能语法检查替代传统compileall批量检查
             result = subprocess.run(
                 [sys.executable, "tools/checks/smart_syntax_check.py", "--fast"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 timeout=60,
             )
@@ -442,7 +472,8 @@ class EncodingCheckerEnhanced:
                 file_paths = [str(f) for f in python_files]
                 result = subprocess.run(
                     [sys.executable, "-m", "compileall", "-q"] + file_paths,
-                    check=False, capture_output=True,
+                    check=False,
+                    capture_output=True,
                     text=True,
                     timeout=60,
                 )
@@ -471,7 +502,7 @@ class EncodingCheckerEnhanced:
 
         # 分批处理
         for i in range(0, len(all_files), self.batch_size):
-            batch = all_files[i:i + self.batch_size]
+            batch = all_files[i : i + self.batch_size]
             self.process_batch(batch)
 
     def print_summary(self) -> None:

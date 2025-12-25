@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""事件链追踪器
-"""
+"""事件链追踪器"""
 
 
 class EventChainTracker:

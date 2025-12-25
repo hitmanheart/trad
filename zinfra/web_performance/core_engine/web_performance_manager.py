@@ -107,20 +107,27 @@ class WebPerformanceManager(IWebPerformanceManager):
         try:
             # 初始化刷新管理器
             from ..smart_refresh_engine import get_unified_refresh_manager
+
             self._refresh_manager = get_unified_refresh_manager()
 
             # 初始化缓存管理器
             from ..unified_cache_engine import get_unified_cache_engine
+
             cache_engine = get_unified_cache_engine()
             # 检查UnifiedCacheEngine是否实现了ICacheManager接口
-            if hasattr(cache_engine, "set") and hasattr(cache_engine, "get") and \
-               hasattr(cache_engine, "delete") and hasattr(cache_engine, "exists") and \
-               hasattr(cache_engine, "clear"):
+            if (
+                hasattr(cache_engine, "set")
+                and hasattr(cache_engine, "get")
+                and hasattr(cache_engine, "delete")
+                and hasattr(cache_engine, "exists")
+                and hasattr(cache_engine, "clear")
+            ):
                 # 虽然类型不匹配，但我们可以通过类型转换来使用
                 self._cache_manager = cache_engine  # type: ignore
 
             # 初始化优化器
             from ..optimization_engine import get_unified_optimization_engine
+
             self._optimizer = get_unified_optimization_engine()
 
             # 初始化优化器
@@ -197,7 +204,8 @@ class WebPerformanceManager(IWebPerformanceManager):
 
                 # 等待下次检查
                 auto_optimization_interval = getattr(
-                    self.config.optimization, "optimization_interval", 300)
+                    self.config.optimization, "optimization_interval", 300
+                )
                 await asyncio.sleep(auto_optimization_interval)
 
             except Exception as e:
@@ -318,12 +326,14 @@ class WebPerformanceManager(IWebPerformanceManager):
                         pass
                     else:
                         loop.run_until_complete(
-                            asyncio.gather(*self._background_tasks, return_exceptions=True))
+                            asyncio.gather(*self._background_tasks, return_exceptions=True)
+                        )
                 except RuntimeError:
                     # 创建新的事件循环
                     new_loop = asyncio.new_event_loop()
                     new_loop.run_until_complete(
-                        asyncio.gather(*self._background_tasks, return_exceptions=True))
+                        asyncio.gather(*self._background_tasks, return_exceptions=True)
+                    )
 
                 self._background_tasks.clear()
 
@@ -383,7 +393,10 @@ class WebPerformanceManager(IWebPerformanceManager):
 
         # 计算整体性能分数（简化版本）
         overall_score = self._calculate_overall_score(
-            refresh_stats, cache_stats, optimization_stats, monitor_stats,
+            refresh_stats,
+            cache_stats,
+            optimization_stats,
+            monitor_stats,
         )
 
         # 生成优化建议
@@ -399,8 +412,9 @@ class WebPerformanceManager(IWebPerformanceManager):
             recommendations=recommendations,
         )
 
-    def _calculate_overall_score(self, refresh_stats: dict, cache_stats: dict,
-                               optimization_stats: dict, monitor_stats: dict) -> float:
+    def _calculate_overall_score(
+        self, refresh_stats: dict, cache_stats: dict, optimization_stats: dict, monitor_stats: dict
+    ) -> float:
         """计算整体性能分数"""
         # 简化的评分算法，后续可以根据实际需求优化
         base_score = 0.8  # 基础分数
@@ -473,11 +487,13 @@ class WebPerformanceManager(IWebPerformanceManager):
                         if result.success:
                             optimization_results.append(
                                 f"{opt_type.value}优化完成，改进 "
-                                f"{result.improvement_percentage:.2%}")
+                                f"{result.improvement_percentage:.2%}"
+                            )
                         else:
                             self.logger.warning(
                                 f"{opt_type.value}优化失败: "
-                                f"{getattr(result, 'message', '未知错误')}")
+                                f"{getattr(result, 'message', '未知错误')}"
+                            )
                     except Exception as e:
                         self.logger.error(f"{opt_type.value}优化异常: {e}")
 

@@ -95,13 +95,13 @@ class TrainingTaskPriority(Enum):
 class RewardType(Enum):
     """奖励类型枚举"""
 
-    PROFIT_BASED = "profit_based"           # 基于利润的奖励
-    RISK_ADJUSTED = "risk_adjusted"         # 风险调整奖励
-    SHARPE_BASED = "sharpe_based"          # 基于夏普比率的奖励
-    DRAWDOWN_PENALTY = "drawdown_penalty"   # 回撤惩罚
-    CONSISTENCY = "consistency"             # 一致性奖励
-    DIVERSIFICATION = "diversification"     # 多样化奖励
-    CUSTOM = "custom"                       # 自定义奖励
+    PROFIT_BASED = "profit_based"  # 基于利润的奖励
+    RISK_ADJUSTED = "risk_adjusted"  # 风险调整奖励
+    SHARPE_BASED = "sharpe_based"  # 基于夏普比率的奖励
+    DRAWDOWN_PENALTY = "drawdown_penalty"  # 回撤惩罚
+    CONSISTENCY = "consistency"  # 一致性奖励
+    DIVERSIFICATION = "diversification"  # 多样化奖励
+    CUSTOM = "custom"  # 自定义奖励
 
 
 __all__ = [

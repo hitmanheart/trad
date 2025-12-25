@@ -23,10 +23,7 @@ class TestMarketEnvironmentEnumContract:
 
     def test_enum_values_consistency(self):
         """Test enum values consistency"""
-        expected_values = {
-            "bull_market", "bear_market", "sideways",
-            "high_vol", "low_vol"
-        }
+        expected_values = {"bull_market", "bear_market", "sideways", "high_vol", "low_vol"}
         actual_values = {env.value for env in MarketEnvironment}
 
         assert actual_values == expected_values, (
@@ -36,8 +33,11 @@ class TestMarketEnvironmentEnumContract:
     def test_enum_names_consistency(self):
         """Test enum names consistency"""
         expected_names = {
-            "BULL_MARKET", "BEAR_MARKET", "SIDEWAYS_MARKET",
-            "HIGH_VOLATILITY", "LOW_VOLATILITY"
+            "BULL_MARKET",
+            "BEAR_MARKET",
+            "SIDEWAYS_MARKET",
+            "HIGH_VOLATILITY",
+            "LOW_VOLATILITY",
         }
         actual_names = {env.name for env in MarketEnvironment}
 
@@ -73,9 +73,9 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         # Test default initialization
         judge = MarketEnvJudge()
         assert judge is not None
-        assert hasattr(judge, 'config_manager')
-        assert hasattr(judge, 'logger')
-        assert hasattr(judge, 'env_config')
+        assert hasattr(judge, "config_manager")
+        assert hasattr(judge, "logger")
+        assert hasattr(judge, "env_config")
 
         # Test initialization with config manager
         mock_config_manager = Mock(spec=UnifiedConfigManagerV2)
@@ -91,24 +91,26 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'self' in params
-        assert 'data' in params
-        assert 'window' in params
+        assert "self" in params
+        assert "data" in params
+        assert "window" in params
 
         # Verify default parameter
-        window_param = sig.parameters['window']
+        window_param = sig.parameters["window"]
         assert window_param.default == 20
 
     def test_identify_market_environment_input_output_contract(self):
         """Test identify_market_environment input/output contract"""
         # Create test data
-        test_data = pd.DataFrame({
-            'close': [100, 101, 102, 103, 104],
-            'volume': [1000000, 1100000, 1200000, 1300000, 1400000],
-            'high': [102, 103, 104, 105, 106],
-            'low': [98, 99, 100, 101, 102],
-            'open': [99, 100, 101, 102, 103]
-        })
+        test_data = pd.DataFrame(
+            {
+                "close": [100, 101, 102, 103, 104],
+                "volume": [1000000, 1100000, 1200000, 1300000, 1400000],
+                "high": [102, 103, 104, 105, 106],
+                "low": [98, 99, 100, 101, 102],
+                "open": [99, 100, 101, 102, 103],
+            }
+        )
 
         result = self.judge.identify_market_environment(test_data)
 
@@ -124,19 +126,21 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'self' in params
-        assert 'data' in params
+        assert "self" in params
+        assert "data" in params
 
     def test_partition_data_by_environment_input_output_contract(self):
         """Test partition_data_by_environment input/output contract"""
         # Create test data
-        test_data = pd.DataFrame({
-            'close': [100, 101, 102, 103, 104] * 20,
-            'volume': [1000000, 1100000, 1200000, 1300000, 1400000] * 20,
-            'high': [102, 103, 104, 105, 106] * 20,
-            'low': [98, 99, 100, 101, 102] * 20,
-            'open': [99, 100, 101, 102, 103] * 20
-        })
+        test_data = pd.DataFrame(
+            {
+                "close": [100, 101, 102, 103, 104] * 20,
+                "volume": [1000000, 1100000, 1200000, 1300000, 1400000] * 20,
+                "high": [102, 103, 104, 105, 106] * 20,
+                "low": [98, 99, 100, 101, 102] * 20,
+                "open": [99, 100, 101, 102, 103] * 20,
+            }
+        )
 
         result = self.judge.partition_data_by_environment(test_data)
 
@@ -164,19 +168,21 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'self' in params
-        assert 'data' in params
+        assert "self" in params
+        assert "data" in params
 
     def test_get_environment_features_input_output_contract(self):
         """Test get_environment_features input/output contract"""
         # Create test data
-        test_data = pd.DataFrame({
-            'close': [100, 101, 102, 103, 104] * 10,
-            'volume': [1000000, 1100000, 1200000, 1300000, 1400000] * 10,
-            'high': [102, 103, 104, 105, 106] * 10,
-            'low': [98, 99, 100, 101, 102] * 10,
-            'open': [99, 100, 101, 102, 103] * 10
-        })
+        test_data = pd.DataFrame(
+            {
+                "close": [100, 101, 102, 103, 104] * 10,
+                "volume": [1000000, 1100000, 1200000, 1300000, 1400000] * 10,
+                "high": [102, 103, 104, 105, 106] * 10,
+                "low": [98, 99, 100, 101, 102] * 10,
+                "open": [99, 100, 101, 102, 103] * 10,
+            }
+        )
 
         result = self.judge.get_environment_features(test_data)
 
@@ -188,7 +194,9 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         # Verify dict value types
         for key, value in result.items():
             assert isinstance(key, str), f"Feature name should be string type, actual {type(key)}"
-            assert isinstance(value, (int, float)), f"Feature value should be numeric type, actual {type(value)}"
+            assert isinstance(value, (int, float)), (
+                f"Feature value should be numeric type, actual {type(value)}"
+            )
 
     def test_validate_environment_partition_signature(self):
         """Test validate_environment_partition method signature"""
@@ -197,8 +205,8 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'self' in params
-        assert 'partitions' in params
+        assert "self" in params
+        assert "partitions" in params
 
     def test_get_trader_environment_score_signature(self):
         """Test get_trader_environment_score method signature"""
@@ -207,9 +215,9 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'self' in params
-        assert 'trader_type' in params
-        assert 'environment' in params
+        assert "self" in params
+        assert "trader_type" in params
+        assert "environment" in params
 
     def test_get_trader_environment_score_input_output_contract(self):
         """Test get_trader_environment_score input/output contract"""
@@ -221,15 +229,13 @@ class TestMarketEnvJudgeContract(BaseTestCase):
                 assert isinstance(result, float), (
                     f"get_trader_environment_score should return float type, actual {type(result)}"
                 )
-                assert 0.0 <= result <= 1.0, (
-                    f"Score should be in range 0.0-1.0, actual {result}"
-                )
+                assert 0.0 <= result <= 1.0, f"Score should be in range 0.0-1.0, actual {result}"
 
     def test_configuration_integration_contract(self):
         """Test configuration integration contract"""
         # Verify config manager integration
-        assert hasattr(self.judge, 'config_manager')
-        assert hasattr(self.judge, 'env_config')
+        assert hasattr(self.judge, "config_manager")
+        assert hasattr(self.judge, "env_config")
 
         # Verify config retrieval
         config = self.judge.env_config
@@ -256,30 +262,32 @@ class TestEnvironmentDataPartitionerContract(BaseTestCase):
         assert partitioner is not None
 
         # Verify required attributes
-        required_attrs = ['logger', 'config']
+        required_attrs = ["logger", "config"]
         for attr in required_attrs:
             assert hasattr(partitioner, attr), f"Missing required attribute: {attr}"
 
     def test_partition_by_environment_signature(self):
         """Test partition_by_environment method signature"""
         # Check if method exists as instance method
-        assert hasattr(self.partitioner, 'partition_by_environment')
+        assert hasattr(self.partitioner, "partition_by_environment")
         method = self.partitioner.partition_by_environment
         sig = inspect.signature(method)
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'data' in params
-        assert 'env_labels' in params
+        assert "data" in params
+        assert "env_labels" in params
 
     def test_partition_by_environment_input_output_contract(self):
         """Test partition_by_environment input/output contract"""
         # Create test data
-        test_data = pd.DataFrame({
-            'close': [100, 101, 102, 103, 104] * 10,
-            'volume': [1000000, 1100000, 1200000, 1300000, 1400000] * 10,
-            'date': pd.date_range('2023-01-01', periods=50)
-        })
+        test_data = pd.DataFrame(
+            {
+                "close": [100, 101, 102, 103, 104] * 10,
+                "volume": [1000000, 1100000, 1200000, 1300000, 1400000] * 10,
+                "date": pd.date_range("2023-01-01", periods=50),
+            }
+        )
 
         # Create environment labels
         env_labels = [MarketEnvironment.BULL_MARKET] * 25 + [MarketEnvironment.BEAR_MARKET] * 25
@@ -306,37 +314,35 @@ class TestEnvironmentDataPartitionerContract(BaseTestCase):
     def test_validate_partition_consistency_signature(self):
         """Test validate_partition_consistency method signature"""
         # Check if method exists as instance method
-        assert hasattr(self.partitioner, 'validate_partition_consistency')
+        assert hasattr(self.partitioner, "validate_partition_consistency")
         method = self.partitioner.validate_partition_consistency
         sig = inspect.signature(method)
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'partitions' in params
+        assert "partitions" in params
 
     def test_merge_partitions_signature(self):
         """Test merge_partitions method signature"""
         # Check if method exists as instance method
-        assert hasattr(self.partitioner, 'merge_partitions')
+        assert hasattr(self.partitioner, "merge_partitions")
         method = self.partitioner.merge_partitions
         sig = inspect.signature(method)
 
         # Verify parameters
         params = list(sig.parameters.keys())
-        assert 'partitions' in params
+        assert "partitions" in params
 
     def test_merge_partitions_input_output_contract(self):
         """Test merge_partitions input/output contract"""
         # Create test partition data
         partitions = {
-            MarketEnvironment.BULL_MARKET: pd.DataFrame({
-                'close': [100, 101, 102],
-                'volume': [1000000, 1100000, 1200000]
-            }),
-            MarketEnvironment.BEAR_MARKET: pd.DataFrame({
-                'close': [99, 98, 97],
-                'volume': [1200000, 1300000, 1400000]
-            })
+            MarketEnvironment.BULL_MARKET: pd.DataFrame(
+                {"close": [100, 101, 102], "volume": [1000000, 1100000, 1200000]}
+            ),
+            MarketEnvironment.BEAR_MARKET: pd.DataFrame(
+                {"close": [99, 98, 97], "volume": [1200000, 1300000, 1400000]}
+            ),
         }
 
         result = self.partitioner.merge_partitions(partitions)
@@ -347,7 +353,7 @@ class TestEnvironmentDataPartitionerContract(BaseTestCase):
         )
 
         # Verify environment label column exists
-        assert 'environment' in result.columns, "Merged data should contain environment column"
+        assert "environment" in result.columns, "Merged data should contain environment column"
 
 
 if __name__ == "__main__":

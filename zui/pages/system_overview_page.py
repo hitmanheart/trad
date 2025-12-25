@@ -499,7 +499,9 @@ class SystemOverviewPage(ZBasePage):
         # 这里应该调用真实的核心服务重启逻辑
         st.success("🔄 核心服务重启命令已发送")
 
-    def _render_metrics_grid(self, title: str | None, metrics_data: list[dict], num_columns: int) -> None:
+    def _render_metrics_grid(
+        self, title: str | None, metrics_data: list[dict], num_columns: int
+    ) -> None:
         """渲染指标网格
 
         Args:
@@ -518,7 +520,7 @@ class SystemOverviewPage(ZBasePage):
                     label=metric["label"],
                     value=metric["value"],
                     delta=delta if delta else None,
-                    help=metric.get("help", "")
+                    help=metric.get("help", ""),
                 )
 
 

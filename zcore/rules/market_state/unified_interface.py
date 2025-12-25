@@ -8,6 +8,7 @@
 - MarketStateConfig: 市场状态配置
 - 支持多种市场状态判断算法
 """
+
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,6 +18,8 @@ from typing import Any
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+
 class MarketPhase(Enum):
     """市场阶段枚举"""
 
@@ -26,6 +29,8 @@ class MarketPhase(Enum):
     VOLATILE = "volatile"  # 震荡
     RECOVERY = "recovery"  # 复苏
     DECLINE = "decline"  # 衰退
+
+
 @dataclass
 class MarketStateConfig:
     """市场状态配置"""
@@ -62,6 +67,8 @@ class MarketStateConfig:
             "volume_window": self.volume_window,
             "confidence_threshold": self.confidence_threshold,
         }
+
+
 @dataclass
 class MarketStateResult:
     """市场状态结果"""
@@ -88,6 +95,7 @@ class MarketStateResult:
             "details": self.details,
         }
 
+
 class UnifiedMarketStateInterface:
     """统一市场状态接口"""
 
@@ -98,6 +106,7 @@ class UnifiedMarketStateInterface:
         self._algorithms: dict[str, Any] = {}  # 算法函数字典
         self._register_algorithms()
         logger.info("统一市场状态接口初始化完成")
+
     def _register_algorithms(self) -> None:
         """注册算法"""
         self._algorithms = {
@@ -109,7 +118,9 @@ class UnifiedMarketStateInterface:
         }
 
     def analyze_market_state(
-        self, data: pd.DataFrame, algorithm: str = "composite",
+        self,
+        data: pd.DataFrame,
+        algorithm: str = "composite",
     ) -> MarketStateResult:
         """分析市场状态"""
         # 验证数据
@@ -180,6 +191,7 @@ class UnifiedMarketStateInterface:
             return False
         time_diff = datetime.now() - result.timestamp
         return time_diff.total_seconds() < self.config.cache_ttl_seconds
+
     def _technical_analysis(self, data: pd.DataFrame) -> MarketStateResult:
         """技术分析"""
         # 计算技术指标
@@ -207,8 +219,12 @@ class UnifiedMarketStateInterface:
             phase = MarketPhase.SIDEWAYS
             confidence = 0.6
         return MarketStateResult(
-            state=state, confidence=confidence, phase=phase, indicators=indicators,
+            state=state,
+            confidence=confidence,
+            phase=phase,
+            indicators=indicators,
         )
+
     def _volatility_analysis(self, data: pd.DataFrame) -> MarketStateResult:
         """波动率分析算法"""
         returns = data["close"].pct_change().dropna()
@@ -229,8 +245,12 @@ class UnifiedMarketStateInterface:
             phase = MarketPhase.SIDEWAYS
             confidence = 0.65
         return MarketStateResult(
-            state=state, confidence=confidence, phase=phase, indicators=indicators,
+            state=state,
+            confidence=confidence,
+            phase=phase,
+            indicators=indicators,
         )
+
     def _trend_analysis(self, data: pd.DataFrame) -> MarketStateResult:
         """趋势分析"""
         # 计算趋势指标
@@ -258,7 +278,10 @@ class UnifiedMarketStateInterface:
             confidence = 0.7
 
         return MarketStateResult(
-            state=state, confidence=confidence, phase=phase, indicators=indicators,
+            state=state,
+            confidence=confidence,
+            phase=phase,
+            indicators=indicators,
         )
 
     def _volume_analysis(self, data: pd.DataFrame) -> MarketStateResult:
@@ -297,8 +320,12 @@ class UnifiedMarketStateInterface:
             phase = MarketPhase.SIDEWAYS
             confidence = 0.65
         return MarketStateResult(
-            state=state, confidence=confidence, phase=phase, indicators=indicators,
+            state=state,
+            confidence=confidence,
+            phase=phase,
+            indicators=indicators,
         )
+
     def _composite_analysis(self, data: pd.DataFrame) -> MarketStateResult:
         """复合分析算法"""
         # 运行所有子算法
@@ -356,7 +383,9 @@ class UnifiedMarketStateInterface:
         )
 
     def batch_analyze(
-        self, datasets: list[pd.DataFrame], algorithm: str = "composite",
+        self,
+        datasets: list[pd.DataFrame],
+        algorithm: str = "composite",
     ) -> list[MarketStateResult]:
         """批量分析市场状态"""
         results = []

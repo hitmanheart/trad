@@ -22,7 +22,9 @@ def _write_registry(base_dir, *, env_tag: str, current_version_id: str, challeng
     return path
 
 
-def _write_history_snapshot(base_dir, *, d: date, suffix: str, symbols_by_trader: dict[str, list[str]]):
+def _write_history_snapshot(
+    base_dir, *, d: date, suffix: str, symbols_by_trader: dict[str, list[str]]
+):
     history_dir = base_dir / "candidate_history"
     history_dir.mkdir(parents=True, exist_ok=True)
     path = history_dir / f"{d.isoformat()}_candidate_symbols_by_trader__{suffix}.json"
@@ -34,16 +36,24 @@ def _write_history_snapshot(base_dir, *, d: date, suffix: str, symbols_by_trader
 def test_governance_decision_is_explicit_and_non_promoting_by_default(tmp_path):
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
-    _write_registry(tmp_path, env_tag="global", current_version_id="v_cur", challenger_version_id="v_ch")
+    _write_registry(
+        tmp_path, env_tag="global", current_version_id="v_cur", challenger_version_id="v_ch"
+    )
 
     d2 = date(2025, 1, 2)
     d1 = d2 - timedelta(days=1)
-    _write_history_snapshot(tmp_path, d=d1, suffix="v_cur", symbols_by_trader={"stable": ["A", "B", "C"]})
+    _write_history_snapshot(
+        tmp_path, d=d1, suffix="v_cur", symbols_by_trader={"stable": ["A", "B", "C"]}
+    )
     _write_history_snapshot(
         tmp_path, d=d1, suffix="shadow_v_ch", symbols_by_trader={"stable": ["B", "C", "D"]}
     )
-    _write_history_snapshot(tmp_path, d=d2, suffix="v_cur", symbols_by_trader={"stable": ["A", "B"]})
-    _write_history_snapshot(tmp_path, d=d2, suffix="shadow_v_ch", symbols_by_trader={"stable": ["A", "B"]})
+    _write_history_snapshot(
+        tmp_path, d=d2, suffix="v_cur", symbols_by_trader={"stable": ["A", "B"]}
+    )
+    _write_history_snapshot(
+        tmp_path, d=d2, suffix="shadow_v_ch", symbols_by_trader={"stable": ["A", "B"]}
+    )
 
     decision = evaluate_and_maybe_promote_candidate_generation(
         as_of_date=d2.isoformat(),
@@ -68,11 +78,15 @@ def test_governance_decision_is_explicit_and_non_promoting_by_default(tmp_path):
 def test_governance_can_force_promote(tmp_path):
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
-    _write_registry(tmp_path, env_tag="global", current_version_id="v_cur", challenger_version_id="v_ch")
+    _write_registry(
+        tmp_path, env_tag="global", current_version_id="v_cur", challenger_version_id="v_ch"
+    )
 
     d = date(2025, 1, 2)
     _write_history_snapshot(tmp_path, d=d, suffix="v_cur", symbols_by_trader={"stable": ["A"]})
-    _write_history_snapshot(tmp_path, d=d, suffix="shadow_v_ch", symbols_by_trader={"stable": ["A"]})
+    _write_history_snapshot(
+        tmp_path, d=d, suffix="shadow_v_ch", symbols_by_trader={"stable": ["A"]}
+    )
 
     decision = evaluate_and_maybe_promote_candidate_generation(
         as_of_date=d.isoformat(),
@@ -94,7 +108,9 @@ def test_governance_can_force_promote(tmp_path):
 def test_governance_rejects_invalid_as_of_date(tmp_path):
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
-    _write_registry(tmp_path, env_tag="global", current_version_id="v_cur", challenger_version_id="v_ch")
+    _write_registry(
+        tmp_path, env_tag="global", current_version_id="v_cur", challenger_version_id="v_ch"
+    )
 
     with pytest.raises(ValueError):
         evaluate_and_maybe_promote_candidate_generation(

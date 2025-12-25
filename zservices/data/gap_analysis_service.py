@@ -120,6 +120,19 @@ def _clone_default_estimation_params() -> dict[str, dict[str, int]]:
     return {category: params.copy() for category, params in DEFAULT_ESTIMATION_PARAMS.items()}
 
 
+def calculate_date_range(
+    data_type: GapDataType,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    trace_id: str | None = None,
+    service: Any | None = None,
+) -> tuple[str, str]:
+    """Legacy shim：委托到实例方法，供旧入口/测试 monkeypatch 使用。"""
+    if service and hasattr(service, "_calculate_date_range"):
+        return service._calculate_date_range(data_type, start_date, end_date, trace_id or generate_trace_id())
+    raise BusinessLogicError("calculate_date_range requires service instance")
+
+
 class GateDecision(Enum):
     """门控决策"""
     PASS = "pass"  # 通过，可以继续下载
@@ -559,6 +572,12 @@ class GapAnalysisService(UnifiedBaseManager):
         if trace_id is None:
             trace_id = generate_trace_id()
 
+        # 兼容 __new__ 创建的裸实例，补齐基础生命周期标记
+        if not hasattr(self, "_initialized"):
+            self._initialized = False
+        if not hasattr(self, "_started"):
+            self._started = False
+
         # 🔍 临时调试日志 - 检查服务状态
         self.logger.info(
             f"🔍 [DEBUG-ANALYZE] analyze_gaps 开始: "
@@ -791,6 +810,53 @@ class GapAnalysisService(UnifiedBaseManager):
         except Exception as e:
             self.logger.error(f"抽样缺口分析失败: {e}", extra={"trace_id": trace_id})
             raise GapAnalysisException(f"抽样缺口分析失败: {e}") from e
+
+    def _analyze_gaps_for_symbols(
+        self,
+        symbols: list[str],
+        data_type: GapDataType,
+        trace_id: str | None = None,
+        use_full_market: bool = False,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> list[GapInfo]:
+        """针对指定标的的缺口分析（无降级版）。
+
+        - 基线计算失败直接抛 BusinessLogicError，禁止降级/默认回退。
+        - 返回缺口列表（GapInfo），供上层包装或测试直接断言。
+        """
+        trace_id = trace_id or generate_trace_id()
+
+        baseline_service = getattr(self, "data_baseline_service", None)
+        if baseline_service is None or not hasattr(baseline_service, "calculate_baseline"):
+            raise BusinessLogicError("Baseline data calculation failed: service unavailable")
+
+        try:
+            baseline_type = self._map_gap_to_baseline_type(data_type)
+            baseline_start, baseline_end = (
+                (start_date, end_date)
+                if start_date and end_date
+                else self._calculate_date_range(data_type, start_date, end_date, trace_id)
+            )
+            baseline_service.calculate_baseline(
+                data_type=baseline_type,
+                start_date=baseline_start,
+                end_date=baseline_end,
+                trace_id=trace_id,
+            )
+        except Exception as exc:
+            self.logger.error(
+                f"Baseline data calculation failed: {exc}",
+                extra={"trace_id": trace_id},
+            )
+            raise BusinessLogicError("Baseline data calculation failed") from exc
+
+        return self._detect_gaps(
+            symbols=symbols,
+            data_type=data_type,
+            date_range=(baseline_start, baseline_end),
+            trace_id=trace_id,
+        )
 
     def _get_cached_result(
         self,

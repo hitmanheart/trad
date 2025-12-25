@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""基础AI交易代理
-"""
+"""基础AI交易代理"""
 
 
 class BaseAgent:

@@ -81,7 +81,9 @@ class GPTAssistant:
                 return None
 
     def stock_analysis(
-        self, stock_data: dict[str, Any], analysis_type: str = "technical",
+        self,
+        stock_data: dict[str, Any],
+        analysis_type: str = "technical",
     ) -> str | None:
         if analysis_type not in ["technical", "fundamental", "sentiment"]:
             logger.error(f"无效的分析类型: {analysis_type}")
@@ -113,7 +115,10 @@ class GPTAssistant:
             return None
 
     def code_completion(
-        self, prompt: str, language: str = "python", max_tokens: int = 1000,
+        self,
+        prompt: str,
+        language: str = "python",
+        max_tokens: int = 1000,
     ) -> str | None:
         try:
             system_prompt = self._get_prompt("code_generation", "completion")
@@ -213,7 +218,9 @@ class GPTAssistant:
             return None
 
     def strategy_optimization(
-        self, strategy_code: str, performance_data: dict[str, Any],
+        self,
+        strategy_code: str,
+        performance_data: dict[str, Any],
     ) -> str | None:
         try:
             system_prompt = self._get_prompt("strategy_management", "optimization")
@@ -249,9 +256,7 @@ class GPTAssistant:
                 logger.error("无法加载市场趋势分析的提示")
                 return None
 
-            user_prompt = (
-                f"请根据以下市场数据分析当前市场趋势\n{json.dumps(market_data, indent=2)}"
-            )
+            user_prompt = f"请根据以下市场数据分析当前市场趋势\n{json.dumps(market_data, indent=2)}"
 
             response = self._call_api(
                 [

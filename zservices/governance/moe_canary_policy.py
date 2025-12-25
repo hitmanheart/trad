@@ -122,25 +122,29 @@ class MoECanaryPolicy(BaseCanaryPolicy):
 
         # 1. 选股准确率评估
         accuracy_score = self._evaluate_stock_selection_accuracy(
-            champion_performance, challenger_performance,
+            champion_performance,
+            challenger_performance,
         )
         evaluation_results["stock_selection_accuracy"] = accuracy_score
 
         # 2. 系统响应时间评估
         response_time_score = self._evaluate_response_time(
-            champion_performance, challenger_performance,
+            champion_performance,
+            challenger_performance,
         )
         evaluation_results["system_response_time"] = response_time_score
 
         # 3. 专家一致性评估
         consensus_score = self._evaluate_expert_consensus(
-            challenger_performance, kwargs.get("expert_predictions", pd.DataFrame()),
+            challenger_performance,
+            kwargs.get("expert_predictions", pd.DataFrame()),
         )
         evaluation_results["expert_consensus_score"] = consensus_score
 
         # 4. 错误率评估
         error_rate_score = self._evaluate_error_rate(
-            champion_performance, challenger_performance,
+            champion_performance,
+            challenger_performance,
         )
         evaluation_results["error_rate"] = error_rate_score
 
@@ -149,12 +153,14 @@ class MoECanaryPolicy(BaseCanaryPolicy):
         evaluation_results["overall_score"] = overall_score
 
         # 添加元数据
-        evaluation_results.update({
-            "evaluation_timestamp": datetime.now().isoformat(),
-            "champion_samples": len(champion_performance),
-            "challenger_samples": len(challenger_performance),
-            "evaluation_period_days": self._calculate_evaluation_period(challenger_performance),
-        })
+        evaluation_results.update(
+            {
+                "evaluation_timestamp": datetime.now().isoformat(),
+                "champion_samples": len(champion_performance),
+                "challenger_samples": len(challenger_performance),
+                "evaluation_period_days": self._calculate_evaluation_period(challenger_performance),
+            }
+        )
 
         return evaluation_results
 
@@ -245,8 +251,9 @@ class MoECanaryPolicy(BaseCanaryPolicy):
             return False
 
         stage_config = self.stages[current_stage]
-        traffic_percentage = stage_config.get("traffic_percentage",
-                                            stage_config.get("percentage", 0))
+        traffic_percentage = stage_config.get(
+            "traffic_percentage", stage_config.get("percentage", 0)
+        )
 
         # 基于trace_id哈希的一致性路由
         hash_value = hash(trace_id) % 100

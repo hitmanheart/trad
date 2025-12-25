@@ -209,7 +209,7 @@ class TestMOECoordinator:
             {
                 "market_condition": np.random.choice(["bull", "bear", "sideways"], 200),
                 "expert_performance": np.random.uniform(0.5, 0.9, 200),
-                "consensus_score": np.random.uniform(0.6, 0.95, 200)
+                "consensus_score": np.random.uniform(0.6, 0.95, 200),
             }
         )
 

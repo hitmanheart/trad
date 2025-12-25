@@ -49,7 +49,8 @@ class TrainingConfig(BaseModel):
     # 基本训练参数
     algorithm: TrainingAlgorithm = Field(..., description="训练算法类型")
     training_mode: TrainingMode = Field(
-        default=TrainingMode.REINFORCEMENT_LEARNING, description="训练模式",
+        default=TrainingMode.REINFORCEMENT_LEARNING,
+        description="训练模式",
     )
     epochs: int = Field(default=100, ge=1, le=10000, description="训练轮数")
     batch_size: int = Field(default=32, ge=1, le=1024, description="批次大小")
@@ -88,8 +89,7 @@ class TrainingConfig(BaseModel):
     def validate_training_params(self):
         """验证训练参数并提供默认值"""
         # 如果是强化学习模式且rl_params为空，提供默认参数
-        if (self.training_mode == TrainingMode.REINFORCEMENT_LEARNING and
-            self.rl_params is None):
+        if self.training_mode == TrainingMode.REINFORCEMENT_LEARNING and self.rl_params is None:
             if self.algorithm == TrainingAlgorithm.PPO:
                 self.rl_params = {
                     "n_steps": 2048,
@@ -112,8 +112,7 @@ class TrainingConfig(BaseModel):
                 }
 
         # 如果是监督学习模式且sl_params为空，提供默认参数
-        if (self.training_mode == TrainingMode.SUPERVISED_LEARNING and
-            self.sl_params is None):
+        if self.training_mode == TrainingMode.SUPERVISED_LEARNING and self.sl_params is None:
             self.sl_params = {
                 "optimizer": "adam",
                 "loss_function": "mse",

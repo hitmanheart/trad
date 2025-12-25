@@ -21,14 +21,8 @@ class UnifiedConfigManagerV2(ConfigManager):
             initial_config: 初始配置
         """
         default_config = {
-            "system": {
-                "debug": True,
-                "log_level": "INFO"
-            },
-            "ui": {
-                "theme": "light",
-                "refresh_interval": 30
-            }
+            "system": {"debug": True, "log_level": "INFO"},
+            "ui": {"theme": "light", "refresh_interval": 30},
         }
 
         if initial_config:

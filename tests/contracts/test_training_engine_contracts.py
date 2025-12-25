@@ -35,7 +35,9 @@ from strategies.ai_traders.unified_training_engine import (
 
 @pytest.fixture
 def training_config() -> TrainingConfig:
-    return TrainingConfig(mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK, epochs=1, batch_size=4)
+    return TrainingConfig(
+        mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK, epochs=1, batch_size=4
+    )
 
 
 @pytest.fixture
@@ -62,7 +64,9 @@ class TestUnifiedTrainingEngineContract:
 
         # 验证不能直接实例化
         with pytest.raises(TypeError):
-            UnifiedTrainingEngine(TrainingConfig(mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK))
+            UnifiedTrainingEngine(
+                TrainingConfig(mode=TrainingMode.HYBRID, model_type=ModelType.NEURAL_NETWORK)
+            )
 
     def test_abstract_methods_defined(self):
         """验证抽象方法已正确定义"""
@@ -134,7 +138,15 @@ class TestUnifiedTrainingEngineContract:
         result = TrainingResult(success=True, metrics={}, model_path="")
 
         # 检查必要字段 - 与实际TrainingResult定义保持一致
-        required_fields = ["success", "metrics", "model_path", "model", "history", "metadata", "error_message"]
+        required_fields = [
+            "success",
+            "metrics",
+            "model_path",
+            "model",
+            "history",
+            "metadata",
+            "error_message",
+        ]
         for field in required_fields:
             assert hasattr(result, field), f"TrainingResult缺少字段: {field}"
 
@@ -176,7 +188,9 @@ class TestRoleEngineContracts:
             "labels": pd.Series(np.random.randint(0, 2, 100)),
         }
 
-    @pytest.mark.parametrize("engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine])
+    @pytest.mark.parametrize(
+        "engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine]
+    )
     def test_role_engine_inheritance(self, engine_class, training_config):
         """验证角色引擎正确继承UnifiedTrainingEngine"""
         assert issubclass(engine_class, UnifiedTrainingEngine)
@@ -186,14 +200,18 @@ class TestRoleEngineContracts:
         assert isinstance(engine, UnifiedTrainingEngine)
         assert isinstance(engine, engine_class)
 
-    @pytest.mark.parametrize("engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine])
+    @pytest.mark.parametrize(
+        "engine_class", [TrendTrainingEngine, OpportunisticTrainingEngine, StableTrainingEngine]
+    )
     def test_abstract_methods_implemented(self, engine_class, training_config):
         """验证角色引擎实现了所有抽象方法"""
         engine = engine_class(training_config)
 
         abstract_methods = UnifiedTrainingEngine.__abstractmethods__
         for method_name in abstract_methods:
-            assert hasattr(engine, method_name), f"{engine_class.__name__} 未实现抽象方法{method_name}"
+            assert hasattr(engine, method_name), (
+                f"{engine_class.__name__} 未实现抽象方法{method_name}"
+            )
             method = getattr(engine, method_name)
             assert callable(method), f"{engine_class.__name__} 的方法{method_name} 不可调用"
 
@@ -227,7 +245,9 @@ class TestRoleEngineContracts:
             result = engine.prepare_training_data(raw_data)
 
             # 验证返回类型 - 实际返回tuple[Any, Any]
-            assert isinstance(result, tuple), f"{engine.__class__.__name__} prepare_training_data 应返回tuple"
+            assert isinstance(result, tuple), (
+                f"{engine.__class__.__name__} prepare_training_data 应返回tuple"
+            )
             assert len(result) == 2, f"{engine.__class__.__name__} 应返回包含两个元素的tuple"
 
             # 验证训练和验证数据
@@ -277,7 +297,9 @@ class TestRoleEngineContracts:
             expected_metrics = ["precision", "recall", "f1_score"]
             for metric in expected_metrics:
                 if metric in result:
-                    assert isinstance(result[metric], (int, float)), f"{engine.__class__.__name__} {metric}应为数值类型"
+                    assert isinstance(result[metric], (int, float)), (
+                        f"{engine.__class__.__name__} {metric}应为数值类型"
+                    )
 
     def test_predict_contract(self, training_config, mock_data):
         """验证predict方法契约"""
@@ -292,13 +314,15 @@ class TestRoleEngineContracts:
             predictions = engine.predict(mock_data)
 
             # 验证返回类型：根据实际实现，predict返回字典
-            assert isinstance(
-                predictions, dict
-            ), f"{engine.__class__.__name__} predict 应返回dict"
+            assert isinstance(predictions, dict), f"{engine.__class__.__name__} predict 应返回dict"
 
             # 验证必要的字段存在            assert "signal" in predictions, f"{engine.__class__.__name__} predict 应包含signal字段"
-            assert "target_position" in predictions, f"{engine.__class__.__name__} predict 应包含target_position字段"
-            assert "confidence" in predictions, f"{engine.__class__.__name__} predict 应包含confidence字段"
+            assert "target_position" in predictions, (
+                f"{engine.__class__.__name__} predict 应包含target_position字段"
+            )
+            assert "confidence" in predictions, (
+                f"{engine.__class__.__name__} predict 应包含confidence字段"
+            )
 
 
 class TestRoleSpecificConfigContract:
@@ -400,7 +424,9 @@ class TestFactoryFunctionContract:
 
         for role_type, expected_class in role_engine_map.items():
             engine = create_role_training_engine(role_type, config)
-            assert isinstance(engine, expected_class), f"工厂函数应返回{expected_class.__name__} 实例"
+            assert isinstance(engine, expected_class), (
+                f"工厂函数应返回{expected_class.__name__} 实例"
+            )
             # 由于UnifiedTrainingEngine没有role_type属性，我们通过类名验证
             assert role_type.value.lower() in engine.__class__.__name__.lower()
 

@@ -106,11 +106,14 @@ class TrainingEvaluator(UnifiedBaseManager):
         )
 
         # 评估配置
-        self._default_metrics = self._config.get("default_metrics", [
-            EvaluationMetric.ACCURACY.value,
-            EvaluationMetric.SHARPE_RATIO.value,
-            EvaluationMetric.MAX_DRAWDOWN.value,
-        ])
+        self._default_metrics = self._config.get(
+            "default_metrics",
+            [
+                EvaluationMetric.ACCURACY.value,
+                EvaluationMetric.SHARPE_RATIO.value,
+                EvaluationMetric.MAX_DRAWDOWN.value,
+            ],
+        )
         self._evaluation_threshold = self._config.get("evaluation_threshold", 0.6)
         self._enable_cross_validation = self._config.get("enable_cross_validation", True)
         self._cv_folds = self._config.get("cv_folds", 5)
@@ -288,8 +291,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
         excess_returns = returns - risk_free_rate / 252  # 假设日收益率
         return (
-            np.mean(excess_returns) / np.std(excess_returns)
-            if np.std(excess_returns) > 0 else 0.0
+            np.mean(excess_returns) / np.std(excess_returns) if np.std(excess_returns) > 0 else 0.0
         )
 
     def _calculate_max_drawdown(self, returns: np.ndarray) -> float:
@@ -411,8 +413,9 @@ class TrainingEvaluator(UnifiedBaseManager):
                 comparison["rankings"][metric] = best_model
 
         # 综合排名
-        overall_scores = {model_id: self._model_rankings.get(model_id, 0.0)
-                         for model_id in model_ids}
+        overall_scores = {
+            model_id: self._model_rankings.get(model_id, 0.0) for model_id in model_ids
+        }
         comparison["best_model"] = max(overall_scores.items(), key=lambda x: x[1])[0]
         comparison["summary"] = {
             "total_models": len(model_results),
@@ -435,8 +438,9 @@ class TrainingEvaluator(UnifiedBaseManager):
         """
         if model_id is None:
             return [result.to_dict() for result in self._evaluation_history]
-        return [result.to_dict() for result in self._evaluation_history
-               if result.model_id == model_id]
+        return [
+            result.to_dict() for result in self._evaluation_history if result.model_id == model_id
+        ]
 
     def get_model_rankings(self) -> dict[str, float]:
         """获取模型排名
@@ -464,8 +468,7 @@ class TrainingEvaluator(UnifiedBaseManager):
             self._logger.info(f"清理了所有评估历史: {count} 条记录")
             return count
         original_count = len(self._evaluation_history)
-        self._evaluation_history = [r for r in self._evaluation_history
-                                  if r.model_id != model_id]
+        self._evaluation_history = [r for r in self._evaluation_history if r.model_id != model_id]
         self._model_rankings.pop(model_id, None)
         cleared_count = original_count - len(self._evaluation_history)
         self._logger.info(f"清理了模型 {model_id} 的评估历史: {cleared_count} 条记录")

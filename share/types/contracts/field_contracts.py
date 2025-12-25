@@ -13,6 +13,7 @@ from ..core.base_enums import ValidationLevel
 @dataclass
 class FieldContract:
     """字段契约定义"""
+
     name: str
     field_type: type
     required: bool = True
@@ -25,6 +26,7 @@ class FieldContract:
 @dataclass
 class EntityContract:
     """实体契约定义"""
+
     name: str
     fields: list[FieldContract] = field(default_factory=list)
     validation_rules: dict[str, Any] = field(default_factory=dict)

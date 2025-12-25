@@ -117,8 +117,8 @@ class AppConfig:
         # 注册缓存策略管理器工厂
         self._container.register_factory(
             "ICacheManager",
-            lambda container: cache_strategy_manager.get_cache_manager(cache_type) or
-                            cache_strategy_manager.get_cache_manager("default"),
+            lambda container: cache_strategy_manager.get_cache_manager(cache_type)
+            or cache_strategy_manager.get_cache_manager("default"),
             allow_override=True,
         )
 

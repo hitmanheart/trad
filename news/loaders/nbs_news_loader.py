@@ -109,7 +109,10 @@ class NBSNewsLoader(BaseNewsLoader):
         }
 
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, **kwargs,
+        self,
+        start_date: str = None,
+        end_date: str = None,
+        **kwargs,
     ) -> list[dict[str, Any]]:
         """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 

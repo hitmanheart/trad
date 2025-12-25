@@ -151,7 +151,12 @@ class Container:
 
             # 创建注册信息
             registration = ComponentRegistration(
-                interface, implementation, scope, name, instance, factory,
+                interface,
+                implementation,
+                scope,
+                name,
+                instance,
+                factory,
             )
             self._registrations[key] = registration
             interface_name = getattr(interface, "__name__", str(interface))
@@ -330,8 +335,7 @@ class Container:
                                             str(registration.interface),
                                         )
                                         error_msg = (
-                                            f"组件 {interface_name} 的依赖"
-                                            f"{annotation} 未注册"
+                                            f"组件 {interface_name} 的依赖{annotation} 未注册"
                                         )
                                         errors.append(error_msg)
                                     continue
@@ -352,10 +356,7 @@ class Container:
                                     "__name__",
                                     str(registration.interface),
                                 )
-                                error_msg = (
-                                    f"组件 {interface_name} 的依赖"
-                                    f"{param_name_str} 未注册"
-                                )
+                                error_msg = f"组件 {interface_name} 的依赖{param_name_str} 未注册"
                                 errors.append(error_msg)
             except Exception as e:
                 # 获取接口名称
@@ -405,10 +406,10 @@ class Container:
                 raise ValueError(f"工厂方法执行失败: {e!s}") from e
 
         if not inspect.isclass(registration.implementation):
-                        # 如果是函数，直接调用
-                        if registration.implementation is not None:
-                            return registration.implementation()
-                        raise ValueError("Implementation is None")
+            # 如果是函数，直接调用
+            if registration.implementation is not None:
+                return registration.implementation()
+            raise ValueError("Implementation is None")
 
         # 获取构造函数参数
         sig = inspect.signature(registration.implementation.__init__)
@@ -455,10 +456,7 @@ class Container:
                             "__name__",
                             str(registration.interface),
                         )
-                        error_msg = (
-                            f"无法解析组件 {interface_name} 的依赖"
-                            f"{param_name_str}"
-                        )
+                        error_msg = f"无法解析组件 {interface_name} 的依赖{param_name_str}"
                         # 修复B904异常处理问题
                         raise DependencyResolutionError(error_msg) from None
 

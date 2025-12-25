@@ -30,7 +30,10 @@ def demo_cache_events():
 
     # 2. 注册缓存策略
     user_strategy = CacheStrategy(
-        name="user_cache", ttl_seconds=300, level=CacheLevel.HYBRID, priority=CachePriority.HIGH,
+        name="user_cache",
+        ttl_seconds=300,
+        level=CacheLevel.HYBRID,
+        priority=CachePriority.HIGH,
     )
 
     product_strategy = CacheStrategy(

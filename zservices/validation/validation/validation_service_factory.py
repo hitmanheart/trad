@@ -44,7 +44,9 @@ class ValidationServiceFactory(ThreadSafeFactory[IUnifiedDataValidationService])
         self._performance_monitor: PerformanceMonitor | None = None
 
     def _create_instance(
-        self, service_type: str = "default", **kwargs,
+        self,
+        service_type: str = "default",
+        **kwargs,
     ) -> IUnifiedDataValidationService:
         """创建验证服务实例
 

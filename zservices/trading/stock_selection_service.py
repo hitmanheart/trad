@@ -28,7 +28,9 @@ def build_stock_selection_request(
     )
 
 
-def run_stock_selection(selector: Any, request: StockSelectionRequest, market_data: Any) -> StockSelectionResult:
+def run_stock_selection(
+    selector: Any, request: StockSelectionRequest, market_data: Any
+) -> StockSelectionResult:
     if selector is None:
         raise ValueError("selector is required")
     if request is None:
@@ -39,7 +41,9 @@ def run_stock_selection(selector: Any, request: StockSelectionRequest, market_da
 
     selected_symbols: list[str] = []
     if hasattr(selector, "select_stocks"):
-        selected_symbols = selector.select_stocks(market_data, trader_type=str(request.trader_type)) or []
+        selected_symbols = (
+            selector.select_stocks(market_data, trader_type=str(request.trader_type)) or []
+        )
 
     used_moe = bool(getattr(selector, "use_moe", False))
     return StockSelectionResult(

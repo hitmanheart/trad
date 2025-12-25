@@ -96,7 +96,10 @@ class IDataStatusChecker(ABC):
 
     @abstractmethod
     def get_missing_data_ranges(
-        self, symbol: str, start_date: str, end_date: str,
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
     ) -> list[dict[str, str]]:
         """获取缺失数据范围"""
 

@@ -99,7 +99,6 @@ class MethodCallConverter:
                     ),
                 ),
             },
-
             # ICacheManager 方法映射
             "ICacheManager": {
                 "get": MethodMapping(
@@ -144,7 +143,6 @@ class MethodCallConverter:
                     parameter_mappings={},
                 ),
             },
-
             # IServiceRegistry 方法映射
             "IServiceRegistry": {
                 "register_service": MethodMapping(
@@ -183,7 +181,6 @@ class MethodCallConverter:
                     },
                 ),
             },
-
             # IConfigManager 方法映射
             "IConfigManager": {
                 "get_config": MethodMapping(
@@ -251,7 +248,8 @@ class MethodCallConverter:
 
             # 转换内容
             converted_content, old_calls, new_calls, warnings = self._convert_content(
-                original_content, method_calls,
+                original_content,
+                method_calls,
             )
 
             # 验证语法
@@ -294,7 +292,10 @@ class MethodCallConverter:
             )
 
     def _find_method_calls(
-        self, tree: ast.AST, file_path: str, content: str,
+        self,
+        tree: ast.AST,
+        file_path: str,
+        content: str,
     ) -> list[MethodCallInfo]:
         """查找需要转换的方法调用"""
         method_calls = []
@@ -311,14 +312,16 @@ class MethodCallConverter:
                     if hasattr(node, "lineno") and node.lineno <= len(lines):
                         context = lines[node.lineno - 1].strip()
 
-                    method_calls.append(MethodCallInfo(
-                        object_name=object_name,
-                        method_name=method_name,
-                        file_path=file_path,
-                        line_number=node.lineno,
-                        column=node.col_offset,
-                        context=context,
-                    ))
+                    method_calls.append(
+                        MethodCallInfo(
+                            object_name=object_name,
+                            method_name=method_name,
+                            file_path=file_path,
+                            line_number=node.lineno,
+                            column=node.col_offset,
+                            context=context,
+                        )
+                    )
 
         return method_calls
 
@@ -375,7 +378,9 @@ class MethodCallConverter:
         return "\n".join(lines), old_calls, new_calls, warnings
 
     def _transform_method_calls_in_line(
-        self, line: str, calls: list[MethodCallInfo],
+        self,
+        line: str,
+        calls: list[MethodCallInfo],
     ) -> tuple[str, list[str]]:
         """转换单行中的方法调用"""
         transformed_line = line
@@ -394,7 +399,8 @@ class MethodCallConverter:
                 # 处理参数映射（简化实现）
                 if mapping.parameter_mappings:
                     transformed_line, param_warnings = self._transform_parameters(
-                        transformed_line, mapping.parameter_mappings,
+                        transformed_line,
+                        mapping.parameter_mappings,
                     )
                     warnings.extend(param_warnings)
 
@@ -412,7 +418,9 @@ class MethodCallConverter:
         return None
 
     def _transform_parameters(
-        self, line: str, parameter_mappings: dict[str, str],
+        self,
+        line: str,
+        parameter_mappings: dict[str, str],
     ) -> tuple[str, list[str]]:
         """转换参数（简化实现）"""
         warnings = []
@@ -559,9 +567,9 @@ class MethodCallConverter:
 
                     # 收集警告
                     if result.warnings:
-                        validation_results["warnings"].extend([
-                            f"{result.file_path}: {warning}" for warning in result.warnings
-                        ])
+                        validation_results["warnings"].extend(
+                            [f"{result.file_path}: {warning}" for warning in result.warnings]
+                        )
 
                 except SyntaxError as e:
                     validation_results["syntax_errors"].append(f"{result.file_path}: {e}")

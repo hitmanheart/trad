@@ -11,8 +11,7 @@ logger = get_logger(__name__)
 
 
 class SignalFuser:
-    """信号融合器，负责将不同来源的信号融合成最终决策信号
-    """
+    """信号融合器，负责将不同来源的信号融合成最终决策信号"""
 
     def __init__(self, config_path: str = "news/config/signal_caps.json"):
         """初始化信号融合器
@@ -149,10 +148,13 @@ class SignalFuser:
         industry_data: pd.DataFrame | None = None,
         fallback_regime: str = "choppy",
     ) -> dict[str, Any]:
-        """自动融合信号，自动获取市场状态
-        """
+        """自动融合信号，自动获取市场状态"""
         market_regime = self._get_market_regime_auto(
-            index_data, concept_data, macro_data, industry_data, fallback_regime,
+            index_data,
+            concept_data,
+            macro_data,
+            industry_data,
+            fallback_regime,
         )
         return self.fuse_signals(base_signal, news_signal, signal_type, market_regime)
 
@@ -234,15 +236,13 @@ class SignalFuser:
         }
 
     def get_top_source_contributions(self, top_n: int = 5) -> list[dict[str, Any]]:
-        """获取贡献Top-N (占位符)
-        """
+        """获取贡献Top-N (占位符)"""
         # 需要实现 NewsPolicyAnalyzer 模块来获取详细的信息
         logger.warning("get_top_source_contributions 是一个占位符")
         return []
 
     def get_policy_contribution_ratio(self) -> float:
-        """获取政策类贡献占比 (占位符)
-        """
+        """获取政策类贡献占比 (占位符)"""
         # 需要完善与不同类型信号相关的处理
         logger.warning("get_policy_contribution_ratio 是一个占位符")
         policy_contrib = sum(

@@ -24,7 +24,7 @@ from share.contracts.training_orchestrator_schema import (
     TrainingTaskStatus,
     TrainingTaskType,
 )
-from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.ai_traders.unified_training_coordinator import (
@@ -48,12 +48,18 @@ logger = get_logger(__name__)
 class _TrainingManagerNewsFeatureProvider:
     """将 news 实现适配为 Share 层 INewsFeatureProvider（供训练域注入使用）。"""
 
-    def __init__(self, *, news_loader: BaseNewsLoader, entity_extractor: EntityRelationExtractor) -> None:
+    def __init__(
+        self, *, news_loader: BaseNewsLoader, entity_extractor: EntityRelationExtractor
+    ) -> None:
         from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
 
-        self._analyzer = NewsPolicyAnalyzer(news_loader=news_loader, entity_extractor=entity_extractor)
+        self._analyzer = NewsPolicyAnalyzer(
+            news_loader=news_loader, entity_extractor=entity_extractor
+        )
 
-    def get_news_policy_impact(self, symbol: str, start_date: str, end_date: str) -> dict[str, dict[str, float]]:
+    def get_news_policy_impact(
+        self, symbol: str, start_date: str, end_date: str
+    ) -> dict[str, dict[str, float]]:
         import pandas as pd
 
         result: dict[str, dict[str, float]] = {}
@@ -168,9 +174,13 @@ class TrainingManager(TrainingOrchestratorInterface):
             self.data_loader = data_loader
         else:
             preferred_source = get_preferred_data_source("stock_basic")
-            self.data_loader = get_unified_data_manager_factory().get_instance(
-                source=preferred_source,
-            ).get_loader()
+            self.data_loader = (
+                get_unified_data_manager_factory()
+                .get_instance(
+                    source=preferred_source,
+                )
+                .get_loader()
+            )
             self.logger.info(f"TrainingManager使用数据源: {preferred_source}")
         self.stock_pool_manager = (
             stock_pool_manager if stock_pool_manager else StockPoolManager(get_config())
@@ -233,7 +243,8 @@ class TrainingManager(TrainingOrchestratorInterface):
             role_engines = {
                 "trend": create_role_training_engine(RoleType.TREND, default_config),
                 "opportunistic": create_role_training_engine(
-                    RoleType.OPPORTUNISTIC, default_config,
+                    RoleType.OPPORTUNISTIC,
+                    default_config,
                 ),
                 "stable": create_role_training_engine(RoleType.STABLE, default_config),
             }
@@ -266,7 +277,6 @@ class TrainingManager(TrainingOrchestratorInterface):
                 learning_rate=0.001,
                 validation_split=0.2,
                 seed=42,
-
                 # MoE特有配置
                 training_mode="joint",
                 joint_training_epochs=50,
@@ -274,28 +284,23 @@ class TrainingManager(TrainingOrchestratorInterface):
                 expert_training_epochs=200,
                 num_experts=3,
                 gating_hidden_dims=[64, 32],
-
                 # 学习率调度
                 learning_rate_schedule={
                     "gating": {"initial": 0.001, "decay": 0.95, "step_size": 10},
                     "expert": {"initial": 0.0005, "decay": 0.9, "step_size": 15},
                 },
-
                 # 损失权重
                 loss_weights={
                     "gating": 0.3,
                     "expert": 0.7,
                     "consistency": 0.1,
                 },
-
                 # 正则化
                 diversity_regularization=0.01,
                 sparsity_regularization=0.005,
-
                 # 早停和保存
                 early_stopping_patience=15,
                 model_save_interval=10,
-
                 # 审计配置
                 enable_detailed_logging=True,
                 log_expert_weights=True,
@@ -463,7 +468,8 @@ class TrainingManager(TrainingOrchestratorInterface):
             return True
 
     def list_tasks(
-        self, status_filter: TrainingTaskStatus | None = None,
+        self,
+        status_filter: TrainingTaskStatus | None = None,
     ) -> list[TrainingTaskResult]:
         """列出任务"""
         with self.task_lock:
@@ -601,7 +607,9 @@ class TrainingManager(TrainingOrchestratorInterface):
     def stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> dict[str, Any]:
         return self._legacy_stage_two_training(recent_days, training_rounds)
 
-    def _legacy_stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> dict[str, Any]:
+    def _legacy_stage_two_training(
+        self, recent_days: int = 5, training_rounds: int = 3
+    ) -> dict[str, Any]:
         """第二阶段训练接口"""
         # 使用新的编排器模式
         task_config = TrainingTaskConfig(

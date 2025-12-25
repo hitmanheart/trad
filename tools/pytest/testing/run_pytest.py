@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""运行pytest测试并捕获输出
-"""
+"""运行pytest测试并捕获输出"""
 
 import os
 import subprocess
@@ -8,8 +7,7 @@ import sys
 
 
 def run_pytest_with_output_capture():
-    """运行pytest测试并捕获输出
-    """
+    """运行pytest测试并捕获输出"""
     try:
         # 构建命令
         cmd = ["pytest", "tests/test_simple.py", "-v", "--tb=short"]
@@ -18,8 +16,7 @@ def run_pytest_with_output_capture():
 
         # 执行命令并捕获输出
         result = subprocess.run(
-            cmd, check=False, cwd=os.getcwd(),
-            capture_output=True, text=True, timeout=60
+            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=60
         )
 
         # 打印输出
@@ -43,8 +40,7 @@ def run_pytest_with_output_capture():
 
 
 def run_pytest_on_docker():
-    """在Docker容器中运行pytest
-    """
+    """在Docker容器中运行pytest"""
     try:
         # 构建命令
         cmd = [
@@ -62,8 +58,7 @@ def run_pytest_on_docker():
 
         # 执行命令并捕获输出
         result = subprocess.run(
-            cmd, check=False, cwd=os.getcwd(),
-            capture_output=True, text=True, timeout=60
+            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=60
         )
 
         # 打印输出

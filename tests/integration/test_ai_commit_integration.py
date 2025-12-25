@@ -73,6 +73,7 @@ class TestAICommitIntegration(BaseTestCase):
         # Currently AICommitGenerator has executor, leave extension endpoints
         # Future if adding execute_commit(use_python_native=True) can add assertions here
         assert hasattr(ai_commit, "generate_commit_message")  # Minimum guarantee
+
     # ------------------------------------------------------------------ #
     # Exception paths
     # ------------------------------------------------------------------ #

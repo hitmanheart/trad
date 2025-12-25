@@ -38,6 +38,7 @@ __all__ = [
     "IConfigManager",
     "IDataCatalogService",
     "IDataManager",
+    "ICacheManager",
     "IIndicatorCalculator",
     "IIndicatorProvider",
     "IStrategyService",

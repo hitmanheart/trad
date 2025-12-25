@@ -122,7 +122,7 @@ class TestUnifiedEvaluationPipeline:
         # Mock SSOT evaluator returns PerformanceMetrics structure
         mock_ssot_result = {
             "fitness": mock_performance_metrics.overall_fitness,
-            **mock_performance_metrics.to_dict()
+            **mock_performance_metrics.to_dict(),
         }
 
         with patch.object(evaluator, "_ssot_evaluator") as mock_ssot:
@@ -174,7 +174,7 @@ class TestUnifiedEvaluationPipeline:
             total_trades=45,
             winning_trades=28,
             losing_trades=17,
-            profit_factor=1.6
+            profit_factor=1.6,
         )
 
         # Mock backtest engine returns PerformanceMetrics structure
@@ -182,17 +182,25 @@ class TestUnifiedEvaluationPipeline:
             **mock_performance_metrics.to_dict(),
             "portfolio_history": [
                 {"timestamp": "2024-01-01", "portfolio_value": 100000, "cash": 10000},
-                {"timestamp": "2024-01-02", "portfolio_value": 108000, "cash": 8000}
+                {"timestamp": "2024-01-02", "portfolio_value": 108000, "cash": 8000},
             ],
             "trade_history": [
-                {"timestamp": f"2024-01-{i:02d}", "symbol": "SPY", "action": "BUY" if i % 2 == 0 else "SELL",
-                 "quantity": 50, "price": 400.0 + i * 0.1, "pnl": 100 if i % 2 == 0 else -50}
+                {
+                    "timestamp": f"2024-01-{i:02d}",
+                    "symbol": "SPY",
+                    "action": "BUY" if i % 2 == 0 else "SELL",
+                    "quantity": 50,
+                    "price": 400.0 + i * 0.1,
+                    "pnl": 100 if i % 2 == 0 else -50,
+                }
                 for i in range(1, 46)  # Create 45 trade records to match expectations
-            ]
+            ],
         }
 
-        with patch.object(evaluator, "_backtest_engine") as mock_backtest, \
-             patch.object(evaluator, "_calculate_real_metrics") as mock_calc:
+        with (
+            patch.object(evaluator, "_backtest_engine") as mock_backtest,
+            patch.object(evaluator, "_calculate_real_metrics") as mock_calc,
+        ):
             mock_backtest.run_backtest.return_value = mock_backtest_result
             mock_calc.return_value = mock_performance_metrics
 
@@ -209,15 +217,24 @@ class TestUnifiedEvaluationPipeline:
 
             # Verify unified performance metrics (using factory data)
             assert result.performance_metrics.total_return == mock_performance_metrics.total_return
-            assert result.performance_metrics.annualized_return == mock_performance_metrics.annualized_return
+            assert (
+                result.performance_metrics.annualized_return
+                == mock_performance_metrics.annualized_return
+            )
             assert result.performance_metrics.max_drawdown == mock_performance_metrics.max_drawdown
             assert result.performance_metrics.sharpe_ratio == mock_performance_metrics.sharpe_ratio
             assert result.performance_metrics.volatility == mock_performance_metrics.volatility
             assert result.performance_metrics.calmar_ratio == mock_performance_metrics.calmar_ratio
             assert result.performance_metrics.total_trades == mock_performance_metrics.total_trades
-            assert result.performance_metrics.winning_trades == mock_performance_metrics.winning_trades
-            assert result.performance_metrics.losing_trades == mock_performance_metrics.losing_trades
-            assert result.performance_metrics.profit_factor == mock_performance_metrics.profit_factor
+            assert (
+                result.performance_metrics.winning_trades == mock_performance_metrics.winning_trades
+            )
+            assert (
+                result.performance_metrics.losing_trades == mock_performance_metrics.losing_trades
+            )
+            assert (
+                result.performance_metrics.profit_factor == mock_performance_metrics.profit_factor
+            )
 
             # Verify historical data
             assert len(result.portfolio_history) > 0  # Ensure portfolio history exists
@@ -286,11 +303,11 @@ class TestUnifiedEvaluationPipeline:
                 # Novelty metrics
                 "diversity_score": 0.75,
                 "novelty_score": 0.82,
-                "innovation_index": 0.88
+                "innovation_index": 0.88,
             },
             "portfolio_history": [],
             "trade_history": [],
-            "metadata": {}
+            "metadata": {},
         }
 
         with patch.object(evaluator, "_autogen_evaluator") as mock_autogen:
@@ -318,11 +335,19 @@ class TestUnifiedEvaluationPipeline:
             # Verify contextual performance metrics (accessed through performance_metrics, using reasonable ranges)
             assert result.performance_metrics.alpha >= 0.0  # Alpha should be non-negative
             assert result.performance_metrics.beta >= 0.0  # Beta should be non-negative
-            assert result.performance_metrics.volatility_adaptation >= 0.0  # Volatility adaptation should be non-negative
+            assert (
+                result.performance_metrics.volatility_adaptation >= 0.0
+            )  # Volatility adaptation should be non-negative
             # Verify novelty metrics (accessed through performance_metrics, using reasonable ranges)
-            assert result.performance_metrics.novelty_score >= 0.0  # Novelty score should be non-negative
-            assert result.performance_metrics.diversity_score >= 0.0  # Diversity score should be non-negative
-            assert result.performance_metrics.innovation_index >= 0.0  # Innovation index should be non-negative
+            assert (
+                result.performance_metrics.novelty_score >= 0.0
+            )  # Novelty score should be non-negative
+            assert (
+                result.performance_metrics.diversity_score >= 0.0
+            )  # Diversity score should be non-negative
+            assert (
+                result.performance_metrics.innovation_index >= 0.0
+            )  # Innovation index should be non-negative
 
     def test_error_handling_pipeline(self, evaluator, training_config):
         """Test error handling pipeline"""
@@ -449,20 +474,17 @@ class TestUnifiedEvaluationPipeline:
                         "total_return": mock_result["total_return"],
                         "annualized_return": mock_result.get("annualized_return", 0.12),
                         "cumulative_return": mock_result.get("cumulative_return", 0.15),
-
                         # Risk metrics
                         "volatility": mock_result.get("volatility", 0.18),
                         "max_drawdown": mock_result["max_drawdown"],
                         "var_95": mock_result.get("var_95", -0.025),
                         "cvar_95": mock_result.get("cvar_95", -0.038),
                         "downside_deviation": mock_result.get("downside_deviation", 0.12),
-
                         # Efficiency metrics
                         "sharpe_ratio": mock_result["sharpe_ratio"],
                         "sortino_ratio": mock_result.get("sortino_ratio", 1.4),
                         "calmar_ratio": mock_result.get("calmar_ratio", 1.6),
                         "information_ratio": mock_result.get("information_ratio", 0.8),
-
                         # Stability metrics group
                         "win_rate": mock_result["win_rate"],
                         "profit_factor": mock_result.get("profit_factor", 1.7),
@@ -470,33 +492,28 @@ class TestUnifiedEvaluationPipeline:
                         "stability_score": mock_result.get("stability_score", 0.82),
                         "consistency_score": mock_result.get("consistency_score", 0.76),
                         "overall_fitness": mock_result.get("overall_fitness", 0.83),
-
                         # Behavioral metrics
                         "trade_frequency": mock_result.get("trade_frequency", 2.2),
                         "avg_holding_period": mock_result.get("avg_holding_period", 4.8),
                         "turnover_rate": mock_result.get("turnover_rate", 1.5),
-
                         # Relative metrics
                         "alpha": 0.02,
                         "beta": 0.9,
                         "tracking_error": mock_result.get("tracking_error", 0.06),
-
                         # Trading statistics metrics
                         "total_trades": mock_result.get("total_trades", 100),
                         "winning_trades": mock_result.get("winning_trades", 65),
                         "losing_trades": mock_result.get("losing_trades", 35),
                         "avg_trade_duration": mock_result.get("avg_trade_duration", 3.8),
-
                         # Adaptability metrics group
                         "volatility_adaptation": mock_result.get("volatility_adaptation", 0.72),
                         "trend_adaptation": mock_result.get("trend_adaptation", 0.68),
                         "trade_efficiency": mock_result.get("trade_efficiency", 0.74),
                         "position_efficiency": mock_result.get("position_efficiency", 0.71),
-
                         # Novelty metrics group
                         "novelty_score": 0.6,
                         "diversity_score": mock_result.get("diversity_score", 0.58),
-                        "innovation_index": mock_result.get("innovation_index", 0.65)
+                        "innovation_index": mock_result.get("innovation_index", 0.65),
                     },
                 }
                 with patch.object(evaluator, "_autogen_evaluator") as mock:
@@ -515,7 +532,9 @@ class TestUnifiedEvaluationPipeline:
             # Adjust expected value ranges based on actual SSOT calculation results
             assert result.performance_metrics.total_return > 0.0  # Ensure positive returns
             assert result.performance_metrics.sharpe_ratio > 0.0  # Ensure positive Sharpe ratio
-            assert result.performance_metrics.max_drawdown <= 0.0  # Max drawdown should be negative or zero
+            assert (
+                result.performance_metrics.max_drawdown <= 0.0
+            )  # Max drawdown should be negative or zero
 
     def test_performance_benchmarks(self, evaluator, training_config):
         """Test performance benchmarks"""

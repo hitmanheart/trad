@@ -15,7 +15,6 @@ __all__ = [
     "DataIntegrityServiceImpl",
     "MarketDataProviderImpl",
     "ValidationCacheManagerImpl",
-
     # 现有适配器（向后兼容）
     "CatalogServiceAdapter",
 ]

@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 # 检查gymnasium依赖
 try:
     from gymnasium import spaces
+
     HAS_GYM_SUPPORT = True
 except ImportError:
     HAS_GYM_SUPPORT = False
@@ -25,6 +26,7 @@ except ImportError:
 # 检查stable_baselines3依赖
 try:
     from stable_baselines3.common.vec_env import DummyVecEnv
+
     HAS_SB3_SUPPORT = True
 except ImportError:
     HAS_SB3_SUPPORT = False
@@ -254,8 +256,15 @@ class RLEnvironmentFactory:
     def _get_default_features(self) -> list[str]:
         """获取默认特征列表"""
         return [
-            "open", "high", "low", "close", "volume",
-            "returns", "volatility", "rsi", "macd",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "returns",
+            "volatility",
+            "rsi",
+            "macd",
         ]
 
     def validate_config(self, config: RLEnvironmentConfig) -> dict[str, Any]:
@@ -280,10 +289,7 @@ class RLEnvironmentFactory:
 
         # 检查特征列
         if config.features:
-            missing_features = [
-                f for f in config.features
-                if f not in config.market_data.columns
-            ]
+            missing_features = [f for f in config.features if f not in config.market_data.columns]
             if missing_features:
                 validation_result["errors"].append(
                     f"缺少特征列: {missing_features}",
@@ -316,15 +322,20 @@ class MockTradingEnv:
         # 定义观察空间和动作空间
         if HAS_GYM_SUPPORT:
             self.observation_space = spaces.Box(
-                low=-np.inf, high=np.inf,
-                shape=(config.lookback_window * 5,), dtype=np.float32,
+                low=-np.inf,
+                high=np.inf,
+                shape=(config.lookback_window * 5,),
+                dtype=np.float32,
             )
 
             if config.action_space_type == "discrete":
                 self.action_space = spaces.Discrete(3)  # 买入、卖出、持有
             else:
                 self.action_space = spaces.Box(
-                    low=-1, high=1, shape=(1,), dtype=np.float32,
+                    low=-1,
+                    high=1,
+                    shape=(1,),
+                    dtype=np.float32,
                 )
         else:
             # 当gym不可用时，设置默认的观察空间和动作空间属性为None

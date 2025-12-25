@@ -15,7 +15,9 @@ class BaseCanaryPolicy:
         self.config = config
 
     def evaluate(
-        self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame,
+        self,
+        champion_performance: pd.DataFrame,
+        challenger_performance: pd.DataFrame,
     ) -> dict[str, Any]:
         """评估挑战者策略相对于冠军策略的表现。
 
@@ -46,7 +48,9 @@ class SharpeRatioPolicy(BaseCanaryPolicy):
     """基于夏普比率差异的简单金丝雀发布策略。"""
 
     def evaluate(
-        self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame,
+        self,
+        champion_performance: pd.DataFrame,
+        challenger_performance: pd.DataFrame,
     ) -> dict[str, Any]:
         champion_sharpe = self._calculate_sharpe(champion_performance)
         challenger_sharpe = self._calculate_sharpe(challenger_performance)
@@ -86,7 +90,9 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
     """
 
     def evaluate(
-        self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame,
+        self,
+        champion_performance: pd.DataFrame,
+        challenger_performance: pd.DataFrame,
     ) -> dict[str, Any]:
         champion_kpis = self._calculate_all_kpis(champion_performance)
         challenger_kpis = self._calculate_all_kpis(challenger_performance)
@@ -182,10 +188,18 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
 
         # 合并表现数据与环境数据
         champ_perf_env = pd.merge(
-            champion_performance, market_env, left_index=True, right_index=True, how="inner",
+            champion_performance,
+            market_env,
+            left_index=True,
+            right_index=True,
+            how="inner",
         )
         chall_perf_env = pd.merge(
-            challenger_performance, market_env, left_index=True, right_index=True, how="inner",
+            challenger_performance,
+            market_env,
+            left_index=True,
+            right_index=True,
+            how="inner",
         )
 
         results_by_env = {}
@@ -231,7 +245,8 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
             # 如果没有当前参数,则退至总体表现
             overall_res = evaluation_result.get("overall", {})
             sharpe_diff = overall_res.get("overall_challenger_sharpe", 0) - overall_res.get(
-                "overall_champion_sharpe", 0,
+                "overall_champion_sharpe",
+                0,
             )
 
         if sharpe_diff > promotion_threshold:
@@ -257,7 +272,9 @@ class BayesianABPolicy(BaseCanaryPolicy):
     """
 
     def evaluate(
-        self, champion_performance: pd.DataFrame, challenger_performance: pd.DataFrame,
+        self,
+        champion_performance: pd.DataFrame,
+        challenger_performance: pd.DataFrame,
     ) -> dict[str, Any]:
         """使用贝叶斯方法计算挑战者优于冠军的概率。
 
@@ -292,6 +309,7 @@ class BayesianABPolicy(BaseCanaryPolicy):
             else:
                 # 使用正态分布近似
                 from math import erf, sqrt
+
                 z_score = (mean_ch - mean_c) / se_diff
                 prob_better = 0.5 * (1 + erf(z_score / sqrt(2)))
 

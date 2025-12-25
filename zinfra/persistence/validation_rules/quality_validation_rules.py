@@ -25,10 +25,14 @@ class DuplicateRecordRule(ValidationRule):
 
         # 这里简化处理，实际应该处理DataFrame或列表数据
         # 当前只是示例实现
-        return ValidationResult.create_invalid(
-            errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
-            warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
-        ) if issues else ValidationResult.create_valid()
+        return (
+            ValidationResult.create_invalid(
+                errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
+                warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
+            )
+            if issues
+            else ValidationResult.create_valid()
+        )
 
 
 class OutlierDetectionRule(ValidationRule):
@@ -54,10 +58,14 @@ class OutlierDetectionRule(ValidationRule):
                     ),
                 )
 
-        return ValidationResult.create_invalid(
-            errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
-            warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
-        ) if issues else ValidationResult.create_valid()
+        return (
+            ValidationResult.create_invalid(
+                errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
+                warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
+            )
+            if issues
+            else ValidationResult.create_valid()
+        )
 
 
 class QualityValidationRules:

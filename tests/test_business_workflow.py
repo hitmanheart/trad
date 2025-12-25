@@ -161,7 +161,8 @@ class TestErrorHandlingWorkflow:
 
         # Find network timeout scenario
         network_error = next(
-            (e for e in error_scenarios if e["scenario"] == "network_timeout"), None,
+            (e for e in error_scenarios if e["scenario"] == "network_timeout"),
+            None,
         )
         assert network_error is not None
 
@@ -179,7 +180,8 @@ class TestErrorHandlingWorkflow:
 
         # Find data validation error scenario
         validation_error = next(
-            (e for e in error_scenarios if e["scenario"] == "invalid_data"), None,
+            (e for e in error_scenarios if e["scenario"] == "invalid_data"),
+            None,
         )
         assert validation_error is not None
 

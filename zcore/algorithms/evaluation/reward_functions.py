@@ -40,6 +40,7 @@ class BaseRewardFunction(IRewardFunction):
         """计算奖励值"""
         raise NotImplementedError
 
+
 class SharpeRatioReward(BaseRewardFunction):
     """夏普比率奖励函数"""
 
@@ -68,6 +69,7 @@ class SharpeRatioReward(BaseRewardFunction):
         sharpe_ratio = (mean_return - self.risk_free_rate) / std_dev
         return max(-2.0, min(2.0, sharpe_ratio))
 
+
 class MaxDrawdownPenalty(BaseRewardFunction):
     """最大回撤惩罚函数"""
 
@@ -89,6 +91,7 @@ class MaxDrawdownPenalty(BaseRewardFunction):
 
         penalty = (max_drawdown - self.max_acceptable_drawdown) / self.max_acceptable_drawdown
         return max(0.0, 1.0 - penalty)
+
 
 class RiskAdjustedReturnReward(BaseRewardFunction):
     """风险调整收益奖励函数"""
@@ -115,6 +118,7 @@ class RiskAdjustedReturnReward(BaseRewardFunction):
         risk_adjusted_return = mean_return - (self.risk_penalty_factor * std_dev)
         return risk_adjusted_return
 
+
 class ProfitFactorReward(BaseRewardFunction):
     """盈利因子奖励函数"""
 
@@ -134,6 +138,7 @@ class ProfitFactorReward(BaseRewardFunction):
         profit_factor = total_profit / abs(total_loss)
         return min(3.0, profit_factor)
 
+
 class WinRateReward(BaseRewardFunction):
     """胜率奖励函数"""
 
@@ -152,6 +157,7 @@ class WinRateReward(BaseRewardFunction):
 
         win_rate = win_trades / total_trades
         return max(0.0, min(1.0, win_rate))
+
 
 class VolatilityPenaltyReward(BaseRewardFunction):
     """波动率惩罚函数"""
@@ -179,6 +185,7 @@ class VolatilityPenaltyReward(BaseRewardFunction):
         penalty = (volatility - self.target_volatility) / self.target_volatility
         return max(0.0, 1.0 - penalty)
 
+
 class TotalReturnReward(BaseRewardFunction):
     """总收益奖励函数"""
 
@@ -192,6 +199,7 @@ class TotalReturnReward(BaseRewardFunction):
 
         total_return = getattr(context, "total_return", 0.0)
         return total_return
+
 
 class SortinoRatioReward(BaseRewardFunction):
     """索提诺比率奖励函数"""
@@ -214,13 +222,14 @@ class SortinoRatioReward(BaseRewardFunction):
         if len(negative_returns) == 0:
             return 2.0
 
-        downside_variance = sum(r ** 2 for r in negative_returns) / len(negative_returns)
+        downside_variance = sum(r**2 for r in negative_returns) / len(negative_returns)
         downside_deviation = math.sqrt(downside_variance)
         if downside_deviation == 0:
             return 2.0
 
         sortino_ratio = (mean_return - self.risk_free_rate) / downside_deviation
         return max(-2.0, min(2.0, sortino_ratio))
+
 
 class TraderTypeSpecificReward(BaseRewardFunction):
     """交易者类型特定函数"""

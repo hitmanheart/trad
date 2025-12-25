@@ -422,11 +422,13 @@ class TrainingOrchestrator(ServiceGovernanceBase):
             # 检查执行器状态
             executor_healthy = hasattr(self.executor, "registry")
 
-            overall_healthy = all([
-                thread_pool_healthy,
-                evaluator_healthy,
-                executor_healthy,
-            ])
+            overall_healthy = all(
+                [
+                    thread_pool_healthy,
+                    evaluator_healthy,
+                    executor_healthy,
+                ]
+            )
 
             return {
                 "status": "healthy" if overall_healthy else "degraded",

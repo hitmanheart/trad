@@ -19,11 +19,12 @@ from .optimization_strategy_manager import OptimizationType, PerformanceMetrics
 class AnalysisType(Enum):
     """分析类型"""
 
-    TREND_ANALYSIS = "trend"           # 趋势分析
-    ANOMALY_DETECTION = "anomaly"      # 异常检测
-    BOTTLENECK_ANALYSIS = "bottleneck" # 瓶颈分析
-    CORRELATION_ANALYSIS = "correlation" # 相关性分析
-    THRESHOLD_ANALYSIS = "threshold"   # 阈值分析
+    TREND_ANALYSIS = "trend"  # 趋势分析
+    ANOMALY_DETECTION = "anomaly"  # 异常检测
+    BOTTLENECK_ANALYSIS = "bottleneck"  # 瓶颈分析
+    CORRELATION_ANALYSIS = "correlation"  # 相关性分析
+    THRESHOLD_ANALYSIS = "threshold"  # 阈值分析
+
 
 class PerformanceIssueType(Enum):
     """性能问题类型"""
@@ -146,116 +147,142 @@ class PerformanceAnalyzer:
 
         # CPU使用率检测
         if metrics.cpu_usage > self._thresholds["cpu_usage"]["critical"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.HIGH_CPU_USAGE,
-                severity=IssueSeverity.CRITICAL,
-                description=f"CPU使用率过高: {metrics.cpu_usage:.1f}%",
-                current_value=metrics.cpu_usage,
-                threshold_value=self._thresholds["cpu_usage"]["critical"],
-                optimization_types=[OptimizationType.CPU_USAGE, OptimizationType.CONTAINER],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.HIGH_CPU_USAGE,
+                    severity=IssueSeverity.CRITICAL,
+                    description=f"CPU使用率过高: {metrics.cpu_usage:.1f}%",
+                    current_value=metrics.cpu_usage,
+                    threshold_value=self._thresholds["cpu_usage"]["critical"],
+                    optimization_types=[OptimizationType.CPU_USAGE, OptimizationType.CONTAINER],
+                )
+            )
             recommendations.append("考虑增加CPU资源或优化CPU密集型操作")
         elif metrics.cpu_usage > self._thresholds["cpu_usage"]["high"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.HIGH_CPU_USAGE,
-                severity=IssueSeverity.HIGH,
-                description=f"CPU使用率较高: {metrics.cpu_usage:.1f}%",
-                current_value=metrics.cpu_usage,
-                threshold_value=self._thresholds["cpu_usage"]["high"],
-                optimization_types=[OptimizationType.CPU_USAGE],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.HIGH_CPU_USAGE,
+                    severity=IssueSeverity.HIGH,
+                    description=f"CPU使用率较高: {metrics.cpu_usage:.1f}%",
+                    current_value=metrics.cpu_usage,
+                    threshold_value=self._thresholds["cpu_usage"]["high"],
+                    optimization_types=[OptimizationType.CPU_USAGE],
+                )
+            )
             recommendations.append("监控CPU使用情况，考虑优化算法")
 
         # 内存使用率检测
         if metrics.memory_usage > self._thresholds["memory_usage"]["critical"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.HIGH_MEMORY_USAGE,
-                severity=IssueSeverity.CRITICAL,
-                description=f"内存使用率过高: {metrics.memory_usage:.1f}%",
-                current_value=metrics.memory_usage,
-                threshold_value=self._thresholds["memory_usage"]["critical"],
-                optimization_types=[OptimizationType.MEMORY_USAGE, OptimizationType.CACHE],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.HIGH_MEMORY_USAGE,
+                    severity=IssueSeverity.CRITICAL,
+                    description=f"内存使用率过高: {metrics.memory_usage:.1f}%",
+                    current_value=metrics.memory_usage,
+                    threshold_value=self._thresholds["memory_usage"]["critical"],
+                    optimization_types=[OptimizationType.MEMORY_USAGE, OptimizationType.CACHE],
+                )
+            )
             recommendations.append("立即释放内存或增加内存资源")
         elif metrics.memory_usage > self._thresholds["memory_usage"]["high"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.HIGH_MEMORY_USAGE,
-                severity=IssueSeverity.HIGH,
-                description=f"内存使用率较高: {metrics.memory_usage:.1f}%",
-                current_value=metrics.memory_usage,
-                threshold_value=self._thresholds["memory_usage"]["high"],
-                optimization_types=[OptimizationType.MEMORY_USAGE],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.HIGH_MEMORY_USAGE,
+                    severity=IssueSeverity.HIGH,
+                    description=f"内存使用率较高: {metrics.memory_usage:.1f}%",
+                    current_value=metrics.memory_usage,
+                    threshold_value=self._thresholds["memory_usage"]["high"],
+                    optimization_types=[OptimizationType.MEMORY_USAGE],
+                )
+            )
             recommendations.append("优化内存使用，清理不必要的缓存")
 
         # 响应时间检测
         if metrics.response_time > self._thresholds["response_time"]["critical"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.SLOW_RESPONSE_TIME,
-                severity=IssueSeverity.CRITICAL,
-                description=f"响应时间过慢: {metrics.response_time:.0f}ms",
-                current_value=metrics.response_time,
-                threshold_value=self._thresholds["response_time"]["critical"],
-                optimization_types=[OptimizationType.DATA_LOADING, OptimizationType.DATABASE_IO],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.SLOW_RESPONSE_TIME,
+                    severity=IssueSeverity.CRITICAL,
+                    description=f"响应时间过慢: {metrics.response_time:.0f}ms",
+                    current_value=metrics.response_time,
+                    threshold_value=self._thresholds["response_time"]["critical"],
+                    optimization_types=[
+                        OptimizationType.DATA_LOADING,
+                        OptimizationType.DATABASE_IO,
+                    ],
+                )
+            )
             recommendations.append("优化数据库查询和网络请求")
         elif metrics.response_time > self._thresholds["response_time"]["high"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.SLOW_RESPONSE_TIME,
-                severity=IssueSeverity.HIGH,
-                description=f"响应时间较慢: {metrics.response_time:.0f}ms",
-                current_value=metrics.response_time,
-                threshold_value=self._thresholds["response_time"]["high"],
-                optimization_types=[OptimizationType.DATA_LOADING],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.SLOW_RESPONSE_TIME,
+                    severity=IssueSeverity.HIGH,
+                    description=f"响应时间较慢: {metrics.response_time:.0f}ms",
+                    current_value=metrics.response_time,
+                    threshold_value=self._thresholds["response_time"]["high"],
+                    optimization_types=[OptimizationType.DATA_LOADING],
+                )
+            )
             recommendations.append("考虑启用缓存或优化数据加载")
 
         # 吞吐量检测
         if metrics.throughput < self._thresholds["throughput"]["critical"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.LOW_THROUGHPUT,
-                severity=IssueSeverity.CRITICAL,
-                description=f"吞吐量过低: {metrics.throughput:.1f} req/s",
-                current_value=metrics.throughput,
-                threshold_value=self._thresholds["throughput"]["critical"],
-                optimization_types=[OptimizationType.DATA_LOADING, OptimizationType.NETWORK_IO],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.LOW_THROUGHPUT,
+                    severity=IssueSeverity.CRITICAL,
+                    description=f"吞吐量过低: {metrics.throughput:.1f} req/s",
+                    current_value=metrics.throughput,
+                    threshold_value=self._thresholds["throughput"]["critical"],
+                    optimization_types=[OptimizationType.DATA_LOADING, OptimizationType.NETWORK_IO],
+                )
+            )
             recommendations.append("增加并发处理能力或优化网络配置")
 
         # 错误率检测
         if metrics.error_rate > self._thresholds["error_rate"]["critical"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.HIGH_ERROR_RATE,
-                severity=IssueSeverity.CRITICAL,
-                description=f"错误率过高: {metrics.error_rate:.2f}%",
-                current_value=metrics.error_rate,
-                threshold_value=self._thresholds["error_rate"]["critical"],
-                optimization_types=[OptimizationType.DATA_LOADING, OptimizationType.DATABASE_IO],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.HIGH_ERROR_RATE,
+                    severity=IssueSeverity.CRITICAL,
+                    description=f"错误率过高: {metrics.error_rate:.2f}%",
+                    current_value=metrics.error_rate,
+                    threshold_value=self._thresholds["error_rate"]["critical"],
+                    optimization_types=[
+                        OptimizationType.DATA_LOADING,
+                        OptimizationType.DATABASE_IO,
+                    ],
+                )
+            )
             recommendations.append("检查系统稳定性和错误处理机制")
 
         # 缓存命中率检测
         if metrics.cache_hit_rate < self._thresholds["cache_hit_rate"]["critical"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.LOW_CACHE_HIT_RATE,
-                severity=IssueSeverity.HIGH,
-                description=f"缓存命中率过低: {metrics.cache_hit_rate:.2f}%",
-                current_value=metrics.cache_hit_rate,
-                threshold_value=self._thresholds["cache_hit_rate"]["critical"],
-                optimization_types=[OptimizationType.CACHE],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.LOW_CACHE_HIT_RATE,
+                    severity=IssueSeverity.HIGH,
+                    description=f"缓存命中率过低: {metrics.cache_hit_rate:.2f}%",
+                    current_value=metrics.cache_hit_rate,
+                    threshold_value=self._thresholds["cache_hit_rate"]["critical"],
+                    optimization_types=[OptimizationType.CACHE],
+                )
+            )
             recommendations.append("优化缓存策略和缓存键设计")
 
         # UI渲染时间检测
         if metrics.ui_render_time > self._thresholds["ui_render_time"]["critical"]:
-            issues.append(PerformanceIssue(
-                issue_type=PerformanceIssueType.SLOW_UI_RENDERING,
-                severity=IssueSeverity.HIGH,
-                description=f"UI渲染时间过长: {metrics.ui_render_time:.0f}ms",
-                current_value=metrics.ui_render_time,
-                threshold_value=self._thresholds["ui_render_time"]["critical"],
-                optimization_types=[OptimizationType.UI_RENDERING],
-            ))
+            issues.append(
+                PerformanceIssue(
+                    issue_type=PerformanceIssueType.SLOW_UI_RENDERING,
+                    severity=IssueSeverity.HIGH,
+                    description=f"UI渲染时间过长: {metrics.ui_render_time:.0f}ms",
+                    current_value=metrics.ui_render_time,
+                    threshold_value=self._thresholds["ui_render_time"]["critical"],
+                    optimization_types=[OptimizationType.UI_RENDERING],
+                )
+            )
             recommendations.append("优化UI组件渲染和虚拟化")
 
         execution_time = time.time() - start_time
@@ -291,8 +318,12 @@ class PerformanceAnalyzer:
 
         # 分析各项指标的趋势
         metric_names = [
-            "cpu_usage", "memory_usage", "response_time",
-            "throughput", "error_rate", "cache_hit_rate",
+            "cpu_usage",
+            "memory_usage",
+            "response_time",
+            "throughput",
+            "error_rate",
+            "cache_hit_rate",
         ]
 
         for metric_name in metric_names:
@@ -305,15 +336,17 @@ class PerformanceAnalyzer:
                 severity = self._get_trend_severity(trend)
                 issue_type = self._get_issue_type_for_metric(metric_name)
 
-                issues.append(PerformanceIssue(
-                    issue_type=issue_type,
-                    severity=severity,
-                    description=f"{metric_name}呈现{trend.trend_direction}趋势",
-                    current_value=values[-1],
-                    threshold_value=0.0,  # 趋势分析没有固定阈值
-                    optimization_types=self._get_optimization_types_for_metric(metric_name),
-                    metadata={"trend": trend},
-                ))
+                issues.append(
+                    PerformanceIssue(
+                        issue_type=issue_type,
+                        severity=severity,
+                        description=f"{metric_name}呈现{trend.trend_direction}趋势",
+                        current_value=values[-1],
+                        threshold_value=0.0,  # 趋势分析没有固定阈值
+                        optimization_types=self._get_optimization_types_for_metric(metric_name),
+                        metadata={"trend": trend},
+                    )
+                )
 
                 recommendations.append(f"关注{metric_name}的{trend.trend_direction}趋势")
 
@@ -351,8 +384,12 @@ class PerformanceAnalyzer:
         current_metrics = self._metrics_history[-1]
 
         metric_names = [
-            "cpu_usage", "memory_usage", "response_time",
-            "throughput", "error_rate", "cache_hit_rate",
+            "cpu_usage",
+            "memory_usage",
+            "response_time",
+            "throughput",
+            "error_rate",
+            "cache_hit_rate",
         ]
 
         for metric_name in metric_names:
@@ -378,18 +415,20 @@ class PerformanceAnalyzer:
                     severity = IssueSeverity.HIGH if z_score > 3.0 else IssueSeverity.MEDIUM
                     issue_type = self._get_issue_type_for_metric(metric_name)
 
-                    issues.append(PerformanceIssue(
-                        issue_type=issue_type,
-                        severity=severity,
-                        description=(
-                            f"{metric_name}出现异常: {current_value:.2f} "
-                            f"(Z-score: {z_score:.2f})"
-                        ),
-                        current_value=current_value,
-                        threshold_value=mean_val,
-                        optimization_types=self._get_optimization_types_for_metric(metric_name),
-                        metadata={"z_score": z_score, "mean": mean_val, "std": std_val},
-                    ))
+                    issues.append(
+                        PerformanceIssue(
+                            issue_type=issue_type,
+                            severity=severity,
+                            description=(
+                                f"{metric_name}出现异常: {current_value:.2f} "
+                                f"(Z-score: {z_score:.2f})"
+                            ),
+                            current_value=current_value,
+                            threshold_value=mean_val,
+                            optimization_types=self._get_optimization_types_for_metric(metric_name),
+                            metadata={"z_score": z_score, "mean": mean_val, "std": std_val},
+                        )
+                    )
 
                     recommendations.append(f"调查{metric_name}异常的根本原因")
 
@@ -431,7 +470,8 @@ class PerformanceAnalyzer:
             "error_rate": min(current_metrics.error_rate / 10.0, 1.0),  # 10%为满分
             "network_latency": min(current_metrics.network_latency / 1000.0, 1.0),  # 1秒为满分
             "database_query_time": min(
-                current_metrics.database_query_time / 2000.0, 1.0,
+                current_metrics.database_query_time / 2000.0,
+                1.0,
             ),  # 2秒为满分
             "ui_render_time": min(current_metrics.ui_render_time / 500.0, 1.0),  # 500ms为满分
         }
@@ -446,15 +486,17 @@ class PerformanceAnalyzer:
                 severity = IssueSeverity.CRITICAL if score > 0.9 else IssueSeverity.HIGH
                 issue_type = self._get_issue_type_for_metric(metric_name)
 
-                issues.append(PerformanceIssue(
-                    issue_type=issue_type,
-                    severity=severity,
-                    description=f"{metric_name}是主要性能瓶颈 (分数: {score:.2f})",
-                    current_value=getattr(current_metrics, metric_name),
-                    threshold_value=0.7,
-                    optimization_types=self._get_optimization_types_for_metric(metric_name),
-                    metadata={"bottleneck_score": score},
-                ))
+                issues.append(
+                    PerformanceIssue(
+                        issue_type=issue_type,
+                        severity=severity,
+                        description=f"{metric_name}是主要性能瓶颈 (分数: {score:.2f})",
+                        current_value=getattr(current_metrics, metric_name),
+                        threshold_value=0.7,
+                        optimization_types=self._get_optimization_types_for_metric(metric_name),
+                        metadata={"bottleneck_score": score},
+                    )
+                )
 
                 recommendations.append(f"优先优化{metric_name}以提升整体性能")
 
@@ -483,8 +525,12 @@ class PerformanceAnalyzer:
             bottleneck_analysis = self.analyze_bottlenecks()
 
             # 汇总结果
-            all_issues = (current_analysis.issues + trend_analysis.issues +
-                         anomaly_analysis.issues + bottleneck_analysis.issues)
+            all_issues = (
+                current_analysis.issues
+                + trend_analysis.issues
+                + anomaly_analysis.issues
+                + bottleneck_analysis.issues
+            )
 
             # 按严重程度分类
             issues_by_severity = defaultdict(list)
@@ -506,8 +552,7 @@ class PerformanceAnalyzer:
                 "medium_issues": len(issues_by_severity[IssueSeverity.MEDIUM]),
                 "low_issues": len(issues_by_severity[IssueSeverity.LOW]),
                 "optimization_priorities": {
-                    opt_type.value: len(issues)
-                    for opt_type, issues in issues_by_type.items()
+                    opt_type.value: len(issues) for opt_type, issues in issues_by_type.items()
                 },
                 "analyses": {
                     "current": current_analysis,
@@ -591,13 +636,20 @@ class PerformanceAnalyzer:
             slope=slope,
             r_squared=r_squared,
             data_points=n,
-            time_range=(0.0, float(n-1)),
+            time_range=(0.0, float(n - 1)),
         )
 
     def _is_bad_trend(self, metric_name: str, trend: PerformanceTrend) -> bool:
         """判断是否为不良趋势"""
-        bad_increasing = ["cpu_usage", "memory_usage", "response_time", "error_rate",
-                         "network_latency", "database_query_time", "ui_render_time"]
+        bad_increasing = [
+            "cpu_usage",
+            "memory_usage",
+            "response_time",
+            "error_rate",
+            "network_latency",
+            "database_query_time",
+            "ui_render_time",
+        ]
         bad_decreasing = ["throughput", "cache_hit_rate"]
 
         if trend.trend_strength < 0.3:  # 趋势不明朗
@@ -671,14 +723,15 @@ class PerformanceAnalyzer:
         avg_data_points = sum(t.data_points for t in trends.values()) / len(trends)
 
         # 基于R²和数据点数量计算置信度
-        confidence = (avg_r_squared * 0.7 + min(avg_data_points / 50.0, 1.0) * 0.3)
+        confidence = avg_r_squared * 0.7 + min(avg_data_points / 50.0, 1.0) * 0.3
         return min(confidence, 1.0)
 
     def _cleanup_cache(self) -> None:
         """清理过期缓存"""
         current_time = time.time()
         expired_keys = [
-            key for key, result in self._analysis_cache.items()
+            key
+            for key, result in self._analysis_cache.items()
             if current_time - result.timestamp > self._cache_ttl
         ]
 

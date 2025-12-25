@@ -116,7 +116,9 @@ def enqueue_task(scheduler, task) -> None:
     queue = scheduler.task_queues.get(task.priority)
     if queue is not None:
         queue.append(task)
-        scheduler.logger.info(f"任务入队: {task.task_id} ({task.task_type}), 优先级: {task.priority}")
+        scheduler.logger.info(
+            f"任务入队: {task.task_id} ({task.task_type}), 优先级: {task.priority}"
+        )
     else:
         scheduler.logger.error(f"未知的任务优先级: {task.priority}")
 

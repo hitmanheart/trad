@@ -3,6 +3,7 @@ UnifiedSymbolService 契约测试
 
 验证接口签名、字段完整性、错误码约定
 """
+
 from unittest.mock import Mock
 
 from share.contracts.symbol_service_contracts import (
@@ -20,14 +21,14 @@ class TestSymbolServiceContracts:
     def test_symbol_type_enum_completeness(self):
         """测试SymbolType枚举完整性"""
         # 验证枚举值存在
-        assert hasattr(SymbolType, 'STOCK')
-        assert hasattr(SymbolType, 'INDEX')
-        assert hasattr(SymbolType, 'ALL')
+        assert hasattr(SymbolType, "STOCK")
+        assert hasattr(SymbolType, "INDEX")
+        assert hasattr(SymbolType, "ALL")
 
         # 验证枚举值
-        assert SymbolType.STOCK.value == 'stock'
-        assert SymbolType.INDEX.value == 'index'
-        assert SymbolType.ALL.value == 'all'
+        assert SymbolType.STOCK.value == "stock"
+        assert SymbolType.INDEX.value == "index"
+        assert SymbolType.ALL.value == "all"
 
     def test_symbol_service_config_fields(self):
         """测试SymbolServiceConfig数据类字段"""
@@ -35,14 +36,14 @@ class TestSymbolServiceContracts:
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,
             lightweight_mode=False,
-            config_manager=None
+            config_manager=None,
         )
 
         # 验证字段存在
-        assert hasattr(config, 'source')
-        assert hasattr(config, 'filter_st_stocks')
-        assert hasattr(config, 'lightweight_mode')
-        assert hasattr(config, 'config_manager')
+        assert hasattr(config, "source")
+        assert hasattr(config, "filter_st_stocks")
+        assert hasattr(config, "lightweight_mode")
+        assert hasattr(config, "config_manager")
 
         # 验证字段值
         assert config.source == SymbolSource.STOCK_POOL_MANAGER
@@ -58,15 +59,15 @@ class TestSymbolServiceContracts:
             symbol_type=SymbolType.STOCK,
             total_count=2,
             source="test_source",
-            cached=False
+            cached=False,
         )
 
         # 验证字段存在且类型正确
-        assert hasattr(result, 'symbols')
-        assert hasattr(result, 'symbol_type')
-        assert hasattr(result, 'total_count')
-        assert hasattr(result, 'source')
-        assert hasattr(result, 'cached')
+        assert hasattr(result, "symbols")
+        assert hasattr(result, "symbol_type")
+        assert hasattr(result, "total_count")
+        assert hasattr(result, "source")
+        assert hasattr(result, "cached")
 
         # 验证字段值
         assert result.symbols == ["000001.SZ", "000002.SZ"]
@@ -78,14 +79,15 @@ class TestSymbolServiceContracts:
     def test_unified_symbol_service_interface_methods(self):
         """测试 IUnifiedSymbolService 接口方法签名"""
         # 验证抽象方法存在
-        assert hasattr(IUnifiedSymbolService, 'get_stock_symbols')
-        assert hasattr(IUnifiedSymbolService, 'get_index_symbols')
-        assert hasattr(IUnifiedSymbolService, 'get_all_symbols')
-        assert hasattr(IUnifiedSymbolService, 'validate_symbol_format')
-        assert hasattr(IUnifiedSymbolService, 'get_service_status')
+        assert hasattr(IUnifiedSymbolService, "get_stock_symbols")
+        assert hasattr(IUnifiedSymbolService, "get_index_symbols")
+        assert hasattr(IUnifiedSymbolService, "get_all_symbols")
+        assert hasattr(IUnifiedSymbolService, "validate_symbol_format")
+        assert hasattr(IUnifiedSymbolService, "get_service_status")
 
         # 验证方法是抽象的
         from abc import ABC
+
         assert issubclass(IUnifiedSymbolService, ABC)
 
     def test_symbol_result_consistency(self):
@@ -97,7 +99,7 @@ class TestSymbolServiceContracts:
             symbol_type=SymbolType.STOCK,
             total_count=len(symbols),
             source="test",
-            cached=False
+            cached=False,
         )
 
         assert len(result.symbols) == result.total_count
@@ -108,7 +110,7 @@ class TestSymbolServiceContracts:
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,
             lightweight_mode=True,
-            config_manager=Mock()
+            config_manager=Mock(),
         )
 
         assert config.source == SymbolSource.STOCK_POOL_MANAGER
@@ -124,7 +126,7 @@ class TestSymbolServiceContracts:
             symbol_type=SymbolType.STOCK,
             total_count=0,
             source="error_test",
-            cached=False
+            cached=False,
         )
 
         assert empty_result.symbols == []

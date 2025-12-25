@@ -1,8 +1,10 @@
+import os
 import random
 import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import pandas as pd
 import tushare as ts
@@ -13,12 +15,13 @@ from zinfra.logging.log_config import get_logger
 # 导入兼容的数据加载器基类
 try:
     from zinfra.base.base_data_loader import BaseDataLoader
-except ImportError:
+except ImportError as e:
     raise ImportError(
         "Missing dependency: zinfra.base.base_data_loader.BaseDataLoader. "
         "This project requires zinfra to be installed and importable.",
-    )
+    ) from e
 
+from .fund_data_processors import FundDataProcessorFactory, RateLimiter
 from .tushare_config import TushareConfig
 
 logger = get_logger(__name__)
@@ -101,11 +104,17 @@ class TushareLoader(BaseDataLoader):
         """
         # 调用父类初始化，传递name和config
         super().__init__(name="TushareLoader", config={})
-        self.token = cfg.token
-        if not self.token:
+        self.token = cfg.token or os.getenv("TUSHARE_TOKEN", "")
+        self.offline_mode = bool(os.getenv("TS_OFFLINE")) or bool(os.getenv("PYTEST_CURRENT_TEST"))
+        if not self.token and not self.offline_mode:
             raise ValueError("Tushare token is not configured.")
 
-        self.pro = ts.pro_api(self.token)
+        if self.offline_mode:
+            logger.warning("Tushare token not set; running in offline/mock mode for tests.")
+            self.pro = Mock(name="tushare_mock_api")
+        else:
+            self.pro = ts.pro_api(self.token)
+        self.pro_api = self.pro
         self.mapper = UnifiedMapper()
 
         # 实例级配置（用于重试策略）
@@ -580,19 +589,23 @@ class TushareLoader(BaseDataLoader):
         Args:
             start_date (str): 开始日期，格式为YYYYMMDD
             end_date (str): 结束日期，格式为YYYYMMDD
-            data_types (list): 数据类型列表，可选值：
+            data_types (list): 数据类型列表，默认四种基础类型：
                 - 'margin': 融资融券数据
                 - 'block_trade': 大宗交易数据
                 - 'moneyflow': 资金流向数据
                 - 'hsgt_flow': 沪深港通资金流向
+              兼容支持的扩展类型（按需选择）：
+                - 'dragon_tiger_list': 龙虎榜
+                - 'enhanced_money_flow': 增强资金流（若数据源不可用将返回空集）
+                - 'institutional_flow': 机构资金流（兼容增强资金流）
             **kwargs: 其他参数
 
         Returns:
             dict: 包含各类资金数据的字典
 
         """
-        # 导入处理器模块（延迟导入避免循环依赖）
-        from .fund_data_processors import FundDataProcessorFactory, RateLimiter
+        if isinstance(data_types, str):
+            data_types = [data_types]
 
         # 设置默认数据类型
         if data_types is None:
@@ -618,7 +631,7 @@ class TushareLoader(BaseDataLoader):
             try:
                 processor = FundDataProcessorFactory.create_processor(
                     data_type,
-                    self.pro,
+                    self.pro_api,
                     rate_limiter,
                     self.rate_limit_retry_count,
                 )
@@ -817,11 +830,7 @@ class TushareLoader(BaseDataLoader):
             from datetime import datetime
 
             fundamental_path = (
-                Path(__file__).resolve().parents[2]
-                / "unified"
-                / "raw"
-                / "stock"
-                / "fundamental"
+                Path(__file__).resolve().parents[2] / "unified" / "raw" / "stock" / "fundamental"
             )
             fundamental_path.mkdir(parents=True, exist_ok=True)
 

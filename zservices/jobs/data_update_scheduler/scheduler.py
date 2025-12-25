@@ -19,6 +19,7 @@ from apscheduler.triggers.cron import CronTrigger
 from config.path_service import get_path_service
 from share.tasks.task_scheduler import BaseTaskScheduler
 from share.types import TaskStatus
+from zservices.governance.service_orchestrator import ServiceOrchestrator
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .defaults import (
@@ -57,8 +58,8 @@ class DataUpdateSchedulerConfig:
     ) -> None:
         self.max_concurrent_tasks = max_concurrent_tasks
         self.history_dir = history_dir
-        self.schedule_config = dict(schedule_config) if schedule_config else dict(
-            DEFAULT_SCHEDULE_CONFIG
+        self.schedule_config = (
+            dict(schedule_config) if schedule_config else dict(DEFAULT_SCHEDULE_CONFIG)
         )
         self.queue_check_interval = queue_check_interval
         self.task_timeout = task_timeout
@@ -133,6 +134,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
 
     def _init_executor(self, max_workers: int):
         from concurrent.futures import ThreadPoolExecutor
+
         return ThreadPoolExecutor(max_workers=max_workers)
 
     def _build_task_handlers(self) -> dict[DataUpdateTaskType, Any]:
@@ -159,9 +161,11 @@ class DataUpdateScheduler(BaseTaskScheduler):
         def _make_business_handler(exec_fn):
             def _handler(task: DataUpdateTask, context: Any) -> None:
                 # trace_id 优先来自任务上下文的 metadata，其次自动生成
-                trace_id = getattr(context, "metadata", {}).get("trace_id") if hasattr(
-                    context, "metadata"
-                ) else None
+                trace_id = (
+                    getattr(context, "metadata", {}).get("trace_id")
+                    if hasattr(context, "metadata")
+                    else None
+                )
                 if not trace_id:
                     from zinfra.base.audit import generate_trace_id
 
@@ -575,7 +579,8 @@ class DataUpdateScheduler(BaseTaskScheduler):
         """创建每日工作流DAG任务链
 
         工作流：
-        17:30 数据采集 → 股票池更新 → 基本面分析 → (对手盘验证 ⟂ 智能选股) → 信号生成 → Trader计划导出
+        17:30 数据采集 → 股票池更新 → 基本面分析 →
+        (对手盘验证 ⟂ 智能选股) → 信号生成 → Trader计划导出
 
         特点：
         - DAG依赖链：前序任务成功后自动触发后续任务
@@ -671,7 +676,12 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 "as_of_date": datetime.date.today().isoformat(),
                 "max_selections": 20,
                 # 生产主线：一次输出 4 个 Trader 的候选列表（explorer 配额更大）
-                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "trader_types": [
+                    "stable",
+                    "trend",
+                    "opportunistic",
+                    "explorer",
+                ],
                 "max_selections_by_trader": {
                     "stable": 20,
                     "trend": 20,
@@ -721,8 +731,14 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 "as_of_date": datetime.date.today().isoformat(),
                 "plan_output_root": "reports/trader_plans",
                 "plan_generation": {"mode": "generate_if_missing"},
-                # 生产主线：按 4 个 Trader 类型分别生成计划文件（候选池由 stock_selection_by_trader 约束）
-                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                # 生产主线：按 4 个 Trader 类型分别生成计划文件
+                # （候选池由 stock_selection_by_trader 约束）
+                "trader_types": [
+                    "stable",
+                    "trend",
+                    "opportunistic",
+                    "explorer",
+                ],
             },
             depends_on=[task_signal.task_id],
             dependent_tasks=[],
@@ -935,9 +951,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
             # 检查最小股票数
             min_count = task.metadata.get("min_stock_count", 2000)
             if len(stock_pool) < min_count:
-                logger.warning(
-                    f"[{trace_id}] 股票池数量({len(stock_pool)})低于预期({min_count})"
-                )
+                logger.warning(f"[{trace_id}] 股票池数量({len(stock_pool)})低于预期({min_count})")
 
             logger.info(f"[{trace_id}] 股票池更新成功: {len(stock_pool)}只股票")
             return True
@@ -1036,9 +1050,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
             if not isinstance(index_universe, list):
                 # 容忍逗号分隔字符串等简单形式
                 if isinstance(index_universe, str):
-                    index_universe = [
-                        s.strip() for s in index_universe.split(",") if s.strip()
-                    ]
+                    index_universe = [s.strip() for s in index_universe.split(",") if s.strip()]
                 else:
                     index_universe = list(index_universe)
 
@@ -1163,7 +1175,8 @@ class DataUpdateScheduler(BaseTaskScheduler):
             lookback_calendar_days = int(task.metadata.get("lookback_calendar_days", 45) or 45)
             min_samples = int(task.metadata.get("min_samples", 15) or 15)
 
-            # 默认不自动晋升（避免在未建立收益评估口径前引入不可控行为变更），但保留 dry_run 以便应急排查
+            # 默认不自动晋升（避免在未建立收益评估口径前引入不可控行为变更），
+            # 但保留 dry_run 以便应急排查
             dry_run = bool(task.metadata.get("dry_run", False))
 
             # 确保注册表已 bootstrap（无文件时也能生成 baseline/challenger）
@@ -1204,7 +1217,9 @@ class DataUpdateScheduler(BaseTaskScheduler):
 
                 hist_dir = os.path.join(runtime_dir, "candidate_generation_governance_history")
                 os.makedirs(hist_dir, exist_ok=True)
-                dated_path = os.path.join(hist_dir, f"{as_of_date}_candidate_generation_governance.json")
+                dated_path = os.path.join(
+                    hist_dir, f"{as_of_date}_candidate_generation_governance.json"
+                )
                 with open(dated_path, "w", encoding="utf-8") as f:
                     json.dump(snapshot, f, ensure_ascii=False, indent=2)
             except Exception as exc:  # pragma: no cover - 观测增强兜底
@@ -1220,10 +1235,14 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 task.metadata["candidate_generation_governance"]["snapshot_written"] = True
 
             logger.info(
-                "[%s] CandidateGeneration 治理评估完成: action=%s, reason=%s, current=%s, challenger=%s",
+                "[%s] CandidateGeneration 治理评估完成: action=%s, reason=%s,",
                 trace_id,
                 decision.action,
                 decision.reason,
+            )
+            logger.debug(
+                "[%s] CandidateGeneration 详细: current=%s, challenger=%s",
+                trace_id,
                 decision.current_version_id,
                 decision.challenger_version_id,
             )
@@ -1259,7 +1278,10 @@ class DataUpdateScheduler(BaseTaskScheduler):
             task.metadata["moe_canary"] = result
 
             # 低噪治理：即使 insufficient_metrics / 可解释失败，也写快照与 streak，便于排障与统计
-            rollback_applied = bool(result.get("applied", False)) and str(result.get("decision", "")).upper() == "ROLLBACK"
+            rollback_applied = (
+                bool(result.get("applied", False))
+                and str(result.get("decision", "")).upper() == "ROLLBACK"
+            )
             streaks: dict[str, object] = {}
 
             # 快照落盘：便于 System Introspection / 运维快速查看最近一次结果（含 streak）
@@ -1294,7 +1316,9 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 offline_fallback = bool(result.get("offline_fallback", False))
 
                 streaks = {
-                    "insufficient_metrics_streak": _inc("insufficient_metrics_streak", insufficient),
+                    "insufficient_metrics_streak": _inc(
+                        "insufficient_metrics_streak", insufficient
+                    ),
                     "eval_failure_streak": _inc("eval_failure_streak", eval_failed),
                     "offline_fallback_streak": _inc("offline_fallback_streak", offline_fallback),
                 }
@@ -1338,7 +1362,10 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 logger.debug("[%s] MoE Canary 告警指标写入失败（忽略）: %s", trace_id, exc)
 
             # 守护任务：insufficient_metrics 不视为失败（避免无意义重试风暴）
-            if not bool(result.get("success", False)) and str(result.get("error")) == "insufficient_metrics":
+            if (
+                not bool(result.get("success", False))
+                and str(result.get("error")) == "insufficient_metrics"
+            ):
                 logger.info("[%s] MoE Canary: 指标不足，跳过本轮评估（非失败）", trace_id)
                 return True
 
@@ -1410,10 +1437,11 @@ class DataUpdateScheduler(BaseTaskScheduler):
             # 提取股票代码列表（列名 symbol 为主，回退到索引）。
             #
             # 业务语义（关键）：
-            # - fundamental_analysis 是“高成本步骤”，因此需要先做候选预收敛（从 4000+ 缩到 200 左右）；
+            # - fundamental_analysis 是“高成本步骤”，因此需要先做候选预收敛
+            #   （从 4000+ 缩到 200 左右）；
             # - 若直接取 symbols[:max_symbols]，会退化为“按 CSV/字母序随缘挑前 200”，不具业务意义；
-            # - 这里使用本地可得、覆盖最稳定的 V1 指标（成交额/流通市值）构造一个确定性的候选排序，
-            #   让进入基本面分析的 200 只更接近“可交易且更有代表性”的集合。
+            # - 这里使用本地可得、覆盖最稳定的 V1 指标（成交额/流通市值）构造一个
+            #   确定性的候选排序，让进入基本面分析的 200 只更接近“可交易且更有代表性”的集合。
             symbols: list[str]
             candidate_score_by_symbol: dict[str, float | None] = {}
             try:
@@ -1486,7 +1514,9 @@ class DataUpdateScheduler(BaseTaskScheduler):
                         "score": None,
                         "rating": None,
                         "candidate_score": candidate_score,
-                        "error": result.get("error") if isinstance(result, dict) else "invalid_result",
+                        "error": result.get("error")
+                        if isinstance(result, dict)
+                        else "invalid_result",
                     }
                     continue
 
@@ -1519,7 +1549,9 @@ class DataUpdateScheduler(BaseTaskScheduler):
                     "method": "candidate_generation_service",
                     "max_fundamental_symbols": max_symbols,
                     "selected_universe_size": len(selected_for_analysis),
-                    "score_formula": "cg_v1: stable = log1p(avg_amount_wanyuan)*0.7 + log1p(float_mv_yi)*0.3",
+                    "score_formula": (
+                        "cg_v1: stable = log1p(avg_amount_wanyuan)*0.7 + log1p(float_mv_yi)*0.3"
+                    ),
                 },
                 "analyzed_count": analyzed,
                 "top_symbols": [
@@ -1647,12 +1679,18 @@ class DataUpdateScheduler(BaseTaskScheduler):
         safe_payload = self._json_safe(payload)
 
         runtime_latest = runtime_dir / "stock_selection_by_trader.json"
-        runtime_history = runtime_dir / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
+        runtime_history = (
+            runtime_dir / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
+        )
 
         # cache/runtime_data 与 runtime_data 并行双写，便于容器挂载/只读场景回放兜底
         cache_runtime_dir = runtime_dir.parent / "cache" / "runtime_data"
         cache_latest = cache_runtime_dir / "stock_selection_by_trader.json"
-        cache_history = cache_runtime_dir / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
+        cache_history = (
+            cache_runtime_dir
+            / "stock_selection_history"
+            / f"{as_of_date}_stock_selection_by_trader.json"
+        )
 
         self._write_json(runtime_latest, safe_payload)
         self._write_json(runtime_history, safe_payload)
@@ -1734,9 +1772,11 @@ class DataUpdateScheduler(BaseTaskScheduler):
             logger.info(f"[{trace_id}] 开始交易信号生成任务...")
 
             as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
-            selection_meta, selection_by_trader = self._resolve_stock_selection_for_downstream_tasks(
-                task,
-                expected_task_type=DataUpdateTaskType.STOCK_SELECTION,
+            selection_meta, selection_by_trader = (
+                self._resolve_stock_selection_for_downstream_tasks(
+                    task,
+                    expected_task_type=DataUpdateTaskType.STOCK_SELECTION,
+                )
             )
 
             # 优先使用多 Trader 的选股结果；否则回退到旧的单列表结构
@@ -1751,9 +1791,9 @@ class DataUpdateScheduler(BaseTaskScheduler):
 
             if symbols_by_trader:
                 preferred_order = ["stable", "trend", "opportunistic", "explorer"]
-                ordered_traders = [
-                    t for t in preferred_order if t in symbols_by_trader
-                ] + sorted([t for t in symbols_by_trader.keys() if t not in preferred_order])
+                ordered_traders = [t for t in preferred_order if t in symbols_by_trader] + sorted(
+                    [t for t in symbols_by_trader.keys() if t not in preferred_order]
+                )
                 aggregated_symbols: list[str] = []
                 for tr_type in ordered_traders:
                     aggregated_symbols.extend(symbols_by_trader[tr_type])
@@ -1765,7 +1805,10 @@ class DataUpdateScheduler(BaseTaskScheduler):
                 msg = "无可用选股结果，拒绝继续生成信号（生产链路必须 fail-fast）"
                 logger.error(f"[{trace_id}] {msg}")
                 task.error_message = "no_selected_symbols"
-                task.metadata["signal_generation"] = {"generated": False, "reason": "no_selected_symbols"}
+                task.metadata["signal_generation"] = {
+                    "generated": False,
+                    "reason": "no_selected_symbols",
+                }
                 return False
 
             generator = OpponentSignalGenerator()
@@ -1788,10 +1831,8 @@ class DataUpdateScheduler(BaseTaskScheduler):
             gov_grade: str | None = None
             gov_cap: float | None = None
             try:
-                from zservices.monitoring.module_health_service import (  # noqa: WPS433
-                    get_opponent_analyzer_health,
-                )
-                from zservices.monitoring.opponent_health_utils import (  # noqa: WPS433
+                from zservices.monitoring.module_health_service import get_opponent_analyzer_health
+                from zservices.monitoring.opponent_health_utils import (
                     build_opponent_health_recommendation,
                 )
 

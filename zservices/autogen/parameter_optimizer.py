@@ -24,6 +24,7 @@ from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework, RLEv
 @dataclass
 class OptimizationConfig:
     """优化配置"""
+
     population_size: int = 50
     generations: int = 100
     mutation_rate: float = 0.1
@@ -36,11 +37,9 @@ class OptimizationConfig:
     diversity_threshold: float = 0.01
 
     # 评估配置
-    evaluation_config: dict[str, Any] = field(default_factory=lambda: {
-        "n_eval_episodes": 10,
-        "eval_freq": 1000,
-        "deterministic": True
-    })
+    evaluation_config: dict[str, Any] = field(
+        default_factory=lambda: {"n_eval_episodes": 10, "eval_freq": 1000, "deterministic": True}
+    )
 
 
 class RewardMechanism:
@@ -69,21 +68,17 @@ class RewardMechanism:
         self.register_reward_function(
             "fitness_reward",
             lambda individual, context: context.get("fitness_score", 0.0),
-            weight=1.0
+            weight=1.0,
         )
 
         # 多样性奖励
         self.register_reward_function(
-            "diversity_reward",
-            self._calculate_diversity_reward,
-            weight=0.1
+            "diversity_reward", self._calculate_diversity_reward, weight=0.1
         )
 
         # 稳定性奖励
         self.register_reward_function(
-            "stability_reward",
-            self._calculate_stability_reward,
-            weight=0.2
+            "stability_reward", self._calculate_stability_reward, weight=0.2
         )
 
     def register_reward_function(self, name: str, func: Callable, weight: float = 1.0):
@@ -98,8 +93,9 @@ class RewardMechanism:
         self.weights[name] = weight
         self.logger.debug(f"注册奖励函数: {name}, 权重: {weight}")
 
-    def calculate_composite_reward(self, individual: dict[str, Any],
-                                 context: dict[str, Any]) -> float:
+    def calculate_composite_reward(
+        self, individual: dict[str, Any], context: dict[str, Any]
+    ) -> float:
         """计算复合奖励
 
         Args:
@@ -157,8 +153,9 @@ class RewardMechanism:
         except Exception as e:
             self.logger.error(f"动态权重调整失败: {e}")
 
-    def _calculate_diversity_reward(self, individual: dict[str, Any],
-                                  context: dict[str, Any]) -> float:
+    def _calculate_diversity_reward(
+        self, individual: dict[str, Any], context: dict[str, Any]
+    ) -> float:
         """计算多样性奖励"""
         try:
             population = context.get("population", [])
@@ -177,8 +174,9 @@ class RewardMechanism:
             self.logger.warning(f"多样性奖励计算失败: {e}")
             return 0.0
 
-    def _calculate_stability_reward(self, individual: dict[str, Any],
-                                  context: dict[str, Any]) -> float:
+    def _calculate_stability_reward(
+        self, individual: dict[str, Any], context: dict[str, Any]
+    ) -> float:
         """计算稳定性奖励"""
         try:
             # 基于历史表现的稳定性评价
@@ -200,8 +198,7 @@ class RewardMechanism:
             self.logger.warning(f"稳定性奖励计算失败: {e}")
             return 0.0
 
-    def _calculate_individual_distance(self, ind1: dict[str, Any],
-                                     ind2: dict[str, Any]) -> float:
+    def _calculate_individual_distance(self, ind1: dict[str, Any], ind2: dict[str, Any]) -> float:
         """计算两个个体之间的距离"""
         try:
             distance = 0.0
@@ -227,8 +224,9 @@ class ParameterOptimizer:
     提供灵活的优化策略和完善的监控机制
     """
 
-    def __init__(self, ai_framework: AIEvolutionaryFramework = None,
-                 config: OptimizationConfig = None):
+    def __init__(
+        self, ai_framework: AIEvolutionaryFramework = None, config: OptimizationConfig = None
+    ):
         """初始化参数优化器
 
         Args:
@@ -246,7 +244,7 @@ class ParameterOptimizer:
         # 优化状态
         self._current_generation = 0
         self._best_individual = None
-        self._best_fitness = float('-inf')
+        self._best_fitness = float("-inf")
         self._fitness_history = []
         self._diversity_history = []
         self._convergence_counter = 0
@@ -259,13 +257,14 @@ class ParameterOptimizer:
             "successful_evaluations": 0,
             "failed_evaluations": 0,
             "start_time": None,
-            "end_time": None
+            "end_time": None,
         }
 
         self.logger.info("参数优化器初始化完成")
 
-    def initialize_population(self, param_space: dict[str, Any],
-                            population_size: int) -> list[dict[str, Any]]:
+    def initialize_population(
+        self, param_space: dict[str, Any], population_size: int
+    ) -> list[dict[str, Any]]:
         """初始化种群
         Args:
             param_space: 参数空间定义
@@ -282,8 +281,9 @@ class ParameterOptimizer:
 
                 for param_name, param_config in param_space.items():
                     if isinstance(param_config, (list, tuple)):
-                        if (len(param_config) == 2 and
-                            all(isinstance(x, (int, float)) for x in param_config)):
+                        if len(param_config) == 2 and all(
+                            isinstance(x, (int, float)) for x in param_config
+                        ):
                             # 数值范围(min, max)
                             min_val, max_val = param_config
                             # 处理无效范围的情况
@@ -325,7 +325,9 @@ class ParameterOptimizer:
         for param_name, param_config in param_space.items():
             if isinstance(param_config, (list, tuple)):
                 # 数值范围(len=2且全为数字)不计入离散集合
-                if len(param_config) == 2 and all(isinstance(x, (int, float)) for x in param_config):
+                if len(param_config) == 2 and all(
+                    isinstance(x, (int, float)) for x in param_config
+                ):
                     continue
                 choices[param_name] = list(param_config)
         return choices
@@ -361,8 +363,9 @@ class ParameterOptimizer:
                 nested_params[key] = value
         return nested_params
 
-    def evaluate_population(self, population: list[dict[str, Any]],
-                          context: dict[str, Any]) -> list[float]:
+    def evaluate_population(
+        self, population: list[dict[str, Any]], context: dict[str, Any]
+    ) -> list[float]:
         """评估种群
 
         Args:
@@ -395,7 +398,7 @@ class ParameterOptimizer:
                         **context,
                         "fitness_score": base_fitness,
                         "population": population,
-                        "individual_index": i
+                        "individual_index": i,
                     }
 
                     composite_reward = self.reward_mechanism.calculate_composite_reward(
@@ -426,8 +429,9 @@ class ParameterOptimizer:
             self.logger.error(f"种群评估失败: {e}")
             return [0.0] * len(population)
 
-    def selection(self, population: list[dict[str, Any]],
-                 fitness_scores: list[float]) -> list[dict[str, Any]]:
+    def selection(
+        self, population: list[dict[str, Any]], fitness_scores: list[float]
+    ) -> list[dict[str, Any]]:
         """选择操作
 
         Args:
@@ -441,8 +445,9 @@ class ParameterOptimizer:
             elite_size = max(1, int(len(population) * self.config.elite_ratio))
 
             # 按适应度排序
-            sorted_indices = sorted(range(len(fitness_scores)),
-                                  key=lambda i: fitness_scores[i], reverse=True)
+            sorted_indices = sorted(
+                range(len(fitness_scores)), key=lambda i: fitness_scores[i], reverse=True
+            )
 
             selected = []
 
@@ -467,19 +472,20 @@ class ParameterOptimizer:
             self.logger.error(f"选择操作失败: {e}")
             return population
 
-    def _tournament_selection(self, population: list[dict[str, Any]],
-                            fitness_scores: list[float]) -> dict[str, Any]:
+    def _tournament_selection(
+        self, population: list[dict[str, Any]], fitness_scores: list[float]
+    ) -> dict[str, Any]:
         """锦标赛选择"""
         tournament_indices = random.sample(
-            range(len(population)),
-            min(self.config.tournament_size, len(population))
+            range(len(population)), min(self.config.tournament_size, len(population))
         )
 
         best_idx = max(tournament_indices, key=lambda i: fitness_scores[i])
         return population[best_idx]
 
-    def crossover(self, parent1: dict[str, Any],
-                 parent2: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    def crossover(
+        self, parent1: dict[str, Any], parent2: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         """交叉操作
 
         Args:
@@ -518,8 +524,7 @@ class ParameterOptimizer:
             self.logger.error(f"交叉操作失败: {e}")
             return parent1, parent2
 
-    def mutation(self, individual: dict[str, Any],
-                mutation_rate: float) -> dict[str, Any]:
+    def mutation(self, individual: dict[str, Any], mutation_rate: float) -> dict[str, Any]:
         """变异操作
 
         Args:
@@ -591,8 +596,9 @@ class ParameterOptimizer:
             self.logger.warning(f"参数 {param_name} 变异失败: {e}")
             return param_value
 
-    def run_optimization(self, param_space: dict[str, Any],
-                        context: dict[str, Any]) -> dict[str, Any]:
+    def run_optimization(
+        self, param_space: dict[str, Any], context: dict[str, Any]
+    ) -> dict[str, Any]:
         """运行优化
 
         Args:
@@ -632,12 +638,14 @@ class ParameterOptimizer:
                     self._convergence_counter += 1
 
                 # 记录历史
-                self._fitness_history.append({
-                    "generation": generation,
-                    "best_fitness": current_best_fitness,
-                    "avg_fitness": np.mean(fitness_scores),
-                    "diversity": self._calculate_population_diversity(population)
-                })
+                self._fitness_history.append(
+                    {
+                        "generation": generation,
+                        "best_fitness": current_best_fitness,
+                        "avg_fitness": np.mean(fitness_scores),
+                        "diversity": self._calculate_population_diversity(population),
+                    }
+                )
 
                 # 检查早停条件
                 if self._should_early_stop():
@@ -672,7 +680,7 @@ class ParameterOptimizer:
                         new_population.append(child)
 
                 # 截断到指定大小
-                population = new_population[:self.config.population_size]
+                population = new_population[: self.config.population_size]
 
                 self.logger.info(
                     f"第{generation}代完成: 最佳适应度={current_best_fitness:.4f}, "
@@ -699,8 +707,8 @@ class ParameterOptimizer:
                         self._current_generation
                         if self._convergence_counter >= self.config.early_stopping_patience
                         else None
-                    )
-                }
+                    ),
+                },
             }
 
             self.logger.info(
@@ -717,7 +725,7 @@ class ParameterOptimizer:
                 "best_individual": None,
                 "best_fitness": 0.0,
                 "error": str(e),
-                "statistics": self._stats
+                "statistics": self._stats,
             }
 
     def _should_early_stop(self) -> bool:

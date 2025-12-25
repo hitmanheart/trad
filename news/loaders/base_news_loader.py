@@ -53,7 +53,10 @@ class BaseNewsLoader(ABC):
 
     @abstractmethod
     def fetch_latest_news(
-        self, start_date: str = None, end_date: str = None, **kwargs,
+        self,
+        start_date: str = None,
+        end_date: str = None,
+        **kwargs,
     ) -> list[dict[str, Any]]:
         """获取最新新闻数据的抽象方法
 

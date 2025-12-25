@@ -36,7 +36,8 @@ class PolicyDataMetaManager(DataMetaManager):
 
         # 支持的文件模式
         self.file_patterns = config.get(
-            "file_patterns", ["*.csv", "*.json", "*policy*.csv", "*regulation*.csv"],
+            "file_patterns",
+            ["*.csv", "*.json", "*policy*.csv", "*regulation*.csv"],
         )
 
         # 日期列名候选

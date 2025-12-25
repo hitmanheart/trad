@@ -8,7 +8,6 @@
 - 依赖注入支持
 """
 
-
 import pytest
 
 from share.interfaces.i_ui_component import IUIComponent
@@ -32,16 +31,14 @@ class TestUIComponentUnifiedArchitecture:
             display_name="测试组件",
             description="用于测试的组件",
             version="1.0.0",
-            dependencies=[]
+            dependencies=[],
         )
 
     @pytest.fixture
     def sample_context(self) -> RenderContext:
         """创建示例渲染上下文"""
         return RenderContext(
-            page_name="test_page",
-            user_id="test_user",
-            session_data={"test_key": "test_value"}
+            page_name="test_page", user_id="test_user", session_data={"test_key": "test_value"}
         )
 
     def test_base_ui_component_implements_interface(self):
@@ -63,12 +60,15 @@ class TestUIComponentUnifiedArchitecture:
         assert sample_context.user_id == "test_user"
         assert sample_context.session_data == {"test_key": "test_value"}
 
-    @pytest.mark.parametrize("component_class", [
-        DataOperationsComponent,
-        DataOverviewComponent,
-        DataStatisticsComponent,
-        CatalogDataStatusDisplay
-    ])
+    @pytest.mark.parametrize(
+        "component_class",
+        [
+            DataOperationsComponent,
+            DataOverviewComponent,
+            DataStatisticsComponent,
+            CatalogDataStatusDisplay,
+        ],
+    )
     def test_components_implement_interface(self, component_class):
         """测试所有组件都实现了IUIComponent接口"""
         assert issubclass(component_class, IUIComponent)
@@ -78,21 +78,24 @@ class TestUIComponentUnifiedArchitecture:
         assert isinstance(component, IUIComponent)
 
         # 测试必需的属性和方法存在
-        assert hasattr(component, 'metadata')
-        assert hasattr(component, 'status')
-        assert hasattr(component, 'render')
-        assert hasattr(component, 'validate_dependencies')
-        assert hasattr(component, 'inject_service')
-        assert hasattr(component, 'get_service')
-        assert hasattr(component, 'activate')
-        assert hasattr(component, 'deactivate')
+        assert hasattr(component, "metadata")
+        assert hasattr(component, "status")
+        assert hasattr(component, "render")
+        assert hasattr(component, "validate_dependencies")
+        assert hasattr(component, "inject_service")
+        assert hasattr(component, "get_service")
+        assert hasattr(component, "activate")
+        assert hasattr(component, "deactivate")
 
-    @pytest.mark.parametrize("component_class", [
-        DataOperationsComponent,
-        DataOverviewComponent,
-        DataStatisticsComponent,
-        CatalogDataStatusDisplay
-    ])
+    @pytest.mark.parametrize(
+        "component_class",
+        [
+            DataOperationsComponent,
+            DataOverviewComponent,
+            DataStatisticsComponent,
+            CatalogDataStatusDisplay,
+        ],
+    )
     def test_components_metadata_consistency(self, component_class):
         """测试组件元数据一致性"""
         component = component_class()
@@ -109,12 +112,15 @@ class TestUIComponentUnifiedArchitecture:
         assert isinstance(metadata.dependencies, list)
         assert isinstance(metadata.status, ComponentStatus)
 
-    @pytest.mark.parametrize("component_class", [
-        DataOperationsComponent,
-        DataOverviewComponent,
-        DataStatisticsComponent,
-        CatalogDataStatusDisplay
-    ])
+    @pytest.mark.parametrize(
+        "component_class",
+        [
+            DataOperationsComponent,
+            DataOverviewComponent,
+            DataStatisticsComponent,
+            CatalogDataStatusDisplay,
+        ],
+    )
     def test_components_render_contract(self, component_class, sample_context):
         """测试组件渲染契约"""
         component = component_class()
@@ -132,12 +138,15 @@ class TestUIComponentUnifiedArchitecture:
             assert "status" in result_context
             assert result_context["status"] in ["success", "error"]
 
-    @pytest.mark.parametrize("component_class", [
-        DataOperationsComponent,
-        DataOverviewComponent,
-        DataStatisticsComponent,
-        CatalogDataStatusDisplay
-    ])
+    @pytest.mark.parametrize(
+        "component_class",
+        [
+            DataOperationsComponent,
+            DataOverviewComponent,
+            DataStatisticsComponent,
+            CatalogDataStatusDisplay,
+        ],
+    )
     def test_components_dependency_validation(self, component_class):
         """测试组件依赖验证"""
         component = component_class()
@@ -146,12 +155,15 @@ class TestUIComponentUnifiedArchitecture:
         result = component.validate_dependencies()
         assert isinstance(result, bool)
 
-    @pytest.mark.parametrize("component_class", [
-        DataOperationsComponent,
-        DataOverviewComponent,
-        DataStatisticsComponent,
-        CatalogDataStatusDisplay
-    ])
+    @pytest.mark.parametrize(
+        "component_class",
+        [
+            DataOperationsComponent,
+            DataOverviewComponent,
+            DataStatisticsComponent,
+            CatalogDataStatusDisplay,
+        ],
+    )
     def test_components_service_injection(self, component_class):
         """测试组件服务注入"""
         component = component_class()
@@ -166,12 +178,15 @@ class TestUIComponentUnifiedArchitecture:
         retrieved_service = component.get_service("test_service")
         assert retrieved_service == test_service
 
-    @pytest.mark.parametrize("component_class", [
-        DataOperationsComponent,
-        DataOverviewComponent,
-        DataStatisticsComponent,
-        CatalogDataStatusDisplay
-    ])
+    @pytest.mark.parametrize(
+        "component_class",
+        [
+            DataOperationsComponent,
+            DataOverviewComponent,
+            DataStatisticsComponent,
+            CatalogDataStatusDisplay,
+        ],
+    )
     def test_components_activation_contract(self, component_class):
         """测试组件激活契约"""
         component = component_class()
@@ -219,6 +234,7 @@ class TestUIComponentUnifiedArchitecture:
         metadata = factory.get_component_metadata("test_component")
         assert isinstance(metadata, ComponentMetadata)
         assert metadata.name == "data_operations"  # 组件内部定义的名称
+
     def test_backward_compatibility(self):
         """测试向后兼容性"""
         # 测试旧版本构造函数调用方式仍然有效

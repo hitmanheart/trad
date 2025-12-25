@@ -23,7 +23,9 @@ class RewardFunctionRegistry:
         }
 
     def register(
-        self, config: Any, function: Any,
+        self,
+        config: Any,
+        function: Any,
     ) -> None:
         """注册奖励函数
 
@@ -138,9 +140,7 @@ class RewardFunctionRegistry:
                 config = self._configs.get(function_name)
                 # 计算奖励值
                 reward_value = (
-                    function.calculate(context)
-                    if hasattr(function, "calculate")
-                    else 0.0
+                    function.calculate(context) if hasattr(function, "calculate") else 0.0
                 )
                 # 安全访问config的weight属性
                 weight = getattr(config, "weight", 1.0) if config else 1.0

@@ -3,6 +3,7 @@
 定义数据管理页面组件的接口契约和数据结构。
 确保组件间的接口一致性和数据传输规范。
 """
+
 from typing import Any, Protocol, TypedDict
 
 
@@ -170,10 +171,8 @@ class ComponentInitializationError(ComponentError):
     """组件初始化错误"""
 
 
-
 class ComponentRenderError(ComponentError):
     """组件渲染错误"""
-
 
 
 # 验证函数

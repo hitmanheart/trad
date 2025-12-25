@@ -34,13 +34,17 @@ class DataOperationsComponent(BaseUIComponent):
 
     def _safe_columns(self, count: int) -> list[Any]:
         """在非 Streamlit 环境下提供可迭代的列占位，避免打桩时解包异常。"""
-        cols = st.columns(count)
-        if not isinstance(cols, (list, tuple)):
-            cols = list(cols) if hasattr(cols, "__iter__") else []
-        cols = list(cols)
-        if len(cols) < count:
-            cols.extend([nullcontext()] * (count - len(cols)))
-        return cols[:count]
+        cols_raw = st.columns(count)
+        cols_list: list[Any] = (
+            list(cols_raw)
+            if isinstance(cols_raw, (list, tuple))
+            else list(cols_raw)
+            if hasattr(cols_raw, "__iter__")
+            else []
+        )
+        if len(cols_list) < count:
+            cols_list.extend([nullcontext()] * (count - len(cols_list)))
+        return cols_list[:count]
 
     def _get_default_config(self) -> dict:
         """获取默认配置"""
@@ -180,12 +184,23 @@ class DataOperationsComponent(BaseUIComponent):
             # 导入按钮
             if st.button("开始导入", type="primary"):
                 self._execute_data_import(
-                    uploaded_file, import_type, overwrite_existing,
-                    validate_data, batch_size, skip_errors,
+                    uploaded_file,
+                    import_type,
+                    overwrite_existing,
+                    validate_data,
+                    batch_size,
+                    skip_errors,
                 )
 
-    def _execute_data_import(self, file, import_type: str, overwrite: bool,
-                           validate: bool, batch_size: int, skip_errors: bool):
+    def _execute_data_import(
+        self,
+        file,
+        import_type: str,
+        overwrite: bool,
+        validate: bool,
+        batch_size: int,
+        skip_errors: bool,
+    ):
         """执行数据导入"""
         try:
             # 显示进度条
@@ -201,6 +216,7 @@ class DataOperationsComponent(BaseUIComponent):
 
             # 模拟导入过程
             import time
+
             for i in range(10):
                 time.sleep(0.1)
                 progress_bar.progress((i + 1) / 10)
@@ -255,12 +271,23 @@ class DataOperationsComponent(BaseUIComponent):
         # 导出按钮
         if st.button("开始导出", type="primary"):
             self._execute_data_export(
-                export_type, start_date, end_date,
-                export_format, include_metadata, compress_output,
+                export_type,
+                start_date,
+                end_date,
+                export_format,
+                include_metadata,
+                compress_output,
             )
 
-    def _execute_data_export(self, export_type: str, start_date, end_date,
-                           format_type: str, include_metadata: bool, compress: bool):
+    def _execute_data_export(
+        self,
+        export_type: str,
+        start_date,
+        end_date,
+        format_type: str,
+        include_metadata: bool,
+        compress: bool,
+    ):
         """执行数据导出"""
         try:
             # 显示进度条
@@ -276,6 +303,7 @@ class DataOperationsComponent(BaseUIComponent):
 
             # 模拟导出过程
             import time
+
             for i in range(10):
                 time.sleep(0.1)
                 progress_bar.progress((i + 1) / 10)
@@ -342,8 +370,9 @@ class DataOperationsComponent(BaseUIComponent):
         if st.button("开始清理", type="primary"):
             self._execute_data_cleanup(cleanup_options, data_types, preview_mode)
 
-    def _execute_data_cleanup(self, cleanup_options: list[str],
-                            data_types: list[str], preview_mode: bool):
+    def _execute_data_cleanup(
+        self, cleanup_options: list[str], data_types: list[str], preview_mode: bool
+    ):
         """执行数据清理"""
         try:
             # 显示进度条
@@ -359,6 +388,7 @@ class DataOperationsComponent(BaseUIComponent):
 
             # 模拟清理过程
             import time
+
             for i in range(5):
                 time.sleep(0.2)
                 progress_bar.progress(0.2 + (i + 1) * 0.16)
@@ -449,6 +479,7 @@ class DataOperationsComponent(BaseUIComponent):
 
             # 模拟批量操作过程
             import time
+
             total_items = len(symbols) if symbols else 100
 
             for i in range(total_items):

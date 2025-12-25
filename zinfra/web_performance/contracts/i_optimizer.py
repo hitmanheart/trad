@@ -14,13 +14,13 @@ from typing import Any
 class OptimizationType(Enum):
     """Supported optimization categories."""
 
-    UI_RENDERING = "ui_rendering"       # Optimize UI rendering
-    DATA_LOADING = "data_loading"       # Optimize data loading
-    MEMORY_USAGE = "memory_usage"       # Optimize memory usage
-    CPU_USAGE = "cpu_usage"             # Optimize CPU usage
-    NETWORK_IO = "network_io"           # Optimize network IO
-    DATABASE_IO = "database_io"         # Optimize database IO
-    CONTAINER = "container"             # Optimize container-related workloads
+    UI_RENDERING = "ui_rendering"  # Optimize UI rendering
+    DATA_LOADING = "data_loading"  # Optimize data loading
+    MEMORY_USAGE = "memory_usage"  # Optimize memory usage
+    CPU_USAGE = "cpu_usage"  # Optimize CPU usage
+    NETWORK_IO = "network_io"  # Optimize network IO
+    DATABASE_IO = "database_io"  # Optimize database IO
+    CONTAINER = "container"  # Optimize container-related workloads
 
 
 @dataclass

@@ -48,21 +48,21 @@ class TestEvolutionVisualizationEnhancedContracts(BaseTestCase):
         params = list(sig.parameters.keys())
 
         # 验证参数签名
-        assert 'self' in params
-        assert 'evolution_monitor' in params
+        assert "self" in params
+        assert "evolution_monitor" in params
 
         # 验证参数默认值
-        evolution_monitor_param = sig.parameters['evolution_monitor']
+        evolution_monitor_param = sig.parameters["evolution_monitor"]
         assert evolution_monitor_param.default is None
 
     def test_required_methods_exist(self):
         """测试必需方法存在"""
         required_methods = [
-            'render_fitness_trend',
-            'render_tribe_performance_comparison',
-            'render_convergence_analysis',
-            'render_diversity_tracking',
-            'render_generation_comparison'
+            "render_fitness_trend",
+            "render_tribe_performance_comparison",
+            "render_convergence_analysis",
+            "render_diversity_tracking",
+            "render_generation_comparison",
         ]
 
         for method_name in required_methods:
@@ -74,24 +74,22 @@ class TestEvolutionVisualizationEnhancedContracts(BaseTestCase):
 
     def test_color_palette_contract(self):
         """测试颜色映射契约"""
-        assert hasattr(self.visualization, 'color_palette')
+        assert hasattr(self.visualization, "color_palette")
         color_palette = self.visualization.color_palette
 
         # 验证所有TraderType都有颜色映射
         for trader_type in TraderType:
-            assert trader_type in color_palette, (
-                f"TraderType.{trader_type.name} 缺少颜色映射"
-            )
+            assert trader_type in color_palette, f"TraderType.{trader_type.name} 缺少颜色映射"
             assert isinstance(color_palette[trader_type], str), (
                 f"TraderType.{trader_type.name} 的颜色值应该是字符串"
             )
 
     def test_chart_config_contract(self):
         """测试图表配置契约"""
-        assert hasattr(self.visualization, 'chart_config')
+        assert hasattr(self.visualization, "chart_config")
         chart_config = self.visualization.chart_config
 
-        required_config_keys = ['height', 'margin', 'font_size', 'line_width', 'marker_size']
+        required_config_keys = ["height", "margin", "font_size", "line_width", "marker_size"]
         for key in required_config_keys:
             assert key in chart_config, f"图表配置缺少必需项 {key}"
 
@@ -100,12 +98,12 @@ class TestEvolutionVisualizationEnhancedContracts(BaseTestCase):
         # 测试fitness_trend方法
         sig = inspect.signature(self.visualization.render_fitness_trend)
         params = list(sig.parameters.keys())
-        assert 'time_range' in params
-        assert 'trader_types' in params
+        assert "time_range" in params
+        assert "trader_types" in params
 
     def test_configuration_integration_contract(self):
         """测试配置集成契约"""
-        assert hasattr(self.visualization, 'config')
+        assert hasattr(self.visualization, "config")
         assert self.visualization.config is not None
 
 
@@ -120,8 +118,8 @@ class TestMarketEnvJudgeEnhancedContracts(BaseTestCase):
     def test_enhanced_methods_exist(self):
         """测试增强方法存在"""
         # 验证现有方法仍然存在
-        assert hasattr(self.judge, 'identify_market_environment')
-        assert hasattr(self.judge, 'get_trader_environment_score')
+        assert hasattr(self.judge, "identify_market_environment")
+        assert hasattr(self.judge, "get_trader_environment_score")
 
         # 验证方法可调用        assert callable(self.judge.identify_market_environment)
         assert callable(self.judge.get_trader_environment_score)
@@ -131,28 +129,30 @@ class TestMarketEnvJudgeEnhancedContracts(BaseTestCase):
         sig = inspect.signature(self.judge.identify_market_environment)
         params = list(sig.parameters.keys())
 
-        assert 'data' in params
-        assert 'window' in params
+        assert "data" in params
+        assert "window" in params
 
     def test_get_trader_environment_score_contract(self):
         """测试交易员环境评分方法契约"""
         sig = inspect.signature(self.judge.get_trader_environment_score)
         params = list(sig.parameters.keys())
 
-        assert 'trader_type' in params
-        assert 'data' in params
-        assert 'window' in params
+        assert "trader_type" in params
+        assert "data" in params
+        assert "window" in params
 
     def test_output_type_contract(self):
         """测试输出类型契约"""
         # 创建测试数据
-        test_data = pd.DataFrame({
-            'close': [100, 101, 102, 103, 104],
-            'volume': [1000000, 1100000, 1200000, 1300000, 1400000],
-            'high': [102, 103, 104, 105, 106],
-            'low': [98, 99, 100, 101, 102],
-            'open': [99, 100, 101, 102, 103]
-        })
+        test_data = pd.DataFrame(
+            {
+                "close": [100, 101, 102, 103, 104],
+                "volume": [1000000, 1100000, 1200000, 1300000, 1400000],
+                "high": [102, 103, 104, 105, 106],
+                "low": [98, 99, 100, 101, 102],
+                "open": [99, 100, 101, 102, 103],
+            }
+        )
 
         # 测试identify_market_environment返回类型
         result = self.judge.identify_market_environment(test_data)
@@ -167,9 +167,7 @@ class TestMarketEnvJudgeEnhancedContracts(BaseTestCase):
                 assert isinstance(score, float), (
                     f"get_trader_environment_score应该返回float类型，实际返回{type(score)}"
                 )
-                assert 0.0 <= score <= 1.0, (
-                    f"评分应该在0.0-1.0范围内，实际{score}"
-                )
+                assert 0.0 <= score <= 1.0, f"评分应该在0.0-1.0范围内，实际{score}"
 
 
 class TestZonedEvolutionRunnerContracts(BaseTestCase):
@@ -179,6 +177,7 @@ class TestZonedEvolutionRunnerContracts(BaseTestCase):
         """测试类可导入"""
         try:
             from zservices.autogen.zoned_evolution_runner import ZonedEvolutionRunner
+
             assert ZonedEvolutionRunner is not None
             assert inspect.isclass(ZonedEvolutionRunner)
         except ImportError as e:
@@ -193,7 +192,7 @@ class TestZonedEvolutionRunnerContracts(BaseTestCase):
             params = list(sig.parameters.keys())
 
             # 验证基本参数存在
-            assert 'self' in params
+            assert "self" in params
 
         except ImportError:
             pytest.skip("ZonedEvolutionRunner不可导入")
@@ -203,7 +202,7 @@ class TestZonedEvolutionRunnerContracts(BaseTestCase):
         try:
             from zservices.autogen.zoned_evolution_runner import ZonedEvolutionRunner
 
-            required_methods = ['run_zoned_evolution']
+            required_methods = ["run_zoned_evolution"]
 
             for method_name in required_methods:
                 assert hasattr(ZonedEvolutionRunner, method_name), (
@@ -221,10 +220,10 @@ class TestZonedEvolutionRunnerContracts(BaseTestCase):
             sig = inspect.signature(ZonedEvolutionRunner.run_zoned_evolution)
             params = list(sig.parameters.keys())
 
-            assert 'self' in params
-            assert 'trader_type' in params
-            assert 'data' in params
-            assert 'parallel_mode' in params
+            assert "self" in params
+            assert "trader_type" in params
+            assert "data" in params
+            assert "parallel_mode" in params
 
         except ImportError:
             pytest.skip("ZonedEvolutionRunner不可导入")
@@ -237,9 +236,9 @@ class TestZonedEvolutionRunnerContracts(BaseTestCase):
             sig = inspect.signature(ZonedEvolutionRunner.run_parallel_evolution)
             params = list(sig.parameters.keys())
 
-            assert 'self' in params
-            assert 'partitions' in params
-            assert 'trader_type' in params
+            assert "self" in params
+            assert "partitions" in params
+            assert "trader_type" in params
 
         except ImportError:
             pytest.skip("ZonedEvolutionRunner不可导入")
@@ -252,9 +251,9 @@ class TestZonedEvolutionRunnerContracts(BaseTestCase):
             sig = inspect.signature(ZonedEvolutionRunner.run_serial_evolution)
             params = list(sig.parameters.keys())
 
-            assert 'self' in params
-            assert 'partitions' in params
-            assert 'trader_type' in params
+            assert "self" in params
+            assert "partitions" in params
+            assert "trader_type" in params
 
         except ImportError:
             pytest.skip("ZonedEvolutionRunner不可导入")
@@ -268,6 +267,7 @@ class TestParameterOptimizerContracts(BaseTestCase):
         super().setup_method(method)
         try:
             from zservices.autogen.parameter_optimizer import ParameterOptimizer
+
             self.optimizer = ParameterOptimizer()
         except ImportError:
             self.optimizer = None
@@ -276,6 +276,7 @@ class TestParameterOptimizerContracts(BaseTestCase):
         """测试类可导入"""
         try:
             from zservices.autogen.parameter_optimizer import ParameterOptimizer
+
             assert ParameterOptimizer is not None
             assert inspect.isclass(ParameterOptimizer)
         except ImportError as e:
@@ -290,7 +291,7 @@ class TestParameterOptimizerContracts(BaseTestCase):
             params = list(sig.parameters.keys())
 
             # 验证基本参数存在
-            assert 'self' in params
+            assert "self" in params
 
         except ImportError:
             pytest.skip("ParameterOptimizer不可导入")
@@ -303,8 +304,8 @@ class TestParameterOptimizerContracts(BaseTestCase):
         sig = inspect.signature(self.optimizer.initialize_population)
         params = list(sig.parameters.keys())
 
-        assert 'param_space' in params
-        assert 'population_size' in params
+        assert "param_space" in params
+        assert "population_size" in params
 
     def test_evaluate_population_contract(self):
         """测试种群评估方法契约"""
@@ -314,8 +315,8 @@ class TestParameterOptimizerContracts(BaseTestCase):
         sig = inspect.signature(self.optimizer.evaluate_population)
         params = list(sig.parameters.keys())
 
-        assert 'population' in params
-        assert 'context' in params
+        assert "population" in params
+        assert "context" in params
 
     def test_run_optimization_contract(self):
         """测试优化运行方法契约"""
@@ -325,8 +326,8 @@ class TestParameterOptimizerContracts(BaseTestCase):
         sig = inspect.signature(self.optimizer.run_optimization)
         params = list(sig.parameters.keys())
 
-        assert 'param_space' in params
-        assert 'context' in params
+        assert "param_space" in params
+        assert "context" in params
 
 
 class TestEvolutionEnhancementConfigurationContracts(BaseTestCase):
@@ -342,10 +343,10 @@ class TestEvolutionEnhancementConfigurationContracts(BaseTestCase):
         params = list(sig.parameters.keys())
 
         # 验证参数签名
-        assert 'section' in params
+        assert "section" in params
 
         # 验证默认值
-        section_param = sig.parameters['section']
+        section_param = sig.parameters["section"]
         assert section_param.default is None
 
     def test_config_structure_contract(self):
@@ -356,38 +357,38 @@ class TestEvolutionEnhancementConfigurationContracts(BaseTestCase):
         assert isinstance(config, dict)
 
         # 验证必需的配置节
-        required_sections = ['visualization', 'zoned_evolution', 'parameter_optimization']
+        required_sections = ["visualization", "zoned_evolution", "parameter_optimization"]
         for section in required_sections:
             assert section in config, f"配置缺少必需项 {section}"
             assert isinstance(config[section], dict), f"配置{section} 应该是字典类型"
 
     def test_visualization_config_contract(self):
         """测试可视化配置契约"""
-        viz_config = get_evolution_enhancement_config('visualization')
+        viz_config = get_evolution_enhancement_config("visualization")
 
         assert isinstance(viz_config, dict)
-        assert 'enabled' in viz_config
-        assert isinstance(viz_config['enabled'], bool)
+        assert "enabled" in viz_config
+        assert isinstance(viz_config["enabled"], bool)
 
-        if 'chart_config' in viz_config:
-            chart_config = viz_config['chart_config']
+        if "chart_config" in viz_config:
+            chart_config = viz_config["chart_config"]
             assert isinstance(chart_config, dict)
 
     def test_zoned_evolution_config_contract(self):
         """测试分区进化配置契约"""
-        zoned_config = get_evolution_enhancement_config('zoned_evolution')
+        zoned_config = get_evolution_enhancement_config("zoned_evolution")
 
         assert isinstance(zoned_config, dict)
-        assert 'enabled' in zoned_config
-        assert isinstance(zoned_config['enabled'], bool)
+        assert "enabled" in zoned_config
+        assert isinstance(zoned_config["enabled"], bool)
 
     def test_parameter_optimization_config_contract(self):
         """测试参数优化配置契约"""
-        param_config = get_evolution_enhancement_config('parameter_optimization')
+        param_config = get_evolution_enhancement_config("parameter_optimization")
 
         assert isinstance(param_config, dict)
-        assert 'enabled' in param_config
-        assert isinstance(param_config['enabled'], bool)
+        assert "enabled" in param_config
+        assert isinstance(param_config["enabled"], bool)
 
 
 class TestEvolutionMonitoringContractsIntegration(BaseTestCase):
@@ -397,8 +398,11 @@ class TestEvolutionMonitoringContractsIntegration(BaseTestCase):
         """测试进化可视化类型枚举契约"""
         # 验证枚举值存在
         expected_types = {
-            'FITNESS_TREND', 'GENERATION_COMPARISON', 'TRIBE_PERFORMANCE',
-            'CONVERGENCE_ANALYSIS', 'DIVERSITY_TRACKING'
+            "FITNESS_TREND",
+            "GENERATION_COMPARISON",
+            "TRIBE_PERFORMANCE",
+            "CONVERGENCE_ANALYSIS",
+            "DIVERSITY_TRACKING",
         }
         actual_types = {vt.name for vt in EvolutionVisualizationType}
 
@@ -409,10 +413,10 @@ class TestEvolutionMonitoringContractsIntegration(BaseTestCase):
     def test_evolution_time_range_contract(self):
         """测试进化时间范围契约"""
         # 测试枚举存在
-        assert hasattr(EvolutionTimeRange, 'LAST_10_GENERATIONS')
-        assert hasattr(EvolutionTimeRange, 'LAST_50_GENERATIONS')
-        assert hasattr(EvolutionTimeRange, 'LAST_100_GENERATIONS')
-        assert hasattr(EvolutionTimeRange, 'ALL_GENERATIONS')
+        assert hasattr(EvolutionTimeRange, "LAST_10_GENERATIONS")
+        assert hasattr(EvolutionTimeRange, "LAST_50_GENERATIONS")
+        assert hasattr(EvolutionTimeRange, "LAST_100_GENERATIONS")
+        assert hasattr(EvolutionTimeRange, "ALL_GENERATIONS")
 
         # 测试枚举值类型
         assert isinstance(EvolutionTimeRange.LAST_10_GENERATIONS, EvolutionTimeRange)
@@ -424,22 +428,22 @@ class TestEvolutionMonitoringContractsIntegration(BaseTestCase):
         # 测试构造函数
         stats = EvolutionSummaryStats(
             total_generations=100,
-            active_tribes=['CONSERVATIVE', 'AGGRESSIVE'],
+            active_tribes=["CONSERVATIVE", "AGGRESSIVE"],
             best_overall_fitness=0.85,
-            best_tribe='AGGRESSIVE',
-            convergence_status='CONVERGING',
+            best_tribe="AGGRESSIVE",
+            convergence_status="CONVERGING",
             diversity_index=0.75,
-            last_update=datetime.now()
+            last_update=datetime.now(),
         )
 
         # 验证字段存在
-        assert hasattr(stats, 'total_generations')
-        assert hasattr(stats, 'active_tribes')
-        assert hasattr(stats, 'best_overall_fitness')
-        assert hasattr(stats, 'best_tribe')
-        assert hasattr(stats, 'convergence_status')
-        assert hasattr(stats, 'diversity_index')
-        assert hasattr(stats, 'last_update')
+        assert hasattr(stats, "total_generations")
+        assert hasattr(stats, "active_tribes")
+        assert hasattr(stats, "best_overall_fitness")
+        assert hasattr(stats, "best_tribe")
+        assert hasattr(stats, "convergence_status")
+        assert hasattr(stats, "diversity_index")
+        assert hasattr(stats, "last_update")
 
         # 验证字段类型
         assert isinstance(stats.total_generations, int)
@@ -457,7 +461,7 @@ class TestBackwardCompatibilityContracts(BaseTestCase):
     def test_existing_trader_type_compatibility(self):
         """测试现有TraderType兼容性"""
         # 验证所有现有TraderType值仍然存在
-        expected_trader_types = {'STABLE', 'TREND', 'OPPORTUNISTIC', 'EXPLORER'}
+        expected_trader_types = {"STABLE", "TREND", "OPPORTUNISTIC", "EXPLORER"}
         actual_trader_types = {tt.name for tt in TraderType}
 
         assert expected_trader_types.issubset(actual_trader_types), (
@@ -468,8 +472,11 @@ class TestBackwardCompatibilityContracts(BaseTestCase):
         """测试现有MarketEnvironment兼容性"""
         # 验证所有现有MarketEnvironment值仍然存在
         expected_environments = {
-            'BULL_MARKET', 'BEAR_MARKET', 'SIDEWAYS_MARKET',
-            'HIGH_VOLATILITY', 'LOW_VOLATILITY'
+            "BULL_MARKET",
+            "BEAR_MARKET",
+            "SIDEWAYS_MARKET",
+            "HIGH_VOLATILITY",
+            "LOW_VOLATILITY",
         }
         actual_environments = {env.name for env in MarketEnvironment}
 
@@ -485,7 +492,7 @@ class TestErrorHandlingContracts(BaseTestCase):
         """测试无效配置错误契约"""
         # 测试无效配置项 - 应该返回默认值而不是抛出异常
         try:
-            result = get_evolution_enhancement_config('nonexistent_section')
+            result = get_evolution_enhancement_config("nonexistent_section")
             # 如果没有抛出异常，验证返回值是合理的默认值
             assert result is not None
         except (KeyError, ValueError):
@@ -498,7 +505,7 @@ class TestErrorHandlingContracts(BaseTestCase):
 
         # 验证在没有evolution_monitor的情况下不会崩溃
         assert visualization.evolution_monitor is None
-        assert hasattr(visualization, 'logger')
+        assert hasattr(visualization, "logger")
 
     def test_market_env_judge_error_contract(self):
         """测试市场环境识别器错误契约"""
@@ -509,7 +516,7 @@ class TestErrorHandlingContracts(BaseTestCase):
             judge.identify_market_environment(pd.DataFrame())
 
         # 测试缺少必要列的DataFrame - 使用包含close列的数据
-        valid_data = pd.DataFrame({'close': [100, 101, 102]})
+        valid_data = pd.DataFrame({"close": [100, 101, 102]})
         try:
             # 这应该不会抛出KeyError，因为数据包含了close列
             result = judge.identify_market_environment(valid_data)

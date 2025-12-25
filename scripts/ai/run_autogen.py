@@ -56,9 +56,7 @@ async def main() -> None:
         config = get_config()
         trader_manager = TraderManager()  # 修复：移除不需要的参数
         data_loader = (
-            get_unified_data_manager_factory()
-            .get_instance(source="local")
-            .get_loader()
+            get_unified_data_manager_factory().get_instance(source="local").get_loader()
         )  # 本程序使用本地数据源
 
         # 2. 加载市场数据
@@ -116,7 +114,9 @@ async def main() -> None:
         # 修复类型错误：传入正确的参数类型
         evaluator = Evaluator(initial_capital=1000000.0, fitness_weights=fitness_weights["trend"])
         persistence = MongoPersistenceAdapter(
-            resolve_mongo_uri(default="mongodb://localhost:27017"), "autogen_db", "evolution_results",
+            resolve_mongo_uri(default="mongodb://localhost:27017"),
+            "autogen_db",
+            "evolution_results",
         )
         # 创建监控适配器和监控器
         monitor_adapter = FileSystemAdapter(base_path="autogen/output/monitoring")
@@ -127,7 +127,10 @@ async def main() -> None:
         # 4. 运行区域进化
         logger.info("🌱 正在运行区域进化...")
         zoned_results = zoned_evolution_runner.execute_zoned_evolution(
-            data=market_data, symbol="000001.SZ", max_generations=10, population_size=20,
+            data=market_data,
+            symbol="000001.SZ",
+            max_generations=10,
+            population_size=20,
         )
 
         logger.info("\n🌱 区域进化完成:")
@@ -141,7 +144,8 @@ async def main() -> None:
         results_dir = config.get("evolution_results_path") or "autogen/output"
         os.makedirs(results_dir, exist_ok=True)
         results_path = os.path.join(
-            results_dir, f"zoned_evolution_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
+            results_dir,
+            f"zoned_evolution_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
         )
         serializable_results = serialize_results(zoned_results)
         with open(results_path, "w", encoding="utf-8") as f:

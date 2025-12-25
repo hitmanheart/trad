@@ -2,6 +2,7 @@
 
 显示今日是否已完成数据下载任务
 """
+
 import logging
 from datetime import datetime
 
@@ -34,9 +35,7 @@ def _get_today_download_status() -> dict:
 
         # 查询今天创建的任务（按创建时间倒序）
         today_tasks = list(
-            task_manager.tasks.find(
-                {"created_at": {"$gte": today_start}}
-            ).sort("created_at", -1)
+            task_manager.tasks.find({"created_at": {"$gte": today_start}}).sort("created_at", -1)
         )
 
         if not today_tasks:

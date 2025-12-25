@@ -17,17 +17,17 @@ class TestDownloadEntryContract(BaseTestCase):
         """测试前设置"""
         super().setup_method(method)
         # 清理session_state
-        if hasattr(st, 'session_state'):
+        if hasattr(st, "session_state"):
             st.session_state.clear()
 
     def teardown_method(self, method=None):
         """测试后清理"""
         super().teardown_method(method)
         # 清理session_state
-        if hasattr(st, 'session_state'):
+        if hasattr(st, "session_state"):
             st.session_state.clear()
 
-    @patch('streamlit.button')
+    @patch("streamlit.button")
     def test_render_download_button_contract_compliance(self, mock_button):
         """测试render_download_button方法契约合规性"""
         mock_button.return_value = True
@@ -40,7 +40,7 @@ class TestDownloadEntryContract(BaseTestCase):
             download_config={"test": "config"},
             on_confirm=mock_callback,
             disabled=False,
-            button_type="primary"
+            button_type="primary",
         )
 
         # 验证返回类型
@@ -60,9 +60,7 @@ class TestDownloadEntryContract(BaseTestCase):
 
         # 测试方法存在性和签名
         result = DownloadEntry.initialize_progress_state(
-            progress_key=progress_key,
-            data_name=data_name,
-            initial_step=initial_step
+            progress_key=progress_key, data_name=data_name, initial_step=initial_step
         )
 
         # 验证返回类型
@@ -70,9 +68,16 @@ class TestDownloadEntryContract(BaseTestCase):
 
         # 验证必需字段存在
         required_fields = [
-            "status", "progress", "current_step", "downloaded",
-            "total", "data_name", "started_at", "retry_count",
-            "max_retries", "errors"
+            "status",
+            "progress",
+            "current_step",
+            "downloaded",
+            "total",
+            "data_name",
+            "started_at",
+            "retry_count",
+            "max_retries",
+            "errors",
         ]
         for field in required_fields:
             self.assertIn(field, result)
@@ -93,9 +98,9 @@ class TestDownloadEntryContract(BaseTestCase):
         self.assertIn(progress_key, st.session_state)
         self.assertEqual(st.session_state[progress_key], result)
 
-    @patch('zui.components.download_entry.submit_background_task')
-    @patch('zui.components.download_entry.audit_logger')
-    @patch('zui.components.download_entry.generate_trace_id')
+    @patch("zui.components.download_entry.submit_background_task")
+    @patch("zui.components.download_entry.audit_logger")
+    @patch("zui.components.download_entry.generate_trace_id")
     def test_start_background_download_contract_compliance(
         self, mock_trace_id, mock_audit_logger, mock_submit_task
     ):
@@ -115,7 +120,7 @@ class TestDownloadEntryContract(BaseTestCase):
             download_func=mock_download_func,
             progress_key=progress_key,
             data_name="测试数据",
-            trace_id="custom_trace_id"
+            trace_id="custom_trace_id",
         )
 
         # 验证任务被提交
@@ -124,9 +129,9 @@ class TestDownloadEntryContract(BaseTestCase):
         # 验证方法执行完成（不验证审计日志，因为它在worker函数内部）
         # 审计日志会在实际执行下载任务时被调用
 
-    @patch('threading.Thread')
-    @patch('zinfra.base.audit.audit_logger.log')
-    @patch('zinfra.base.audit.generate_trace_id')
+    @patch("threading.Thread")
+    @patch("zinfra.base.audit.audit_logger.log")
+    @patch("zinfra.base.audit.generate_trace_id")
     def test_start_threaded_download_contract_compliance(
         self, mock_trace_id, mock_audit_log, mock_thread
     ):
@@ -145,7 +150,7 @@ class TestDownloadEntryContract(BaseTestCase):
             download_func=mock_download_func,
             progress_key=progress_key,
             data_name="测试数据",
-            trace_id="custom_trace_id"
+            trace_id="custom_trace_id",
         )
 
         # 验证返回类型
@@ -155,9 +160,9 @@ class TestDownloadEntryContract(BaseTestCase):
         mock_thread.assert_called_once()
         mock_thread_instance.start.assert_called_once()
 
-    @patch('streamlit.markdown')
-    @patch('streamlit.info')
-    @patch('streamlit.button')
+    @patch("streamlit.markdown")
+    @patch("streamlit.info")
+    @patch("streamlit.button")
     def test_render_download_confirmation_contract_compliance(
         self, mock_button, mock_info, mock_markdown
     ):
@@ -169,7 +174,7 @@ class TestDownloadEntryContract(BaseTestCase):
             title="测试下载",
             download_items=["项目1", "项目2"],
             button_text="开始下载",
-            button_key="test_confirm"
+            button_key="test_confirm",
         )
 
         # 验证返回类型
@@ -186,11 +191,7 @@ class TestDownloadEntryContract(BaseTestCase):
         record = {"source": "测试", "count": 100, "status": "成功"}
 
         # 测试方法存在性和签名
-        DownloadEntry.update_download_history(
-            history_key=history_key,
-            record=record,
-            max_records=5
-        )
+        DownloadEntry.update_download_history(history_key=history_key, record=record, max_records=5)
 
         # 验证历史记录被创建
         self.assertIn(history_key, st.session_state)
@@ -237,7 +238,7 @@ class TestDownloadEntryContract(BaseTestCase):
             download_func=mock_download_func,
             data_name="测试数据",
             max_retries=3,
-            retry_interval=30
+            retry_interval=30,
         )
 
         # 验证返回类型
@@ -254,10 +255,8 @@ class TestDownloadEntryContract(BaseTestCase):
     def test_return_type_compliance(self):
         """测试所有方法的返回类型合规性"""
         # render_download_button 返回 bool
-        with patch('streamlit.button', return_value=False):
-            result = DownloadEntry.render_download_button(
-                button_text="测试", button_key="test"
-            )
+        with patch("streamlit.button", return_value=False):
+            result = DownloadEntry.render_download_button(button_text="测试", button_key="test")
             self.assertIsInstance(result, bool)
 
         # initialize_progress_state 返回 dict
@@ -265,14 +264,14 @@ class TestDownloadEntryContract(BaseTestCase):
         self.assertIsInstance(result, dict)
 
         # start_background_download 返回 None
-        with patch('zui.components.download_entry.submit_background_task'):
+        with patch("zui.components.download_entry.submit_background_task"):
             result = DownloadEntry.start_background_download(
                 task_name="test", download_func=lambda: None, progress_key="test"
             )
             self.assertIsNone(result)
 
         # start_threaded_download 返回 Thread
-        with patch('threading.Thread') as mock_thread:
+        with patch("threading.Thread") as mock_thread:
             mock_thread_instance = Mock()
             mock_thread.return_value = mock_thread_instance
             result = DownloadEntry.start_threaded_download(
@@ -281,7 +280,7 @@ class TestDownloadEntryContract(BaseTestCase):
             self.assertEqual(result, mock_thread_instance)
 
         # render_download_confirmation 返回 bool
-        with patch('streamlit.button', return_value=True):
+        with patch("streamlit.button", return_value=True):
             result = DownloadEntry.render_download_confirmation(
                 title="测试", download_items=[], button_key="test"
             )
@@ -296,10 +295,8 @@ class TestDownloadEntryContract(BaseTestCase):
         self.assertIsInstance(result, bool)
 
         # handle_download_retry 返回 bool
-        with patch('time.sleep'):  # 避免实际等待
-            result = DownloadEntry.handle_download_retry(
-                "test_key", lambda: True, "测试数据"
-            )
+        with patch("time.sleep"):  # 避免实际等待
+            result = DownloadEntry.handle_download_retry("test_key", lambda: True, "测试数据")
             self.assertIsInstance(result, bool)
 
 

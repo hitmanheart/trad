@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal
 
-from ..core.base_enums import TaskStatus
+from ..core.base_enums import HealthStatus, TaskStatus
 from ..core.base_fields import BaseEntity
 
 
@@ -295,10 +295,10 @@ class DownloadStatus(Enum):
     定义数据下载任务的状态。
     """
 
-    PENDING = "pending"      # 等待中
-    RUNNING = "running"      # 运行中
+    PENDING = "pending"  # 等待中
+    RUNNING = "running"  # 运行中
     COMPLETED = "completed"  # 已完成
-    FAILED = "failed"        # 失败
+    FAILED = "failed"  # 失败
     CANCELLED = "cancelled"  # 已取消
 
 
@@ -309,15 +309,15 @@ class DataFrequency(Enum):
     定义数据的时间频率类型。
     """
 
-    TICK = "tick"            # 逐笔数据
-    MINUTE_1 = "1min"        # 1分钟
-    MINUTE_5 = "5min"        # 5分钟
-    MINUTE_15 = "15min"      # 15分钟
-    MINUTE_30 = "30min"      # 30分钟
-    HOUR_1 = "1h"            # 1小时
-    DAILY = "daily"          # 日线
-    WEEKLY = "weekly"        # 周线
-    MONTHLY = "monthly"      # 月线
+    TICK = "tick"  # 逐笔数据
+    MINUTE_1 = "1min"  # 1分钟
+    MINUTE_5 = "5min"  # 5分钟
+    MINUTE_15 = "15min"  # 15分钟
+    MINUTE_30 = "30min"  # 30分钟
+    HOUR_1 = "1h"  # 1小时
+    DAILY = "daily"  # 日线
+    WEEKLY = "weekly"  # 周线
+    MONTHLY = "monthly"  # 月线
     REAL_TIME = "real_time"  # 实时数据
 
 
@@ -328,13 +328,13 @@ class MarketType(Enum):
     定义不同的金融市场类型。
     """
 
-    STOCK = "stock"          # 股票
-    INDEX = "index"          # 指数
-    FUTURE = "future"        # 期货
-    OPTION = "option"        # 期权
-    BOND = "bond"            # 债券
-    FUND = "fund"            # 基金
-    CRYPTO = "crypto"        # 加密货币
+    STOCK = "stock"  # 股票
+    INDEX = "index"  # 指数
+    FUTURE = "future"  # 期货
+    OPTION = "option"  # 期权
+    BOND = "bond"  # 债券
+    FUND = "fund"  # 基金
+    CRYPTO = "crypto"  # 加密货币
 
 
 # 完整性检查级别枚举
@@ -344,10 +344,10 @@ class IntegrityLevel(Enum):
     定义数据完整性检查的严格程度。
     """
 
-    BASIC = "basic"                    # 基础检查
-    STANDARD = "standard"              # 标准检查
-    COMPREHENSIVE = "comprehensive"    # 全面检查
-    STRICT = "strict"                  # 严格检查
+    BASIC = "basic"  # 基础检查
+    STANDARD = "standard"  # 标准检查
+    COMPREHENSIVE = "comprehensive"  # 全面检查
+    STRICT = "strict"  # 严格检查
 
 
 # 完整性状态枚举
@@ -357,9 +357,9 @@ class IntegrityStatus(Enum):
     定义数据完整性检查的结果状态。
     """
 
-    VALID = "valid"          # 有效
-    WARNING = "warning"      # 警告
-    ERROR = "error"          # 错误
+    VALID = "valid"  # 有效
+    WARNING = "warning"  # 警告
+    ERROR = "error"  # 错误
     CORRUPTED = "corrupted"  # 损坏
 
 
@@ -371,14 +371,14 @@ class DataUpdateTaskType(Enum):
     """
 
     # 数据采集任务
-    SHARE_CAPITAL = "share_capital"      # 股本数据
-    DAILY_BASIC = "daily_basic"          # 日线基础数据
-    STOCK_PRICE = "stock_price"          # 股价数据
-    NEWS_DATA = "news_data"              # 新闻数据
-    POLICY_DATA = "policy_data"          # 政策数据
-    FUNDAMENTAL_DATA = "fundamental_data" # 基本面数据
-    INDEX_DATA = "index_data"            # 指数数据
-    FINANCIAL_DATA = "financial_data"    # 财务数据
+    SHARE_CAPITAL = "share_capital"  # 股本数据
+    DAILY_BASIC = "daily_basic"  # 日线基础数据
+    STOCK_PRICE = "stock_price"  # 股价数据
+    NEWS_DATA = "news_data"  # 新闻数据
+    POLICY_DATA = "policy_data"  # 政策数据
+    FUNDAMENTAL_DATA = "fundamental_data"  # 基本面数据
+    INDEX_DATA = "index_data"  # 指数数据
+    FINANCIAL_DATA = "financial_data"  # 财务数据
 
     # ✅ 调度器/治理类任务（被 DataUpdateScheduler/Preflight 等模块消费）
     TRADING_CALENDAR = "trading_calendar"  # 刷新交易日历
@@ -390,11 +390,11 @@ class DataUpdateTaskType(Enum):
     CANDIDATE_GENERATION_GOVERNANCE = "candidate_generation_governance"  # 候选集治理评估/晋升
 
     # ✅ 每日工作流业务任务（2025-10-20新增）
-    STOCK_POOL_UPDATE = "stock_pool_update"        # 股票池更新
-    FUNDAMENTAL_ANALYSIS = "fundamental_analysis"   # 基本面分析
-    OPPONENT_ANALYSIS = "opponent_analysis"         # 对手盘分析
-    STOCK_SELECTION = "stock_selection"             # 智能选股
-    SIGNAL_GENERATION = "signal_generation"         # 交易信号生成
+    STOCK_POOL_UPDATE = "stock_pool_update"  # 股票池更新
+    FUNDAMENTAL_ANALYSIS = "fundamental_analysis"  # 基本面分析
+    OPPONENT_ANALYSIS = "opponent_analysis"  # 对手盘分析
+    STOCK_SELECTION = "stock_selection"  # 智能选股
+    SIGNAL_GENERATION = "signal_generation"  # 交易信号生成
 
 
 # 数据状态级别枚举
@@ -404,10 +404,10 @@ class DataStatusLevel(Enum):
     定义数据状态的级别。
     """
 
-    COMPLETE = "complete"    # 完整
-    PARTIAL = "partial"      # 部分
-    MISSING = "missing"      # 缺失
-    ERROR = "error"          # 错误
+    COMPLETE = "complete"  # 完整
+    PARTIAL = "partial"  # 部分
+    MISSING = "missing"  # 缺失
+    ERROR = "error"  # 错误
 
 
 # 数据格式枚举
@@ -417,11 +417,11 @@ class DataFormat(Enum):
     定义数据的存储格式。
     """
 
-    JSON = "json"            # JSON格式
-    CSV = "csv"              # CSV格式
-    PARQUET = "parquet"      # Parquet格式
-    PICKLE = "pickle"        # Pickle格式
-    XML = "xml"              # XML格式
+    JSON = "json"  # JSON格式
+    CSV = "csv"  # CSV格式
+    PARQUET = "parquet"  # Parquet格式
+    PICKLE = "pickle"  # Pickle格式
+    XML = "xml"  # XML格式
 
 
 # 数据源枚举
@@ -431,11 +431,11 @@ class DataSource(Enum):
     定义数据的来源。
     """
 
-    SESSION_STATE = "session_state"      # 会话状态
-    CACHE_MANAGER = "cache_manager"      # 缓存管理器
-    DATA_ADAPTER = "data_adapter"        # 数据适配器
-    SERVICE_REGISTRY = "service_registry" # 服务注册表
-    EXTERNAL_API = "external_api"        # 外部API
+    SESSION_STATE = "session_state"  # 会话状态
+    CACHE_MANAGER = "cache_manager"  # 缓存管理器
+    DATA_ADAPTER = "data_adapter"  # 数据适配器
+    SERVICE_REGISTRY = "service_registry"  # 服务注册表
+    EXTERNAL_API = "external_api"  # 外部API
 
 
 # 类型别名定义
@@ -480,6 +480,7 @@ __all__ = [
 @dataclass
 class DataEntityFields(BaseEntity):
     """数据实体字段"""
+
     data_type: DataType = field(default=None)
     source: DataSource = DataSource.SESSION_STATE
     format: DataFormat = DataFormat.JSON
@@ -491,6 +492,7 @@ class DataEntityFields(BaseEntity):
 @dataclass
 class DataProcessingFields:
     """数据处理字段"""
+
     processing_status: TaskStatus = TaskStatus.PENDING
     processing_metadata: dict[str, Any] = field(default_factory=dict)
     error_details: str | None = None

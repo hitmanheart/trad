@@ -30,6 +30,7 @@ class MarketStateProvider:
         """创建市场环境判断服务实例，使用服务注册机制避免循环依赖"""
         try:
             from share.di import get_global_registry
+
             registry = get_global_registry()
             market_judge_service = registry.get_service("market_env_judge_service")
             if market_judge_service:
@@ -110,7 +111,10 @@ class MarketStateProvider:
 
         try:
             details = self.get_market_state_with_details(
-                index_data, concept_data, macro_data, industry_data,
+                index_data,
+                concept_data,
+                macro_data,
+                industry_data,
             )
             if use_cache:
                 self._cache[cache_key] = details
@@ -133,7 +137,10 @@ class MarketStateProvider:
         """
         try:
             details = self.get_market_state_with_details(
-                index_data, concept_data, macro_data, industry_data,
+                index_data,
+                concept_data,
+                macro_data,
+                industry_data,
             )
             return details["unified_state"]
         except Exception:

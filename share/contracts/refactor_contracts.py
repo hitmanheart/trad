@@ -1,6 +1,7 @@
 """重构契约定义 - TOP3 复杂函数重构的接口契约
 Contract-First 设计，确保重构前后接口兼容性
 """
+
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
@@ -150,23 +151,36 @@ IO_ALIGNMENT_MATRIX = {
             "keys": ["margin", "block_trade", "moneyflow", "hsgt_flow"],
             "dataframe_columns": {
                 "margin": [
-                    "date", "symbol", "margin_balance",
-                    "short_balance", "margin_buy", "short_sell",
+                    "date",
+                    "symbol",
+                    "margin_balance",
+                    "short_balance",
+                    "margin_buy",
+                    "short_sell",
                 ],
                 "block_trade": [
-                    "date", "symbol", "block_price",
-                    "block_volume", "block_amount",
+                    "date",
+                    "symbol",
+                    "block_price",
+                    "block_volume",
+                    "block_amount",
                 ],
                 "moneyflow": [
-                    "date", "symbol", "small_buy", "small_sell",
-                    "medium_buy", "medium_sell", "large_buy", "large_sell",
-                    "xlarge_buy", "xlarge_sell",
+                    "date",
+                    "symbol",
+                    "small_buy",
+                    "small_sell",
+                    "medium_buy",
+                    "medium_sell",
+                    "large_buy",
+                    "large_sell",
+                    "xlarge_buy",
+                    "xlarge_sell",
                 ],
                 "hsgt_flow": ["date", "symbol", "hsgt_buy", "hsgt_sell", "hsgt_net"],
             },
         },
     },
-
     "analyze_gaps": {
         "input_fields": {
             "symbols": {"type": "Optional[List[str]]", "required": False},
@@ -199,7 +213,6 @@ IO_ALIGNMENT_MATRIX = {
             },
         },
     },
-
     "load_stock_daily": {
         "input_fields": {
             "symbol": {"type": "str", "format": "6位数字", "required": True},

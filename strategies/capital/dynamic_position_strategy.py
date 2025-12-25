@@ -66,12 +66,14 @@ class ActorCriticConfig(PositionConfig):
 
 
 class RiskHardFence:
-    """独立的风控硬标，提供基于规则的最终仓位检查。
-    """
+    """独立的风控硬标，提供基于规则的最终仓位检查。"""
 
     @staticmethod
     def validate_position(
-        position: float, market_data: dict, max_pos: float, min_pos: float,
+        position: float,
+        market_data: dict,
+        max_pos: float,
+        min_pos: float,
     ) -> float:
         """根据市场极端情况进行仓位调整。
         Args:
@@ -130,7 +132,9 @@ class MABPositionStrategy(BasePositionStrategy):
         super().__init__(config)
         self.config: MABConfig
         self.actions = np.linspace(
-            self.config.min_position, self.config.max_position, self.config.n_actions,
+            self.config.min_position,
+            self.config.max_position,
+            self.config.n_actions,
         )
         self.counts = [0] * self.config.n_actions
         self.values = [0.0] * self.config.n_actions
@@ -199,7 +203,9 @@ class ConstrainedPositionStrategy(BasePositionStrategy):
         gradient = error * self.config.learning_rate
         self.current_position += gradient
         self.current_position = np.clip(
-            self.current_position, self.config.min_position, self.config.max_position,
+            self.current_position,
+            self.config.min_position,
+            self.config.max_position,
         )
 
 
@@ -274,8 +280,7 @@ class ActorCriticPositionStrategy(BasePositionStrategy):
 
 
 class DynamicPositionManager:
-    """管理不同阶段的仓位策略，并集成风控。
-    """
+    """管理不同阶段的仓位策略，并集成风控。"""
 
     def __init__(self, phase: str = "phase1"):
         self.current_phase = phase

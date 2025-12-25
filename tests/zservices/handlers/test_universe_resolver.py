@@ -116,7 +116,7 @@ if __name__ == "__main__":
     edge_case_result = test_universe_resolver_edge_cases()
 
     # Summary
-    print(f"\n{'='*50}")
+    print(f"\n{'=' * 50}")
     print("Test Results Summary:")
     print(f"Main functionality tests: {'PASSED' if main_test_result else 'FAILED'}")
     print(f"Edge case tests: {'PASSED' if edge_case_result else 'FAILED'}")

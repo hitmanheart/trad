@@ -149,7 +149,9 @@ class EvolutionSummaryStats:
         # 兼容 active_tribes 传入整数或列表两种形态
         if isinstance(self.active_tribes, int):
             self.active_tribes = ["unknown"] * self.active_tribes if self.active_tribes > 0 else []
-        self.active_tribes_count = len(self.active_tribes) if isinstance(self.active_tribes, list) else 0
+        self.active_tribes_count = (
+            len(self.active_tribes) if isinstance(self.active_tribes, list) else 0
+        )
 
         # 对齐 best_fitness / best_overall_fitness 双口径
         if self.best_overall_fitness is None and self.best_fitness is not None:
@@ -297,9 +299,19 @@ EVOLUTION_MONITOR_IO_MATRIX = {
     "EvolutionMonitor.performance_archive": {
         "input_fields": ["trader_type", "generation"],
         "output_fields": [
-            "generation", "strategy_name", "trader_type", "fitness",
-            "total_return", "sharpe_ratio", "win_rate", "max_drawdown",
-            "profit_factor", "alpha", "beta", "volatility", "novelty_score",
+            "generation",
+            "strategy_name",
+            "trader_type",
+            "fitness",
+            "total_return",
+            "sharpe_ratio",
+            "win_rate",
+            "max_drawdown",
+            "profit_factor",
+            "alpha",
+            "beta",
+            "volatility",
+            "novelty_score",
         ],
         "data_type": "Dict[str, Dict[int, List[Dict]]]",
         "nullable_fields": [],
@@ -313,8 +325,14 @@ EVOLUTION_MONITOR_IO_MATRIX = {
     "EvolutionMonitor.tribe_kpis": {
         "input_fields": [],
         "output_fields": [
-            "trader_type", "avg_fitness", "best_fitness", "worst_fitness",
-            "fitness_std", "generations_tracked", "improvement_rate", "stability_score",
+            "trader_type",
+            "avg_fitness",
+            "best_fitness",
+            "worst_fitness",
+            "fitness_std",
+            "generations_tracked",
+            "improvement_rate",
+            "stability_score",
         ],
         "data_type": "pd.DataFrame",
         "nullable_fields": ["improvement_rate", "stability_score"],
@@ -325,14 +343,22 @@ EVOLUTION_MONITOR_IO_MATRIX = {
     },
     "EvolutionVisualizationRequest": {
         "input_fields": [
-            "visualization_type", "time_range", "trader_types",
-            "start_generation", "end_generation", "metrics_filter",
-            "show_annotations", "interactive",
+            "visualization_type",
+            "time_range",
+            "trader_types",
+            "start_generation",
+            "end_generation",
+            "metrics_filter",
+            "show_annotations",
+            "interactive",
         ],
         "output_fields": [],
         "data_type": "EvolutionVisualizationRequest",
         "nullable_fields": [
-            "trader_types", "start_generation", "end_generation", "metrics_filter",
+            "trader_types",
+            "start_generation",
+            "end_generation",
+            "metrics_filter",
         ],
         "constraints": {
             "start_generation": {"min": 0},
@@ -342,8 +368,12 @@ EVOLUTION_MONITOR_IO_MATRIX = {
     "EvolutionVisualizationResponse": {
         "input_fields": [],
         "output_fields": [
-            "chart_data", "chart_config", "summary_stats", "metadata",
-            "generation_count", "data_quality_score",
+            "chart_data",
+            "chart_config",
+            "summary_stats",
+            "metadata",
+            "generation_count",
+            "data_quality_score",
         ],
         "data_type": "EvolutionVisualizationResponse",
         "nullable_fields": [],

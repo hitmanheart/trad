@@ -45,10 +45,14 @@ class RequiredFieldsRule(ValidationRule):
                 ),
             )
 
-        return ValidationResult.create_invalid(
-            errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
-            warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
-        ) if issues else ValidationResult.create_valid()
+        return (
+            ValidationResult.create_invalid(
+                errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
+                warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
+            )
+            if issues
+            else ValidationResult.create_valid()
+        )
 
 
 class DataTypeValidationRule(ValidationRule):
@@ -73,10 +77,14 @@ class DataTypeValidationRule(ValidationRule):
                         ),
                     )
 
-        return ValidationResult.create_invalid(
-            errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
-            warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
-        ) if issues else ValidationResult.create_valid()
+        return (
+            ValidationResult.create_invalid(
+                errors=[i.message for i in issues if i.severity == ValidationSeverity.ERROR],
+                warnings=[i.message for i in issues if i.severity == ValidationSeverity.WARNING],
+            )
+            if issues
+            else ValidationResult.create_valid()
+        )
 
     def _check_type(self, value: Any, expected_type: str) -> bool:
         """检查值的类型"""

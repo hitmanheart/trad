@@ -1,5 +1,4 @@
-"""GeneratedStrategy 单元测试
-"""
+"""GeneratedStrategy 单元测试"""
 
 from dataclasses import dataclass, field
 
@@ -167,7 +166,9 @@ class TestGeneratedStrategy:
 
         # 调用方法
         signals = strategy.generate_signals(
-            timestamp=timestamp, market_snapshot=empty_snapshot, market_data=sample_market_data,
+            timestamp=timestamp,
+            market_snapshot=empty_snapshot,
+            market_data=sample_market_data,
         )
 
         # 验证能正常处理空快照
@@ -185,7 +186,9 @@ class TestGeneratedStrategy:
 
         # 调用方法
         signals = strategy.generate_signals(
-            timestamp=timestamp, market_snapshot=sample_market_snapshot, market_data=empty_data,
+            timestamp=timestamp,
+            market_snapshot=sample_market_snapshot,
+            market_data=empty_data,
         )
 
         # 验证能正常处理空数据
@@ -250,7 +253,9 @@ class TestGeneratedStrategy:
         # 应该不会抛出异常
         try:
             signals = strategy.generate_signals(
-                timestamp=timestamp, market_snapshot=invalid_snapshot, market_data=invalid_data,
+                timestamp=timestamp,
+                market_snapshot=invalid_snapshot,
+                market_data=invalid_data,
             )
             # 验证返回了安全的默认值
             assert isinstance(signals, dict)
@@ -282,7 +287,10 @@ class TestGeneratedStrategy:
         """测试配置验证"""
         # 测试最小配置
         minimal_config = GeneratedStrategyConfig(
-            id="minimal", name="Minimal", version="1.0.0", description="Minimal config",
+            id="minimal",
+            name="Minimal",
+            version="1.0.0",
+            description="Minimal config",
         )
 
         strategy = GeneratedStrategy(minimal_config)

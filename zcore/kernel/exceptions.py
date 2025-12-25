@@ -90,7 +90,11 @@ class ConfigurationError(BaseError):
     """
 
     def __init__(
-        self, message: str, config_key: str | None = None, config_value: Any = None, **kwargs,
+        self,
+        message: str,
+        config_key: str | None = None,
+        config_value: Any = None,
+        **kwargs,
     ):
         context = kwargs.pop("context", {})
         if config_key:
@@ -196,7 +200,11 @@ class NetworkError(BaseError):
     """
 
     def __init__(
-        self, message: str, url: str | None = None, status_code: int | None = None, **kwargs,
+        self,
+        message: str,
+        url: str | None = None,
+        status_code: int | None = None,
+        **kwargs,
     ):
         context = kwargs.pop("context", {})
         if url:
@@ -467,27 +475,28 @@ class TradingSystemError(BaseError):
     """交易系统错误（向后兼容）"""
 
 
-
 class DataProcessingError(DataError):
     """数据处理错误（向后兼容）"""
-
 
 
 class ExternalServiceError(ServiceError):
     """外部服务错误（向后兼容）"""
 
 
-
 # 异常工厂函数
 def create_validation_error(
-    message: str, field_name: str, field_value: Any = None,
+    message: str,
+    field_name: str,
+    field_value: Any = None,
 ) -> ValidationError:
     """创建验证错误"""
     return ValidationError(message=message, field_name=field_name, field_value=field_value)
 
 
 def create_config_error(
-    message: str, config_key: str, config_value: Any = None,
+    message: str,
+    config_key: str,
+    config_value: Any = None,
 ) -> ConfigurationError:
     """创建配置错误"""
     return ConfigurationError(message=message, config_key=config_key, config_value=config_value)
@@ -499,7 +508,9 @@ def create_service_error(message: str, service_name: str, operation: str = None)
 
 
 def create_timeout_error(
-    message: str, timeout_seconds: float, operation: str = None,
+    message: str,
+    timeout_seconds: float,
+    operation: str = None,
 ) -> TimeoutError:
     """创建超时错误"""
     return TimeoutError(message=message, timeout_seconds=timeout_seconds, operation=operation)

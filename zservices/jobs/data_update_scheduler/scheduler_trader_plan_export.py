@@ -50,7 +50,9 @@ def _build_plan_inputs_default(
 ) -> dict[str, Any] | None:
     candidate_symbols: list[str] | None = selected_symbols
     if not candidate_symbols and selected_symbols_by_trader:
-        merged = dedup_keep_order([sym for syms in selected_symbols_by_trader.values() for sym in syms])
+        merged = dedup_keep_order(
+            [sym for syms in selected_symbols_by_trader.values() for sym in syms]
+        )
         candidate_symbols = merged
     if not candidate_symbols:
         return None
@@ -363,7 +365,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         generation_cfg: dict[str, Any] = task.metadata.get("plan_generation") or {}
         mode = generation_cfg.get("mode", "generate_if_missing")
 
-        output_root = task.metadata.get("plan_output_root", DEFAULT_TRADER_PLAN_ROOT)
+        output_root = task.metadata.get("plan_output_root", "./trader_plans")
         plan_dir = os.path.join(output_root, as_of_date)
         os.makedirs(plan_dir, exist_ok=True)
 
@@ -378,13 +380,16 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         workflow_id = task.metadata.get("workflow_id")
         if workflow_id:
             try:
-                selected_symbols, selected_symbols_by_trader = _extract_stock_selection_from_completed_tasks(
-                    scheduler.completed_tasks,
-                    str(workflow_id),
+                selected_symbols, selected_symbols_by_trader = (
+                    _extract_stock_selection_from_completed_tasks(
+                        scheduler.completed_tasks,
+                        str(workflow_id),
+                    )
                 )
                 if selected_symbols_by_trader:
                     logger.info(
-                        "[%s] 从已完成的智能选股任务中获取到 candidate_symbols_by_trader, traders=%d",
+                        "[%s] 从已完成的智能选股任务中获取到 "
+                        "candidate_symbols_by_trader, traders=%d",
                         trace_id,
                         len(selected_symbols_by_trader),
                     )

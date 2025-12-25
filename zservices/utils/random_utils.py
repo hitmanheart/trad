@@ -1,4 +1,5 @@
 """随机工具模块"""
+
 import os
 import random
 import string
@@ -36,6 +37,7 @@ def set_global_seed(seed: int | None = None) -> int:
     # 设置 numpy 随机种子(如果可用)
     try:
         import numpy as np
+
         # 使用新的随机数生成器
         np.random.default_rng(seed)
     except ImportError:
@@ -43,6 +45,7 @@ def set_global_seed(seed: int | None = None) -> int:
     # 设置 PyTorch 随机种子(如果可用)
     try:
         import torch
+
         # 检查torch是否已经被正确初始化
         if hasattr(torch, "manual_seed"):
             torch.manual_seed(seed)

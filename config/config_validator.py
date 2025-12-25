@@ -20,7 +20,8 @@ class ConfigValidator:
         # 配置版本信息
         self.current_version = "1.0.0"
         self.version_history_file = os.path.join(
-            os.path.dirname(__file__), "config_version_history.json",
+            os.path.dirname(__file__),
+            "config_version_history.json",
         )
 
         # 确保版本历史文件存在

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """查找文件中所有三引号的位置"""
+
 import sys
 
 
@@ -33,6 +34,7 @@ def find_triple_quotes(filename):
             print(f"\n三引号数量为偶数 ({len(triple_quotes)}),看起来是成对的.")
     except Exception as e:
         print(f"错误: {e}")
+
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

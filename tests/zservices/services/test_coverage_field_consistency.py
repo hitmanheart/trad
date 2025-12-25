@@ -81,10 +81,19 @@ class TestCoverageFieldConsistency:
             "2024-01-07",
         ]
 
-        covered_dates = self.service._parse_actual_coverage_dates(legacy_format, baseline_active_days)
+        covered_dates = self.service._parse_actual_coverage_dates(
+            legacy_format, baseline_active_days
+        )
 
         # Verify parsing result is correct
-        expected_dates = {"2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05", "2024-01-06", "2024-01-07"}
+        expected_dates = {
+            "2024-01-01",
+            "2024-01-02",
+            "2024-01-03",
+            "2024-01-05",
+            "2024-01-06",
+            "2024-01-07",
+        }
         assert covered_dates == expected_dates
 
     def test_contract_compliance(self):

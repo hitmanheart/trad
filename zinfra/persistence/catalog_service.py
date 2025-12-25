@@ -1,6 +1,7 @@
 """Catalog Service - 目录服务模块
 提供数据目录管理、快照和缓存功能
 """
+
 import json
 import logging
 from datetime import datetime

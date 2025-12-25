@@ -15,8 +15,15 @@ try:
 except ImportError:
     # 降级处理：创建占位符类
     class OrderEvent:
-        def __init__(self, strategy_tag=None, symbol=None, order_type=None,
-                     quantity=None, direction=None, **kwargs):
+        def __init__(
+            self,
+            strategy_tag=None,
+            symbol=None,
+            order_type=None,
+            quantity=None,
+            direction=None,
+            **kwargs,
+        ):
             self.strategy_tag = strategy_tag
             self.symbol = symbol
             self.order_type = order_type

@@ -73,9 +73,14 @@ class IMarketDataProvider(ABC):
         """
 
     @abstractmethod
-    def get_stock_data(self, symbols: list[str], start_date: str, end_date: str,
-                      frequency: DataFrequency = DataFrequency.DAILY,
-                      adjust: bool = True) -> pd.DataFrame:
+    def get_stock_data(
+        self,
+        symbols: list[str],
+        start_date: str,
+        end_date: str,
+        frequency: DataFrequency = DataFrequency.DAILY,
+        adjust: bool = True,
+    ) -> pd.DataFrame:
         """获取股票数据
 
         Args:
@@ -91,8 +96,13 @@ class IMarketDataProvider(ABC):
         """
 
     @abstractmethod
-    def get_index_data(self, symbols: list[str], start_date: str, end_date: str,
-                      frequency: DataFrequency = DataFrequency.DAILY) -> pd.DataFrame:
+    def get_index_data(
+        self,
+        symbols: list[str],
+        start_date: str,
+        end_date: str,
+        frequency: DataFrequency = DataFrequency.DAILY,
+    ) -> pd.DataFrame:
         """获取指数数据
 
         Args:
@@ -107,9 +117,14 @@ class IMarketDataProvider(ABC):
         """
 
     @abstractmethod
-    def get_all_data(self, symbols: list[str], start_date: str, end_date: str,
-                    market_type: MarketType = MarketType.STOCK,
-                    frequency: DataFrequency = DataFrequency.DAILY) -> pd.DataFrame:
+    def get_all_data(
+        self,
+        symbols: list[str],
+        start_date: str,
+        end_date: str,
+        market_type: MarketType = MarketType.STOCK,
+        frequency: DataFrequency = DataFrequency.DAILY,
+    ) -> pd.DataFrame:
         """获取所有类型数据
 
         Args:
@@ -163,8 +178,9 @@ class IMarketDataProvider(ABC):
         """
 
     @abstractmethod
-    def get_latest_data(self, symbols: list[str],
-                       market_type: MarketType = MarketType.STOCK) -> pd.DataFrame:
+    def get_latest_data(
+        self, symbols: list[str], market_type: MarketType = MarketType.STOCK
+    ) -> pd.DataFrame:
         """获取最新数据
 
         Args:
@@ -178,7 +194,10 @@ class IMarketDataProvider(ABC):
 
     @abstractmethod
     def check_data_availability(
-        self, symbols: list[str], start_date: str, end_date: str,
+        self,
+        symbols: list[str],
+        start_date: str,
+        end_date: str,
         market_type: MarketType = MarketType.STOCK,
     ) -> dict[str, dict[str, Any]]:
         """检查数据可用性

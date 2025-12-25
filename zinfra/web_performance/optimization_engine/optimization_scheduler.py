@@ -31,10 +31,10 @@ class TaskPriority(Enum):
 class ScheduleMode(Enum):
     """调度模式"""
 
-    IMMEDIATE = "immediate"      # 立即执行
-    SCHEDULED = "scheduled"      # 定时执行
-    TRIGGERED = "triggered"      # 触发执行
-    ADAPTIVE = "adaptive"        # 自适应执行
+    IMMEDIATE = "immediate"  # 立即执行
+    SCHEDULED = "scheduled"  # 定时执行
+    TRIGGERED = "triggered"  # 触发执行
+    ADAPTIVE = "adaptive"  # 自适应执行
 
 
 @dataclass
@@ -206,10 +206,12 @@ class OptimizationScheduler:
             # 更新统计
             self._stats.total_tasks += 1
             self._stats.pending_tasks += 1
-            self._stats.tasks_by_type[task.optimization_type.value] = \
+            self._stats.tasks_by_type[task.optimization_type.value] = (
                 self._stats.tasks_by_type.get(task.optimization_type.value, 0) + 1
-            self._stats.tasks_by_priority[task.priority.value] = \
+            )
+            self._stats.tasks_by_priority[task.priority.value] = (
                 self._stats.tasks_by_priority.get(task.priority.value, 0) + 1
+            )
 
             self.logger.info(f"任务已提交: {task.task_id} ({task.optimization_type.value})")
             return task.task_id
@@ -390,8 +392,7 @@ class OptimizationScheduler:
         """检查是否可以执行任务"""
         # 检查同类型任务限制
         same_type_running = sum(
-            1 for t in self._running_tasks.values()
-            if t.optimization_type == task.optimization_type
+            1 for t in self._running_tasks.values() if t.optimization_type == task.optimization_type
         )
 
         # 限制同类型任务的并发数
@@ -506,10 +507,11 @@ class OptimizationScheduler:
         self._stats.failed_tasks += 1
 
         # 检查是否需要重试
-        if (self._config["auto_retry"] and
-            task.retry_count < task.max_retries and
-            "取消" not in error):
-
+        if (
+            self._config["auto_retry"]
+            and task.retry_count < task.max_retries
+            and "取消" not in error
+        ):
             task.retry_count += 1
             task.status = TaskStatus.PENDING
             task.start_time = None
@@ -531,8 +533,7 @@ class OptimizationScheduler:
 
         with self._lock:
             for task in self._running_tasks.values():
-                if (task.start_time and
-                    current_time - task.start_time > task.timeout):
+                if task.start_time and current_time - task.start_time > task.timeout:
                     timeout_tasks.append(task)
 
         for task in timeout_tasks:
@@ -562,9 +563,11 @@ class OptimizationScheduler:
             expired_task_ids = []
 
             for task_id, task in self._tasks_by_id.items():
-                if (task.status in [TaskStatus.COMPLETED, TaskStatus.FAILED,
-                    TaskStatus.CANCELLED] and task.end_time and
-                    current_time - task.end_time > cleanup_threshold):
+                if (
+                    task.status in [TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED]
+                    and task.end_time
+                    and current_time - task.end_time > cleanup_threshold
+                ):
                     expired_task_ids.append(task_id)
 
             for task_id in expired_task_ids:
@@ -619,8 +622,11 @@ class OptimizationScheduler:
         """触发依赖任务"""
         for dep_id in completed_task.dependents:
             dep_task = self._tasks_by_id.get(dep_id)
-            if (dep_task and dep_task.status == TaskStatus.PENDING and
-                self._are_dependencies_satisfied(dep_task)):
+            if (
+                dep_task
+                and dep_task.status == TaskStatus.PENDING
+                and self._are_dependencies_satisfied(dep_task)
+            ):
                 self.logger.info(f"依赖任务可执行: {dep_id}")
 
     def _execute_task_callbacks(self, task: OptimizationTask) -> None:
@@ -680,8 +686,8 @@ class OptimizationScheduler:
         """更新统计信息"""
         # 计算平均执行时间
         if self._execution_history:
-            self._stats.average_execution_time = (
-                sum(self._execution_history) / len(self._execution_history)
+            self._stats.average_execution_time = sum(self._execution_history) / len(
+                self._execution_history
             )
 
         # 计算成功率

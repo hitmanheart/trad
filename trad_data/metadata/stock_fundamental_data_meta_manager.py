@@ -118,7 +118,8 @@ class StockFundamentalDataMetaManager(DataMetaManager):
         return data_files
 
     def _extract_date_from_content(
-        self, file_path: Path,
+        self,
+        file_path: Path,
     ) -> tuple[datetime | None, datetime | None]:
         """从文件内容中提取报告期范围
 

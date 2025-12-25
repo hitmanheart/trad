@@ -42,17 +42,30 @@ class DragonTigerAnalyzer:
 
         base_cfg = {
             "min_net_amount_threshold": trading_config.get(
-                "min_net_amount_threshold", 10000000,
+                "min_net_amount_threshold",
+                10000000,
             ),  # 1000万
             "large_trade_threshold": trading_config.get(
-                "large_trade_threshold", 50000000,
+                "large_trade_threshold",
+                50000000,
             ),  # 5000万
             "institutional_keywords": [
-                "机构专用", "基金专用", "券商专用", "保险专用", "QFII专用",
-                "社保基金", "养老金", "企业年金", "信托专用",
+                "机构专用",
+                "基金专用",
+                "券商专用",
+                "保险专用",
+                "QFII专用",
+                "社保基金",
+                "养老金",
+                "企业年金",
+                "信托专用",
             ],
             "hot_money_keywords": [
-                "营业部", "证券", "投资", "财富", "资产管理",
+                "营业部",
+                "证券",
+                "投资",
+                "财富",
+                "资产管理",
             ],
             "analysis_window": 20,  # 分析窗口期（天）
             "volatility_threshold": 0.05,  # 波动率阈值
@@ -70,6 +83,7 @@ class DragonTigerAnalyzer:
         self.audit_logger = None
         try:
             from zinfra.audit.audit_logger import get_audit_logger
+
             self.audit_logger = get_audit_logger()
         except ImportError:
             logger.warning("审计日志模块未找到，将跳过审计记录")
@@ -106,33 +120,43 @@ class DragonTigerAnalyzer:
 
             # 机构行为分析
             institutional_analysis = self._analyze_institutional_behavior(
-                list_data, seat_data, analysis_period,
+                list_data,
+                seat_data,
+                analysis_period,
             )
 
             # 游资行为分析
             hot_money_analysis = self._analyze_hot_money_behavior(
-                list_data, seat_data, analysis_period,
+                list_data,
+                seat_data,
+                analysis_period,
             )
 
             # 异常交易检测
             anomaly_detection = self._detect_trading_anomalies(
-                list_data, analysis_period,
+                list_data,
+                analysis_period,
             )
 
             # 资金流向分析
             capital_flow_analysis = self._analyze_capital_flow_patterns(
-                list_data, seat_data,
+                list_data,
+                seat_data,
             )
 
             # 市场影响评估
             market_impact = self._assess_market_impact(
-                list_data, symbols, analysis_period,
+                list_data,
+                symbols,
+                analysis_period,
             )
 
             # 投资信号生成
             investment_signals = self._generate_dragon_tiger_signals(
-                institutional_analysis, hot_money_analysis,
-                anomaly_detection, capital_flow_analysis,
+                institutional_analysis,
+                hot_money_analysis,
+                anomaly_detection,
+                capital_flow_analysis,
             )
 
             analysis_result = {
@@ -151,7 +175,9 @@ class DragonTigerAnalyzer:
                 "market_impact": market_impact,
                 "investment_signals": investment_signals,
                 "risk_assessment": self._assess_dragon_tiger_risks(
-                    institutional_analysis, hot_money_analysis, anomaly_detection,
+                    institutional_analysis,
+                    hot_money_analysis,
+                    anomaly_detection,
                 ),
             }
 
@@ -162,13 +188,16 @@ class DragonTigerAnalyzer:
                     symbols=symbols,
                     result_summary={
                         "institutional_activity": institutional_analysis.get(
-                            "activity_level", "unknown",
+                            "activity_level",
+                            "unknown",
                         ),
                         "hot_money_activity": hot_money_analysis.get(
-                            "activity_level", "unknown",
+                            "activity_level",
+                            "unknown",
                         ),
                         "anomalies_detected": anomaly_detection.get(
-                            "anomalies_count", 0,
+                            "anomalies_count",
+                            0,
                         ),
                     },
                 )
@@ -206,8 +235,7 @@ class DragonTigerAnalyzer:
 
             # 计算机构净交易额
             institutional_net = (
-                institutional_seats["buy_amount"].sum() -
-                institutional_seats["sell_amount"].sum()
+                institutional_seats["buy_amount"].sum() - institutional_seats["sell_amount"].sum()
             )
 
             # 分析交易频率
@@ -215,7 +243,8 @@ class DragonTigerAnalyzer:
 
             # 识别行为模式
             behavior_pattern = self._classify_institutional_pattern(
-                institutional_seats, institutional_net,
+                institutional_seats,
+                institutional_net,
             )
 
             # 识别关键机构
@@ -223,7 +252,8 @@ class DragonTigerAnalyzer:
 
             # 评估活跃度
             activity_level = self._assess_institutional_activity(
-                institutional_net, trading_frequency,
+                institutional_net,
+                trading_frequency,
             )
 
             return {
@@ -233,12 +263,15 @@ class DragonTigerAnalyzer:
                 "behavior_pattern": behavior_pattern,
                 "key_institutions": key_institutions,
                 "average_trade_size": float(
-                    institutional_seats["buy_amount"].mean() +
-                    institutional_seats["sell_amount"].mean(),
-                ) / 2 if not institutional_seats.empty else 0.0,
+                    institutional_seats["buy_amount"].mean()
+                    + institutional_seats["sell_amount"].mean(),
+                )
+                / 2
+                if not institutional_seats.empty
+                else 0.0,
                 "buy_sell_ratio": float(
-                    institutional_seats["buy_amount"].sum() /
-                    max(institutional_seats["sell_amount"].sum(), 1),
+                    institutional_seats["buy_amount"].sum()
+                    / max(institutional_seats["sell_amount"].sum(), 1),
                 ),
             }
 
@@ -268,8 +301,7 @@ class DragonTigerAnalyzer:
 
             # 计算游资净交易额
             hot_money_net = (
-                hot_money_seats["buy_amount"].sum() -
-                hot_money_seats["sell_amount"].sum()
+                hot_money_seats["buy_amount"].sum() - hot_money_seats["sell_amount"].sum()
             )
 
             # 分析交易风格
@@ -283,7 +315,8 @@ class DragonTigerAnalyzer:
 
             # 评估活跃度
             activity_level = self._assess_hot_money_activity(
-                hot_money_net, len(hot_money_seats),
+                hot_money_net,
+                len(hot_money_seats),
             )
 
             return {
@@ -294,7 +327,9 @@ class DragonTigerAnalyzer:
                 "top_players": top_players,
                 "average_position_size": float(
                     hot_money_seats["buy_amount"].mean(),
-                ) if not hot_money_seats.empty else 0.0,
+                )
+                if not hot_money_seats.empty
+                else 0.0,
                 "hit_rate": self._calculate_hot_money_hit_rate(hot_money_seats),
             }
 
@@ -312,19 +347,19 @@ class DragonTigerAnalyzer:
             anomalies = []
 
             # 检测异常大额交易
-            large_trades = list_data[
-                list_data["net_amount"] > self.config["large_trade_threshold"]
-            ]
+            large_trades = list_data[list_data["net_amount"] > self.config["large_trade_threshold"]]
 
             for _, trade in large_trades.iterrows():
-                anomalies.append({
-                    "type": "large_trade",
-                    "severity": "high",
-                    "symbol": trade.get("symbol", "unknown"),
-                    "amount": float(trade["net_amount"]),
-                    "date": trade.get("trade_date", "unknown"),
-                    "description": f"异常大额交易: {trade['net_amount']:,.0f}元",
-                })
+                anomalies.append(
+                    {
+                        "type": "large_trade",
+                        "severity": "high",
+                        "symbol": trade.get("symbol", "unknown"),
+                        "amount": float(trade["net_amount"]),
+                        "date": trade.get("trade_date", "unknown"),
+                        "description": f"异常大额交易: {trade['net_amount']:,.0f}元",
+                    }
+                )
 
             # 检测异常换手率
             if "turnover_rate" in list_data.columns:
@@ -333,14 +368,16 @@ class DragonTigerAnalyzer:
                 ]
 
                 for _, trade in high_turnover.iterrows():
-                    anomalies.append({
-                        "type": "high_turnover",
-                        "severity": "medium",
-                        "symbol": trade.get("symbol", "unknown"),
-                        "turnover_rate": float(trade["turnover_rate"]),
-                        "date": trade.get("trade_date", "unknown"),
-                        "description": f"异常高换手率: {trade['turnover_rate']:.2%}",
-                    })
+                    anomalies.append(
+                        {
+                            "type": "high_turnover",
+                            "severity": "medium",
+                            "symbol": trade.get("symbol", "unknown"),
+                            "turnover_rate": float(trade["turnover_rate"]),
+                            "date": trade.get("trade_date", "unknown"),
+                            "description": f"异常高换手率: {trade['turnover_rate']:.2%}",
+                        }
+                    )
 
             # 检测连续上榜
             consecutive_listings = self._detect_consecutive_listings(list_data)
@@ -386,7 +423,8 @@ class DragonTigerAnalyzer:
                 "sector_analysis": sector_flow,
                 "buy_sell_ratio": float(total_buy / max(total_sell, 1)),
                 "market_participation": len(list_data["symbol"].unique())
-                if "symbol" in list_data.columns else 0,
+                if "symbol" in list_data.columns
+                else 0,
             }
 
         except Exception as e:
@@ -420,7 +458,9 @@ class DragonTigerAnalyzer:
                 "volume_impact": volume_impact,
                 "sentiment_impact": sentiment_impact,
                 "overall_impact": self._calculate_overall_impact(
-                    price_impact, volume_impact, sentiment_impact,
+                    price_impact,
+                    volume_impact,
+                    sentiment_impact,
                 ),
             }
 
@@ -441,53 +481,65 @@ class DragonTigerAnalyzer:
 
             # 基于机构行为生成信号
             if institutional_analysis.get("behavior_pattern") == "accumulation":
-                signals.append({
-                    "signal": "buy",
-                    "strength": "medium",
-                    "source": "institutional",
-                    "reason": "机构持续吸筹",
-                })
+                signals.append(
+                    {
+                        "signal": "buy",
+                        "strength": "medium",
+                        "source": "institutional",
+                        "reason": "机构持续吸筹",
+                    }
+                )
             elif institutional_analysis.get("behavior_pattern") == "distribution":
-                signals.append({
-                    "signal": "sell",
-                    "strength": "medium",
-                    "source": "institutional",
-                    "reason": "机构持续派发",
-                })
+                signals.append(
+                    {
+                        "signal": "sell",
+                        "strength": "medium",
+                        "source": "institutional",
+                        "reason": "机构持续派发",
+                    }
+                )
 
             # 基于游资行为生成信号
             hot_money_style = hot_money_analysis.get("trading_style", "unknown")
             if hot_money_style == "aggressive_buy":
-                signals.append({
-                    "signal": "buy",
-                    "strength": "high",
-                    "source": "hot_money",
-                    "reason": "游资激进买入",
-                })
+                signals.append(
+                    {
+                        "signal": "buy",
+                        "strength": "high",
+                        "source": "hot_money",
+                        "reason": "游资激进买入",
+                    }
+                )
             elif hot_money_style == "profit_taking":
-                signals.append({
-                    "signal": "sell",
-                    "strength": "medium",
-                    "source": "hot_money",
-                    "reason": "游资获利了结",
-                })
+                signals.append(
+                    {
+                        "signal": "sell",
+                        "strength": "medium",
+                        "source": "hot_money",
+                        "reason": "游资获利了结",
+                    }
+                )
 
             # 基于资金流向生成信号
             net_flow = capital_flow_analysis.get("net_flow", 0)
             if net_flow > self.config["min_net_amount_threshold"]:
-                signals.append({
-                    "signal": "buy",
-                    "strength": "medium",
-                    "source": "capital_flow",
-                    "reason": f"大额资金净流入: {net_flow:,.0f}元",
-                })
+                signals.append(
+                    {
+                        "signal": "buy",
+                        "strength": "medium",
+                        "source": "capital_flow",
+                        "reason": f"大额资金净流入: {net_flow:,.0f}元",
+                    }
+                )
             elif net_flow < -self.config["min_net_amount_threshold"]:
-                signals.append({
-                    "signal": "sell",
-                    "strength": "medium",
-                    "source": "capital_flow",
-                    "reason": f"大额资金净流出: {abs(net_flow):,.0f}元",
-                })
+                signals.append(
+                    {
+                        "signal": "sell",
+                        "strength": "medium",
+                        "source": "capital_flow",
+                        "reason": f"大额资金净流出: {abs(net_flow):,.0f}元",
+                    }
+                )
 
             # 异常检测风险警告
             risk_warnings = []
@@ -501,7 +553,9 @@ class DragonTigerAnalyzer:
                 "confidence_level": self._calculate_signal_confidence(signals),
                 "risk_warnings": risk_warnings,
                 "key_factors": self._extract_key_factors(
-                    institutional_analysis, hot_money_analysis, capital_flow_analysis,
+                    institutional_analysis,
+                    hot_money_analysis,
+                    capital_flow_analysis,
                 ),
             }
 
@@ -531,7 +585,8 @@ class DragonTigerAnalyzer:
 
         institutional_mask = seat_data["seat_name"].str.contains(
             "|".join(self.config["institutional_keywords"]),
-            case=False, na=False,
+            case=False,
+            na=False,
         )
         return seat_data[institutional_mask]
 
@@ -543,7 +598,8 @@ class DragonTigerAnalyzer:
         # 排除机构席位后的其他席位视为游资
         institutional_mask = seat_data["seat_name"].str.contains(
             "|".join(self.config["institutional_keywords"]),
-            case=False, na=False,
+            case=False,
+            na=False,
         )
         return seat_data[~institutional_mask]
 
@@ -610,7 +666,7 @@ class DragonTigerAnalyzer:
         institutional_pattern = institutional_analysis.get("behavior_pattern", "neutral")
         hot_money_style = hot_money_analysis.get("trading_style", "inactive")
 
-        if (institutional_pattern == "distribution" and hot_money_style == "aggressive_buy"):
+        if institutional_pattern == "distribution" and hot_money_style == "aggressive_buy":
             risk_factors.append("机构与游资操作方向相反，存在分歧风险")
             risk_score += 0.2
 
@@ -675,13 +731,15 @@ class DragonTigerAnalyzer:
         # 按股票分组检测连续上榜
         for symbol, group in list_data.groupby("symbol"):
             if len(group) >= 3:  # 连续3天以上上榜
-                anomalies.append({
-                    "type": "consecutive_listing",
-                    "severity": "medium",
-                    "symbol": symbol,
-                    "days": len(group),
-                    "description": f"连续{len(group)}天上榜",
-                })
+                anomalies.append(
+                    {
+                        "type": "consecutive_listing",
+                        "severity": "medium",
+                        "symbol": symbol,
+                        "days": len(group),
+                        "description": f"连续{len(group)}天上榜",
+                    }
+                )
 
         return anomalies
 
@@ -726,7 +784,8 @@ class DragonTigerAnalyzer:
         # 简化实现，实际需要结合行业分类数据
         return {
             "sector_count": len(list_data["symbol"].unique())
-            if "symbol" in list_data.columns else 0,
+            if "symbol" in list_data.columns
+            else 0,
         }
 
     def _assess_price_impact(self, list_data: pd.DataFrame) -> float:
@@ -758,7 +817,7 @@ class DragonTigerAnalyzer:
         sentiment_impact: float,
     ) -> float:
         """计算综合影响"""
-        return (price_impact * 0.4 + volume_impact * 0.3 + sentiment_impact * 0.3)
+        return price_impact * 0.4 + volume_impact * 0.3 + sentiment_impact * 0.3
 
     def _synthesize_dragon_tiger_recommendation(self, signals: list[dict[str, Any]]) -> str:
         """综合龙虎榜推荐"""

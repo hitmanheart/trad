@@ -16,7 +16,7 @@ class TestEvolutionModels:
             "code": "def strategy(): return 0.1",
             "fitness": 0.85,
             "parameters": {"param1": 1.0, "param2": 2.0},
-            "created_at": datetime.now().isoformat()
+            "created_at": datetime.now().isoformat(),
         }
 
         self.mock_generation = {
@@ -26,7 +26,7 @@ class TestEvolutionModels:
             "strategies": [self.mock_strategy],
             "best_fitness": 0.85,
             "avg_fitness": 0.75,
-            "created_at": datetime.now().isoformat()
+            "created_at": datetime.now().isoformat(),
         }
 
         self.mock_run = {
@@ -35,7 +35,7 @@ class TestEvolutionModels:
             "end_time": None,
             "status": "running",
             "generations": [self.mock_generation],
-            "config": {"population_size": 50, "mutation_rate": 0.1}
+            "config": {"population_size": 50, "mutation_rate": 0.1},
         }
 
     def test_strategy_model_creation(self):
@@ -178,7 +178,7 @@ class TestEvolutionModels:
             "strategy_id": "test_001",
             "code": "def strategy(): pass",
             "fitness": 0.0,
-            "parameters": {}
+            "parameters": {},
         }
         assert self._validate_strategy(minimal_strategy) is True
 
@@ -187,7 +187,7 @@ class TestEvolutionModels:
             "generation_id": "gen_001",
             "run_id": "run_001",
             "generation_number": 1,
-            "strategies": []
+            "strategies": [],
         }
         assert self._validate_generation(minimal_generation) is True
 
@@ -196,7 +196,7 @@ class TestEvolutionModels:
             "run_id": "run_001",
             "start_time": datetime.now().isoformat(),
             "status": "created",
-            "generations": []
+            "generations": [],
         }
         assert self._validate_run(minimal_run) is True
 

@@ -8,6 +8,7 @@ import logging
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from zservices.utils.ai_assistant import GPTAssistant
 
@@ -21,6 +22,11 @@ class FileChange:
     additions: int = 0
     deletions: int = 0
     is_binary: bool = False
+
+    @property
+    def file_path(self) -> str:
+        """兼容旧字段名，返回路径字符串"""
+        return self.path
 
 
 @dataclass
@@ -53,8 +59,8 @@ class AICommitGenerator:
         self.logger = logging.getLogger(__name__)
         self.config_path = config_path or "config/ai_assistant_config.json"
         self.prompt_config_path = prompt_config_path or "config/ai_commit_prompts.json"
-        self.ai_assistant = None
-        self.prompt_config = None
+        self.ai_assistant: Any | None = None
+        self.prompt_config: dict[str, Any] | None = None
         self._init_ai_assistant()
         self._load_prompt_config()
 
@@ -89,7 +95,8 @@ class AICommitGenerator:
             # 获取暂存区文件状态
             result = subprocess.run(
                 ["git", "diff", "--cached", "--name-status"],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
             )
@@ -110,13 +117,15 @@ class AICommitGenerator:
                     # 获取文件变更统计
                     stats = self._get_file_stats(path)
 
-                    changes.append(FileChange(
-                        path=path,
-                        status=status,
-                        additions=stats[0],
-                        deletions=stats[1],
-                        is_binary=stats[2],
-                    ))
+                    changes.append(
+                        FileChange(
+                            path=path,
+                            status=status,
+                            additions=stats[0],
+                            deletions=stats[1],
+                            is_binary=stats[2],
+                        )
+                    )
 
             return changes
 
@@ -129,7 +138,8 @@ class AICommitGenerator:
         try:
             result = subprocess.run(
                 ["git", "diff", "--cached", "--numstat", file_path],
-                check=False, capture_output=True,
+                check=False,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
             )
@@ -166,11 +176,13 @@ class AICommitGenerator:
         # 检查文件类型
         test_files = sum(1 for c in changes if "test" in c.file_path.lower())
         doc_extensions = [".md", ".rst", ".txt", "readme", "doc"]
-        doc_files = sum(1 for c in changes
-                       if any(ext in c.file_path.lower() for ext in doc_extensions))
+        doc_files = sum(
+            1 for c in changes if any(ext in c.file_path.lower() for ext in doc_extensions)
+        )
         config_names = ["config", "setup", "requirements", "pyproject"]
-        config_files = sum(1 for c in changes
-                          if any(name in c.file_path.lower() for name in config_names))
+        config_files = sum(
+            1 for c in changes if any(name in c.file_path.lower() for name in config_names)
+        )
 
         # 决策逻辑
         if test_files > 0 and test_files == len(changes):
@@ -190,6 +202,8 @@ class AICommitGenerator:
 
     def _detect_type_with_ai(self, changes: list[FileChange]) -> str | None:
         """使用AI检测提交类型"""
+        if self.prompt_config is None or self.ai_assistant is None:
+            return None
         try:
             type_config = self.prompt_config.get("commit_type_detection", {})
             system_prompt = type_config.get("system_prompt", "")
@@ -206,7 +220,7 @@ class AICommitGenerator:
 
             user_prompt = user_template.format(file_changes="\n".join(file_changes))
 
-            response = self.ai_assistant.chat_completion(
+            response = self.ai_assistant.chat_completion(  # type: ignore[attr-defined]
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -263,6 +277,8 @@ class AICommitGenerator:
 
     def _detect_scope_with_ai(self, changes: list[FileChange]) -> str | None:
         """使用AI检测scope"""
+        if self.prompt_config is None or self.ai_assistant is None:
+            return None
         try:
             scope_config = self.prompt_config.get("scope_detection", {})
             system_prompt = scope_config.get("system_prompt", "")
@@ -274,7 +290,7 @@ class AICommitGenerator:
             file_paths = [change.file_path for change in changes]
             user_prompt = user_template.format(file_paths="\n".join(file_paths))
 
-            response = self.ai_assistant.chat_completion(
+            response = self.ai_assistant.chat_completion(  # type: ignore[attr-defined]
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -296,7 +312,7 @@ class AICommitGenerator:
 
     def _generate_description_with_ai(self, changes: list[FileChange]) -> str:
         """使用AI生成提交描述"""
-        if not self.ai_assistant or not self.prompt_config:
+        if self.ai_assistant is None or self.prompt_config is None:
             return self._generate_description_fallback(changes)
 
         try:
@@ -327,7 +343,7 @@ class AICommitGenerator:
             else:
                 # 使用配置的提示模板
                 user_prompt = user_template.format(change_summary=change_summary)
-                response = self.ai_assistant.chat_completion(
+            response = self.ai_assistant.chat_completion(  # type: ignore[attr-defined]
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},

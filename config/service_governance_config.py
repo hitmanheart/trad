@@ -179,7 +179,8 @@ class ServiceGovernanceConfigManager:
             return ServiceGovernanceEnvironment.DEVELOPMENT
 
     def get_config(
-        self, environment: ServiceGovernanceEnvironment | None = None,
+        self,
+        environment: ServiceGovernanceEnvironment | None = None,
     ) -> ServiceGovernanceConfig:
         """获取服务治理配置"""
         env = environment or self._environment
@@ -305,7 +306,9 @@ class ServiceGovernanceConfigManager:
         return config
 
     def _merge_configs(
-        self, base_config: ServiceGovernanceConfig, env_overrides: dict[str, Any],
+        self,
+        base_config: ServiceGovernanceConfig,
+        env_overrides: dict[str, Any],
     ) -> ServiceGovernanceConfig:
         """合并基础配置和环境配置"""
         if not env_overrides:

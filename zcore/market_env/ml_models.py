@@ -31,44 +31,44 @@ class ModelConfig:
     """模型配置"""
 
     # KMeans配置
-    n_clusters: int = 5                 # 聚类数量
-    kmeans_random_state: int = 42       # 随机种子
-    kmeans_max_iter: int = 300          # 最大迭代次数
+    n_clusters: int = 5  # 聚类数量
+    kmeans_random_state: int = 42  # 随机种子
+    kmeans_max_iter: int = 300  # 最大迭代次数
 
     # Transformer配置
-    d_model: int = 64                   # 模型维度
-    nhead: int = 8                      # 注意力头数
-    num_layers: int = 3                 # 层数
-    dim_feedforward: int = 256          # 前馈网络维度
-    dropout: float = 0.1                # Dropout率
+    d_model: int = 64  # 模型维度
+    nhead: int = 8  # 注意力头数
+    num_layers: int = 3  # 层数
+    dim_feedforward: int = 256  # 前馈网络维度
+    dropout: float = 0.1  # Dropout率
 
     # 训练配置
-    sequence_length: int = 20           # 序列长度
-    batch_size: int = 32                # 批次大小
-    learning_rate: float = 0.001        # 学习率
-    num_epochs: int = 100               # 训练轮数
-    early_stopping_patience: int = 10   # 早停耐心值
+    sequence_length: int = 20  # 序列长度
+    batch_size: int = 32  # 批次大小
+    learning_rate: float = 0.001  # 学习率
+    num_epochs: int = 100  # 训练轮数
+    early_stopping_patience: int = 10  # 早停耐心值
 
     # 数据预处理配置
-    scaler_type: str = "robust"         # 标准化类型: standard/robust
+    scaler_type: str = "robust"  # 标准化类型: standard/robust
     feature_selection_ratio: float = 0.8  # 特征选择比例
 
     # 模型保存配置
     model_save_dir: str = "models/market_env"  # 模型保存目录
-    model_version: str = "v1.0"         # 模型版本
+    model_version: str = "v1.0"  # 模型版本
 
 
 @dataclass
 class ModelMetrics:
     """模型评估指标"""
 
-    silhouette_score: float             # 轮廓系数
-    calinski_harabasz_score: float      # CH指数
-    inertia: float                      # 簇内平方和
-    transformer_loss: float             # Transformer损失
-    accuracy: float                     # 分类准确率
-    training_time: float                # 训练时间（秒）
-    timestamp: datetime                 # 时间戳
+    silhouette_score: float  # 轮廓系数
+    calinski_harabasz_score: float  # CH指数
+    inertia: float  # 簇内平方和
+    transformer_loss: float  # Transformer损失
+    accuracy: float  # 分类准确率
+    training_time: float  # 训练时间（秒）
+    timestamp: datetime  # 时间戳
 
 
 class MarketDataset(Dataset):
@@ -89,7 +89,7 @@ class MarketDataset(Dataset):
         self.sequence_labels = []
 
         for i in range(len(features) - sequence_length + 1):
-            seq = features[i:i + sequence_length]
+            seq = features[i : i + sequence_length]
             self.sequences.append(seq)
 
             if labels is not None:
@@ -128,7 +128,8 @@ class TransformerClassifier(nn.Module):
 
         # 位置编码
         self.pos_encoding = self._create_positional_encoding(
-            config.sequence_length, config.d_model,
+            config.sequence_length,
+            config.d_model,
         )
 
         # Transformer编码器
@@ -162,8 +163,7 @@ class TransformerClassifier(nn.Module):
         position = torch.arange(0, max_len, dtype=torch.float).unsqueeze(1)
 
         div_term = torch.exp(
-            torch.arange(0, d_model, 2).float() *
-            (-np.log(10000.0) / d_model),
+            torch.arange(0, d_model, 2).float() * (-np.log(10000.0) / d_model),
         )
 
         pe[:, 0::2] = torch.sin(position * div_term)
@@ -269,12 +269,16 @@ class KMeansTransformerModel(IMarketEnvModel):
             # 第二阶段：Transformer分类
             logger.info("开始Transformer分类训练...")
             transformer_loss, accuracy = self._train_transformer(
-                processed_features, kmeans_labels,
+                processed_features,
+                kmeans_labels,
             )
 
             # 计算评估指标
             metrics = self._calculate_metrics(
-                processed_features, kmeans_labels, transformer_loss, accuracy,
+                processed_features,
+                kmeans_labels,
+                transformer_loss,
+                accuracy,
             )
 
             # 记录训练时间
@@ -325,8 +329,7 @@ class KMeansTransformerModel(IMarketEnvModel):
         unique_labels = np.unique(labels)
         market_envs = list(MarketEnvironment)
         self.label_mapping = {
-            int(label): market_envs[label % len(market_envs)]
-            for label in unique_labels
+            int(label): market_envs[label % len(market_envs)] for label in unique_labels
         }
 
         return labels
@@ -339,7 +342,9 @@ class KMeansTransformerModel(IMarketEnvModel):
         """训练Transformer模型"""
         # 创建数据集
         dataset = MarketDataset(
-            features, labels, self.config.sequence_length,
+            features,
+            labels,
+            self.config.sequence_length,
         )
 
         # 数据分割
@@ -347,7 +352,8 @@ class KMeansTransformerModel(IMarketEnvModel):
         val_size = len(dataset) - train_size
 
         train_dataset, val_dataset = torch.utils.data.random_split(
-            dataset, [train_size, val_size],
+            dataset,
+            [train_size, val_size],
         )
 
         # 创建数据加载器
@@ -368,7 +374,9 @@ class KMeansTransformerModel(IMarketEnvModel):
         num_classes = self.config.n_clusters
 
         self.transformer = TransformerClassifier(
-            self.input_dim, num_classes, self.config,
+            self.input_dim,
+            num_classes,
+            self.config,
         ).to(self.device)
 
         # 优化器和损失函数
@@ -386,12 +394,15 @@ class KMeansTransformerModel(IMarketEnvModel):
         for epoch in range(self.config.num_epochs):
             # 训练阶段
             train_loss = self._train_epoch(
-                train_loader, optimizer, criterion,
+                train_loader,
+                optimizer,
+                criterion,
             )
 
             # 验证阶段
             val_loss, val_accuracy = self._validate_epoch(
-                val_loader, criterion,
+                val_loader,
+                criterion,
             )
 
             # 早停检查
@@ -402,12 +413,12 @@ class KMeansTransformerModel(IMarketEnvModel):
                 patience_counter += 1
 
                 if patience_counter >= self.config.early_stopping_patience:
-                    logger.info(f"早停于第{epoch+1}轮")
+                    logger.info(f"早停于第{epoch + 1}轮")
                     break
 
             if (epoch + 1) % 10 == 0:
                 logger.info(
-                    f"Epoch {epoch+1}/{self.config.num_epochs}, "
+                    f"Epoch {epoch + 1}/{self.config.num_epochs}, "
                     f"Train Loss: {train_loss:.4f}, "
                     f"Val Loss: {val_loss:.4f}, "
                     f"Val Acc: {val_accuracy:.4f}",
@@ -606,7 +617,9 @@ class KMeansTransformerModel(IMarketEnvModel):
                 num_classes = self.config.n_clusters
 
                 self.transformer = TransformerClassifier(
-                    input_dim, num_classes, self.config,
+                    input_dim,
+                    num_classes,
+                    self.config,
                 ).to(self.device)
 
                 self.transformer.load_state_dict(model_state["transformer_state_dict"])
@@ -641,9 +654,7 @@ class KMeansTransformerModel(IMarketEnvModel):
                 info["feature_count"] = self.input_dim  # 如果没有feature_names，使用input_dim
 
         if self.label_mapping:
-            info["label_mapping"] = {
-                str(k): v.value for k, v in self.label_mapping.items()
-            }
+            info["label_mapping"] = {str(k): v.value for k, v in self.label_mapping.items()}
             info["cluster_count"] = len(self.label_mapping)  # 添加cluster_count字段
 
         return info

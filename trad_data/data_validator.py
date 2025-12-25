@@ -123,8 +123,7 @@ class DataValidator:
         return df_clean, self.report
 
     def _check_and_warn(self, report: DataQualityReport, symbol: str):
-        """Checks the quality report for any issues that exceed thresholds and logs warnings.
-        """
+        """Checks the quality report for any issues that exceed thresholds and logs warnings."""
         summary = report.get_summary()
         thresholds = self.config.get("alert_thresholds", {})
 

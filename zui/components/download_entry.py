@@ -99,7 +99,6 @@ class DownloadEntry:
             "retry_count": 0,
             "max_retries": int(max_retries),
             "errors": [],
-
             # 兼容字段（旧页面/组件可能仍在使用）
             "start_time": None,
             "end_time": None,
@@ -160,13 +159,15 @@ class DownloadEntry:
 
         # 初始化进度状态
         progress_state = DownloadEntry.initialize_progress_state(progress_key)
-        progress_state.update({
-            "status": "启动中",
-            "current_step": f"启动{data_name}下载",
-            "is_running": True,
-            "start_time": time.time(),
-            "trace_id": trace_id,
-        })
+        progress_state.update(
+            {
+                "status": "启动中",
+                "current_step": f"启动{data_name}下载",
+                "is_running": True,
+                "start_time": time.time(),
+                "trace_id": trace_id,
+            }
+        )
 
         def download_wrapper():
             """下载包装函数"""
@@ -182,22 +183,26 @@ class DownloadEntry:
                 )
 
                 # 更新状态为进行中
-                progress_state.update({
-                    "status": "下载中",
-                    "current_step": f"正在下载{data_name}",
-                })
+                progress_state.update(
+                    {
+                        "status": "下载中",
+                        "current_step": f"正在下载{data_name}",
+                    }
+                )
 
                 # 执行下载函数
                 result = download_func()
 
                 # 下载成功
-                progress_state.update({
-                    "progress": 100,
-                    "status": "完成",
-                    "current_step": f"{data_name}下载完成",
-                    "is_running": False,
-                    "end_time": time.time(),
-                })
+                progress_state.update(
+                    {
+                        "progress": 100,
+                        "status": "完成",
+                        "current_step": f"{data_name}下载完成",
+                        "is_running": False,
+                        "end_time": time.time(),
+                    }
+                )
 
                 audit_logger.info(
                     f"下载任务完成: {task_name}",
@@ -210,13 +215,15 @@ class DownloadEntry:
 
             except Exception as e:
                 # 下载失败
-                progress_state.update({
-                    "status": "失败",
-                    "current_step": f"{data_name}下载失败",
-                    "error": str(e),
-                    "is_running": False,
-                    "end_time": time.time(),
-                })
+                progress_state.update(
+                    {
+                        "status": "失败",
+                        "current_step": f"{data_name}下载失败",
+                        "error": str(e),
+                        "is_running": False,
+                        "end_time": time.time(),
+                    }
+                )
 
                 audit_logger.log_exception(
                     f"下载任务失败: {task_name}",
@@ -255,13 +262,15 @@ class DownloadEntry:
 
         # 初始化进度状态
         progress_state = DownloadEntry.initialize_progress_state(progress_key)
-        progress_state.update({
-            "status": "启动中",
-            "current_step": f"启动{data_name}下载",
-            "is_running": True,
-            "start_time": time.time(),
-            "trace_id": trace_id,
-        })
+        progress_state.update(
+            {
+                "status": "启动中",
+                "current_step": f"启动{data_name}下载",
+                "is_running": True,
+                "start_time": time.time(),
+                "trace_id": trace_id,
+            }
+        )
 
         def download_wrapper():
             """下载包装函数"""
@@ -276,22 +285,26 @@ class DownloadEntry:
                 )
 
                 # 更新状态为进行中
-                progress_state.update({
-                    "status": "下载中",
-                    "current_step": f"正在下载{data_name}",
-                })
+                progress_state.update(
+                    {
+                        "status": "下载中",
+                        "current_step": f"正在下载{data_name}",
+                    }
+                )
 
                 # 执行下载函数
                 result = download_func()
 
                 # 下载成功
-                progress_state.update({
-                    "progress": 100,
-                    "status": "完成",
-                    "current_step": f"{data_name}下载完成",
-                    "is_running": False,
-                    "end_time": time.time(),
-                })
+                progress_state.update(
+                    {
+                        "progress": 100,
+                        "status": "完成",
+                        "current_step": f"{data_name}下载完成",
+                        "is_running": False,
+                        "end_time": time.time(),
+                    }
+                )
 
                 audit_logger.info(
                     f"线程下载完成: {data_name}",
@@ -303,13 +316,15 @@ class DownloadEntry:
 
             except Exception as e:
                 # 下载失败
-                progress_state.update({
-                    "status": "失败",
-                    "current_step": f"{data_name}下载失败",
-                    "error": str(e),
-                    "is_running": False,
-                    "end_time": time.time(),
-                })
+                progress_state.update(
+                    {
+                        "status": "失败",
+                        "current_step": f"{data_name}下载失败",
+                        "error": str(e),
+                        "is_running": False,
+                        "end_time": time.time(),
+                    }
+                )
 
                 audit_logger.log_exception(
                     f"线程下载失败: {data_name}",
@@ -362,7 +377,9 @@ class DownloadEntry:
         max_records: int = 10,
     ) -> None:
         """更新下载历史记录（契约方法）"""
-        if history_key not in st.session_state or not isinstance(st.session_state.get(history_key), list):
+        if history_key not in st.session_state or not isinstance(
+            st.session_state.get(history_key), list
+        ):
             st.session_state[history_key] = []
 
         entry = {"time": time.time(), **(record or {})}
@@ -394,7 +411,9 @@ class DownloadEntry:
         retry_interval: int = 30,
     ) -> bool:
         """下载重试逻辑（契约方法）"""
-        state = DownloadEntry.initialize_progress_state(progress_key, data_name, max_retries=max_retries)
+        state = DownloadEntry.initialize_progress_state(
+            progress_key, data_name, max_retries=max_retries
+        )
         for attempt in range(int(max_retries)):
             try:
                 state["retry_count"] = attempt
@@ -538,14 +557,17 @@ class DownloadEntry:
 # 全局下载入口实例
 download_entry = DownloadEntry()
 
+
 # 便捷函数
 def render_download_button(*args, **kwargs) -> bool:
     """便捷的下载按钮渲染函数"""
     return download_entry.render_download_button(*args, **kwargs)
 
+
 def start_background_download(*args, **kwargs) -> None:
     """便捷的后台下载启动函数"""
     return download_entry.start_background_download(*args, **kwargs)
+
 
 def show_download_status(progress_key: str) -> None:
     """便捷的下载状态显示函数"""

@@ -15,23 +15,24 @@ from zinfra.logging import get_logger
 class OptimizationLevel(Enum):
     """优化级别"""
 
-    MINIMAL = "minimal"      # 最小优化，保持稳定
-    BALANCED = "balanced"    # 平衡性能和稳定
+    MINIMAL = "minimal"  # 最小优化，保持稳定
+    BALANCED = "balanced"  # 平衡性能和稳定
     AGGRESSIVE = "aggressive"  # 激进优化，最大性能
-    CUSTOM = "custom"        # 自定义优化
+    CUSTOM = "custom"  # 自定义优化
+
 
 class OptimizationType(Enum):
     """优化类型"""
 
-    UI_RENDERING = "ui_rendering"       # UI渲染优化
-    DATA_LOADING = "data_loading"       # 数据加载优化
-    MEMORY_USAGE = "memory_usage"       # 内存使用优化
-    CPU_USAGE = "cpu_usage"             # CPU使用优化
-    NETWORK_IO = "network_io"           # 网络IO优化
-    DATABASE_IO = "database_io"         # 数据库IO优化
-    CONTAINER = "container"             # 容器优化
-    CACHE = "cache"                     # 缓存优化
-    REFRESH = "refresh"                 # 刷新优化
+    UI_RENDERING = "ui_rendering"  # UI渲染优化
+    DATA_LOADING = "data_loading"  # 数据加载优化
+    MEMORY_USAGE = "memory_usage"  # 内存使用优化
+    CPU_USAGE = "cpu_usage"  # CPU使用优化
+    NETWORK_IO = "network_io"  # 网络IO优化
+    DATABASE_IO = "database_io"  # 数据库IO优化
+    CONTAINER = "container"  # 容器优化
+    CACHE = "cache"  # 缓存优化
+    REFRESH = "refresh"  # 刷新优化
 
 
 class OptimizationPriority(Enum):
@@ -135,29 +136,35 @@ class UIRenderingOptimizationStrategy(OptimizationStrategy):
 
             # 根据优化级别调整参数
             if self.config.level == OptimizationLevel.MINIMAL:
-                new_config.update({
-                    "lazy_loading": True,
-                    "component_caching": True,
-                    "render_batch_size": 10,
-                })
+                new_config.update(
+                    {
+                        "lazy_loading": True,
+                        "component_caching": True,
+                        "render_batch_size": 10,
+                    }
+                )
                 improvement = 0.15
             elif self.config.level == OptimizationLevel.BALANCED:
-                new_config.update({
-                    "lazy_loading": True,
-                    "component_caching": True,
-                    "virtual_scrolling": True,
-                    "render_batch_size": 20,
-                })
+                new_config.update(
+                    {
+                        "lazy_loading": True,
+                        "component_caching": True,
+                        "virtual_scrolling": True,
+                        "render_batch_size": 20,
+                    }
+                )
                 improvement = 0.25
             else:  # AGGRESSIVE
-                new_config.update({
-                    "lazy_loading": True,
-                    "component_caching": True,
-                    "virtual_scrolling": True,
-                    "render_batch_size": 50,
-                    "preload_components": True,
-                    "gpu_acceleration": True,
-                })
+                new_config.update(
+                    {
+                        "lazy_loading": True,
+                        "component_caching": True,
+                        "virtual_scrolling": True,
+                        "render_batch_size": 50,
+                        "preload_components": True,
+                        "gpu_acceleration": True,
+                    }
+                )
                 improvement = 0.40
 
             execution_time = time.time() - start_time
@@ -197,8 +204,9 @@ class DataLoadingOptimizationStrategy(OptimizationStrategy):
         response_threshold = self.config.thresholds.get("response_time", 1000.0)  # 1s
         throughput_threshold = self.config.thresholds.get("min_throughput", 100.0)  # 100 req/s
 
-        return (metrics.response_time > response_threshold or
-                metrics.throughput < throughput_threshold)
+        return (
+            metrics.response_time > response_threshold or metrics.throughput < throughput_threshold
+        )
 
     def optimize(
         self,
@@ -214,34 +222,40 @@ class DataLoadingOptimizationStrategy(OptimizationStrategy):
 
             # 根据优化级别调整参数
             if self.config.level == OptimizationLevel.MINIMAL:
-                new_config.update({
-                    "connection_pool_size": 10,
-                    "query_timeout": 30,
-                    "enable_caching": True,
-                    "cache_ttl": 300,
-                })
+                new_config.update(
+                    {
+                        "connection_pool_size": 10,
+                        "query_timeout": 30,
+                        "enable_caching": True,
+                        "cache_ttl": 300,
+                    }
+                )
                 improvement = 0.20
             elif self.config.level == OptimizationLevel.BALANCED:
-                new_config.update({
-                    "connection_pool_size": 20,
-                    "query_timeout": 15,
-                    "enable_caching": True,
-                    "cache_ttl": 600,
-                    "parallel_queries": True,
-                    "batch_size": 100,
-                })
+                new_config.update(
+                    {
+                        "connection_pool_size": 20,
+                        "query_timeout": 15,
+                        "enable_caching": True,
+                        "cache_ttl": 600,
+                        "parallel_queries": True,
+                        "batch_size": 100,
+                    }
+                )
                 improvement = 0.35
             else:  # AGGRESSIVE
-                new_config.update({
-                    "connection_pool_size": 50,
-                    "query_timeout": 5,
-                    "enable_caching": True,
-                    "cache_ttl": 1800,
-                    "parallel_queries": True,
-                    "batch_size": 500,
-                    "prefetch_data": True,
-                    "compression": True,
-                })
+                new_config.update(
+                    {
+                        "connection_pool_size": 50,
+                        "query_timeout": 5,
+                        "enable_caching": True,
+                        "cache_ttl": 1800,
+                        "parallel_queries": True,
+                        "batch_size": 500,
+                        "prefetch_data": True,
+                        "compression": True,
+                    }
+                )
                 improvement = 0.50
 
             execution_time = time.time() - start_time
@@ -298,31 +312,37 @@ class MemoryOptimizationStrategy(OptimizationStrategy):
 
             # 根据优化级别调整参数
             if self.config.level == OptimizationLevel.MINIMAL:
-                new_config.update({
-                    "gc_threshold": 0.7,
-                    "cache_size_limit": "100MB",
-                    "enable_memory_profiling": True,
-                })
+                new_config.update(
+                    {
+                        "gc_threshold": 0.7,
+                        "cache_size_limit": "100MB",
+                        "enable_memory_profiling": True,
+                    }
+                )
                 improvement = 0.10
             elif self.config.level == OptimizationLevel.BALANCED:
-                new_config.update({
-                    "gc_threshold": 0.6,
-                    "cache_size_limit": "50MB",
-                    "enable_memory_profiling": True,
-                    "object_pooling": True,
-                    "lazy_initialization": True,
-                })
+                new_config.update(
+                    {
+                        "gc_threshold": 0.6,
+                        "cache_size_limit": "50MB",
+                        "enable_memory_profiling": True,
+                        "object_pooling": True,
+                        "lazy_initialization": True,
+                    }
+                )
                 improvement = 0.20
             else:  # AGGRESSIVE
-                new_config.update({
-                    "gc_threshold": 0.5,
-                    "cache_size_limit": "25MB",
-                    "enable_memory_profiling": True,
-                    "object_pooling": True,
-                    "lazy_initialization": True,
-                    "memory_compression": True,
-                    "aggressive_gc": True,
-                })
+                new_config.update(
+                    {
+                        "gc_threshold": 0.5,
+                        "cache_size_limit": "25MB",
+                        "enable_memory_profiling": True,
+                        "object_pooling": True,
+                        "lazy_initialization": True,
+                        "memory_compression": True,
+                        "aggressive_gc": True,
+                    }
+                )
                 improvement = 0.35
 
             execution_time = time.time() - start_time
@@ -362,8 +382,7 @@ class ContainerOptimizationStrategy(OptimizationStrategy):
         cpu_threshold = self.config.thresholds.get("cpu_usage", 70.0)  # 70%
         memory_threshold = self.config.thresholds.get("memory_usage", 80.0)  # 80%
 
-        return (metrics.cpu_usage > cpu_threshold or
-                metrics.memory_usage > memory_threshold)
+        return metrics.cpu_usage > cpu_threshold or metrics.memory_usage > memory_threshold
 
     def optimize(
         self,
@@ -379,38 +398,44 @@ class ContainerOptimizationStrategy(OptimizationStrategy):
 
             # 根据优化级别调整参数
             if self.config.level == OptimizationLevel.MINIMAL:
-                new_config.update({
-                    "startup_timeout": 45,
-                    "health_check_interval": 3,
-                    "resource_limits": {
-                        "memory": "512MB",
-                        "cpu": "0.5",
-                    },
-                })
+                new_config.update(
+                    {
+                        "startup_timeout": 45,
+                        "health_check_interval": 3,
+                        "resource_limits": {
+                            "memory": "512MB",
+                            "cpu": "0.5",
+                        },
+                    }
+                )
                 improvement = 0.15
             elif self.config.level == OptimizationLevel.BALANCED:
-                new_config.update({
-                    "startup_timeout": 30,
-                    "health_check_interval": 2,
-                    "resource_limits": {
-                        "memory": "1GB",
-                        "cpu": "1.0",
-                    },
-                    "enable_container_reuse": True,
-                })
+                new_config.update(
+                    {
+                        "startup_timeout": 30,
+                        "health_check_interval": 2,
+                        "resource_limits": {
+                            "memory": "1GB",
+                            "cpu": "1.0",
+                        },
+                        "enable_container_reuse": True,
+                    }
+                )
                 improvement = 0.25
             else:  # AGGRESSIVE
-                new_config.update({
-                    "startup_timeout": 20,
-                    "health_check_interval": 1,
-                    "resource_limits": {
-                        "memory": "2GB",
-                        "cpu": "2.0",
-                    },
-                    "enable_container_reuse": True,
-                    "parallel_startup": True,
-                    "preload_images": True,
-                })
+                new_config.update(
+                    {
+                        "startup_timeout": 20,
+                        "health_check_interval": 1,
+                        "resource_limits": {
+                            "memory": "2GB",
+                            "cpu": "2.0",
+                        },
+                        "enable_container_reuse": True,
+                        "parallel_startup": True,
+                        "preload_images": True,
+                    }
+                )
                 improvement = 0.40
 
             execution_time = time.time() - start_time
@@ -508,7 +533,8 @@ class OptimizationStrategyManager:
         """根据类型获取策略"""
         with self._lock:
             return [
-                strategy for strategy in self._strategies.values()
+                strategy
+                for strategy in self._strategies.values()
                 if strategy.config.optimization_type == optimization_type
             ]
 
@@ -519,7 +545,8 @@ class OptimizationStrategyManager:
         """根据优先级获取策略"""
         with self._lock:
             return [
-                strategy for strategy in self._strategies.values()
+                strategy
+                for strategy in self._strategies.values()
                 if strategy.config.priority.value >= min_priority.value
             ]
 

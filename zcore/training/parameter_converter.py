@@ -58,13 +58,11 @@ class ParameterConverter:
         "learning_rate": "learning_rate",
         "batch": "batch_size",
         "batch_size": "batch_size",
-
         # 评估参数映射
         "eval_episodes": "evaluation_episodes",
         "evaluation_episodes": "evaluation_episodes",
         "val_split": "validation_split",
         "validation_split": "validation_split",
-
         # 系统参数映射
         "device": "device",
         "random_seed": "seed",
@@ -102,22 +100,27 @@ class ParameterConverter:
         try:
             # 1. 识别算法类型
             algorithm = ParameterConverter._identify_algorithm(
-                legacy_config, algorithm_hint,
+                legacy_config,
+                algorithm_hint,
             )
 
             # 2. 识别训练模式
             training_mode = ParameterConverter._identify_training_mode(
-                legacy_config, algorithm,
+                legacy_config,
+                algorithm,
             )
 
             # 3. 转换基础参数
             converted_params = ParameterConverter._convert_basic_params(
-                legacy_config, migration_info,
+                legacy_config,
+                migration_info,
             )
 
             # 4. 转换算法特定参数
             rl_params, sl_params = ParameterConverter._convert_algorithm_params(
-                legacy_config, algorithm, migration_info,
+                legacy_config,
+                algorithm,
+                migration_info,
             )
 
             # 4.1 提取模型/环境参数（保持 legacy 字段同时提供结构化字段）
@@ -379,8 +382,13 @@ class ParameterConverter:
         # PPO特定参数
         if algorithm == TrainingAlgorithm.PPO:
             ppo_keys = [
-                "n_steps", "gamma", "gae_lambda", "clip_range",
-                "ent_coef", "vf_coef", "max_grad_norm",
+                "n_steps",
+                "gamma",
+                "gae_lambda",
+                "clip_range",
+                "ent_coef",
+                "vf_coef",
+                "max_grad_norm",
             ]
             for key in ppo_keys:
                 if key in config:
@@ -390,8 +398,13 @@ class ParameterConverter:
         # SAC特定参数
         elif algorithm == TrainingAlgorithm.SAC:
             sac_keys = [
-                "buffer_size", "learning_starts", "tau", "gamma",
-                "train_freq", "gradient_steps", "target_update_interval",
+                "buffer_size",
+                "learning_starts",
+                "tau",
+                "gamma",
+                "train_freq",
+                "gradient_steps",
+                "target_update_interval",
             ]
             for key in sac_keys:
                 if key in config:
@@ -401,8 +414,12 @@ class ParameterConverter:
         # DQN特定参数
         elif algorithm == TrainingAlgorithm.DQN:
             dqn_keys = [
-                "buffer_size", "learning_starts", "target_update_interval",
-                "exploration_fraction", "exploration_initial_eps", "exploration_final_eps",
+                "buffer_size",
+                "learning_starts",
+                "target_update_interval",
+                "exploration_fraction",
+                "exploration_initial_eps",
+                "exploration_final_eps",
             ]
             for key in dqn_keys:
                 if key in config:
@@ -420,8 +437,14 @@ class ParameterConverter:
         sl_params = {}
 
         sl_keys = [
-            "optimizer", "loss_function", "early_stopping", "patience",
-            "min_delta", "monitor", "reduce_lr_on_plateau", "lr_scheduler",
+            "optimizer",
+            "loss_function",
+            "early_stopping",
+            "patience",
+            "min_delta",
+            "monitor",
+            "reduce_lr_on_plateau",
+            "lr_scheduler",
         ]
 
         for key in sl_keys:
@@ -456,7 +479,9 @@ class ParameterConverter:
 
         # 检查算法特定参数
         rl_algorithms = [
-            TrainingAlgorithm.PPO, TrainingAlgorithm.SAC, TrainingAlgorithm.DQN,
+            TrainingAlgorithm.PPO,
+            TrainingAlgorithm.SAC,
+            TrainingAlgorithm.DQN,
         ]
         rl_default_params = {
             TrainingAlgorithm.PPO: {
@@ -478,12 +503,24 @@ class ParameterConverter:
                 "gradient_steps": 1,
             },
         }
-        rl_known_keys = {
-            "n_steps", "gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef",
-            "max_grad_norm", "buffer_size", "learning_starts", "tau", "train_freq",
-            "gradient_steps", "target_update_interval", "exploration_fraction",
-            "exploration_initial_eps", "exploration_final_eps",
-        }
+        #        rl_known_keys = {
+        #            "n_steps",
+        #            "gamma",
+        #            "gae_lambda",
+        #            "clip_range",
+        #            "ent_coef",
+        #            "vf_coef",
+        #            "max_grad_norm",
+        #            "buffer_size",
+        #            "learning_starts",
+        #            "tau",
+        #            "train_freq",
+        #            "gradient_steps",
+        #            "target_update_interval",
+        #            "exploration_fraction",
+        #            "exploration_initial_eps",
+        #            "exploration_final_eps",
+        #        }
         if config.algorithm in rl_algorithms:
             expected_msg = (
                 f"Algorithm {config.algorithm.value} missing reinforcement learning parameters"
@@ -496,9 +533,7 @@ class ParameterConverter:
             # 判定是否为“自动填充”的默认 RL 参数（没有调用方输入）
             default_params = rl_default_params.get(config.algorithm)
             is_auto_filled = bool(
-                default_params
-                and rl_params == default_params
-                and not (legacy_keys & rl_keys)
+                default_params and rl_params == default_params and not (legacy_keys & rl_keys)
             )
 
             if not rl_params or is_auto_filled:
@@ -506,7 +541,9 @@ class ParameterConverter:
 
         if config.algorithm == TrainingAlgorithm.SUPERVISED:
             if not config.sl_params:
-                warnings.append("Supervised learning algorithm missing supervised learning parameters")
+                warnings.append(
+                    "Supervised learning algorithm missing supervised learning parameters"
+                )
 
         return warnings
 
@@ -527,7 +564,8 @@ def convert_legacy_training_config(
 
     """
     config, migration_info = ParameterConverter.convert_legacy_config(
-        legacy_config, algorithm_hint,
+        legacy_config,
+        algorithm_hint,
     )
 
     # 记录转换警告

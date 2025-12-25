@@ -2,6 +2,7 @@
 """数据验证服务实现
 实现IDataValidationService接口并包装统一验证服务以提供标准化的验证接口
 """
+
 import logging
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ class DataValidationServiceImpl(IDataValidationService):
             unified_service or validation_service_factory.create_default_service()
         )
         self._service_type = "data_validation"
+
     def get_service_type(self) -> str:
         """获取服务类型标识"""
         return self._service_type
@@ -60,7 +62,9 @@ class DataValidationServiceImpl(IDataValidationService):
                 result = self._unified_service.validate_file(data_path, data_type_str, **kwargs)
             elif path.is_dir():
                 result = self._unified_service.validate_directory(
-                    data_path, data_type_str, **kwargs,
+                    data_path,
+                    data_type_str,
+                    **kwargs,
                 )
             else:
                 result = ValidationResult(

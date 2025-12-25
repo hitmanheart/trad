@@ -3,6 +3,7 @@
 提供符合IDataManager接口的统一访问方式.
 确保向后兼容性和架构一致性.
 """
+
 from datetime import datetime
 from typing import Any
 
@@ -32,7 +33,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     def __init__(
         self,
         enhanced_manager: UnifiedDataManager | None = None,
-        cache_manager = None,
+        cache_manager=None,
         validation_provider: Any = None,
         config_manager=None,
         **kwargs,
@@ -47,11 +48,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             **kwargs: 其他初始化参数
 
         """
-        config = (
-            config_manager.get_config("enhanced_data_manager", {})
-            if config_manager
-            else None
-        )
+        config = config_manager.get_config("enhanced_data_manager", {}) if config_manager else None
         super().__init__("enhanced_data_manager", config=config)
 
         # 迁移期兼容：保留 config_manager 引用，但不向基类透传未知参数
@@ -65,6 +62,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             # 通过DI容器获取UnifiedDataManager实例
             try:
                 from zinfra.di.service_locator import get_service_locator
+
                 service_locator = get_service_locator()
                 self._enhanced_manager = service_locator.get_service("unified_data_manager")
             except Exception as e:
@@ -77,6 +75,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         else:
             try:
                 from zinfra.di.service_locator import get_service_locator
+
                 service_locator = get_service_locator()
                 self._cache_manager = service_locator.get_service("cache_manager")
             except Exception as e:
@@ -122,6 +121,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     def _generate_trace_id(self) -> str:
         """生成追踪ID"""
         import uuid
+
         return str(uuid.uuid4())
 
     def get_available_symbols(self, data_type: str = "stock") -> list[str]:
@@ -203,7 +203,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 end_date = end_date.strftime("%Y-%m-%d")
 
             return self._enhanced_manager.load_stock_data(
-                symbol=symbol, start_date=start_date, end_date=end_date, **kwargs,
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                **kwargs,
             )
         except Exception as e:
             self.logger.error(
@@ -249,7 +252,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
 
             # 使用现有数据加载器获取指数数据
             return self._enhanced_manager.data_loader.load_index_data(
-                symbol=index_code, start_date=start_date, end_date=end_date, **kwargs,
+                symbol=index_code,
+                start_date=start_date,
+                end_date=end_date,
+                **kwargs,
             )
         except Exception as e:
             self.logger.error(
@@ -266,7 +272,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return None
 
     def get_financial_data(
-        self, symbol: str, report_type: str = "annual", **kwargs,
+        self,
+        symbol: str,
+        report_type: str = "annual",
+        **kwargs,
     ) -> pd.DataFrame | None:
         """获取财务数据
 
@@ -329,7 +338,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 end_date = end_date.strftime("%Y-%m-%d")
 
             return self._enhanced_manager.load_stock_pool_data(
-                symbols=symbols, start_date=start_date, end_date=end_date, **kwargs,
+                symbols=symbols,
+                start_date=start_date,
+                end_date=end_date,
+                **kwargs,
             )
         except Exception as e:
             self.logger.error(
@@ -433,6 +445,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
 
         """
         import warnings
+
         warnings.warn(
             "validate_data方法已弃用，请使用get_validation_service()",
             DeprecationWarning,
@@ -530,7 +543,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 if hasattr(self._enhanced_manager, "health_check"):
                     enhanced_health = self._enhanced_manager.health_check()
                     health_info["enhanced_manager_status"] = enhanced_health.get(
-                        "status", "unknown",
+                        "status",
+                        "unknown",
                     )
                 else:
                     health_info["enhanced_manager_status"] = "healthy"

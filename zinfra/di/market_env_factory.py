@@ -45,6 +45,7 @@ class MarketEnvJudgeAdapter(IMarketEnvJudge):
         """创建MarketEnvJudgeService实例，使用服务注册机制避免循环依赖"""
         try:
             from share.di import get_global_registry
+
             registry = get_global_registry()
             service = registry.get_service("market_env_judge_service")
             if service:

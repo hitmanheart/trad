@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Generic, TypeVar
 
-T = TypeVar('T')
+T = TypeVar("T")
 
 
 class ServiceType(Enum):
     """服务类型枚举"""
+
     DATA_MANAGER = "data_manager"
     CONFIG_MANAGER = "config_manager"
     CACHE_MANAGER = "cache_manager"
@@ -29,6 +30,7 @@ class ServiceType(Enum):
 
 class ServiceLifecycleState(Enum):
     """服务生命周期状态"""
+
     REGISTERED = "registered"
     INITIALIZING = "initializing"
     ACTIVE = "active"
@@ -40,6 +42,7 @@ class ServiceLifecycleState(Enum):
 @dataclass
 class ServiceRegistration(Generic[T]):
     """服务注册信息"""
+
     service_type: ServiceType
     name: str | None
     factory: Callable[[], T]

@@ -3,6 +3,7 @@
 基于现有DataValidationFramework实现统一数据验证服务
 提供可插拔的验证规则系统和缓存机制
 """
+
 import hashlib
 import json
 import logging
@@ -48,9 +49,7 @@ class ValidationCache:
         context_dict = {
             "data_type": context.data_type,
             "validation_level": (
-                context.validation_level.value
-                if context.validation_level
-                else "NORMAL"
+                context.validation_level.value if context.validation_level else "NORMAL"
             ),
         }
         context_str = json.dumps(context_dict, sort_keys=True)
@@ -145,7 +144,9 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
         return hashlib.md5(hash_input.encode()).hexdigest()
 
     def _apply_custom_rules(
-        self, data: pd.DataFrame, context: ValidationContext,
+        self,
+        data: pd.DataFrame,
+        context: ValidationContext,
     ) -> list[ValidationIssue]:
         """应用自定义验证规则"""
         issues = []
@@ -163,7 +164,9 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
         return issues
 
     def validate_dataframe(
-        self, data: pd.DataFrame, context: ValidationContext,
+        self,
+        data: pd.DataFrame,
+        context: ValidationContext,
     ) -> ValidationReport:
         """验证DataFrame数据"""
         start_time = time.time()
@@ -193,7 +196,9 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
 
             # 执行验证
             validation_result = self.validation_framework.validate_dataframe(
-                data, context.data_type, self.validation_level,
+                data,
+                context.data_type,
+                self.validation_level,
             )
 
             # 应用自定义规则
@@ -204,14 +209,12 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
 
             # 创建验证报告
             # 计算错误和警告数量
-            error_count = len([
-                issue for issue in all_issues
-                if issue.level == ValidationResult.ERROR
-            ])
-            warning_count = len([
-                issue for issue in all_issues
-                if issue.level == ValidationResult.WARNING
-            ])
+            error_count = len(
+                [issue for issue in all_issues if issue.level == ValidationResult.ERROR]
+            )
+            warning_count = len(
+                [issue for issue in all_issues if issue.level == ValidationResult.WARNING]
+            )
 
             report = ValidationReport(
                 is_valid=error_count == 0,

@@ -8,6 +8,7 @@ import ast
 import os
 import sys
 from pathlib import Path
+from typing import Any, Dict, List
 
 
 class ImportPathChecker:
@@ -133,7 +134,7 @@ class ImportPathChecker:
 
         if results["issues"]:
             # 按类型分组
-            by_type = {}
+            by_type: Dict[str, List[dict[str, Any]]] = {}
             for issue in results["issues"]:
                 issue_type = issue["type"]
                 if issue_type not in by_type:

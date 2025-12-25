@@ -38,7 +38,7 @@ class AuditServiceAdapter(IAuditService):
         level: AuditLevel = AuditLevel.MEDIUM,
         details: dict[str, Any] | None = None,
         trace_id: str | None = None,
-        **kwargs: Any
+        **kwargs: Any,
     ) -> None:
         """Log audit event."""
         # Convert share.interfaces AuditLevel to zinfra.base AuditLevel if needed
@@ -49,7 +49,7 @@ class AuditServiceAdapter(IAuditService):
             AuditLevel.LOW: InfraAuditLevel.INFO,
             AuditLevel.MEDIUM: InfraAuditLevel.WARNING,
             AuditLevel.HIGH: InfraAuditLevel.ERROR,
-            AuditLevel.CRITICAL: InfraAuditLevel.CRITICAL
+            AuditLevel.CRITICAL: InfraAuditLevel.CRITICAL,
         }
 
         # Map actions
@@ -59,7 +59,7 @@ class AuditServiceAdapter(IAuditService):
             AuditAction.UPDATE: InfraAuditAction.UPDATE,
             AuditAction.DELETE: InfraAuditAction.DELETE,
             AuditAction.EXECUTE: InfraAuditAction.EXECUTE,
-            AuditAction.ACCESS: InfraAuditAction.ACCESS
+            AuditAction.ACCESS: InfraAuditAction.ACCESS,
         }
 
         infra_level = level_mapping.get(level, InfraAuditLevel.INFO)
@@ -72,24 +72,24 @@ class AuditServiceAdapter(IAuditService):
         if kwargs:
             audit_details.update(kwargs)
         if trace_id:
-            audit_details['trace_id'] = trace_id
+            audit_details["trace_id"] = trace_id
 
         self._audit_logger.log(
             action=infra_action,
             resource=resource,
             user_id=user_id,
             level=infra_level,
-            details=audit_details
+            details=audit_details,
         )
 
     def start_audit_session(self, session_id: str, user_id: str | None = None) -> str:
         """Start audit session."""
         trace_id = self.generate_trace_id()
         session_info = {
-            'session_id': session_id,
-            'user_id': user_id,
-            'start_time': datetime.now().isoformat(),
-            'trace_id': trace_id
+            "session_id": session_id,
+            "user_id": user_id,
+            "start_time": datetime.now().isoformat(),
+            "trace_id": trace_id,
         }
         self._active_sessions[trace_id] = session_info
 
@@ -100,7 +100,7 @@ class AuditServiceAdapter(IAuditService):
             user_id=user_id,
             level=AuditLevel.LOW,
             trace_id=trace_id,
-            event="session_start"
+            event="session_start",
         )
 
         return trace_id
@@ -109,29 +109,25 @@ class AuditServiceAdapter(IAuditService):
         """End audit session."""
         if trace_id in self._active_sessions:
             session_info = self._active_sessions[trace_id]
-            session_info['end_time'] = datetime.now().isoformat()
-            session_info['status'] = status
+            session_info["end_time"] = datetime.now().isoformat()
+            session_info["status"] = status
 
             # Log session end
             self.log_audit(
                 action=AuditAction.ACCESS,
                 resource=f"session:{session_info['session_id']}",
-                user_id=session_info.get('user_id'),
+                user_id=session_info.get("user_id"),
                 level=AuditLevel.LOW,
                 trace_id=trace_id,
                 event="session_end",
-                status=status
+                status=status,
             )
 
             # Remove from active sessions
             del self._active_sessions[trace_id]
 
     def log_performance_audit(
-        self,
-        operation: str,
-        duration_ms: float,
-        trace_id: str | None = None,
-        **kwargs: Any
+        self, operation: str, duration_ms: float, trace_id: str | None = None, **kwargs: Any
     ) -> None:
         """Log performance audit."""
         self.log_audit(
@@ -141,7 +137,7 @@ class AuditServiceAdapter(IAuditService):
             trace_id=trace_id,
             duration_ms=duration_ms,
             event_type="performance",
-            **kwargs
+            **kwargs,
         )
 
     def log_security_audit(
@@ -151,15 +147,12 @@ class AuditServiceAdapter(IAuditService):
         user_id: str | None = None,
         ip_address: str | None = None,
         trace_id: str | None = None,
-        **kwargs: Any
+        **kwargs: Any,
     ) -> None:
         """Log security audit."""
-        audit_details = {
-            'event_type': 'security',
-            'security_event': event
-        }
+        audit_details = {"event_type": "security", "security_event": event}
         if ip_address:
-            audit_details['ip_address'] = ip_address
+            audit_details["ip_address"] = ip_address
         audit_details.update(kwargs)
 
         self.log_audit(
@@ -168,7 +161,7 @@ class AuditServiceAdapter(IAuditService):
             user_id=user_id,
             level=level,
             trace_id=trace_id,
-            details=audit_details
+            details=audit_details,
         )
 
     def get_audit_context(self) -> dict[str, Any]:
@@ -191,7 +184,7 @@ class AuditServiceAdapter(IAuditService):
         resource: str | None = None,
         action: AuditAction | None = None,
         level: AuditLevel | None = None,
-        limit: int = 100
+        limit: int = 100,
     ) -> list[dict[str, Any]]:
         """Get audit records with filters."""
         # Get records from audit logger
@@ -209,12 +202,16 @@ class AuditServiceAdapter(IAuditService):
 
             # Convert to dict format
             record_dict = {
-                'timestamp': record.timestamp,
-                'action': record.action.value if hasattr(record.action, 'value') else str(record.action),
-                'resource': record.resource,
-                'user_id': record.user_id,
-                'level': record.level.value if hasattr(record.level, 'value') else str(record.level),
-                'details': record.details or {}
+                "timestamp": record.timestamp,
+                "action": record.action.value
+                if hasattr(record.action, "value")
+                else str(record.action),
+                "resource": record.resource,
+                "user_id": record.user_id,
+                "level": record.level.value
+                if hasattr(record.level, "value")
+                else str(record.level),
+                "details": record.details or {},
             }
             filtered_records.append(record_dict)
 
@@ -234,12 +231,14 @@ class AuditServiceAdapter(IAuditService):
 
             if format.lower() == "json":
                 import json
-                with open(file_path, 'w', encoding='utf-8') as f:
+
+                with open(file_path, "w", encoding="utf-8") as f:
                     json.dump(records, f, indent=2, ensure_ascii=False)
             else:
                 # Default to JSON if format not supported
                 import json
-                with open(file_path, 'w', encoding='utf-8') as f:
+
+                with open(file_path, "w", encoding="utf-8") as f:
                     json.dump(records, f, indent=2, ensure_ascii=False)
 
             return True

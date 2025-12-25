@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""运行单个测试文件并显示结果
-"""
+"""运行单个测试文件并显示结果"""
 
 import os
 import subprocess
@@ -8,8 +7,7 @@ import sys
 
 
 def run_test_in_docker(test_file):
-    """在Docker容器中运行测试
-    """
+    """在Docker容器中运行测试"""
     try:
         # 构建命令
         cmd = [
@@ -29,8 +27,7 @@ def run_test_in_docker(test_file):
 
         # 执行命令
         result = subprocess.run(
-            cmd, check=False, cwd=os.getcwd(),
-            capture_output=True, text=True, timeout=60
+            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=60
         )
 
         # 打印输出

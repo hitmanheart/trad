@@ -140,10 +140,13 @@ class RollbackManager:
         # 加载现有回滚点
         self._load_rollback_points()
 
-    def create_rollback_point(self, description: str,
-                            backup_type: BackupType = BackupType.FULL,
-                            include_config: bool = True,
-                            migration_state: dict[str, Any] = None) -> str:
+    def create_rollback_point(
+        self,
+        description: str,
+        backup_type: BackupType = BackupType.FULL,
+        include_config: bool = True,
+        migration_state: dict[str, Any] = None,
+    ) -> str:
         """创建回滚点"""
         logger.info(f"创建回滚点: {description}")
 
@@ -187,9 +190,9 @@ class RollbackManager:
             logger.error(f"创建回滚点失败: {e}")
             raise
 
-    def rollback_to_point(self, point_id: str,
-                         verify_before: bool = True,
-                         dry_run: bool = None) -> RollbackResult:
+    def rollback_to_point(
+        self, point_id: str, verify_before: bool = True, dry_run: bool = None
+    ) -> RollbackResult:
         """回滚到指定点"""
         if dry_run is None:
             dry_run = self.config.dry_run_first
@@ -420,7 +423,9 @@ class RollbackManager:
 
                 # 先恢复到临时目录
                 if not self._restore_files_to_directory(
-                    rollback_point.backup_info, temp_path, dry_run,
+                    rollback_point.backup_info,
+                    temp_path,
+                    dry_run,
                 ):
                     return False
 
@@ -483,8 +488,9 @@ class RollbackManager:
             logger.error(f"文件恢复失败: {e}")
             return False
 
-    def _restore_files_to_directory(self, backup_info: BackupInfo,
-                                  target_dir: Path, dry_run: bool) -> bool:
+    def _restore_files_to_directory(
+        self, backup_info: BackupInfo, target_dir: Path, dry_run: bool
+    ) -> bool:
         """恢复文件到指定目录"""
         try:
             backup_path = Path(backup_info.backup_path)
@@ -608,6 +614,7 @@ class RollbackManager:
         try:
             # 捕获环境变量
             import os
+
             config_snapshot["environment"] = dict(os.environ)
 
             # 捕获配置文件
@@ -756,7 +763,7 @@ class RollbackManager:
 
             # 删除超出数量限制的回滚点
             if len(sorted_points) > self.config.max_backup_count:
-                points_to_remove = sorted_points[self.config.max_backup_count:]
+                points_to_remove = sorted_points[self.config.max_backup_count :]
 
                 for point in points_to_remove:
                     self._remove_rollback_point(point.point_id)
@@ -799,17 +806,20 @@ class RollbackManager:
         """列出所有回滚点"""
         points = []
 
-        for point in sorted(self.rollback_points.values(),
-                          key=lambda p: p.created_at, reverse=True):
-            points.append({
-                "point_id": point.point_id,
-                "created_at": point.created_at.isoformat(),
-                "description": point.description,
-                "backup_type": point.backup_info.backup_type.value,
-                "backup_size": point.backup_info.size_bytes,
-                "file_count": point.backup_info.file_count,
-                "is_current": point.point_id == self.current_rollback_point,
-            })
+        for point in sorted(
+            self.rollback_points.values(), key=lambda p: p.created_at, reverse=True
+        ):
+            points.append(
+                {
+                    "point_id": point.point_id,
+                    "created_at": point.created_at.isoformat(),
+                    "description": point.description,
+                    "backup_type": point.backup_info.backup_type.value,
+                    "backup_size": point.backup_info.size_bytes,
+                    "file_count": point.backup_info.file_count,
+                    "is_current": point.point_id == self.current_rollback_point,
+                }
+            )
 
         return points
 

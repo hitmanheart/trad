@@ -144,7 +144,10 @@ class TrainingCoordinator:
 
             task_id, task_type, params = task
             self.running_tasks[task_id] = self.executor.submit(
-                self._run_training_task, task_id, task_type, params,
+                self._run_training_task,
+                task_id,
+                task_type,
+                params,
             )
             self.running_tasks[task_id].add_done_callback(
                 lambda future: self._task_completed(task_id, future),
@@ -206,7 +209,10 @@ class TrainingCoordinator:
             replace_existing=True,
         )
         self.scheduler.add_job(
-            self._process_queues, "interval", seconds=10, id="queue_processor_job",
+            self._process_queues,
+            "interval",
+            seconds=10,
+            id="queue_processor_job",
         )
         self.scheduler.start()
         logger.info("Training scheduler started.")

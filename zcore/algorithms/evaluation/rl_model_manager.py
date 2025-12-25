@@ -14,8 +14,7 @@ HAS_SB3_SUPPORT = False
 try:
     HAS_SB3_SUPPORT = True
     # 算法映射
-    ALGORITHM_MAP = {
-    }
+    ALGORITHM_MAP = {}
 except ImportError:
     HAS_SB3_SUPPORT = False
     BaseAlgorithm = object
@@ -105,7 +104,10 @@ class RLModelManager:
             return self._create_mock_model(config)
 
     def save_model(
-        self, model: Any, save_path: str | Path, config: Any | None = None,
+        self,
+        model: Any,
+        save_path: str | Path,
+        config: Any | None = None,
     ) -> bool:
         """保存模型
 
@@ -136,14 +138,18 @@ class RLModelManager:
                         # 安全导入pandas
                         try:
                             import pandas as pd
+
                             save_timestamp = pd.Timestamp.now().isoformat()
                         except ImportError:
                             from datetime import datetime
+
                             save_timestamp = datetime.now().isoformat()
 
                         metadata = {
                             "algorithm_type": getattr(
-                                algorithm_type_attr, "value", algorithm_type_attr,
+                                algorithm_type_attr,
+                                "value",
+                                algorithm_type_attr,
                             ),
                             "model_params": model_params_attr,
                             "training_params": training_params_attr,
@@ -322,6 +328,7 @@ class RLModelManager:
                             from zcore.algorithms.evaluation.rl_feature_extractors import (
                                 get_feature_extractor_class,
                             )
+
                             extractor_class = get_feature_extractor_class(extractor_name)
                             policy_kwargs["features_extractor_class"] = extractor_class
                             self.logger.info(f"成功加载自定义特征提取器: {extractor_name}")
@@ -345,9 +352,11 @@ class RLModelManager:
             # 安全导入pandas
             try:
                 import pandas as pd
+
                 created_at = pd.Timestamp.now()
             except ImportError:
                 from datetime import datetime
+
                 created_at = datetime.now()
 
             self._model_metadata[model_id] = {
@@ -367,7 +376,9 @@ class RLModelManager:
             return self._create_mock_model(None)  # 传递None而不是config
 
     def create_model_ensemble(
-        self, config: Any, env: Any = None,
+        self,
+        config: Any,
+        env: Any = None,
     ) -> dict[str, Any]:
         """创建多模型对比
 
@@ -462,6 +473,7 @@ class ModelWrapper:
         # 安全导入numpy
         try:
             import numpy as np
+
             action = np.random.randn(1)
         except ImportError:
             action = [0.0]  # 默认动作
@@ -496,6 +508,7 @@ class MockRLModel:
         # 安全导入numpy
         try:
             import numpy as np
+
             if isinstance(observation, np.ndarray):
                 action_dim = 1
             else:
@@ -511,6 +524,7 @@ class MockRLModel:
         except ImportError:
             # 如果没有numpy，使用基本Python
             import random
+
             if deterministic:
                 random.seed(42)
                 action = [random.random()]

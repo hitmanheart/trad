@@ -116,7 +116,8 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         # 缺失时应 fail-fast，避免静默降级。
         if fund_analyzer is None:
             raise RuntimeError(
-                "fund_analyzer is required; inject a concrete FundBehaviorAnalyzer from service layer.",
+                "fund_analyzer is required; inject a concrete FundBehaviorAnalyzer "
+                "from service layer.",
             )
         if data_manager is None:
             raise RuntimeError(

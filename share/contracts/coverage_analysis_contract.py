@@ -24,7 +24,7 @@ class DateRange:
     """日期范围"""
 
     start: str  # YYYY-MM-DD
-    end: str    # YYYY-MM-DD
+    end: str  # YYYY-MM-DD
     trading_days: int = 0  # 交易日天数
     calendar_days: int = 0  # 自然日天数
 
@@ -103,17 +103,17 @@ class AccurateSymbolCoverage:
 
     # 准确性指标
     expected_trading_days: int  # 基于交易日历的预期天数
-    actual_trading_days: int    # 实际覆盖的交易日天数
-    coverage_ratio: float       # 覆盖率 = actual / expected
+    actual_trading_days: int  # 实际覆盖的交易日天数
+    coverage_ratio: float  # 覆盖率 = actual / expected
 
     # 质量指标
-    data_quality_score: float   # 整体数据质量评分 0-1
-    completeness_score: float   # 完整性评分 0-1
-    consistency_score: float    # 一致性评分 0-1
+    data_quality_score: float  # 整体数据质量评分 0-1
+    completeness_score: float  # 完整性评分 0-1
+    consistency_score: float  # 一致性评分 0-1
 
     # 业务指标
-    business_readiness: str     # "ready", "partial", "insufficient"
-    recommended_action: str     # "none", "download_gaps", "quality_check"
+    business_readiness: str  # "ready", "partial", "insufficient"
+    recommended_action: str  # "none", "download_gaps", "quality_check"
 
     # 元数据
     baseline_version: str = "unknown"
@@ -171,8 +171,8 @@ class AccurateDataTypeCoverage:
 
     # 质量指标
     overall_quality_score: float
-    symbols_ready_count: int      # business_readiness = "ready" 的符号数
-    symbols_partial_count: int    # business_readiness = "partial" 的符号数
+    symbols_ready_count: int  # business_readiness = "ready" 的符号数
+    symbols_partial_count: int  # business_readiness = "partial" 的符号数
     symbols_insufficient_count: int  # business_readiness = "insufficient" 的符号数
 
     # 缺口汇总
@@ -315,25 +315,20 @@ class CoverageAnalysisError(Exception):
     """覆盖率分析基础异常"""
 
 
-
 class InvalidParameterError(CoverageAnalysisError):
     """无效参数异常"""
-
 
 
 class DataBaselineUnavailableError(CoverageAnalysisError):
     """数据基线不可用异常"""
 
 
-
 class CalendarServiceUnavailableError(CoverageAnalysisError):
     """交易日历服务不可用异常"""
 
 
-
 class CoverageAnalysisTimeoutError(CoverageAnalysisError):
     """覆盖率分析超时异常"""
-
 
 
 # 向后兼容性规范
@@ -353,12 +348,14 @@ class LegacyCoverageFormat:
         """从准确覆盖率转换为旧格式"""
         legacy_ranges = []
         for coverage_range in accurate.covered_ranges:
-            legacy_ranges.append({
-                "start": coverage_range.date_range.start,
-                "end": coverage_range.date_range.end,
-                "records": coverage_range.records_count,
-                "file_path": coverage_range.file_paths[0] if coverage_range.file_paths else "",
-            })
+            legacy_ranges.append(
+                {
+                    "start": coverage_range.date_range.start,
+                    "end": coverage_range.date_range.end,
+                    "records": coverage_range.records_count,
+                    "file_path": coverage_range.file_paths[0] if coverage_range.file_paths else "",
+                }
+            )
 
         return cls(
             symbol=accurate.symbol,

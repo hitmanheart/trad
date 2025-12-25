@@ -45,6 +45,7 @@ def execute_pending_tasks():
 
     # 等待任务完成
     import time
+
     max_wait = 300  # 最多等待5分钟
 
     for i in range(max_wait):
@@ -58,7 +59,9 @@ def execute_pending_tasks():
             current_step = task.get("current_step", "")
 
             if status == "running":
-                print(f"\r⏳ 任务执行中: {progress}% - {current_step}".ljust(100), end="", flush=True)
+                print(
+                    f"\r⏳ 任务执行中: {progress}% - {current_step}".ljust(100), end="", flush=True
+                )
             elif status == "completed":
                 print("\n\n✅ 任务执行完成！")
                 print(f"   耗时: {i} 秒")
@@ -76,6 +79,7 @@ def execute_pending_tasks():
     print("\n" + "=" * 70)
     print("任务执行结束")
     print("=" * 70)
+
 
 if __name__ == "__main__":
     execute_pending_tasks()

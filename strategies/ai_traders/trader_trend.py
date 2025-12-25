@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""趋势交易者策略模块
-"""
+"""趋势交易者策略模块"""
 
 import logging
 from typing import Any
@@ -175,7 +174,11 @@ class TraderTrend:
         return signals
 
     def _calculate_macd(
-        self, prices: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9,
+        self,
+        prices: pd.Series,
+        fast: int = 12,
+        slow: int = 26,
+        signal: int = 9,
     ) -> tuple:
         """计算MACD指标"""
         try:
@@ -191,7 +194,9 @@ class TraderTrend:
             return pd.Series(dtype=float), pd.Series(dtype=float)
 
     def _combine_signals(
-        self, trend_signals: dict[str, float], momentum_signals: dict[str, float],
+        self,
+        trend_signals: dict[str, float],
+        momentum_signals: dict[str, float],
     ) -> dict[str, Any]:
         """组合信号生成最终决策"""
         try:

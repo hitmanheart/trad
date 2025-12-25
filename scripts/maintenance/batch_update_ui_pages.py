@@ -24,6 +24,7 @@ UI_PAGE_FILES = [
     "zui/pages/backtest_training/btp_main.py",
 ]
 
+
 def update_ui_page(filepath: Path) -> tuple[bool, str]:
     """更新单个UI页面文件
 
@@ -31,15 +32,15 @@ def update_ui_page(filepath: Path) -> tuple[bool, str]:
         (success, message)
     """
     try:
-        with open(filepath, encoding='utf-8') as f:
+        with open(filepath, encoding="utf-8") as f:
             content = f.read()
 
         original_content = content
 
         # Step 1: 添加LifecycleHooksMixin导入
-        if 'from zinfra.base.lifecycle_hooks_mixin import LifecycleHooksMixin' not in content:
+        if "from zinfra.base.lifecycle_hooks_mixin import LifecycleHooksMixin" not in content:
             # 找到from zui.base 或 from zinfra 导入位置
-            import_pattern = r'(from zinfra\..*?import.*?\n|from zui\.base.*?import.*?\n)'
+            import_pattern = r"(from zinfra\..*?import.*?\n|from zui\.base.*?import.*?\n)"
             matches = list(re.finditer(import_pattern, content))
 
             if matches:
@@ -47,51 +48,51 @@ def update_ui_page(filepath: Path) -> tuple[bool, str]:
                 last_match = matches[-1]
                 insert_pos = last_match.end()
                 content = (
-                    content[:insert_pos] +
-                    'from zinfra.base.lifecycle_hooks_mixin import LifecycleHooksMixin\n' +
-                    content[insert_pos:]
+                    content[:insert_pos]
+                    + "from zinfra.base.lifecycle_hooks_mixin import LifecycleHooksMixin\n"
+                    + content[insert_pos:]
                 )
 
         # Step 2: 修改class声明，添加LifecycleHooksMixin
         # 匹配 class XXXPage(BasePage): 或 class XXXPage(OtherBase, BasePage):
-        class_pattern = r'class\s+(\w+Page)\s*\((.*?BasePage.*?)\):'
+        class_pattern = r"class\s+(\w+Page)\s*\((.*?BasePage.*?)\):"
 
         def replace_class_declaration(match):
             class_name = match.group(1)
             bases = match.group(2).strip()
 
             # 如果已经包含LifecycleHooksMixin，不修改
-            if 'LifecycleHooksMixin' in bases:
+            if "LifecycleHooksMixin" in bases:
                 return match.group(0)
 
             # 在BasePage前添加LifecycleHooksMixin
-            new_bases = f'LifecycleHooksMixin, {bases}'
-            return f'class {class_name}({new_bases}):'
+            new_bases = f"LifecycleHooksMixin, {bases}"
+            return f"class {class_name}({new_bases}):"
 
         content = re.sub(class_pattern, replace_class_declaration, content)
 
         # Step 3: 删除5个空的生命周期钩子方法
         lifecycle_methods = [
-            '_pre_initialize',
-            '_post_initialize',
-            '_pre_start',
-            '_post_start',
-            '_pre_stop',
+            "_pre_initialize",
+            "_post_initialize",
+            "_pre_start",
+            "_post_start",
+            "_pre_stop",
         ]
 
         for method in lifecycle_methods:
             # 匹配空方法定义 (包括文档字符串但只有pass)
             # 匹配模式：def _pre_initialize(self) -> None:\n    """xxx"""\n    pass
             pattern = rf'    def {method}\(self\) -> None:\n        """.*?"""\n        pass\n\n'
-            content = re.sub(pattern, '', content, flags=re.DOTALL)
+            content = re.sub(pattern, "", content, flags=re.DOTALL)
 
             # 也匹配没有文档字符串的版本
-            pattern = rf'    def {method}\(self\) -> None:\n        pass\n\n'
-            content = re.sub(pattern, '', content)
+            pattern = rf"    def {method}\(self\) -> None:\n        pass\n\n"
+            content = re.sub(pattern, "", content)
 
         # Step 4: 写回文件
         if content != original_content:
-            with open(filepath, 'w', encoding='utf-8') as f:
+            with open(filepath, "w", encoding="utf-8") as f:
                 f.write(content)
             return True, "Updated successfully"
         else:

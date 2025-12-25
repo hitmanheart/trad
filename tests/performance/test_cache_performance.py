@@ -121,7 +121,9 @@ class TestCachePerformance:
         strategy_duration = time.perf_counter() - start_time
 
         # Performance assertions
-        assert strategy_duration < 0.5, f"Strategy retrieval took too long: {strategy_duration:.3f}s"
+        assert strategy_duration < 0.5, (
+            f"Strategy retrieval took too long: {strategy_duration:.3f}s"
+        )
 
         # Record performance metrics
         self.performance_metrics["strategy_manager_ops_per_sec"] = operations / strategy_duration
@@ -170,11 +172,15 @@ class TestCachePerformance:
             thread_durations.append(results_queue.get())
 
         # Performance assertions
-        assert overall_duration < 5.0, f"Concurrent operations took too long: {overall_duration:.3f}s"
+        assert overall_duration < 5.0, (
+            f"Concurrent operations took too long: {overall_duration:.3f}s"
+        )
         assert len(thread_durations) == thread_count, "Some threads did not complete"
 
         avg_thread_duration = statistics.mean(thread_durations)
-        assert avg_thread_duration < 2.0, f"Average thread duration too long: {avg_thread_duration:.3f}s"
+        assert avg_thread_duration < 2.0, (
+            f"Average thread duration too long: {avg_thread_duration:.3f}s"
+        )
 
         # Record concurrent performance metrics
         total_operations = thread_count * operations_per_thread * 2  # get + set
@@ -227,24 +233,44 @@ class TestCachePerformance:
 
         # Check performance regression
         if "adapter_get_ops_per_sec" in self.performance_metrics:
-            assert self.performance_metrics["adapter_get_ops_per_sec"] >= performance_baselines["min_adapter_get_ops_per_sec"], \
+            assert (
+                self.performance_metrics["adapter_get_ops_per_sec"]
+                >= performance_baselines["min_adapter_get_ops_per_sec"]
+            ), (
                 f"Get operation performance regression: {self.performance_metrics['adapter_get_ops_per_sec']:.0f} < {performance_baselines['min_adapter_get_ops_per_sec']}"
+            )
 
         if "adapter_set_ops_per_sec" in self.performance_metrics:
-            assert self.performance_metrics["adapter_set_ops_per_sec"] >= performance_baselines["min_adapter_set_ops_per_sec"], \
+            assert (
+                self.performance_metrics["adapter_set_ops_per_sec"]
+                >= performance_baselines["min_adapter_set_ops_per_sec"]
+            ), (
                 f"Set operation performance regression: {self.performance_metrics['adapter_set_ops_per_sec']:.0f} < {performance_baselines['min_adapter_set_ops_per_sec']}"
+            )
 
         if "data_manager_cached_ops_per_sec" in self.performance_metrics:
-            assert self.performance_metrics["data_manager_cached_ops_per_sec"] >= performance_baselines["min_data_manager_cached_ops_per_sec"], \
+            assert (
+                self.performance_metrics["data_manager_cached_ops_per_sec"]
+                >= performance_baselines["min_data_manager_cached_ops_per_sec"]
+            ), (
                 f"Data manager cache performance regression: {self.performance_metrics['data_manager_cached_ops_per_sec']:.0f} < {performance_baselines['min_data_manager_cached_ops_per_sec']}"
+            )
 
         if "adapter_hit_rate" in self.cache_hit_rates:
-            assert self.cache_hit_rates["adapter_hit_rate"] >= performance_baselines["min_cache_hit_rate"], \
+            assert (
+                self.cache_hit_rates["adapter_hit_rate"]
+                >= performance_baselines["min_cache_hit_rate"]
+            ), (
                 f"Cache hit rate regression: {self.cache_hit_rates['adapter_hit_rate']:.2%} < {performance_baselines['min_cache_hit_rate']:.2%}"
+            )
 
         if "memory_increase_mb" in self.performance_metrics:
-            assert self.performance_metrics["memory_increase_mb"] <= performance_baselines["max_memory_increase_mb"], \
+            assert (
+                self.performance_metrics["memory_increase_mb"]
+                <= performance_baselines["max_memory_increase_mb"]
+            ), (
                 f"Memory usage regression: {self.performance_metrics['memory_increase_mb']:.2f}MB > {performance_baselines['max_memory_increase_mb']}MB"
+            )
 
     def teardown_method(self):
         """Test cleanup"""
@@ -254,6 +280,8 @@ class TestCachePerformance:
         if self.cache_hit_rates:
             print(f"Cache hit rates: {self.cache_hit_rates}")
 
+
 if __name__ == "__main__":
     import pytest
+
     pytest.main([__file__, "-v"])

@@ -22,10 +22,9 @@ class ServiceFactoryAdapter:
         self._service_configs = {}
         self._service_instances = {}
 
-    def register_service(self,
-                        service_type: str,
-                        service_class: type,
-                        config: dict[str, Any] | None = None) -> None:
+    def register_service(
+        self, service_type: str, service_class: type, config: dict[str, Any] | None = None
+    ) -> None:
         """注册服务类型
 
         Args:
@@ -44,9 +43,7 @@ class ServiceFactoryAdapter:
         if config:
             self._service_configs[service_type] = config
 
-    def create_service(self,
-                      service_type: str,
-                      config: dict[str, Any] | None = None) -> Any:
+    def create_service(self, service_type: str, config: dict[str, Any] | None = None) -> Any:
         """创建服务实例
 
         Args:
@@ -79,13 +76,9 @@ class ServiceFactoryAdapter:
             return service_instance
 
         except Exception as e:
-            raise ServiceCreationError(
-                f"创建服务失败: {service_type} -> {e}"
-            ) from e
+            raise ServiceCreationError(f"创建服务失败: {service_type} -> {e}") from e
 
-    def get_service(self,
-                   service_type: str,
-                   config: dict[str, Any] | None = None) -> Any:
+    def get_service(self, service_type: str, config: dict[str, Any] | None = None) -> Any:
         """获取服务实例（单例模式）
 
         Args:
@@ -140,14 +133,12 @@ class ServiceFactoryAdapter:
         return service_type in self._service_registry
 
     def clear_services(self) -> None:
-        """清除所有服务注册和实例
-        """
+        """清除所有服务注册和实例"""
         self._service_registry.clear()
         self._service_configs.clear()
         self._service_instances.clear()
 
-    def create_data_manager(self,
-                           config: dict[str, Any] | None = None) -> IDataManager:
+    def create_data_manager(self, config: dict[str, Any] | None = None) -> IDataManager:
         """创建数据管理器服务
 
         Args:
@@ -156,10 +147,9 @@ class ServiceFactoryAdapter:
         Returns:
             IDataManager: 数据管理器实例
         """
-        return self.create_service('data_manager', config)
+        return self.create_service("data_manager", config)
 
-    def create_cache_manager(self,
-                            config: dict[str, Any] | None = None) -> ICacheManager:
+    def create_cache_manager(self, config: dict[str, Any] | None = None) -> ICacheManager:
         """创建缓存管理器服务
 
         Args:
@@ -168,10 +158,9 @@ class ServiceFactoryAdapter:
         Returns:
             ICacheManager: 缓存管理器实例
         """
-        return self.create_service('cache_manager', config)
+        return self.create_service("cache_manager", config)
 
-    def create_config_manager(self,
-                             config: dict[str, Any] | None = None) -> IConfigManager:
+    def create_config_manager(self, config: dict[str, Any] | None = None) -> IConfigManager:
         """创建配置管理器服务
 
         Args:
@@ -180,16 +169,16 @@ class ServiceFactoryAdapter:
         Returns:
             IConfigManager: 配置管理器实例
         """
-        return self.create_service('config_manager', config)
+        return self.create_service("config_manager", config)
 
 
 # 全局服务工厂适配器实例
 _default_service_factory_adapter = ServiceFactoryAdapter()
 
 
-def register_service(service_type: str,
-                    service_class: type,
-                    config: dict[str, Any] | None = None) -> None:
+def register_service(
+    service_type: str, service_class: type, config: dict[str, Any] | None = None
+) -> None:
     """全局注册服务类型
 
     Args:
@@ -200,8 +189,7 @@ def register_service(service_type: str,
     _default_service_factory_adapter.register_service(service_type, service_class, config)
 
 
-def create_service(service_type: str,
-                   config: dict[str, Any] | None = None) -> Any:
+def create_service(service_type: str, config: dict[str, Any] | None = None) -> Any:
     """全局创建服务实例
 
     Args:
@@ -214,8 +202,7 @@ def create_service(service_type: str,
     return _default_service_factory_adapter.create_service(service_type, config)
 
 
-def get_service(service_type: str,
-                config: dict[str, Any] | None = None) -> Any:
+def get_service(service_type: str, config: dict[str, Any] | None = None) -> Any:
     """全局获取服务实例（单例模式）
 
     Args:
@@ -259,8 +246,7 @@ def has_service(service_type: str) -> bool:
 
 
 def clear_services() -> None:
-    """全局清除所有服务注册和实例
-    """
+    """全局清除所有服务注册和实例"""
     _default_service_factory_adapter.clear_services()
 
 

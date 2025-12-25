@@ -64,7 +64,10 @@ class VisualizationService(ServiceGovernanceBase):
 
         # 初始化可视化组件与状态
         self._visualization_components: dict[str, Any] = {}
-        self._evolution_visualization: Any | None = None
+        self._evolution_visualization_factory: Any | None = kwargs.get(
+            "evolution_visualization_factory"
+        )
+        self._evolution_visualization: Any | None = kwargs.get("evolution_visualization")
         self._cache: dict[str, tuple[Any, float]] = {}
         self._cache_hits = 0
         self._cache_misses = 0
@@ -125,7 +128,7 @@ class VisualizationService(ServiceGovernanceBase):
 
     def _initialize_config(self) -> None:
         """初始化配置"""
-        if not hasattr(self, '_config') or not self._config:
+        if not hasattr(self, "_config") or not self._config:
             self._config = self._get_default_config()
 
     def _load_config(self) -> dict[str, Any]:
@@ -141,13 +144,17 @@ class VisualizationService(ServiceGovernanceBase):
             return self._get_default_config()
 
     def _initialize_components(self) -> None:
-        """初始化可视化组件（单测会 patch EvolutionVisualization）。"""
-        try:
-            from zui.components.evolution_visualization import EvolutionVisualization
-
-            self._evolution_visualization = EvolutionVisualization()
-        except Exception:
-            self._evolution_visualization = None
+        """初始化可视化组件（通过注入获取；禁止在 zservices 层导入 zui）。"""
+        if self._evolution_visualization is not None:
+            return
+        factory = self._evolution_visualization_factory
+        if callable(factory):
+            try:
+                self._evolution_visualization = factory()
+            except Exception:
+                self._evolution_visualization = None
+            return
+        self._evolution_visualization = None
 
     def _apply_theme(self, theme_config: dict[str, Any]) -> None:
         is_valid, _errors = self._validate_theme(theme_config)
@@ -251,7 +258,7 @@ class VisualizationService(ServiceGovernanceBase):
 
     def render_evolution_chart(
         self,
-        evolution_data: Any,
+        evolution_data: Any | None = None,
         chart_type: str = "timeline",
         **kwargs: Any,
     ) -> Any:
@@ -273,7 +280,9 @@ class VisualizationService(ServiceGovernanceBase):
         try:
             self._render_count += 1
             if chart_type == "timeline":
-                render_fn = getattr(self._evolution_visualization, "render_evolution_timeline", None)
+                render_fn = getattr(
+                    self._evolution_visualization, "render_evolution_timeline", None
+                )
                 if callable(render_fn):
                     return render_fn(data, **kwargs)
             return None
@@ -458,27 +467,27 @@ class VisualizationService(ServiceGovernanceBase):
             样式配置字典
         """
         # 默认样式
-        default_style = self._config.get("chart_types", {}).get(chart_type, {}).get(
-            "default_style", "modern")
+        default_style = (
+            self._config.get("chart_types", {}).get(chart_type, {}).get("default_style", "modern")
+        )
 
         style_config = {
             "style": kwargs.get("style", default_style),
-            "width": kwargs.get("width", self._config.get("rendering", {}).get(
-                "default_width", 800)),
-            "height": kwargs.get("height", self._config.get("rendering", {}).get(
-                "default_height", 600)),
-            "quality": kwargs.get("quality", self._config.get("rendering", {}).get(
-                "quality", "high")),
+            "width": kwargs.get(
+                "width", self._config.get("rendering", {}).get("default_width", 800)
+            ),
+            "height": kwargs.get(
+                "height", self._config.get("rendering", {}).get("default_height", 600)
+            ),
+            "quality": kwargs.get(
+                "quality", self._config.get("rendering", {}).get("quality", "high")
+            ),
         }
 
         return style_config
 
     def _render_chart_impl(
-        self,
-        chart_type: str,
-        data: Any,
-        style_config: dict[str, Any],
-        kwargs: dict[str, Any]
+        self, chart_type: str, data: Any, style_config: dict[str, Any], kwargs: dict[str, Any]
     ) -> Any:
         """图表渲染实现
 

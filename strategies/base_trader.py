@@ -24,8 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class TraderStatus(Enum):
-    """定义交易员所有可能的状态，确保状态转换的类型安全
-    """
+    """定义交易员所有可能的状态，确保状态转换的类型安全"""
 
     CREATED = auto()
     INITIALIZED = auto()
@@ -102,8 +101,7 @@ class BaseTrader(ABC):
             self.status = new_status
 
     def initialize(self) -> None:
-        """初始化交易员，准备运行。子类可以重写此方法以添加自定义初始化逻辑
-        """
+        """初始化交易员，准备运行。子类可以重写此方法以添加自定义初始化逻辑"""
         self.logger.info(f"Trader {self.name} is initializing.")
         # 在这里可以添加加载模型、连接数据源等逻辑
         self._transition_to(TraderStatus.INITIALIZED)
@@ -222,8 +220,7 @@ class BaseTrader(ABC):
         return {"default_signal": "hold"}
 
     def _validate_data(self, data: Any) -> None:
-        """钩子方法：验证输入数据。子类可以重写以实现自定义验证
-        """
+        """钩子方法：验证输入数据。子类可以重写以实现自定义验证"""
         if data is None:
             raise DataValidationError("Input data cannot be None")
         if isinstance(data, dict) and not data:
@@ -237,8 +234,7 @@ class BaseTrader(ABC):
         portfolio: Any = None,
         custom_params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """核心决策逻辑，必须由子类实现
-        """
+        """核心决策逻辑，必须由子类实现"""
         raise NotImplementedError("Subclasses must implement the _core_decision_logic method")
 
     def _pre_decision_hooks(self, data: Any) -> None:

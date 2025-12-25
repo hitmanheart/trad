@@ -18,10 +18,10 @@ from .cache_strategy_manager import CacheConfig, CacheStrategy
 class OptimizationType(Enum):
     """优化类型"""
 
-    SIZE_OPTIMIZATION = "size"           # 大小优化
-    TTL_OPTIMIZATION = "ttl"            # TTL优化
-    STRATEGY_OPTIMIZATION = "strategy"   # 策略优化
-    PRIORITY_OPTIMIZATION = "priority"   # 优先级优化
+    SIZE_OPTIMIZATION = "size"  # 大小优化
+    TTL_OPTIMIZATION = "ttl"  # TTL优化
+    STRATEGY_OPTIMIZATION = "strategy"  # 策略优化
+    PRIORITY_OPTIMIZATION = "priority"  # 优先级优化
     COMPRESSION_OPTIMIZATION = "compression"  # 压缩优化
 
 
@@ -34,8 +34,8 @@ class OptimizationResult:
     old_config: dict[str, Any]
     new_config: dict[str, Any]
     expected_improvement: float  # 预期改进百分比
-    confidence: float           # 置信度
-    reason: str                # 优化原因
+    confidence: float  # 置信度
+    reason: str  # 优化原因
     timestamp: float | None = None
 
     def __post_init__(self):
@@ -83,11 +83,11 @@ class CacheOptimizer:
 
         # 优化阈值
         self._thresholds = {
-            "low_hit_rate": 0.6,           # 低命中率阈值
-            "high_memory_usage": 0.8,      # 高内存使用率阈值
-            "slow_response": 0.5,          # 慢响应阈值
-            "high_eviction_rate": 0.1,     # 高驱逐率阈值
-            "min_improvement": 0.05,       # 最小改进阈值
+            "low_hit_rate": 0.6,  # 低命中率阈值
+            "high_memory_usage": 0.8,  # 高内存使用率阈值
+            "slow_response": 0.5,  # 慢响应阈值
+            "high_eviction_rate": 0.1,  # 高驱逐率阈值
+            "min_improvement": 0.05,  # 最小改进阈值
         }
 
         # 自动优化开关
@@ -184,8 +184,10 @@ class CacheOptimizer:
             try:
                 if rule.condition(cache_stats, config):
                     result = rule.optimizer(cache_stats, config)
-                    if result and result.expected_improvement >= \
-                            self._thresholds["min_improvement"]:
+                    if (
+                        result
+                        and result.expected_improvement >= self._thresholds["min_improvement"]
+                    ):
                         optimizations.append(result)
                         self.logger.info(f"应用优化规则 {rule.name} 到缓存 {cache_name}")
             except Exception as e:
@@ -198,12 +200,15 @@ class CacheOptimizer:
         with self._lock:
             self._optimization_history.extend(optimizations)
             if len(self._optimization_history) > self._max_history_size:
-                self._optimization_history = self._optimization_history[-self._max_history_size//2:]
+                self._optimization_history = self._optimization_history[
+                    -self._max_history_size // 2 :
+                ]
 
         return optimizations
 
     def optimize_all_caches(
-        self, configs: dict[str, CacheConfig],
+        self,
+        configs: dict[str, CacheConfig],
     ) -> dict[str, list[OptimizationResult]]:
         """优化所有缓存"""
         if not self._optimization_enabled:
@@ -226,8 +231,9 @@ class CacheOptimizer:
 
         return time.time() - self._last_optimization_time >= self._optimization_interval
 
-    def get_optimization_history(self, cache_name: str | None = None,
-                               limit: int | None = None) -> list[OptimizationResult]:
+    def get_optimization_history(
+        self, cache_name: str | None = None, limit: int | None = None
+    ) -> list[OptimizationResult]:
         """获取优化历史"""
         with self._lock:
             history = self._optimization_history
@@ -273,8 +279,7 @@ class CacheOptimizer:
         # 规则1: TTL优化 - 基于命中率调整TTL
         def ttl_condition(stats: CacheStats, config: CacheConfig) -> bool:
             return stats.total_requests > 100 and (
-                stats.hit_rate < self._thresholds["low_hit_rate"] or
-                stats.hit_rate > 0.9
+                stats.hit_rate < self._thresholds["low_hit_rate"] or stats.hit_rate > 0.9
             )
 
         def ttl_optimizer(stats: CacheStats, config: CacheConfig) -> OptimizationResult:
@@ -301,20 +306,23 @@ class CacheOptimizer:
                 reason=reason,
             )
 
-        self._optimization_rules.append(OptimizationRule(
-            name="ttl_optimization",
-            condition=ttl_condition,
-            optimizer=ttl_optimizer,
-            priority=3,
-            description="基于命中率调整TTL",
-        ))
+        self._optimization_rules.append(
+            OptimizationRule(
+                name="ttl_optimization",
+                condition=ttl_condition,
+                optimizer=ttl_optimizer,
+                priority=3,
+                description="基于命中率调整TTL",
+            )
+        )
 
         # 规则2: 大小优化 - 基于驱逐率调整缓存大小
         def size_condition(stats: CacheStats, config: CacheConfig) -> bool:
             if stats.total_requests < 50:
                 return False
-            eviction_rate = stats.eviction_count / stats.total_requests \
-                if stats.total_requests > 0 else 0
+            eviction_rate = (
+                stats.eviction_count / stats.total_requests if stats.total_requests > 0 else 0
+            )
             return eviction_rate > self._thresholds["high_eviction_rate"]
 
         def size_optimizer(stats: CacheStats, config: CacheConfig) -> OptimizationResult:
@@ -339,19 +347,23 @@ class CacheOptimizer:
                 reason=f"驱逐率高({eviction_rate:.2%})，增加缓存大小",
             )
 
-        self._optimization_rules.append(OptimizationRule(
-            name="size_optimization",
-            condition=size_condition,
-            optimizer=size_optimizer,
-            priority=4,
-            description="基于驱逐率调整缓存大小",
-        ))
+        self._optimization_rules.append(
+            OptimizationRule(
+                name="size_optimization",
+                condition=size_condition,
+                optimizer=size_optimizer,
+                priority=4,
+                description="基于驱逐率调整缓存大小",
+            )
+        )
 
         # 规则3: 策略优化 - 基于访问模式调整缓存策略
         def strategy_condition(stats: CacheStats, config: CacheConfig) -> bool:
-            return (stats.total_requests > 200 and
-                   stats.hit_rate < self._thresholds["low_hit_rate"] and
-                   config.strategy != CacheStrategy.ADAPTIVE)
+            return (
+                stats.total_requests > 200
+                and stats.hit_rate < self._thresholds["low_hit_rate"]
+                and config.strategy != CacheStrategy.ADAPTIVE
+            )
 
         def strategy_optimizer(stats: CacheStats, config: CacheConfig) -> OptimizationResult:
             old_strategy = config.strategy
@@ -376,13 +388,15 @@ class CacheOptimizer:
                 reason=reason,
             )
 
-        self._optimization_rules.append(OptimizationRule(
-            name="strategy_optimization",
-            condition=strategy_condition,
-            optimizer=strategy_optimizer,
-            priority=2,
-            description="基于访问模式调整缓存策略",
-        ))
+        self._optimization_rules.append(
+            OptimizationRule(
+                name="strategy_optimization",
+                condition=strategy_condition,
+                optimizer=strategy_optimizer,
+                priority=2,
+                description="基于访问模式调整缓存策略",
+            )
+        )
 
         # 规则4: 压缩优化 - 基于内存使用启用压缩
         def compression_condition(stats: CacheStats, config: CacheConfig) -> bool:
@@ -397,16 +411,18 @@ class CacheOptimizer:
                 new_config={"compression": True},
                 expected_improvement=0.3,  # 压缩可以节省大量内存
                 confidence=0.9,
-                reason=f"内存使用过高({stats.memory_usage/1024/1024:.1f}MB)，启用压缩",
+                reason=f"内存使用过高({stats.memory_usage / 1024 / 1024:.1f}MB)，启用压缩",
             )
 
-        self._optimization_rules.append(OptimizationRule(
-            name="compression_optimization",
-            condition=compression_condition,
-            optimizer=compression_optimizer,
-            priority=5,
-            description="基于内存使用启用压缩",
-        ))
+        self._optimization_rules.append(
+            OptimizationRule(
+                name="compression_optimization",
+                condition=compression_condition,
+                optimizer=compression_optimizer,
+                priority=5,
+                description="基于内存使用启用压缩",
+            )
+        )
 
         self.logger.info(f"初始化了 {len(self._optimization_rules)} 个默认优化规则")
 

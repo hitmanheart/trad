@@ -32,12 +32,11 @@ def main():
     logging.info("开始自动策略生成和评估流程...")
     # 0. 初始化配置和核心组件
     from config.unified_config import UnifiedConfigManager
+
     config_manager = UnifiedConfigManager()
     # 解决循环依赖：先创建实例，再互相注入
     data_loader = (
-        get_unified_data_manager_factory()
-        .get_instance(source="local")
-        .get_loader()
+        get_unified_data_manager_factory().get_instance(source="local").get_loader()
     )  # 使用本地数据源
     stock_pool_manager = StockPoolManager(config_manager=config_manager)
     # 只需要将data_loader注入到stock_pool_manager中
@@ -62,6 +61,7 @@ def main():
     # 2. 初始化组件
     # 使用默认搜索空间，因为JSON格式与StrategySearchSpace不兼容
     from autogen.search_space import get_default_search_space
+
     search_space = get_default_search_space()
     logging.info(f"使用默认搜索空间，包含 {len(search_space.entry_signals)} 个入场信号指标")
 

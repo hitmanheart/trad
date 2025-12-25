@@ -20,8 +20,7 @@ class InsufficientPositionError(Exception):
 
 @dataclass
 class Position:
-    """小持仓对，仅包含标的与仓位。
-    """
+    """小持仓对，仅包含标的与仓位。"""
 
     asset_id: str
     quantity: float
@@ -98,10 +97,8 @@ class MarketData:
         return {str(sym): {self.price_field: row[sym]} for sym in self.assets if sym in row.index}
 
 
-
 class Portfolio:
-    """投资组合: 负责管理资产、持仓、交易、资金和风险。
-    """
+    """投资组合: 负责管理资产、持仓、交易、资金和风险。"""
 
     def __init__(
         self,
@@ -134,6 +131,7 @@ class Portfolio:
         self.current_positions_value = 0.0  # 当前持仓值
         self.current_cash = initial_capital  # 当前现金
         self.current_total_value = initial_capital  # 当前总价值
+
     # ---------- 交易与事件处理 ----------
     def process_signal(self, signal_event) -> None:
         """处理交易信号, 交由 position_sizer 计算订单规模载入。

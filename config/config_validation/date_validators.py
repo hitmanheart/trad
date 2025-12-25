@@ -19,9 +19,9 @@ class DateValidator:
         """
         self.default_format = default_format
 
-    def validate_date_format(self, config: dict[str, Any],
-                           date_fields: list[str],
-                           date_format: str | None = None) -> list[str]:
+    def validate_date_format(
+        self, config: dict[str, Any], date_fields: list[str], date_format: str | None = None
+    ) -> list[str]:
         """验证日期格式
 
         Args:
@@ -48,9 +48,12 @@ class DateValidator:
 
         return errors
 
-    def validate_date_order(self, config: dict[str, Any],
-                          date_pairs: list[tuple[str, str]],
-                          date_format: str | None = None) -> list[str]:
+    def validate_date_order(
+        self,
+        config: dict[str, Any],
+        date_pairs: list[tuple[str, str]],
+        date_format: str | None = None,
+    ) -> list[str]:
         """验证日期先后顺序
 
         Args:
@@ -87,11 +90,14 @@ class DateValidator:
 
         return errors
 
-    def validate_date_range(self, config: dict[str, Any],
-                          field: str,
-                          min_date: str | None = None,
-                          max_date: str | None = None,
-                          date_format: str | None = None) -> list[str]:
+    def validate_date_range(
+        self,
+        config: dict[str, Any],
+        field: str,
+        min_date: str | None = None,
+        max_date: str | None = None,
+        date_format: str | None = None,
+    ) -> list[str]:
         """验证日期范围
 
         Args:
@@ -130,9 +136,9 @@ class DateValidator:
 
         return errors
 
-    def validate_business_days(self, config: dict[str, Any],
-                             date_fields: list[str],
-                             date_format: str | None = None) -> list[str]:
+    def validate_business_days(
+        self, config: dict[str, Any], date_fields: list[str], date_format: str | None = None
+    ) -> list[str]:
         """验证是否为工作日
 
         Args:

@@ -117,9 +117,7 @@ class EnhancedEvolutionaryOptimizer:
 
             # 2.2 应用约束处理
             if self.use_constraint_handler:
-                fitness_scores = self._apply_constraints(
-                    population, fitness_scores, metrics_list
-                )
+                fitness_scores = self._apply_constraints(population, fitness_scores, metrics_list)
 
             # 2.3 更新最佳个体
             current_best_idx = int(np.argmax(fitness_scores))
@@ -141,13 +139,15 @@ class EnhancedEvolutionaryOptimizer:
                 fitness_improvement = 0.0
 
             # 2.6 记录代历史
-            self.generation_history.append({
-                "generation": generation,
-                "best_fitness": best_fitness,
-                "mean_fitness": float(np.mean(fitness_scores)),
-                "diversity": population_diversity,
-                "improvement": fitness_improvement,
-            })
+            self.generation_history.append(
+                {
+                    "generation": generation,
+                    "best_fitness": best_fitness,
+                    "mean_fitness": float(np.mean(fitness_scores)),
+                    "diversity": population_diversity,
+                    "improvement": fitness_improvement,
+                }
+            )
 
             # 2.7 检查收敛
             if self._check_convergence(
@@ -210,7 +210,7 @@ class EnhancedEvolutionaryOptimizer:
         fitness_scores = []
         metrics_list = []
 
-        for individual in population:
+        for _individual in population:
             # 简化评估: 使用随机适应度模拟
             # 实际应用中应调用真实的策略评估
             fitness = np.random.rand()
@@ -244,7 +244,7 @@ class EnhancedEvolutionaryOptimizer:
         constrained_fitness = []
 
         for i, (individual, fitness, metrics) in enumerate(
-            zip(population, fitness_scores, metrics_list)
+            zip(population, fitness_scores, metrics_list, strict=False)
         ):
             # 验证约束
             is_valid, violations, details = self.constraint_handler.is_valid(
@@ -309,7 +309,9 @@ class EnhancedEvolutionaryOptimizer:
         parents = []
         for _ in range(n_parents):
             # 随机选择3个个体进行锦标赛
-            tournament_idx = np.random.choice(len(population), size=min(3, len(population)), replace=False)
+            tournament_idx = np.random.choice(
+                len(population), size=min(3, len(population)), replace=False
+            )
             tournament_fitness = fitness_scores[tournament_idx]
             winner_idx = tournament_idx[int(np.argmax(tournament_fitness))]
             parents.append(population[winner_idx].copy())
@@ -366,8 +368,10 @@ class EnhancedEvolutionaryOptimizer:
 
                     if param_config["type"] == "float":
                         # 高斯变异
-                        mutation = np.random.randn() * mutation_strength * (
-                            param_config["high"] - param_config["low"]
+                        mutation = (
+                            np.random.randn()
+                            * mutation_strength
+                            * (param_config["high"] - param_config["low"])
                         )
                         new_value = param_value + mutation
                         new_value = np.clip(new_value, param_config["low"], param_config["high"])
@@ -376,9 +380,9 @@ class EnhancedEvolutionaryOptimizer:
                     elif param_config["type"] == "int":
                         # 整数变异
                         mutation = int(
-                            np.random.randn() * mutation_strength * (
-                                param_config["high"] - param_config["low"]
-                            )
+                            np.random.randn()
+                            * mutation_strength
+                            * (param_config["high"] - param_config["low"])
                         )
                         new_value = param_value + mutation
                         new_value = np.clip(new_value, param_config["low"], param_config["high"])

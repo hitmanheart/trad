@@ -24,23 +24,23 @@ audit_service = get_global_registry().get_service(IAuditService)
 class ModelStatus(Enum):
     """模型状态枚举"""
 
-    CANDIDATE = "candidate"         # 候选模型
-    TRAINING = "training"           # 训练中
-    VALIDATING = "validating"       # 验证中
-    ACTIVE = "active"               # 活跃模型
-    DEPRECATED = "deprecated"       # 已弃用
-    FAILED = "failed"               # 失败
+    CANDIDATE = "candidate"  # 候选模型
+    TRAINING = "training"  # 训练中
+    VALIDATING = "validating"  # 验证中
+    ACTIVE = "active"  # 活跃模型
+    DEPRECATED = "deprecated"  # 已弃用
+    FAILED = "failed"  # 失败
 
 
 class SelectionCriteria(Enum):
     """选择标准枚举"""
 
-    PERFORMANCE = "performance"     # 性能优先
-    STABILITY = "stability"         # 稳定性优先
-    RISK_ADJUSTED = "risk_adjusted" # 风险调整优先
-    ENSEMBLE = "ensemble"           # 集成优先
-    LATEST = "latest"               # 最新优先
-    CUSTOM = "custom"               # 自定义标准
+    PERFORMANCE = "performance"  # 性能优先
+    STABILITY = "stability"  # 稳定性优先
+    RISK_ADJUSTED = "risk_adjusted"  # 风险调整优先
+    ENSEMBLE = "ensemble"  # 集成优先
+    LATEST = "latest"  # 最新优先
+    CUSTOM = "custom"  # 自定义标准
 
 
 class ModelInfo:
@@ -148,7 +148,8 @@ class PerformanceBasedStrategy:
 
         # 过滤有效候选者
         valid_candidates = [
-            model for model in candidates
+            model
+            for model in candidates
             if model.status in [ModelStatus.CANDIDATE, ModelStatus.ACTIVE]
             and self.primary_metric in model.performance_metrics
         ]
@@ -211,7 +212,7 @@ class StabilityBasedStrategy:
                 if "performance_history" in model.metadata:
                     history = model.metadata["performance_history"]
                     if len(history) >= self.stability_window:
-                        recent_performance = history[-self.stability_window:]
+                        recent_performance = history[-self.stability_window :]
                         variance = np.var(recent_performance)
                         if variance <= self.variance_threshold:
                             stable_candidates.append((model, variance))
@@ -459,10 +460,11 @@ class ModelSelector(UnifiedBaseManager):
                 min_perf = filter_criteria["min_performance"]
                 for metric, min_value in min_perf.items():
                     candidates = [
-                        m for m in candidates
+                        m
+                        for m in candidates
                         if (
-                            metric in m.performance_metrics and
-                            m.performance_metrics[metric] >= min_value
+                            metric in m.performance_metrics
+                            and m.performance_metrics[metric] >= min_value
                         )
                     ]
 
@@ -570,8 +572,9 @@ class ModelSelector(UnifiedBaseManager):
             # 限制历史记录长度
             max_history = self._config.get("max_performance_history", 100)
             if len(model_info.metadata["performance_history"]) > max_history:
-                model_info.metadata["performance_history"] = \
-                    model_info.metadata["performance_history"][-max_history:]
+                model_info.metadata["performance_history"] = model_info.metadata[
+                    "performance_history"
+                ][-max_history:]
 
         self._logger.info(f"更新模型性能: {model_id}")
         return True
@@ -616,8 +619,7 @@ class ModelSelector(UnifiedBaseManager):
         """
         # 过滤有该指标的模型
         models_with_metric = [
-            model for model in self._model_pool.values()
-            if metric in model.performance_metrics
+            model for model in self._model_pool.values() if metric in model.performance_metrics
         ]
 
         # 按指标排序
@@ -658,8 +660,10 @@ class ModelSelector(UnifiedBaseManager):
 
         models_to_remove = []
         for model_id, model_info in self._model_pool.items():
-            if (model_info.status in [ModelStatus.DEPRECATED, ModelStatus.FAILED] and
-                model_info.last_updated < cutoff_time):
+            if (
+                model_info.status in [ModelStatus.DEPRECATED, ModelStatus.FAILED]
+                and model_info.last_updated < cutoff_time
+            ):
                 models_to_remove.append(model_id)
 
         # 移除旧模型
@@ -698,24 +702,28 @@ class ModelSelector(UnifiedBaseManager):
         stats = self._selection_stats.copy()
 
         # 添加当前状态信息
-        stats.update({
-            "total_models": len(self._model_pool),
-            "active_models": len(self._active_models),
-            "candidate_models": len([m for m in self._model_pool.values()
-                                   if m.status == ModelStatus.CANDIDATE]),
-            "deprecated_models": len([m for m in self._model_pool.values()
-                                    if m.status == ModelStatus.DEPRECATED]),
-            "registered_strategies": list(self._selection_strategies.keys()),
-            "default_strategy": self._default_strategy,
-        })
+        stats.update(
+            {
+                "total_models": len(self._model_pool),
+                "active_models": len(self._active_models),
+                "candidate_models": len(
+                    [m for m in self._model_pool.values() if m.status == ModelStatus.CANDIDATE]
+                ),
+                "deprecated_models": len(
+                    [m for m in self._model_pool.values() if m.status == ModelStatus.DEPRECATED]
+                ),
+                "registered_strategies": list(self._selection_strategies.keys()),
+                "default_strategy": self._default_strategy,
+            }
+        )
 
         # 计算平均模型生命周期
         if self._model_pool:
             lifetimes = []
             for model in self._model_pool.values():
                 lifetime = (
-                    (model.last_updated - model.created_at).total_seconds() / 86400
-                )  # 转换为天
+                    model.last_updated - model.created_at
+                ).total_seconds() / 86400  # 转换为天
                 lifetimes.append(lifetime)
             stats["average_model_lifetime"] = np.mean(lifetimes)
 

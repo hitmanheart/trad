@@ -3,6 +3,7 @@
 统一处理市场状态相关的映射逻辑
 替换原有的MarketStateMapper等实现
 """
+
 import logging
 from datetime import datetime, time
 from typing import Any
@@ -92,9 +93,12 @@ class MarketStateMapper:
         """
         # 常见的状态字段名
         state_fields = [
-            "state", "status",
-            "market_state", "trading_state",
-            "session_state", "phase",
+            "state",
+            "status",
+            "market_state",
+            "trading_state",
+            "session_state",
+            "phase",
             "trading_phase",
         ]
 

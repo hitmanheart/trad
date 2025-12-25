@@ -261,7 +261,9 @@ class UnifiedRefreshManager(IRefreshManager):
             active = [cid for cid, comp in self.components.items() if comp.is_active]
         for cid in active:
             results[cid] = bool(self.refresh_component(cid, trigger))
-        self.logger.info(f"Refresh all: {sum(1 for ok in results.values() if ok)}/{len(active)} components")
+        self.logger.info(
+            f"Refresh all: {sum(1 for ok in results.values() if ok)}/{len(active)} components"
+        )
         return results
 
     def set_global_refresh_interval(self, min_interval: float, max_interval: float) -> None:
@@ -283,7 +285,9 @@ class UnifiedRefreshManager(IRefreshManager):
                     "component_id": component_id,
                     "exists": True,
                     "is_active": comp.is_active,
-                    "last_refresh_time": comp.last_refresh_time.isoformat() if comp.last_refresh_time else None,
+                    "last_refresh_time": comp.last_refresh_time.isoformat()
+                    if comp.last_refresh_time
+                    else None,
                     "refresh_count": comp.refresh_count,
                     "success_count": comp.success_count,
                     "failure_count": comp.failure_count,

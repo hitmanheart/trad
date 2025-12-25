@@ -228,7 +228,7 @@ def get_migration_status() -> dict[str, Any]:
         "migration_mode": manager.migration_mode,
         "key_mappings": manager.KEY_MAPPING,
         "is_complete": is_migration_complete(),
-        "supported_keys": list(manager.KEY_MAPPING.values()) + list(manager.KEY_MAPPING.keys())
+        "supported_keys": list(manager.KEY_MAPPING.values()) + list(manager.KEY_MAPPING.keys()),
     }
 
 

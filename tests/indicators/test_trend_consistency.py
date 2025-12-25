@@ -39,9 +39,7 @@ class TestTrendConsistency(unittest.TestCase):
 
         # 3. Random walk (low consistency)
         np.random.seed(42)
-        self.random_walk = pd.Series(
-            np.cumsum(np.random.randn(100)), name="random_walk"
-        )
+        self.random_walk = pd.Series(np.cumsum(np.random.randn(100)), name="random_walk")
 
         # 4. Constant sequence (neutral consistency)
         self.constant = pd.Series([50.0] * 100, name="constant")
@@ -73,9 +71,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_monotonic_upward_trend(self):
         """Test monotonic upward trend - should have high consistency"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.monotonic_up, window=20
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.monotonic_up, window=20)
 
         self.assertIsInstance(result, float)
         self.assertGreater(result, 0.8)  # High consistency expected
@@ -83,9 +79,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_monotonic_downward_trend(self):
         """Test monotonic downward trend - should have high consistency"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.monotonic_down, window=20
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.monotonic_down, window=20)
 
         self.assertIsInstance(result, float)
         self.assertGreater(result, 0.8)  # High consistency expected
@@ -93,9 +87,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_random_walk_low_consistency(self):
         """Test random walk - should have low consistency"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.random_walk, window=20
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.random_walk, window=20)
 
         self.assertIsInstance(result, float)
         self.assertLess(result, 0.6)  # Low consistency expected
@@ -103,9 +95,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_constant_series(self):
         """Test constant series - should have neutral consistency"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.constant, window=20
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.constant, window=20)
 
         self.assertIsInstance(result, float)
         # Constant series might have low consistency due to no trend
@@ -114,21 +104,17 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_noisy_trend(self):
         """Test trend with noise - should have medium consistency"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.noisy_trend, window=20
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.noisy_trend, window=20)
 
         self.assertIsInstance(result, float)
         self.assertGreater(result, 0.3)  # Some consistency expected
-        self.assertLess(result, 0.9)     # But not perfect due to noise
+        self.assertLess(result, 0.9)  # But not perfect due to noise
         self.assertGreaterEqual(result, 0.0)
         self.assertLessEqual(result, 1.0)
 
     def test_oscillating_data(self):
         """Test oscillating data - should have low consistency"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.oscillating, window=20
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.oscillating, window=20)
 
         self.assertIsInstance(result, float)
         self.assertLess(result, 0.5)  # Low consistency expected
@@ -144,9 +130,7 @@ class TestTrendConsistency(unittest.TestCase):
 
         for window in windows:
             if len(data) >= window:
-                result = TechnicalIndicators.calculate_trend_consistency(
-                    data, window=window
-                )
+                result = TechnicalIndicators.calculate_trend_consistency(data, window=window)
                 results.append(result)
                 self.assertIsInstance(result, float)
                 self.assertGreaterEqual(result, 0.0)
@@ -157,9 +141,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_small_dataset(self):
         """Test with small dataset"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.small_data, window=2
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.small_data, window=2)
 
         self.assertIsInstance(result, float)
         self.assertGreaterEqual(result, 0.0)
@@ -167,9 +149,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_single_value(self):
         """Test with single value - should handle gracefully"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.single_value, window=1
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.single_value, window=1)
 
         # Should return a valid value or handle gracefully
         if result is not None:
@@ -179,9 +159,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_empty_series(self):
         """Test with empty series - should handle gracefully"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.empty_series, window=10
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.empty_series, window=10)
 
         # Should return None or handle gracefully
         if result is not None:
@@ -191,9 +169,7 @@ class TestTrendConsistency(unittest.TestCase):
         """Test when window size is larger than data length"""
         small_data = pd.Series([1, 2, 3, 4, 5])
 
-        result = TechnicalIndicators.calculate_trend_consistency(
-            small_data, window=10
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(small_data, window=10)
 
         # Should handle gracefully
         if result is not None:
@@ -203,9 +179,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_nan_values_handling(self):
         """Test handling of NaN values"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.data_with_nan, window=3
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.data_with_nan, window=3)
 
         # Should handle NaN values gracefully
         if result is not None:
@@ -216,9 +190,7 @@ class TestTrendConsistency(unittest.TestCase):
 
     def test_infinite_values_handling(self):
         """Test handling of infinite values"""
-        result = TechnicalIndicators.calculate_trend_consistency(
-            self.data_with_inf, window=3
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(self.data_with_inf, window=3)
 
         # Should handle infinite values gracefully
         if result is not None:
@@ -246,9 +218,7 @@ class TestTrendConsistency(unittest.TestCase):
 
         # Should either convert or handle gracefully
         try:
-            result = TechnicalIndicators.calculate_trend_consistency(
-                list_data, window=3
-            )
+            result = TechnicalIndicators.calculate_trend_consistency(list_data, window=3)
             if result is not None:
                 self.assertIsInstance(result, float)
         except (TypeError, AttributeError):
@@ -261,9 +231,7 @@ class TestTrendConsistency(unittest.TestCase):
         perfect_result = TechnicalIndicators.calculate_trend_consistency(
             self.monotonic_up, window=20
         )
-        noisy_result = TechnicalIndicators.calculate_trend_consistency(
-            self.noisy_trend, window=20
-        )
+        noisy_result = TechnicalIndicators.calculate_trend_consistency(self.noisy_trend, window=20)
 
         if perfect_result is not None and noisy_result is not None:
             self.assertGreater(perfect_result, noisy_result)
@@ -273,12 +241,8 @@ class TestTrendConsistency(unittest.TestCase):
         data = self.noisy_trend
 
         # Test different window sizes and check if results are reasonable
-        small_window = TechnicalIndicators.calculate_trend_consistency(
-            data, window=5
-        )
-        large_window = TechnicalIndicators.calculate_trend_consistency(
-            data, window=30
-        )
+        small_window = TechnicalIndicators.calculate_trend_consistency(data, window=5)
+        large_window = TechnicalIndicators.calculate_trend_consistency(data, window=30)
 
         if small_window is not None and large_window is not None:
             # Both should be valid
@@ -287,15 +251,13 @@ class TestTrendConsistency(unittest.TestCase):
             self.assertGreaterEqual(large_window, 0.0)
             self.assertLessEqual(large_window, 1.0)
 
-    @patch('indicators.training_adapter.logger')
+    @patch("indicators.training_adapter.logger")
     def test_error_logging(self, mock_logger):
         """Test error logging functionality"""
         # Test with problematic data that might cause errors
         problematic_data = pd.Series([np.nan, np.inf, -np.inf])
 
-        result = TechnicalIndicators.calculate_trend_consistency(
-            problematic_data, window=2
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(problematic_data, window=2)
 
         # Check if error was logged (implementation dependent)
         # Note: Due to try-catch in implementation, there might be no log output, which is normal
@@ -310,11 +272,10 @@ class TestTrendConsistency(unittest.TestCase):
 
         # Should complete in reasonable time
         import time
+
         start_time = time.time()
 
-        result = TechnicalIndicators.calculate_trend_consistency(
-            large_data, window=50
-        )
+        result = TechnicalIndicators.calculate_trend_consistency(large_data, window=50)
 
         end_time = time.time()
         execution_time = end_time - start_time
@@ -330,12 +291,8 @@ class TestTrendConsistency(unittest.TestCase):
     def test_reproducibility(self):
         """Test result reproducibility"""
         # Use same parameters multiple times
-        result1 = TechnicalIndicators.calculate_trend_consistency(
-            self.monotonic_up, window=20
-        )
-        result2 = TechnicalIndicators.calculate_trend_consistency(
-            self.monotonic_up, window=20
-        )
+        result1 = TechnicalIndicators.calculate_trend_consistency(self.monotonic_up, window=20)
+        result2 = TechnicalIndicators.calculate_trend_consistency(self.monotonic_up, window=20)
 
         # Results should be identical
         if result1 is not None and result2 is not None:

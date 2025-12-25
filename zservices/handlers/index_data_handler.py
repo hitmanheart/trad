@@ -28,7 +28,11 @@ class IndexDataHandler:
     负责指数数据的下载、验证、缺口分析和覆盖状态检查
     """
 
-    def __init__(self, download_service: UnifiedDataDownloadService | None = None, gap_analysis_service: GapAnalysisService | None = None):
+    def __init__(
+        self,
+        download_service: UnifiedDataDownloadService | None = None,
+        gap_analysis_service: GapAnalysisService | None = None,
+    ):
         """初始化指数数据处理器"""
         self.logger = logging.getLogger(__name__)
 

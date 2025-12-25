@@ -250,7 +250,8 @@ class ContainerOptimizer:
 
         # 启用容器复用
         if self.config.container_config.container_reuse_enabled and hasattr(
-            container_manager, "enable_container_reuse",
+            container_manager,
+            "enable_container_reuse",
         ):
             container_manager.enable_container_reuse(True)
 
@@ -268,7 +269,8 @@ class ContainerOptimizer:
 
         # 启用连接池
         if self.config.database_config.enable_connection_pooling and hasattr(
-            db_manager, "enable_connection_pooling",
+            db_manager,
+            "enable_connection_pooling",
         ):
             db_manager.enable_connection_pooling(True)
 

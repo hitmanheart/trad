@@ -28,8 +28,11 @@ class BacktestConfigValidator:
 
         """
         required_fields = [
-            "start_date", "end_date", "initial_capital",
-            "strategy_name", "data_source",
+            "start_date",
+            "end_date",
+            "initial_capital",
+            "strategy_name",
+            "data_source",
         ]
         return self.field_validator.validate_required_fields(config, required_fields)
 
@@ -57,7 +60,14 @@ class BacktestConfigValidator:
         for field, expected_types in type_rules.items():
             if field in config and config[field] is not None:
                 if not isinstance(config[field], expected_types):
-                    type_names = [t.__name__ for t in (expected_types if isinstance(expected_types, tuple) else (expected_types,))]
+                    type_names = [
+                        t.__name__
+                        for t in (
+                            expected_types
+                            if isinstance(expected_types, tuple)
+                            else (expected_types,)
+                        )
+                    ]
                     errors.append(
                         f"字段 {field} 类型错误，期望 {'/'.join(type_names)}，"
                         f"实际 {type(config[field]).__name__}",
@@ -228,6 +238,8 @@ class BacktestConfigValidator:
             "exit_threshold": {"min": 0},
         }
 
-        errors.extend(self.field_validator.validate_numeric_ranges(params, mean_reversion_range_rules))
+        errors.extend(
+            self.field_validator.validate_numeric_ranges(params, mean_reversion_range_rules)
+        )
 
         return errors

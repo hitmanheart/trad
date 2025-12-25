@@ -254,7 +254,9 @@ class ServiceRegistryFacade(IServiceRegistryFacade):
                 return service
         return None
 
-    def unregister_service(self, service_id: str | ServiceType, service_type: ServiceType | str | None = None) -> bool:
+    def unregister_service(
+        self, service_id: str | ServiceType, service_type: ServiceType | str | None = None
+    ) -> bool:
         """注销服务
 
         Args:

@@ -54,8 +54,7 @@ def get_meta_manager(data_type: str, **kwargs) -> DataMetaManager:
     """
     if data_type not in SUPPORTED_DATA_TYPES:
         raise ValueError(
-            f"不支持的数据类型: {data_type}. "
-            f"支持的类型: {list(SUPPORTED_DATA_TYPES.keys())}",
+            f"不支持的数据类型: {data_type}. 支持的类型: {list(SUPPORTED_DATA_TYPES.keys())}",
         )
 
     manager_class = SUPPORTED_DATA_TYPES[data_type]

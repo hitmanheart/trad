@@ -18,8 +18,7 @@ from zservices.services.gap_analysis_service import get_gap_analysis_service
 
 
 def investigate_path_consistency():
-    """调研路径一致性问题
-    """
+    """调研路径一致性问题"""
     print("=== 路径一致性调研 ===")
 
     try:
@@ -78,8 +77,7 @@ def investigate_path_consistency():
 
 
 def investigate_data_ground_truth():
-    """调研地面真值数据情况
-    """
+    """调研地面真值数据情况"""
     print("\n=== 地面真值数据调研 ===")
 
     try:
@@ -180,8 +178,7 @@ def investigate_data_ground_truth():
 
 
 def investigate_system_vs_ground_truth():
-    """对比系统口径与地面真值
-    """
+    """对比系统口径与地面真值"""
     print("\n=== 系统口径 vs 地面真值对比 ===")
 
     try:
@@ -195,7 +192,9 @@ def investigate_system_vs_ground_truth():
 
         # 获取系统状态
         system_status = status_service.get_quick_status(
-            symbols=test_symbols, data_type="stock", use_cache=False,
+            symbols=test_symbols,
+            data_type="stock",
+            use_cache=False,
         )
 
         print(f"系统检测到的缺口数量: {len(system_status.gaps) if system_status.gaps else 0}")
@@ -284,8 +283,7 @@ def investigate_system_vs_ground_truth():
 
 
 def main():
-    """主函数：执行完整的数据一致性调研
-    """
+    """主函数：执行完整的数据一致性调研"""
     print("开始数据一致性深度调研...")
     print("=" * 60)
 

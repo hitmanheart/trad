@@ -18,6 +18,7 @@ class OperationType(Enum):
     UNIFIED_DOWNLOAD = "unified_download"  # 统一下载(基于缺口分析)
     STATUS_CHECK = "status_check"  # 状态检查
 
+
 class IDataOperationService(ABC):
     """数据操作服务接口
 

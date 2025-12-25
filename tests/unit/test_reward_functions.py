@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """
 Reward function unit tests
 
@@ -16,7 +17,9 @@ import pytest
 #
 # To keep pytest.safe.ini unblocked while retaining coverage, these legacy tests are skipped
 # and replaced by `tests/unit/test_reward_functions_ssot.py`.
-pytest.skip("Legacy reward function tests; replaced by SSOT-aligned tests.", allow_module_level=True)
+pytest.skip(
+    "Legacy reward function tests; replaced by SSOT-aligned tests.", allow_module_level=True
+)
 
 import numpy as np
 

@@ -90,6 +90,7 @@ class UnifiedMarketEnvInterface:
         """创建市场环境判断服务实例，使用服务注册机制避免循环依赖"""
         try:
             from share.di import get_global_registry
+
             registry = get_global_registry()
             market_judge_service = registry.get_service("market_env_judge_service")
             if market_judge_service:
@@ -126,7 +127,11 @@ class UnifiedMarketEnvInterface:
             # 生成缓存键
             cache_key = (
                 self._generate_cache_key(
-                    index_data, concept_data, macro_data, industry_data, return_format,
+                    index_data,
+                    concept_data,
+                    macro_data,
+                    industry_data,
+                    return_format,
                 )
                 if use_cache
                 else None
@@ -141,7 +146,10 @@ class UnifiedMarketEnvInterface:
 
             # 调用市场环境官
             market_state_result = self._call_market_env_judge(
-                index_data, concept_data, macro_data, industry_data,
+                index_data,
+                concept_data,
+                macro_data,
+                industry_data,
             )
 
             # 格式化结果
@@ -284,7 +292,9 @@ class UnifiedMarketEnvInterface:
         return result
 
     def _get_default_market_state(
-        self, return_format: str, error_msg: str | None = None,
+        self,
+        return_format: str,
+        error_msg: str | None = None,
     ) -> dict[str, Any]:
         """获取默认市场环境状态
 

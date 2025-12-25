@@ -63,7 +63,10 @@ class ValuationDeviationDetector:
         logger.info("估值偏差检测器初始化完成")
 
     def calculate_valuation_percentiles(
-        self, symbol: str, valuation_data: pd.DataFrame, current_date: str | None = None,
+        self,
+        symbol: str,
+        valuation_data: pd.DataFrame,
+        current_date: str | None = None,
     ) -> dict:
         """计算估值指标的历史分位数
         Args:
@@ -193,7 +196,9 @@ class ValuationDeviationDetector:
         try:
             # 1. 计算估值分位数
             percentile_result = self.calculate_valuation_percentiles(
-                symbol, valuation_data, current_date,
+                symbol,
+                valuation_data,
+                current_date,
             )
 
             if "error" in percentile_result:
@@ -210,7 +215,8 @@ class ValuationDeviationDetector:
 
             # 5. 生成投资建议
             investment_suggestion = self._generate_investment_suggestion(
-                deviation_score, deviation_signals,
+                deviation_score,
+                deviation_signals,
             )
 
             result = {
@@ -222,7 +228,8 @@ class ValuationDeviationDetector:
                 "deviation_score": deviation_score,
                 "investment_suggestion": investment_suggestion,
                 "confidence_level": self._calculate_confidence_level(
-                    deviation_signals, fund_behavior,
+                    deviation_signals,
+                    fund_behavior,
                 ),
             }
 
@@ -291,7 +298,10 @@ class ValuationDeviationDetector:
         return signals
 
     def _analyze_fund_behavior(
-        self, symbol: str, fund_flow_data: pd.DataFrame | None, current_date: str | None,
+        self,
+        symbol: str,
+        fund_flow_data: pd.DataFrame | None,
+        current_date: str | None,
     ) -> dict:
         """分析资金行为"""
         if fund_flow_data is None or fund_flow_data.empty:
@@ -312,12 +322,14 @@ class ValuationDeviationDetector:
             if net_inflow_ratio >= self.config.significant_inflow_threshold:
                 inflow_trend = "strong_inflow"
                 behavior_score = min(
-                    net_inflow_ratio / self.config.significant_inflow_threshold * 5, 10,
+                    net_inflow_ratio / self.config.significant_inflow_threshold * 5,
+                    10,
                 )
             elif net_inflow_ratio <= self.config.significant_outflow_threshold:
                 inflow_trend = "strong_outflow"
                 behavior_score = max(
-                    net_inflow_ratio / abs(self.config.significant_outflow_threshold) * 5, -10,
+                    net_inflow_ratio / abs(self.config.significant_outflow_threshold) * 5,
+                    -10,
                 )
             else:
                 inflow_trend = "neutral"
@@ -382,13 +394,17 @@ class ValuationDeviationDetector:
 
         # 限制数值范围
         normalized_score = np.clip(
-            total_score, -self.config.max_deviation_score, self.config.max_deviation_score,
+            total_score,
+            -self.config.max_deviation_score,
+            self.config.max_deviation_score,
         )
 
         return round(normalized_score, 2)
 
     def _generate_investment_suggestion(
-        self, deviation_score: float, deviation_signals: dict,
+        self,
+        deviation_score: float,
+        deviation_signals: dict,
     ) -> dict:
         """生成投资建议"""
         if deviation_score >= 6:
@@ -468,7 +484,9 @@ if __name__ == "__main__":
 
     # 测试估值偏差检测
     result = detector.detect_valuation_deviation(
-        symbol="000001", valuation_data=valuation_data, fund_flow_data=fund_flow_data,
+        symbol="000001",
+        valuation_data=valuation_data,
+        fund_flow_data=fund_flow_data,
     )
 
     print("估值偏差检测结果")

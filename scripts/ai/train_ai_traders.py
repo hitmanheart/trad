@@ -1,5 +1,4 @@
-"""AI Trader Training Module
-"""
+"""AI Trader Training Module"""
 
 from datetime import datetime, timedelta
 
@@ -124,7 +123,9 @@ def train_all_traders() -> bool:
 
         # Load training data
         training_data = data_loader.load_training_data(
-            symbols=symbols, start_date=start_date, end_date=end_date,
+            symbols=symbols,
+            start_date=start_date,
+            end_date=end_date,
         )
 
         if training_data.empty:

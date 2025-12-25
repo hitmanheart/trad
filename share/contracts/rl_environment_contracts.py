@@ -224,7 +224,7 @@ class EnhancedRLModelConfig:
     batch_size: int = 64
     total_timesteps: int = 100000
     n_steps: int = 2048  # PPO/A2C专用
-    n_epochs: int = 10   # PPO专用
+    n_epochs: int = 10  # PPO专用
 
     # 网络架构配置（111目录增强）
     policy_kwargs: dict[str, Any] = field(default_factory=dict)
@@ -355,10 +355,12 @@ class EnhancedRLModelConfig:
 
         # 添加算法特定参数
         if self.algorithm in [RLAlgorithmType.PPO, RLAlgorithmType.A2C]:
-            kwargs.update({
-                "n_steps": self.n_steps,
-                "n_epochs": self.n_epochs,
-            })
+            kwargs.update(
+                {
+                    "n_steps": self.n_steps,
+                    "n_epochs": self.n_epochs,
+                }
+            )
 
         # 添加policy_kwargs
         if self.policy_kwargs:

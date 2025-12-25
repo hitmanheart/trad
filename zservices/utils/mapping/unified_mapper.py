@@ -6,6 +6,7 @@
 - MarketEnv: 市场环境枚举
 - UnifiedMarketState: 统一市场状态枚举
 """
+
 import logging
 from datetime import datetime, time
 from enum import Enum
@@ -66,7 +67,10 @@ class UnifiedMapper:
 
     # ==================== 数据字段映射接口 ====================
     def map_data_fields(
-        self, df: pd.DataFrame, source: str, mapping_type: str = "default",
+        self,
+        df: pd.DataFrame,
+        source: str,
+        mapping_type: str = "default",
     ) -> pd.DataFrame:
         """映射数据字段
 
@@ -188,7 +192,9 @@ class UnifiedMapper:
 
     # ==================== 阈值映射接口 =====================
     def map_environment_to_threshold(
-        self, env_indicators: dict[str, float], strategy: str = "default",
+        self,
+        env_indicators: dict[str, float],
+        strategy: str = "default",
     ) -> dict[str, float]:
         """映射环境指标到策略阈值
         Args:
@@ -202,7 +208,9 @@ class UnifiedMapper:
         return self.threshold_mapper.map_environment_to_threshold(env_indicators, strategy)
 
     def batch_map_thresholds(
-        self, environments: list[dict[str, float]], strategy: str = "default",
+        self,
+        environments: list[dict[str, float]],
+        strategy: str = "default",
     ) -> list[dict[str, float]]:
         """批量映射阈值
         Args:
@@ -451,6 +459,7 @@ class UnifiedMapper:
 # ==================== 全局实例管理 ====================
 _unified_mapper_instance = None
 
+
 def get_unified_mapper() -> UnifiedMapper:
     """获取统一映射管理器的全局实例
 
@@ -463,10 +472,12 @@ def get_unified_mapper() -> UnifiedMapper:
         _unified_mapper_instance = UnifiedMapper()
     return _unified_mapper_instance
 
+
 def reset_unified_mapper() -> None:
     """重置统一映射管理器的全局实例"""
     global _unified_mapper_instance
     _unified_mapper_instance = None
+
 
 # ==================== 工厂函数 ====================
 def create_unified_mapper(config_manager: MappingConfigManager | None = None) -> UnifiedMapper:

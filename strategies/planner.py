@@ -12,12 +12,13 @@
 """
 
 import logging
-from functools import lru_cache
+from collections import OrderedDict
 from typing import Any
 
 from share.types import TradingActionType
 
 logger = logging.getLogger(__name__)
+OPPONENT_ANALYSIS_CACHE_MAXSIZE = 100
 
 
 class Planner:
@@ -67,6 +68,11 @@ class Planner:
         self.enable_enhanced_features = enable_enhanced_features
         self.enable_position_optimization = enable_position_optimization  # 🆕
 
+        # 缓存 OpponentAnalyzer 结果（按实例隔离，避免 @lru_cache 绑定 self 的内存泄露风险）
+        self._opponent_analysis_cache: OrderedDict[str, dict[str, Any] | None] = (
+            OrderedDict()
+        )
+
         logger.info(
             f"交易计划生成器初始化完成 "
             f"(增强功能: {'启用' if enable_enhanced_features else '禁用'}, "
@@ -96,7 +102,9 @@ class Planner:
                     market_data = portfolio.get("market_data", {})
                     hard_limits = self.risk_manager.get_hard_risk_limits(market_data)
                     # 动态更新订单大小限制
-                    dynamic_max_order = hard_limits.get("effective_position_limit", self.max_order_size)
+                    dynamic_max_order = hard_limits.get(
+                        "effective_position_limit", self.max_order_size
+                    )
                     logger.info(f"RiskManager动态限制: max_order={dynamic_max_order:.4f}")
                 except Exception as e:
                     logger.warning(f"获取动态风险限制失败，使用静态配置: {e}")
@@ -207,7 +215,6 @@ class Planner:
             优化后的信号字典 (target_position已被优化算法更新)
         """
         try:
-
             # 1. 转换信号格式: dict → DataFrame
             signals_df = self._signals_dict_to_dataframe(signals)
 
@@ -264,15 +271,14 @@ class Planner:
             rows = []
             for symbol, signal_data in signals.items():
                 # 提取signal_strength (可能在不同字段名)
-                signal_strength = signal_data.get("signal_strength") or \
-                                  signal_data.get("combined_signal") or \
-                                  signal_data.get("confidence") or \
-                                  signal_data.get("target_position", 0.0)
+                signal_strength = (
+                    signal_data.get("signal_strength")
+                    or signal_data.get("combined_signal")
+                    or signal_data.get("confidence")
+                    or signal_data.get("target_position", 0.0)
+                )
 
-                rows.append({
-                    "symbol": symbol,
-                    "signal_strength": float(signal_strength)
-                })
+                rows.append({"symbol": symbol, "signal_strength": float(signal_strength)})
 
             if not rows:
                 logger.warning("无有效信号可转换为DataFrame")
@@ -284,11 +290,14 @@ class Planner:
 
         except Exception as e:
             import pandas as pd
+
             logger.error(f"信号格式转换失败: {e}", exc_info=True)
             return pd.DataFrame(columns=["symbol", "signal_strength"])
 
     def _generate_orders(
-        self, signals: dict[str, Any], portfolio: dict[str, Any],
+        self,
+        signals: dict[str, Any],
+        portfolio: dict[str, Any],
     ) -> list[dict[str, Any]]:
         """生成订单"""
         orders = []
@@ -337,7 +346,9 @@ class Planner:
         return orders
 
     def _generate_orders_enhanced(
-        self, signals: dict[str, Any], portfolio: dict[str, Any],
+        self,
+        signals: dict[str, Any],
+        portfolio: dict[str, Any],
     ) -> list[dict[str, Any]]:
         """生成增强版订单
 
@@ -386,7 +397,8 @@ class Planner:
                 if abs(position_change) > self.max_order_size:
                     position_change = self.max_order_size * (1 if position_change > 0 else -1)
                     logger.debug(
-                        f"{symbol}: 订单大小超限, 从{original_change:.4f}调整为{position_change:.4f}"
+                        f"{symbol}: 订单大小超限, 从{original_change:.4f}"
+                        f"调整为{position_change:.4f}"
                     )
 
                 # 计算订单价值
@@ -491,7 +503,6 @@ class Planner:
 
         return enhanced_orders
 
-    @lru_cache(maxsize=100)
     def _get_cached_opponent_analysis(self, symbol: str) -> dict[str, Any] | None:
         """缓存OpponentAnalyzer结果,避免重复调用
 
@@ -501,12 +512,28 @@ class Planner:
         Returns:
             OpponentAnalyzer分析结果
         """
+        cached = self._opponent_analysis_cache.get(symbol)
+        if symbol in self._opponent_analysis_cache:
+            # LRU: 命中后刷新顺序
+            self._opponent_analysis_cache.move_to_end(symbol)
+            return cached
+
         try:
             if self.opponent_analyzer:
                 result = self.opponent_analyzer.analyze(symbol)
+                self._opponent_analysis_cache[symbol] = result
+                self._opponent_analysis_cache.move_to_end(symbol)
+                if len(self._opponent_analysis_cache) > OPPONENT_ANALYSIS_CACHE_MAXSIZE:
+                    self._opponent_analysis_cache.popitem(last=False)
                 return result
         except Exception as e:
             logger.error(f"调用OpponentAnalyzer分析{symbol}时发生错误: {e}")
+
+        # 失败也做缓存：避免连续重试打爆下游（与原 @lru_cache 的行为一致）
+        self._opponent_analysis_cache[symbol] = None
+        self._opponent_analysis_cache.move_to_end(symbol)
+        if len(self._opponent_analysis_cache) > OPPONENT_ANALYSIS_CACHE_MAXSIZE:
+            self._opponent_analysis_cache.popitem(last=False)
         return None
 
     def _generate_readable_description(self, order: dict[str, Any]) -> str:

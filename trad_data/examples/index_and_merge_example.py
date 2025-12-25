@@ -1,6 +1,5 @@
 #!/usr/bin/env python
-"""索引管理和文件合并功能使用示例
-"""
+"""索引管理和文件合并功能使用示例"""
 
 import logging
 
@@ -8,7 +7,8 @@ import pandas as pd
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 

@@ -1,6 +1,7 @@
 """资金数据处理器模块
 将复杂的get_fund_data函数拆分为独立的处理器类，降低复杂度
 """
+
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -106,14 +107,18 @@ class MarginDataProcessor(BaseFundDataProcessor):
                 "trade_date": "date",
                 "ts_code": "symbol",
                 "rzye": "margin_balance",  # 融资余额
-                "rqye": "short_balance",   # 融券余额
-                "rzmre": "margin_buy",     # 融资买入
-                "rqmcl": "short_sell",     # 融券卖出
+                "rqye": "short_balance",  # 融券余额
+                "rzmre": "margin_buy",  # 融资买入
+                "rqmcl": "short_sell",  # 融券卖出
             },
             required_columns=["date", "symbol"],
             default_columns=[
-                "date", "symbol", "margin_balance", "short_balance",
-                "margin_buy", "short_sell",
+                "date",
+                "symbol",
+                "margin_balance",
+                "short_balance",
+                "margin_buy",
+                "short_sell",
             ],
         )
 
@@ -147,20 +152,27 @@ class MoneyFlowDataProcessor(BaseFundDataProcessor):
             column_mapping={
                 "trade_date": "date",
                 "ts_code": "symbol",
-                "buy_sm_amount": "small_buy",      # 小单买入金额
-                "sell_sm_amount": "small_sell",    # 小单卖出金额
-                "buy_md_amount": "medium_buy",     # 中单买入金额
-                "sell_md_amount": "medium_sell",   # 中单卖出金额
-                "buy_lg_amount": "large_buy",      # 大单买入金额
-                "sell_lg_amount": "large_sell",    # 大单卖出金额
-                "buy_elg_amount": "xlarge_buy",    # 超大单买入金额
+                "buy_sm_amount": "small_buy",  # 小单买入金额
+                "sell_sm_amount": "small_sell",  # 小单卖出金额
+                "buy_md_amount": "medium_buy",  # 中单买入金额
+                "sell_md_amount": "medium_sell",  # 中单卖出金额
+                "buy_lg_amount": "large_buy",  # 大单买入金额
+                "sell_lg_amount": "large_sell",  # 大单卖出金额
+                "buy_elg_amount": "xlarge_buy",  # 超大单买入金额
                 "sell_elg_amount": "xlarge_sell",  # 超大单卖出金额
             },
             required_columns=["date", "symbol"],
             default_columns=[
-                "date", "symbol", "small_buy", "small_sell",
-                "medium_buy", "medium_sell", "large_buy", "large_sell",
-                "xlarge_buy", "xlarge_sell",
+                "date",
+                "symbol",
+                "small_buy",
+                "small_sell",
+                "medium_buy",
+                "medium_sell",
+                "large_buy",
+                "large_sell",
+                "xlarge_buy",
+                "xlarge_sell",
             ],
         )
 
@@ -210,10 +222,21 @@ class DragonTigerListProcessor(BaseFundDataProcessor):
             },
             required_columns=["date", "symbol"],
             default_columns=[
-                "date", "symbol", "stock_name", "close_price", "pct_change",
-                "turnover_rate", "total_amount", "dragon_sell", "dragon_buy",
-                "dragon_amount", "net_amount", "net_rate", "amount_rate",
-                "float_market_value", "list_reason",
+                "date",
+                "symbol",
+                "stock_name",
+                "close_price",
+                "pct_change",
+                "turnover_rate",
+                "total_amount",
+                "dragon_sell",
+                "dragon_buy",
+                "dragon_amount",
+                "net_amount",
+                "net_rate",
+                "amount_rate",
+                "float_market_value",
+                "list_reason",
             ],
         )
 
@@ -258,8 +281,7 @@ class DragonTigerListProcessor(BaseFundDataProcessor):
 
                         # 选择默认列
                         available_columns = [
-                            col for col in config.default_columns
-                            if col in df.columns
+                            col for col in config.default_columns if col in df.columns
                         ]
                         df = df[available_columns]
 
@@ -278,7 +300,7 @@ class DragonTigerListProcessor(BaseFundDataProcessor):
                             f"获取{config.data_type}数据失败 "
                             f"(尝试 {attempt + 1}/{self.max_attempts}): {e}",
                         )
-                        time.sleep(2 ** attempt)  # 指数退避
+                        time.sleep(2**attempt)  # 指数退避
                     else:
                         self.logger.error(
                             f"获取{config.data_type}数据最终失败: {trade_date_str}, {e}",
@@ -319,10 +341,18 @@ class EnhancedMoneyFlowProcessor(BaseFundDataProcessor):
             },
             required_columns=["date", "symbol"],
             default_columns=[
-                "date", "symbol", "small_buy_amount", "small_sell_amount",
-                "medium_buy_amount", "medium_sell_amount", "large_buy_amount",
-                "large_sell_amount", "xlarge_buy_amount", "xlarge_sell_amount",
-                "net_money_flow", "net_money_flow_rate",
+                "date",
+                "symbol",
+                "small_buy_amount",
+                "small_sell_amount",
+                "medium_buy_amount",
+                "medium_sell_amount",
+                "large_buy_amount",
+                "large_sell_amount",
+                "xlarge_buy_amount",
+                "xlarge_sell_amount",
+                "net_money_flow",
+                "net_money_flow_rate",
             ],
         )
 
@@ -367,8 +397,7 @@ class EnhancedMoneyFlowProcessor(BaseFundDataProcessor):
 
                         # 选择默认列
                         available_columns = [
-                            col for col in config.default_columns
-                            if col in df.columns
+                            col for col in config.default_columns if col in df.columns
                         ]
                         df = df[available_columns]
 
@@ -390,7 +419,7 @@ class EnhancedMoneyFlowProcessor(BaseFundDataProcessor):
                             f"获取{config.data_type}数据失败 "
                             f"(尝试 {attempt + 1}/{self.max_attempts}): {symbol}, {e}",
                         )
-                        time.sleep(2 ** attempt)  # 指数退避
+                        time.sleep(2**attempt)  # 指数退避
                     else:
                         self.logger.error(
                             f"获取{config.data_type}数据最终失败: {symbol}, {e}",
@@ -428,7 +457,7 @@ class FundDataProcessorFactory:
     ) -> BaseFundDataProcessor:
         """创建数据处理器"""
         if data_type not in cls._processors:
-            raise ValueError(f"不支持的数据类型: {data_type}")
+            raise ValueError(f"Unsupported data type: {data_type}")
 
         processor_class = cls._processors[data_type]
         return processor_class(pro_api, rate_limiter, max_attempts)

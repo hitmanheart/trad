@@ -12,7 +12,7 @@ from share.types import ServiceLifecycleState, ServiceType
 # 导入泛型版本的ServiceRegistration
 from share.types.service_types import ServiceRegistration
 
-T = TypeVar('T')
+T = TypeVar("T")
 
 
 class IUnifiedServiceRegistry(ABC, Generic[T]):
@@ -57,7 +57,9 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
         pass
 
     @abstractmethod
-    def get_registrations(self, service_type: ServiceType | None = None) -> list[ServiceRegistration[T]]:
+    def get_registrations(
+        self, service_type: ServiceType | None = None
+    ) -> list[ServiceRegistration[T]]:
         """获取服务注册信息
 
         Args:
@@ -69,7 +71,9 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
         pass
 
     @abstractmethod
-    def get_state(self, service_type: ServiceType, name: str | None = None) -> ServiceLifecycleState | None:
+    def get_state(
+        self, service_type: ServiceType, name: str | None = None
+    ) -> ServiceLifecycleState | None:
         """获取服务状态
 
         Args:
@@ -82,7 +86,9 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
         pass
 
     @abstractmethod
-    def set_state(self, service_type: ServiceType, state: ServiceLifecycleState, name: str | None = None) -> bool:
+    def set_state(
+        self, service_type: ServiceType, state: ServiceLifecycleState, name: str | None = None
+    ) -> bool:
         """设置服务状态
 
         Args:

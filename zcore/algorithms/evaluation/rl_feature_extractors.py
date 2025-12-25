@@ -58,6 +58,7 @@ class ConvLSTMFeatureExtractor:
         # 安全导入torch和nn
         try:
             from torch import nn
+
             # 1D卷积层
             self.conv1d = nn.Sequential(
                 nn.Conv1d(feature_size, self.conv_channels, kernel_size=3, padding=1),
@@ -99,6 +100,7 @@ class ConvLSTMFeatureExtractor:
         # 安全导入torch和nn
         try:
             from torch import nn
+
             # 模拟modules方法
             modules = []
             if hasattr(self, "conv1d") and self.conv1d:
@@ -166,6 +168,7 @@ class ConvLSTMFeatureExtractor:
             # 如果无法导入torch，返回简单的模拟输出
             try:
                 import numpy as np
+
                 batch_size = observations.shape[0] if hasattr(observations, "shape") else 1
                 return np.random.randn(batch_size, self.features_dim)  # 模拟输出
             except ImportError:
@@ -218,6 +221,7 @@ class AttentionFeatureExtractor:
         # 安全导入torch和nn
         try:
             from torch import nn
+
             self.input_projection = nn.Linear(self.feature_size, hidden_dim)
             # 位置编码
             self.positional_encoding = self._create_positional_encoding(self.seq_len, hidden_dim)
@@ -250,10 +254,13 @@ class AttentionFeatureExtractor:
         # 安全导入torch
         try:
             import torch
+
             pe = torch.zeros(seq_len, hidden_dim)
             position = torch.arange(0, seq_len, dtype=torch.float).unsqueeze(1)
-            div_term = torch.exp(torch.arange(0, hidden_dim, 2).float() *
-                               (-torch.log(torch.tensor(10000.0)) / hidden_dim))
+            div_term = torch.exp(
+                torch.arange(0, hidden_dim, 2).float()
+                * (-torch.log(torch.tensor(10000.0)) / hidden_dim)
+            )
             pe[:, 0::2] = torch.sin(position * div_term)
             pe[:, 1::2] = torch.cos(position * div_term)
             return pe.unsqueeze(0)  # [1, seq_len, hidden_dim]
@@ -301,6 +308,7 @@ class AttentionFeatureExtractor:
             # 如果无法导入torch，返回简单的模拟输出
             try:
                 import numpy as np
+
                 batch_size = observations.shape[0] if hasattr(observations, "shape") else 1
                 return np.random.randn(batch_size, self.features_dim)  # 模拟输出
             except ImportError:
@@ -359,6 +367,7 @@ class HybridFeatureExtractor:
         # 安全导入torch和nn
         try:
             from torch import nn
+
             # CNN分支
             self.cnn_branch = nn.Sequential(
                 nn.Conv1d(self.feature_size, conv_channels, kernel_size=3, padding=1),
@@ -415,6 +424,7 @@ class HybridFeatureExtractor:
         # 安全导入torch
         try:
             import torch
+
             # CNN分支处理
             cnn_input = observations.transpose(1, 2)  # [batch_size, feature_size, seq_len]
             if self.cnn_branch is not None:
@@ -448,6 +458,7 @@ class HybridFeatureExtractor:
             # 如果无法导入torch，返回简单的模拟输出
             try:
                 import numpy as np
+
                 batch_size = observations.shape[0] if hasattr(observations, "shape") else 1
                 return np.random.randn(batch_size, self.features_dim)  # 模拟输出
             except ImportError:
@@ -479,7 +490,6 @@ def get_feature_extractor_class(extractor_name: str):
     }
     if extractor_name not in extractors:
         raise ValueError(
-            f"不支持的特征提取器: {extractor_name}. "
-            f"支持类型: {list(extractors.keys())}",
+            f"不支持的特征提取器: {extractor_name}. 支持类型: {list(extractors.keys())}",
         )
     return extractors[extractor_name]

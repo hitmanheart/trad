@@ -834,7 +834,7 @@ class DataMetaManager(UnifiedBaseManager):
             if self.data_type in ["stock", "stock_basic", "stock_fundamental"]:
                 patterns = [
                     r"(\d{6}\.(SZ|SH|BJ))",  # 标准格式
-                    r"stock_(\d{6})[_\.]",    # stock_000001_xxx 格式
+                    r"stock_(\d{6})[_\.]",  # stock_000001_xxx 格式
                 ]
                 for pattern in patterns:
                     match = re.search(pattern, filename)
@@ -851,8 +851,8 @@ class DataMetaManager(UnifiedBaseManager):
             # 对于基金数据
             elif self.data_type in ["fund_data", "fund_daily"]:
                 patterns = [
-                    r"(\d{6}\.(SZ|SH))",      # 基金代码格式
-                    r"fund_(\d{6})[_\.]",     # fund_159915_xxx 格式
+                    r"(\d{6}\.(SZ|SH))",  # 基金代码格式
+                    r"fund_(\d{6})[_\.]",  # fund_159915_xxx 格式
                 ]
                 for pattern in patterns:
                     match = re.search(pattern, filename)
@@ -865,7 +865,7 @@ class DataMetaManager(UnifiedBaseManager):
             elif self.data_type in ["index", "index_daily"]:
                 patterns = [
                     r"(\d{6}\.(SH|SZ|CSI))",  # 指数可能有CSI后缀
-                    r"index_(\d{6})[_\.]",    # index_000001_xxx 格式
+                    r"index_(\d{6})[_\.]",  # index_000001_xxx 格式
                 ]
                 for pattern in patterns:
                     match = re.search(pattern, filename)

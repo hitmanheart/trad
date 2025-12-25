@@ -20,17 +20,46 @@ class TestPerformanceMetricsContract:
         metrics = PerformanceMetrics()
 
         expected_fields = [
-            "total_return", "annualized_return", "cumulative_return",
-            "volatility", "max_drawdown", "var_95", "cvar_95", "downside_deviation",
-            "sharpe_ratio", "sortino_ratio", "calmar_ratio", "information_ratio",
-            "win_rate", "profit_factor", "recovery_factor", "stability_score", "consistency_score",
-            "trade_frequency", "avg_holding_period", "turnover_rate",
-            "alpha", "beta", "tracking_error",
-            "total_trades", "winning_trades", "losing_trades", "avg_trade_duration",
-            "volatility_adaptation", "trend_adaptation", "trade_efficiency", "position_efficiency",
-            "novelty_score", "diversity_score", "innovation_index",
-            "mean_reward", "std_reward", "policy_entropy", "value_loss", "policy_loss",
-            "overall_fitness"
+            "total_return",
+            "annualized_return",
+            "cumulative_return",
+            "volatility",
+            "max_drawdown",
+            "var_95",
+            "cvar_95",
+            "downside_deviation",
+            "sharpe_ratio",
+            "sortino_ratio",
+            "calmar_ratio",
+            "information_ratio",
+            "win_rate",
+            "profit_factor",
+            "recovery_factor",
+            "stability_score",
+            "consistency_score",
+            "trade_frequency",
+            "avg_holding_period",
+            "turnover_rate",
+            "alpha",
+            "beta",
+            "tracking_error",
+            "total_trades",
+            "winning_trades",
+            "losing_trades",
+            "avg_trade_duration",
+            "volatility_adaptation",
+            "trend_adaptation",
+            "trade_efficiency",
+            "position_efficiency",
+            "novelty_score",
+            "diversity_score",
+            "innovation_index",
+            "mean_reward",
+            "std_reward",
+            "policy_entropy",
+            "value_loss",
+            "policy_loss",
+            "overall_fitness",
         ]
 
         for field in expected_fields:
@@ -46,17 +75,43 @@ class TestPerformanceMetricsContract:
 
         # 浮点数字段
         float_fields = [
-            "total_return", "annualized_return", "cumulative_return",
-            "volatility", "max_drawdown", "var_95", "cvar_95", "downside_deviation",
-            "sharpe_ratio", "sortino_ratio", "calmar_ratio", "information_ratio",
-            "win_rate", "profit_factor", "recovery_factor", "stability_score", "consistency_score",
-            "trade_frequency", "avg_holding_period", "turnover_rate",
-            "alpha", "beta", "tracking_error",
+            "total_return",
+            "annualized_return",
+            "cumulative_return",
+            "volatility",
+            "max_drawdown",
+            "var_95",
+            "cvar_95",
+            "downside_deviation",
+            "sharpe_ratio",
+            "sortino_ratio",
+            "calmar_ratio",
+            "information_ratio",
+            "win_rate",
+            "profit_factor",
+            "recovery_factor",
+            "stability_score",
+            "consistency_score",
+            "trade_frequency",
+            "avg_holding_period",
+            "turnover_rate",
+            "alpha",
+            "beta",
+            "tracking_error",
             "avg_trade_duration",
-            "volatility_adaptation", "trend_adaptation", "trade_efficiency", "position_efficiency",
-            "novelty_score", "diversity_score", "innovation_index",
-            "mean_reward", "std_reward", "policy_entropy", "value_loss", "policy_loss",
-            "overall_fitness"
+            "volatility_adaptation",
+            "trend_adaptation",
+            "trade_efficiency",
+            "position_efficiency",
+            "novelty_score",
+            "diversity_score",
+            "innovation_index",
+            "mean_reward",
+            "std_reward",
+            "policy_entropy",
+            "value_loss",
+            "policy_loss",
+            "overall_fitness",
         ]
 
         # 整数字段
@@ -65,12 +120,16 @@ class TestPerformanceMetricsContract:
         # 验证浮点数字段类型
         for field in float_fields:
             value = getattr(metrics, field)
-            assert isinstance(value, (float, type(None))), f"字段{field}应为float类型，实际为{type(value)}"
+            assert isinstance(value, (float, type(None))), (
+                f"字段{field}应为float类型，实际为{type(value)}"
+            )
 
         # 验证整数字段类型
         for field in int_fields:
             value = getattr(metrics, field)
-            assert isinstance(value, (int, type(None))), f"字段{field}应为int类型，实际为{type(value)}"
+            assert isinstance(value, (int, type(None))), (
+                f"字段{field}应为int类型，实际为{type(value)}"
+            )
 
     def test_default_values(self):
         """测试默认值设置"""
@@ -78,7 +137,7 @@ class TestPerformanceMetricsContract:
 
         # 验证所有字段都有默认值（None或0.0）
         for attr_name in dir(metrics):
-            if not attr_name.startswith('_') and attr_name != 'to_dict':
+            if not attr_name.startswith("_") and attr_name != "to_dict":
                 value = getattr(metrics, attr_name)
                 assert value is not None or value == 0.0, f"字段{attr_name}缺少默认值"
 
@@ -93,7 +152,7 @@ class TestPerformanceMetricsContract:
             win_rate=0.65,
             total_trades=100,
             winning_trades=65,
-            losing_trades=35
+            losing_trades=35,
         )
 
         # 验证百分比字段范围
@@ -101,8 +160,9 @@ class TestPerformanceMetricsContract:
         assert metrics.max_drawdown >= 0.0, "最大回撤应为非负"
 
         # 验证交易统计一致性
-        assert metrics.total_trades == metrics.winning_trades + metrics.losing_trades, \
+        assert metrics.total_trades == metrics.winning_trades + metrics.losing_trades, (
             "总交易数应等于盈利交易数加亏损交易数"
+        )
 
         # 验证非负字段
         assert metrics.volatility >= 0.0, "波动率应为非负"
@@ -112,11 +172,7 @@ class TestPerformanceMetricsContract:
 
     def test_to_dict_method(self):
         """测试to_dict方法功能"""
-        metrics = PerformanceMetrics(
-            total_return=0.15,
-            sharpe_ratio=1.2,
-            max_drawdown=0.08
-        )
+        metrics = PerformanceMetrics(total_return=0.15, sharpe_ratio=1.2, max_drawdown=0.08)
 
         result_dict = metrics.to_dict()
 
@@ -134,11 +190,7 @@ class TestPerformanceMetricsContract:
     def test_field_initialization_with_kwargs(self):
         """测试通过关键字参数初始化字段"""
         metrics = PerformanceMetrics(
-            total_return=0.25,
-            volatility=0.18,
-            sharpe_ratio=1.8,
-            win_rate=0.72,
-            total_trades=150
+            total_return=0.25, volatility=0.18, sharpe_ratio=1.8, win_rate=0.72, total_trades=150
         )
 
         assert metrics.total_return == 0.25
@@ -158,7 +210,7 @@ class TestPerformanceMetricsContract:
             win_rate=0.68,
             total_trades=200,
             winning_trades=136,
-            losing_trades=64
+            losing_trades=64,
         )
 
         # 验证收益指标组一致性
@@ -177,17 +229,15 @@ class TestPerformanceMetricsContract:
 
         # 验证交易统计一致性
         assert metrics.total_trades == metrics.winning_trades + metrics.losing_trades
-        calculated_win_rate = metrics.winning_trades / metrics.total_trades if metrics.total_trades > 0 else 0
+        calculated_win_rate = (
+            metrics.winning_trades / metrics.total_trades if metrics.total_trades > 0 else 0
+        )
         assert abs(metrics.win_rate - calculated_win_rate) < 0.01, "胜率计算应一致"
 
     def test_rl_specific_fields(self):
         """测试RL专用字段"""
         metrics = PerformanceMetrics(
-            mean_reward=15.5,
-            std_reward=8.2,
-            policy_entropy=0.85,
-            value_loss=0.12,
-            policy_loss=0.08
+            mean_reward=15.5, std_reward=8.2, policy_entropy=0.85, value_loss=0.12, policy_loss=0.08
         )
 
         # 验证RL字段存在且类型正确
@@ -210,7 +260,7 @@ class TestPerformanceMetricsContract:
             sharpe_ratio=1.5,
             max_drawdown=0.10,
             win_rate=0.70,
-            overall_fitness=0.85
+            overall_fitness=0.85,
         )
 
         # 验证整体适应度字段
@@ -221,11 +271,7 @@ class TestPerformanceMetricsContract:
         """测试边界情况和特殊值"""
         # 测试零值情况
         metrics_zero = PerformanceMetrics(
-            total_return=0.0,
-            volatility=0.0,
-            total_trades=0,
-            winning_trades=0,
-            losing_trades=0
+            total_return=0.0, volatility=0.0, total_trades=0, winning_trades=0, losing_trades=0
         )
 
         assert metrics_zero.total_return == 0.0
@@ -233,11 +279,7 @@ class TestPerformanceMetricsContract:
         assert metrics_zero.total_trades == 0
 
         # 测试负值情况
-        metrics_negative = PerformanceMetrics(
-            total_return=-0.15,
-            sharpe_ratio=-0.8,
-            alpha=-0.05
-        )
+        metrics_negative = PerformanceMetrics(total_return=-0.15, sharpe_ratio=-0.8, alpha=-0.05)
 
         assert metrics_negative.total_return == -0.15
         assert metrics_negative.sharpe_ratio == -0.8
@@ -283,7 +325,7 @@ class TestPerformanceMetricsIntegration:
             sharpe_ratio=sharpe_ratio,
             total_trades=10,
             winning_trades=6,
-            losing_trades=4
+            losing_trades=4,
         )
 
         # 验证指标合理性
@@ -298,10 +340,7 @@ class TestPerformanceMetricsIntegration:
 
         # 创建指标实例
         original_metrics = PerformanceMetrics(
-            total_return=0.18,
-            sharpe_ratio=1.4,
-            max_drawdown=0.09,
-            win_rate=0.67
+            total_return=0.18, sharpe_ratio=1.4, max_drawdown=0.09, win_rate=0.67
         )
 
         # 序列化

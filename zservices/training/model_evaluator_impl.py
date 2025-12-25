@@ -25,7 +25,8 @@ class CallableModelEvaluator(IModelEvaluator):
     def __init__(
         self,
         *,
-        evaluator_func: Callable[[object, EvaluationConfig, str | None], EvaluationResult] | None = None,
+        evaluator_func: Callable[[object, EvaluationConfig, str | None], EvaluationResult]
+        | None = None,
     ) -> None:
         self._evaluator_func = evaluator_func
 
@@ -49,7 +50,9 @@ class CallableModelEvaluator(IModelEvaluator):
         return self._evaluator_func(model_obj, config, trace_id)
 
 
-def build_fail_fast_evaluation_result(*, config: EvaluationConfig, error_message: str) -> EvaluationResult:
+def build_fail_fast_evaluation_result(
+    *, config: EvaluationConfig, error_message: str
+) -> EvaluationResult:
     """用于测试/排障的显式失败结果构造器（不作为默认降级路径）。"""
     return EvaluationResult(
         evaluator_type=getattr(config, "evaluator_type", EvaluatorType.SSOT),

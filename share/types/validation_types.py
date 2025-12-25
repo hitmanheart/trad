@@ -81,7 +81,9 @@ class ValidationResult:
 
     @classmethod
     def create_valid(
-        cls, validator_name: str | None = None, context: dict[str, Any] | None = None,
+        cls,
+        validator_name: str | None = None,
+        context: dict[str, Any] | None = None,
     ) -> "ValidationResult":
         """创建有效的验证结果"""
         return cls(is_valid=True, validator_name=validator_name, context=context or {})

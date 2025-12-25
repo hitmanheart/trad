@@ -44,8 +44,8 @@ class TestUnifiedEvaluatorBusinessIntegration:
                 alpha=0.045,
                 beta=0.88,
                 stability_score=0.82,
-            consistency_score=0.88,
-            overall_fitness=0.88,
+                consistency_score=0.88,
+                overall_fitness=0.88,
             ),
             evaluation_start_time=datetime.now(),
             evaluation_end_time=datetime.now(),
@@ -149,7 +149,6 @@ class TestUnifiedEvaluatorBusinessIntegration:
             "sharpe_ratio": result.performance_metrics.sharpe_ratio,
             "total_return": result.performance_metrics.total_return,
             "max_drawdown": result.performance_metrics.max_drawdown,
-
         }
 
         # Verify analysis data integrity
@@ -212,7 +211,6 @@ class TestUnifiedEvaluatorBusinessIntegration:
         assert failed_result.performance_metrics is not None
         assert isinstance(failed_result.performance_metrics, PerformanceMetrics)
 
-
     def test_multiple_evaluator_types_compatibility(self):
         """Test multiple evaluator types compatibility"""
         evaluator_types = [EvaluatorType.SSOT, EvaluatorType.BACKTEST, EvaluatorType.AUTOGEN]
@@ -229,7 +227,6 @@ class TestUnifiedEvaluatorBusinessIntegration:
             assert result.overall_fitness == 0.88
             assert result.performance_metrics.sharpe_ratio == 1.35
 
-
             # Verify evaluator type information remains unchanged
             assert result.evaluator_type == evaluator_type
 
@@ -241,7 +238,6 @@ class TestUnifiedEvaluatorBusinessIntegration:
         for _ in range(100):
             _ = result.overall_fitness
             _ = result.performance_metrics.sharpe_ratio
-
 
         # Verify properties return consistent results
         fitness_values = [result.overall_fitness for _ in range(10)]
@@ -259,8 +255,6 @@ class TestUnifiedEvaluatorBusinessIntegration:
 
         assert "evaluator_type" in result_dict
         assert "performance_metrics" in result_dict
-
-
 
         # Verify performance metrics structure integrity
         perf_metrics = result.performance_metrics

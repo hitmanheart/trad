@@ -98,9 +98,11 @@ class ModelComparator:
         # 安全导入pandas
         try:
             import pandas as pd
+
             for model_name, result in evaluation_results.items():
-                if (getattr(result, "success", False) and
-                    getattr(result, "performance_metrics", None)):
+                if getattr(result, "success", False) and getattr(
+                    result, "performance_metrics", None
+                ):
                     metrics = result.performance_metrics
                     summary_data.append(
                         {
@@ -157,9 +159,11 @@ class ModelComparator:
         # 安全导入pandas
         try:
             import pandas as pd
+
             for model_name, result in evaluation_results.items():
-                if (getattr(result, "success", False) and
-                    getattr(result, "performance_metrics", None)):
+                if getattr(result, "success", False) and getattr(
+                    result, "performance_metrics", None
+                ):
                     metrics = result.performance_metrics
                     # 计算综合得分(基于多个关键指标)
                     # 使用加权平均(重点关注夏普比率、收益率、最大回撤)
@@ -168,9 +172,7 @@ class ModelComparator:
                     # 回撤越小越好
                     drawdown_score = -(getattr(metrics, "max_drawdown", 0.0) or 0.0) * 0.2
                     win_rate_score = (getattr(metrics, "win_rate", 0.0) or 0.0) * 0.1
-                    composite_score = (
-                        sharpe_score + return_score + drawdown_score + win_rate_score
-                    )
+                    composite_score = sharpe_score + return_score + drawdown_score + win_rate_score
                     ranking_data.append(
                         {
                             "model_name": model_name,
@@ -226,9 +228,11 @@ class ModelComparator:
         # 安全导入pandas
         try:
             import pandas as pd
+
             for model_name, result in evaluation_results.items():
-                if (getattr(result, "success", False) and
-                    getattr(result, "performance_metrics", None)):
+                if getattr(result, "success", False) and getattr(
+                    result, "performance_metrics", None
+                ):
                     metrics = result.performance_metrics
                     detailed_data.append(
                         {
@@ -307,6 +311,7 @@ class ModelComparator:
         # 安全导入pandas和openpyxl
         try:
             import pandas as pd
+
             # 使用Excel格式保存多个工作表
             with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
                 if hasattr(summary_df, "to_excel"):
@@ -321,6 +326,7 @@ class ModelComparator:
             # 如果pandas不可用，尝试保存为CSV格式
             try:
                 import csv
+
                 csv_path = output_path.replace(".xlsx", "_summary.csv")
                 with open(csv_path, "w", newline="", encoding="utf-8") as f:
                     writer = csv.writer(f)

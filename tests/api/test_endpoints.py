@@ -54,7 +54,12 @@ class TestAPIEndpoints:
         """Test get generations for run - success case."""
         run_id = "run_001"
         mock_generations = [
-            {"generation_id": "gen_001", "run_id": run_id, "generation_number": 1, "strategies": []},
+            {
+                "generation_id": "gen_001",
+                "run_id": run_id,
+                "generation_number": 1,
+                "strategies": [],
+            },
         ]
 
         mock_get_db.return_value.get_generations_by_run_id.return_value = mock_generations
@@ -176,4 +181,5 @@ class TestAPIIntegration:
 
 if __name__ == "__main__":
     import unittest
+
     unittest.main()

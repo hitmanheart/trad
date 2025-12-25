@@ -13,6 +13,7 @@ from ..core.base_fields import MetricsFields
 
 class AlertLevel(Enum):
     """告警级别枚举"""
+
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
@@ -21,6 +22,7 @@ class AlertLevel(Enum):
 
 class MonitoringStatus(Enum):
     """监控状态枚举"""
+
     ACTIVE = "active"
     INACTIVE = "inactive"
     PAUSED = "paused"
@@ -30,6 +32,7 @@ class MonitoringStatus(Enum):
 @dataclass
 class AlertFields:
     """告警字段"""
+
     level: AlertLevel = AlertLevel.INFO
     message: str = field(default="")
     source: str = field(default="")
@@ -42,6 +45,7 @@ class AlertFields:
 @dataclass
 class PerformanceFields:
     """性能字段"""
+
     cpu_usage: float = 0.0
     memory_usage: float = 0.0
     disk_usage: float = 0.0

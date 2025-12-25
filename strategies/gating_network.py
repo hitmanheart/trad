@@ -12,7 +12,8 @@ import torch
 
 
 def prepare_gating_input(
-    market_env: dict[str, Any], stock_features: dict[str, Any],
+    market_env: dict[str, Any],
+    stock_features: dict[str, Any],
 ) -> torch.Tensor:
     """准备门控网络的输入张量
 

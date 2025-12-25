@@ -175,8 +175,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
         self.logger.info("服务编排器初始化完成")
 
     def start(self):
-        """启动服务编排器
-        """
+        """启动服务编排器"""
         if self._running:
             self.logger.warning("服务编排器已在运行")
             return
@@ -205,8 +204,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
         self.logger.info("服务编排器已启动")
 
     def stop(self):
-        """停止服务编排器
-        """
+        """停止服务编排器"""
         if not self._running:
             return
 
@@ -234,7 +232,11 @@ class ServiceOrchestrator(IServiceOrchestrator):
         self.logger.info("服务编排器已停止")
 
     def register_service_dependency(
-        self, service_name: str, depends_on: list[str], required: bool = True, timeout: int = 300,
+        self,
+        service_name: str,
+        depends_on: list[str],
+        required: bool = True,
+        timeout: int = 300,
     ):
         """注册服务依赖关系
 
@@ -246,7 +248,10 @@ class ServiceOrchestrator(IServiceOrchestrator):
 
         """
         dependency = ServiceDependency(
-            service_name=service_name, depends_on=depends_on, required=required, timeout=timeout,
+            service_name=service_name,
+            depends_on=depends_on,
+            required=required,
+            timeout=timeout,
         )
 
         with self._lock:
@@ -277,8 +282,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
         self.logger.info(f"注册服务依赖: {service_name} -> {depends_on}")
 
     def _calculate_start_order(self):
-        """计算服务启动顺序（拓扑排序）
-        """
+        """计算服务启动顺序（拓扑排序）"""
         # 使用Kahn算法进行拓扑排序
         in_degree = defaultdict(int)
         all_services = set(self._dependency_graph.keys())
@@ -332,7 +336,10 @@ class ServiceOrchestrator(IServiceOrchestrator):
         self.logger.info(f"服务启动顺序: {start_order}")
 
     def start_service(
-        self, service_name: str, wait_for_dependencies: bool = True, timeout: int | None = None,
+        self,
+        service_name: str,
+        wait_for_dependencies: bool = True,
+        timeout: int | None = None,
     ) -> str:
         """启动服务
 
@@ -357,10 +364,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
         return task.task_id
 
     def stop_service(
-        self,
-        service_name: str,
-        force: bool = False,
-        timeout: int | None = None
+        self, service_name: str, force: bool = False, timeout: int | None = None
     ) -> str:
         """停止服务
 
@@ -430,7 +434,9 @@ class ServiceOrchestrator(IServiceOrchestrator):
         for service_name in services_to_start:
             if service_name in self.service_factory.list_services():
                 task_id = self.start_service(
-                    service_name=service_name, wait_for_dependencies=True, timeout=timeout,
+                    service_name=service_name,
+                    wait_for_dependencies=True,
+                    timeout=timeout,
                 )
                 task_ids.append(task_id)
 
@@ -480,8 +486,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
         return task_ids
 
     def _orchestration_loop(self):
-        """编排主循环
-        """
+        """编排主循环"""
         while self._running and not self._stop_event.is_set():
             try:
                 # 处理任务队列
@@ -507,7 +512,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
                     context={
                         "operation": "orchestration_loop",
                         "module": "ServiceOrchestrator",
-                    }
+                    },
                 )
 
                 # 短暂等待后继续
@@ -515,8 +520,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
                     break
 
     def _process_task_queue(self):
-        """处理任务队列
-        """
+        """处理任务队列"""
         with self._lock:
             # 检查是否有可执行的任务
             if len(self._running_tasks) >= self.config.max_concurrent_tasks or not self._task_queue:
@@ -627,7 +631,8 @@ class ServiceOrchestrator(IServiceOrchestrator):
                 success = self._start_service_impl(task.service_name)
             elif task.action == OrchestrationAction.STOP:
                 success = self._stop_service_impl(
-                    task.service_name, task.metadata.get("force", False),
+                    task.service_name,
+                    task.metadata.get("force", False),
                 )
             elif task.action == OrchestrationAction.RESTART:
                 success = self._restart_service_impl(task.service_name)
@@ -699,7 +704,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
                 context={
                     "operation": "run_task",
                     "module": "ServiceOrchestrator",
-                }
+                },
             )
 
             self.logger.error(f"执行任务 {task.task_id} 时出错 {e}")
@@ -798,8 +803,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
         return self._start_service_impl(service_name)
 
     def _check_running_tasks(self):
-        """检查运行中的任务
-        """
+        """检查运行中的任务"""
         current_time = datetime.now()
         timeout_tasks = []
 
@@ -840,8 +844,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
             self.logger.warning(f"任务 {task.task_id} 执行超时")
 
     def _update_service_states(self):
-        """更新服务状态
-        """
+        """更新服务状态"""
         services = self.service_factory.list_services()
 
         for service_name in services:

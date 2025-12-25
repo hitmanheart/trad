@@ -14,8 +14,7 @@ import sys
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
@@ -48,12 +47,14 @@ def test_workflow_creation():
             from zservices.jobs.data_update_scheduler import TaskPriority
 
             logger.info(f"  - 运行中任务: {len(scheduler.running_tasks)}")
-            logger.info(f"  - 待执行任务（HIGH队列）: {len(scheduler.task_queues[TaskPriority.HIGH])}")
+            logger.info(
+                f"  - 待执行任务（HIGH队列）: {len(scheduler.task_queues[TaskPriority.HIGH])}"
+            )
             logger.info(f"  - 待触发工作流任务: {len(scheduler.pending_workflow_tasks)}")
 
             # 显示待触发任务详情
             logger.info("\n待触发工作流任务列表：")
-            for task_id, task in scheduler.pending_workflow_tasks.items():
+            for _task_id, task in scheduler.pending_workflow_tasks.items():
                 step_name = task.metadata.get("step_name", "未知")
                 depends_on = task.depends_on
                 logger.info(f"  - {step_name} (依赖: {depends_on})")
@@ -142,7 +143,9 @@ def test_dag_structure():
 
             # 验证依赖链
             logger.info("\nDAG依赖链验证：")
-            for task_id, task in sorted(all_tasks.items(), key=lambda x: x[1].metadata.get("step", 0)):
+            for _task_id, task in sorted(
+                all_tasks.items(), key=lambda x: x[1].metadata.get("step", 0)
+            ):
                 step = task.metadata.get("step", 0)
                 step_name = task.metadata.get("step_name", "未知")
                 depends_on = task.depends_on
@@ -150,7 +153,9 @@ def test_dag_structure():
 
                 logger.info(f"\n  步骤{step}: {step_name}")
                 logger.info(f"    - 依赖于: {depends_on if depends_on else '无（起点任务）'}")
-                logger.info(f"    - 下游任务: {dependent_tasks if dependent_tasks else '无（终点任务）'}")
+                logger.info(
+                    f"    - 下游任务: {dependent_tasks if dependent_tasks else '无（终点任务）'}"
+                )
 
         logger.info("\n✅ 测试3通过：DAG结构正确\n")
         return True

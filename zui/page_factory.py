@@ -85,9 +85,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "system_introspection", "zui.pages.page_renders", "render_system_introspection_page"
         )
         # 新增: 交易计划页面
-        self._register_lazy_page(
-            "trading_plan", "zui.pages.page_renders", "render_trading_plan"
-        )
+        self._register_lazy_page("trading_plan", "zui.pages.page_renders", "render_trading_plan")
 
         logger.info("All pages registered with lazy loading")
 

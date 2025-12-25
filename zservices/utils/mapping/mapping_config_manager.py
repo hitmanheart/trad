@@ -68,47 +68,72 @@ class MappingConfigManager:
             # 如果JSON配置不存在，使用默认配置
             self._configs["data_sources"] = {
                 "akshare": {
-                    "日期": "date", "交易日期": "date",
-                    "time": "date", "datetime": "date",
-                    "Date": "date", "DATE": "date",
-                    "trading_date": "date", "timestamp": "date",
-                    "开盘": "open", "开盘价": "open",
-                    "open_price": "open", "收盘": "close",
-                    "收盘价": "close", "close_price": "close",
-                    "最高": "high", "最高价": "high",
-                    "high_price": "high", "最低": "low",
-                    "最低价": "low", "low_price": "low",
-                    "成交量": "volume", "volume": "volume",
-                    "成交额": "amount", "amount": "amount",
+                    "日期": "date",
+                    "交易日期": "date",
+                    "time": "date",
+                    "datetime": "date",
+                    "Date": "date",
+                    "DATE": "date",
+                    "trading_date": "date",
+                    "timestamp": "date",
+                    "开盘": "open",
+                    "开盘价": "open",
+                    "open_price": "open",
+                    "收盘": "close",
+                    "收盘价": "close",
+                    "close_price": "close",
+                    "最高": "high",
+                    "最高价": "high",
+                    "high_price": "high",
+                    "最低": "low",
+                    "最低价": "low",
+                    "low_price": "low",
+                    "成交量": "volume",
+                    "volume": "volume",
+                    "成交额": "amount",
+                    "amount": "amount",
                 },
                 "tushare": {
                     "trade_date": "date",
-                    "ts_code": "symbol", "open": "open",
-                    "high": "high", "low": "low",
-                    "close": "close", "pre_close": "pre_close",
-                    "change": "change", "pct_chg": "pct_chg",
-                    "vol": "volume", "amount": "amount",
-                    "turnover_rate": "turnover_rate", "market_cap": "market_cap",
+                    "ts_code": "symbol",
+                    "open": "open",
+                    "high": "high",
+                    "low": "low",
+                    "close": "close",
+                    "pre_close": "pre_close",
+                    "change": "change",
+                    "pct_chg": "pct_chg",
+                    "vol": "volume",
+                    "amount": "amount",
+                    "turnover_rate": "turnover_rate",
+                    "market_cap": "market_cap",
                     "circ_mv": "circ_mv",
                 },
                 "baostock": {
                     "date": "date",
-                    "open": "open", "high": "high",
-                    "low": "low", "close": "close",
-                    "volume": "volume", "amount": "amount",
+                    "open": "open",
+                    "high": "high",
+                    "low": "low",
+                    "close": "close",
+                    "volume": "volume",
+                    "amount": "amount",
                 },
             }
 
         # Tushare特殊映射
         self._configs["tushare_special"] = {
             "minute_extra": {
-                "trade_time": "date", "volume": "volume",
+                "trade_time": "date",
+                "volume": "volume",
             },
             "financial": {
                 "end_date": "report_date",
-                "eps": "eps", "roe": "roe",
-                "n_income_attr_p": "net_profit", "total_assets": "total_assets",
-                "total_liab": "total_liabilities", "revenue": "revenue",
+                "eps": "eps",
+                "roe": "roe",
+                "n_income_attr_p": "net_profit",
+                "total_assets": "total_assets",
+                "total_liab": "total_liabilities",
+                "revenue": "revenue",
             },
         }
 
@@ -203,6 +228,7 @@ class MappingConfigManager:
         # 优先从统一配置系统获取
         try:
             from config.unified_config_v2 import get_config_value
+
             unified_config = get_config_value(f"mapping.{config_name}")
             if unified_config is not None:
                 return unified_config

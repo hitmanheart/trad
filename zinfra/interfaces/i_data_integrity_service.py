@@ -15,6 +15,7 @@ class IntegrityLevel(Enum):
     COMPREHENSIVE = "comprehensive"  # 全面检查：完整的数据质量检查
     STRICT = "strict"  # 严格检查：最严格的数据质量验证
 
+
 @dataclass
 class IntegrityIssue:
     """完整性问题"""

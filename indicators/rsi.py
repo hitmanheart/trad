@@ -4,8 +4,7 @@ from .base import BaseIndicator
 
 
 class RSI(BaseIndicator):
-    """Represents the Relative Strength Index (RSI) indicator.
-    """
+    """Represents the Relative Strength Index (RSI) indicator."""
 
     def __init__(self, period: int = 14, **kwargs):
         """Initializes the RSI indicator.

@@ -129,8 +129,7 @@ def run_strategy_generation() -> bool:
 
 
 def run_full_pipeline() -> bool:
-    """执行完整两级优化，策略生成 + 参数调优。
-    """
+    """执行完整两级优化，策略生成 + 参数调优。"""
     log.info("--- 开始完整两级优化流程 ---")
     # 1. 策略生成
     if run_strategy_generation():
@@ -142,8 +141,7 @@ def run_full_pipeline() -> bool:
 
 
 def main():
-    """统一入口任务调度器。
-    """
+    """统一入口任务调度器。"""
     parser = argparse.ArgumentParser(description="执行策略生成和优化。")
     parser.add_argument(
         "--level",

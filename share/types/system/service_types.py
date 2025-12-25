@@ -14,6 +14,7 @@ from ..core.base_fields import BaseEntity, MetricsFields
 
 class ServiceType(Enum):
     """服务类型枚举"""
+
     DATA_SERVICE = "data_service"
     TRADING_SERVICE = "trading_service"
     STRATEGY_SERVICE = "strategy_service"
@@ -23,6 +24,7 @@ class ServiceType(Enum):
 
 class ServiceLifecycleState(Enum):
     """服务生命周期状态枚举"""
+
     INITIALIZING = "initializing"
     STARTING = "starting"
     RUNNING = "running"
@@ -38,6 +40,7 @@ class ServiceLifecycleState(Enum):
 @dataclass
 class ServiceRegistration(BaseEntity):
     """服务注册字段"""
+
     name: str = field(default="")
     service_type: ServiceType = field(default=None)
     status: HealthStatus = HealthStatus.UNKNOWN
@@ -51,6 +54,7 @@ class ServiceRegistration(BaseEntity):
 @dataclass
 class ServiceHealthFields:
     """服务健康字段"""
+
     status: HealthStatus = HealthStatus.UNKNOWN
     last_check_time: datetime = field(default_factory=datetime.now)
     response_time: float = 0.0

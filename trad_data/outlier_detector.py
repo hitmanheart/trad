@@ -32,7 +32,8 @@ class OutlierDetector:
         self.default_method = config.get("method", "iqr")
         # 统一使用一个键名 threshold 表示阈值
         self.default_threshold = config.get(
-            "threshold", 1.5 if self.default_method == "iqr" else 3.0,
+            "threshold",
+            1.5 if self.default_method == "iqr" else 3.0,
         )
 
         # 覆盖规则：list[{field, method?, threshold?}] -> dict[field] = {...}

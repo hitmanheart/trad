@@ -25,13 +25,13 @@ class TestTrainingManagerEnhanced:
             "learning_rate": 0.001,
             "validation_split": 0.2,
             "early_stopping": True,
-            "patience": 10
+            "patience": 10,
         }
 
         self.mock_training_data = {
             "features": [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
             "labels": [0, 1, 0],
-            "metadata": {"source": "test", "version": "1.0"}
+            "metadata": {"source": "test", "version": "1.0"},
         }
 
     @pytest.fixture
@@ -39,7 +39,10 @@ class TestTrainingManagerEnhanced:
         """训练管理器fixture"""
         mock_manager = Mock()
         mock_manager.initialize.return_value = True
-        mock_manager.start_training.return_value = {"status": "success", "model_id": "test_model_001"}
+        mock_manager.start_training.return_value = {
+            "status": "success",
+            "model_id": "test_model_001",
+        }
         mock_manager.stop_training.return_value = True
         mock_manager.get_training_status.return_value = {"status": "running", "progress": 0.5}
         mock_manager.get_training_history.return_value = []
@@ -55,8 +58,7 @@ class TestTrainingManagerEnhanced:
     def test_start_training(self, training_manager):
         """测试开始训练"""
         result = training_manager.start_training(
-            training_data=self.mock_training_data,
-            config=self.mock_config
+            training_data=self.mock_training_data, config=self.mock_config
         )
 
         assert result["status"] == "success"
@@ -130,8 +132,7 @@ class TestTrainingManagerEnhanced:
 
         with pytest.raises(ValueError, match="训练数据无效"):
             training_manager.start_training(
-                training_data=self.mock_training_data,
-                config=self.mock_config
+                training_data=self.mock_training_data, config=self.mock_config
             )
 
     def test_training_progress_monitoring(self, training_manager):
@@ -141,7 +142,7 @@ class TestTrainingManagerEnhanced:
             {"status": "initializing", "progress": 0.0},
             {"status": "running", "progress": 0.3},
             {"status": "running", "progress": 0.7},
-            {"status": "completed", "progress": 1.0}
+            {"status": "completed", "progress": 1.0},
         ]
 
         training_manager.get_training_status.side_effect = status_sequence
@@ -160,7 +161,7 @@ class TestTrainingManagerEnhanced:
             "val_loss": 0.15,
             "val_accuracy": 0.92,
             "epoch": 50,
-            "learning_rate": 0.001
+            "learning_rate": 0.001,
         }
 
         training_manager.get_training_metrics.return_value = mock_metrics
@@ -178,23 +179,18 @@ class TestTrainingManagerEnhanced:
             "checkpoint_id": "checkpoint_001",
             "epoch": 25,
             "loss": 0.2,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": datetime.now().isoformat(),
         }
 
         training_manager.save_checkpoint.return_value = checkpoint_info
         training_manager.load_checkpoint.return_value = True
 
         # 测试保存检查点
-        saved_checkpoint = training_manager.save_checkpoint(
-            model_id="test_model_001",
-            epoch=25
-        )
+        saved_checkpoint = training_manager.save_checkpoint(model_id="test_model_001", epoch=25)
         assert saved_checkpoint["checkpoint_id"] == "checkpoint_001"
 
         # 测试加载检查点
-        load_result = training_manager.load_checkpoint(
-            checkpoint_id="checkpoint_001"
-        )
+        load_result = training_manager.load_checkpoint(checkpoint_id="checkpoint_001")
         assert load_result is True
 
     def test_training_resource_management(self, training_manager):
@@ -204,7 +200,7 @@ class TestTrainingManagerEnhanced:
             "memory_usage": 0.6,
             "cpu_usage": 0.4,
             "available_gpus": 2,
-            "total_memory": "16GB"
+            "total_memory": "16GB",
         }
 
         training_manager.get_resource_usage.return_value = resource_info
@@ -222,12 +218,10 @@ class TestTrainingManagerEnhanced:
             "should_stop": True,
             "reason": "validation_loss_not_improving",
             "patience_count": 10,
-            "best_epoch": 40
+            "best_epoch": 40,
         }
 
-        early_stop_result = training_manager.check_early_stopping(
-            model_id="test_model_001"
-        )
+        early_stop_result = training_manager.check_early_stopping(model_id="test_model_001")
 
         assert early_stop_result["should_stop"] is True
         assert early_stop_result["reason"] == "validation_loss_not_improving"
@@ -236,23 +230,16 @@ class TestTrainingManagerEnhanced:
     def test_training_hyperparameter_optimization(self, training_manager):
         """测试超参数优化"""
         optimization_result = {
-            "best_params": {
-                "learning_rate": 0.0015,
-                "batch_size": 64,
-                "dropout_rate": 0.3
-            },
+            "best_params": {"learning_rate": 0.0015, "batch_size": 64, "dropout_rate": 0.3},
             "best_score": 0.96,
-            "optimization_history": []
+            "optimization_history": [],
         }
 
         training_manager.optimize_hyperparameters.return_value = optimization_result
 
         result = training_manager.optimize_hyperparameters(
             training_data=self.mock_training_data,
-            param_space={
-                "learning_rate": [0.001, 0.01],
-                "batch_size": [32, 64, 128]
-            }
+            param_space={"learning_rate": [0.001, 0.01], "batch_size": [32, 64, 128]},
         )
 
         assert result["best_score"] == 0.96

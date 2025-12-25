@@ -89,7 +89,10 @@ def _list_candidate_history_dates(
         # 2025-01-01_candidate_symbols_by_trader__shadow_challenger.json
         if not name.endswith(".json"):
             continue
-        if f"__{current_version_id}.json" not in name and f"__shadow_{challenger_version_id}.json" not in name:
+        if (
+            f"__{current_version_id}.json" not in name
+            and f"__shadow_{challenger_version_id}.json" not in name
+        ):
             continue
         prefix = name.split("_", 1)[0]
         try:
@@ -127,7 +130,8 @@ def evaluate_and_maybe_promote_candidate_generation(
     - 读取 `runtime_data/candidate_history/` 中由 scheduler 生成的版本化快照；
     - 计算候选集合重叠度（Jaccard）等基础指标；
     - 若样本不足，返回显式 HOLD；
-    - 仅当 force_promote 或提供 min_avg_jaccard_to_promote 且满足阈值时，才会写入注册表交换 current/challenger。
+    - 仅当 force_promote 或提供 min_avg_jaccard_to_promote 且满足阈值时，
+      才会写入注册表交换 current/challenger。
     """
     from zservices.trading.candidate_generation_config_registry import (
         CandidateGenerationConfigRegistry,

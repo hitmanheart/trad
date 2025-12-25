@@ -107,7 +107,9 @@ class TaskQueueManager:
         self.tasks.create_index("created_at")
         self.tasks.create_index([("status", 1), ("created_at", 1)])
 
-    def create_task(self, task_type: str = "data_download", metadata: dict[str, Any] | None = None) -> str:
+    def create_task(
+        self, task_type: str = "data_download", metadata: dict[str, Any] | None = None
+    ) -> str:
         """创建新任务
 
         Args:
@@ -191,10 +193,7 @@ class TaskQueueManager:
             if error:
                 update_data["error"] = error
 
-        result = self.tasks.update_one(
-            {"_id": ObjectId(task_id)},
-            {"$set": update_data}
-        )
+        result = self.tasks.update_one({"_id": ObjectId(task_id)}, {"$set": update_data})
 
         return result.modified_count > 0
 
@@ -211,8 +210,7 @@ class TaskQueueManager:
         from bson import ObjectId
 
         update_result = self.tasks.update_one(
-            {"_id": ObjectId(task_id)},
-            {"$set": {"result": result}}
+            {"_id": ObjectId(task_id)}, {"$set": {"result": result}}
         )
 
         return update_result.modified_count > 0
@@ -281,10 +279,9 @@ class TaskQueueManager:
 
         cutoff_date = datetime.now() - timedelta(days=days)
 
-        result = self.tasks.delete_many({
-            "created_at": {"$lt": cutoff_date},
-            "status": {"$in": ["completed", "failed"]}
-        })
+        result = self.tasks.delete_many(
+            {"created_at": {"$lt": cutoff_date}, "status": {"$in": ["completed", "failed"]}}
+        )
 
         logger.info(f"清理了 {result.deleted_count} 个旧任务（{days}天前）")
         return result.deleted_count

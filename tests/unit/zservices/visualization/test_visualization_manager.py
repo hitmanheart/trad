@@ -110,7 +110,9 @@ class TestVisualizationManager(BaseTestCase):
     def test_initialize_visualization_service_failure(self):
         """测试初始化可视化服务失败"""
         # 模拟服务创建失败
-        with patch("zservices.visualization.visualization_service.VisualizationService") as mock_service:
+        with patch(
+            "zservices.visualization.visualization_service.VisualizationService"
+        ) as mock_service:
             mock_service.side_effect = Exception("服务创建失败")
 
             with patch.object(VisualizationManager, "_logger") as mock_logger:
@@ -168,9 +170,7 @@ class TestVisualizationManager(BaseTestCase):
         manager._visualization_service = None
 
         # 渲染图表应该返回 None
-        result = manager.render_evolution_chart(
-            evolution_data={"generation": 1, "fitness": 0.8}
-        )
+        result = manager.render_evolution_chart(evolution_data={"generation": 1, "fitness": 0.8})
         self.assertIsNone(result)
 
     def test_render_system_dashboard_success(self):
@@ -183,9 +183,7 @@ class TestVisualizationManager(BaseTestCase):
         manager._visualization_service = mock_service
 
         # 渲染仪表盘
-        result = manager.render_system_dashboard(
-            system_metrics={"cpu": 80, "memory": 60}
-        )
+        result = manager.render_system_dashboard(system_metrics={"cpu": 80, "memory": 60})
 
         # 验证结果
         self.assertEqual(result, {"dashboard": "system_data"})
@@ -280,9 +278,7 @@ class TestVisualizationManager(BaseTestCase):
 
         # 验证指标更新
         updated_metrics = manager._performance_metrics
-        self.assertGreater(
-            updated_metrics["last_update"], initial_metrics["last_update"]
-        )
+        self.assertGreater(updated_metrics["last_update"], initial_metrics["last_update"])
 
     def test_update_component_status(self):
         """测试更新组件状态"""
@@ -297,9 +293,7 @@ class TestVisualizationManager(BaseTestCase):
         manager._update_component_status()
 
         # 验证状态更新
-        self.assertEqual(
-            manager._component_status["visualization_service"], "running"
-        )
+        self.assertEqual(manager._component_status["visualization_service"], "running")
 
     def test_update_component_status_service_not_available(self):
         """测试更新组件状态时服务不可用"""
@@ -310,9 +304,7 @@ class TestVisualizationManager(BaseTestCase):
         manager._update_component_status()
 
         # 验证状态更新
-        self.assertEqual(
-            manager._component_status["visualization_service"], "not_available"
-        )
+        self.assertEqual(manager._component_status["visualization_service"], "not_available")
 
     def test_health_check_enabled(self):
         """测试启用健康检查"""

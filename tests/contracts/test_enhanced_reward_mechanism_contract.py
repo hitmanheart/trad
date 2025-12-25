@@ -3,7 +3,6 @@
 验证EnhancedRewardMechanism的接口签名、字段完整性和错误码约定。确保与契约定义的一致性，防止接口破坏性变更。
 """
 
-
 import pytest
 
 from share.contracts.reward_function_contracts import (
@@ -47,6 +46,7 @@ class TestEnhancedRewardMechanismContract:
 
     def test_add_reward_function_signature(self, mechanism):
         """测试add_reward_function方法签名"""
+
         def dummy_func(data):
             return 1.0
 
@@ -71,6 +71,7 @@ class TestEnhancedRewardMechanismContract:
 
     def test_calculate_reward_signature(self, mechanism):
         """测试calculate_reward方法签名"""
+
         def dummy_func(data):
             return 1.0
 
@@ -85,6 +86,7 @@ class TestEnhancedRewardMechanismContract:
 
     def test_calculate_total_reward_signature(self, mechanism):
         """测试calculate_total_reward方法签名"""
+
         def dummy_func(data):
             return 1.0
 
@@ -97,6 +99,7 @@ class TestEnhancedRewardMechanismContract:
 
     def test_get_reward_breakdown_signature(self, mechanism):
         """测试get_reward_breakdown方法签名"""
+
         def dummy_func(data):
             return 1.0
 
@@ -138,6 +141,7 @@ class TestEnhancedRewardMechanismContract:
 
     def test_error_handling_contracts(self, mechanism):
         """测试错误处理契约"""
+
         # 测试无效权重
         def dummy_func(data):
             return 1.0
@@ -222,6 +226,7 @@ class TestEnhancedRewardMechanismContract:
 
     def test_backward_compatibility_contracts(self, mechanism):
         """测试向后兼容性契约"""
+
         # 测试传统接口仍然可用
         def legacy_func(data):
             return sum(data) if data else 0.0

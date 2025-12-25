@@ -1,12 +1,11 @@
-"""国家发改委(NDA)政策解读爬虫
-"""
+"""国家发改委(NDA)政策解读爬虫"""
 
 import json
 from datetime import datetime
 from typing import Any
 
 import akshare as ak
-import requests
+import requests  # type: ignore[import-untyped]
 
 from zinfra.logging.log_config import get_logger
 
@@ -14,8 +13,7 @@ logger = get_logger(__name__)
 
 
 class NDAPolicyLoader:
-    """国家发改委(NDA)政策解读爬虫
-    """
+    """国家发改委(NDA)政策解读爬虫"""
 
     def __init__(self, config: dict[str, Any] | None = None):
         """初始化NDA政策解读爬虫
@@ -34,7 +32,10 @@ class NDAPolicyLoader:
         )
 
     def fetch_policy_interpretations(
-        self, start_date: str | None = None, end_date: str | None = None, limit: int = 100,
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        limit: int = 100,
     ) -> list[dict[str, Any]]:
         """获取政策解读/新闻公告 - 使用AkShare获取最新的政策新闻
         :param start_date: 开始日期(YYYY-MM-DD)

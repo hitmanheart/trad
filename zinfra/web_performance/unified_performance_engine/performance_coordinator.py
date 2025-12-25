@@ -27,20 +27,20 @@ from typing import Any
 class CoordinationStrategy(Enum):
     """协调策略"""
 
-    SEQUENTIAL = "sequential"      # 顺序执行
-    PARALLEL = "parallel"          # 并行执行
-    PRIORITY_BASED = "priority"    # 基于优先级
-    RESOURCE_AWARE = "resource"    # 资源感知
-    ADAPTIVE = "adaptive"          # 自适应
+    SEQUENTIAL = "sequential"  # 顺序执行
+    PARALLEL = "parallel"  # 并行执行
+    PRIORITY_BASED = "priority"  # 基于优先级
+    RESOURCE_AWARE = "resource"  # 资源感知
+    ADAPTIVE = "adaptive"  # 自适应
 
 
 class ComponentPriority(Enum):
     """组件优先级"""
 
-    CRITICAL = 1    # 关键组件
-    HIGH = 2        # 高优先级
-    NORMAL = 3      # 普通优先级
-    LOW = 4         # 低优先级
+    CRITICAL = 1  # 关键组件
+    HIGH = 2  # 高优先级
+    NORMAL = 3  # 普通优先级
+    LOW = 4  # 低优先级
     BACKGROUND = 5  # 后台任务
 
 
@@ -125,11 +125,14 @@ class PerformanceCoordinator:
         self.conflict_detection_enabled = self.config.get("conflict_detection", True)
 
         # 资源监控
-        self.resource_limits = self.config.get("resource_limits", {
-            "cpu_threshold": 80.0,
-            "memory_threshold": 80.0,
-            "io_threshold": 70.0,
-        })
+        self.resource_limits = self.config.get(
+            "resource_limits",
+            {
+                "cpu_threshold": 80.0,
+                "memory_threshold": 80.0,
+                "io_threshold": 70.0,
+            },
+        )
 
         # 统计信息
         self.stats = CoordinationStats()
@@ -265,9 +268,7 @@ class PerformanceCoordinator:
                 "conflicts_detected": self.stats.conflicts_detected,
                 "conflicts_resolved": self.stats.conflicts_resolved,
                 "resource_contentions": self.stats.resource_contentions,
-                "success_rate": (
-                    self.stats.completed_tasks / max(1, self.stats.total_tasks) * 100
-                ),
+                "success_rate": (self.stats.completed_tasks / max(1, self.stats.total_tasks) * 100),
                 "strategy": self.strategy.value,
                 "max_concurrent_tasks": self.max_concurrent_tasks,
             }
@@ -430,7 +431,8 @@ class PerformanceCoordinator:
         cleanup_threshold = current_time - timedelta(hours=1)  # 保留1小时的历史
         with self.task_lock:
             tasks_to_remove = [
-                task_id for task_id, task in self.completed_tasks.items()
+                task_id
+                for task_id, task in self.completed_tasks.items()
                 if task.completed_at and task.completed_at < cleanup_threshold
             ]
 

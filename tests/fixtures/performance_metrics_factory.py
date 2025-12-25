@@ -179,15 +179,17 @@ class PerformanceMetricsFactory:
     def create_low_performance(cls) -> PerformanceMetrics:
         """Create low performance scenario instance"""
         low_values = cls.DEFAULT_VALUES.copy()
-        low_values.update({
-            "total_return": -0.15,
-            "annualized_return": -0.12,
-            "max_drawdown": -0.25,
-            "sharpe_ratio": -0.5,
-            "win_rate": 0.35,
-            "profit_factor": 0.6,
-            "overall_fitness": 0.25,
-        })
+        low_values.update(
+            {
+                "total_return": -0.15,
+                "annualized_return": -0.12,
+                "max_drawdown": -0.25,
+                "sharpe_ratio": -0.5,
+                "win_rate": 0.35,
+                "profit_factor": 0.6,
+                "overall_fitness": 0.25,
+            }
+        )
         return PerformanceMetrics(**low_values)
 
     @classmethod
@@ -222,11 +224,7 @@ class PerformanceMetricsFactory:
     @classmethod
     def get_int_fields(cls) -> set[str]:
         """Get integer type fields"""
-        return {
-            "total_trades",
-            "winning_trades",
-            "losing_trades"
-        }
+        return {"total_trades", "winning_trades", "losing_trades"}
 
     @classmethod
     def get_float_fields(cls) -> set[str]:

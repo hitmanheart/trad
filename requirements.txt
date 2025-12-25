@@ -9,6 +9,7 @@ TA-Lib>=0.4.25
 
 # 数据获取
 requests>=2.26.0
+types-requests>=2.31.0.6
 beautifulsoup4>=4.10.0
 lxml>=4.6.0
 python-dateutil>=2.8.0
@@ -54,6 +55,7 @@ pytest-asyncio>=0.21.0
 
 # 其他工具
 python-dotenv
+types-PyYAML>=6.0.12.12
 tqdm>=4.62.0
 joblib>=1.1.0
 loguru>=0.6.0

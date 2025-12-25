@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""缓存事件管理器模块
-"""
+"""缓存事件管理器模块"""
+
 
 class CacheEventManager:
     """缓存事件管理器类"""

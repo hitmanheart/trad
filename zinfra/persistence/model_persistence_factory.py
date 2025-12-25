@@ -218,7 +218,8 @@ class ModelPersistenceFactory:
     def _create_mongodb_persistence(cls, config: dict[str, Any]) -> MongoDBModelPersistence:
         """创建MongoDB持久化实例"""
         return MongoDBModelPersistence(
-            connection_string=config.get("connection_string") or resolve_mongo_uri(default=DEFAULT_MONGO_URI),
+            connection_string=config.get("connection_string")
+            or resolve_mongo_uri(default=DEFAULT_MONGO_URI),
             database_name=config.get("database_name", "trading_models"),
             collection_name=config.get("collection_name", "model_metadata"),
             gridfs_bucket=config.get("gridfs_bucket", "model_files"),
@@ -254,7 +255,9 @@ class ModelPersistenceFactory:
         """获取文件系统持久化实例"""
         config = {"filesystem": kwargs} if kwargs else None
         return cls.create_persistence(
-            config=config, persistence_type=PersistenceType.FILESYSTEM, instance_name="filesystem",
+            config=config,
+            persistence_type=PersistenceType.FILESYSTEM,
+            instance_name="filesystem",
         )
 
     @classmethod
@@ -262,7 +265,9 @@ class ModelPersistenceFactory:
         """获取MongoDB持久化实例"""
         config = {"mongodb": kwargs} if kwargs else None
         return cls.create_persistence(
-            config=config, persistence_type=PersistenceType.MONGODB, instance_name="mongodb",
+            config=config,
+            persistence_type=PersistenceType.MONGODB,
+            instance_name="mongodb",
         )
 
     @classmethod
@@ -301,7 +306,8 @@ class ModelPersistenceFactory:
 
 # 便捷函数
 def get_model_persistence(
-    config: dict[str, Any] | None = None, persistence_type: str | None = None,
+    config: dict[str, Any] | None = None,
+    persistence_type: str | None = None,
 ) -> IModelPersistence:
     """获取模型持久化实例的便捷函数
 

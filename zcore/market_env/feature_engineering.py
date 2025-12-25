@@ -26,28 +26,28 @@ class FeatureConfig:
     """Feature engineering configuration"""
 
     # Technical indicator parameters
-    ma_short_period: int = 5            # Short-term MA period
-    ma_long_period: int = 20            # Long-term MA period
-    rsi_period: int = 14                # RSI period
-    macd_fast: int = 12                 # MACD fast line
-    macd_slow: int = 26                 # MACD slow line
-    macd_signal: int = 9                # MACD signal line
+    ma_short_period: int = 5  # Short-term MA period
+    ma_long_period: int = 20  # Long-term MA period
+    rsi_period: int = 14  # RSI period
+    macd_fast: int = 12  # MACD fast line
+    macd_slow: int = 26  # MACD slow line
+    macd_signal: int = 9  # MACD signal line
 
     # Volatility parameters
-    volatility_window: int = 20         # Volatility calculation window
-    parkinson_window: int = 20          # Parkinson volatility window
+    volatility_window: int = 20  # Volatility calculation window
+    parkinson_window: int = 20  # Parkinson volatility window
 
     # Volume parameters
-    volume_ma_period: int = 20          # Volume MA period
-    volume_ratio_threshold: float = 1.5 # Volume surge threshold
+    volume_ma_period: int = 20  # Volume MA period
+    volume_ratio_threshold: float = 1.5  # Volume surge threshold
 
     # Concept sector parameters
-    concept_top_n: int = 10             # Number of hot concepts
-    concept_heat_window: int = 5        # Concept heat calculation window
+    concept_top_n: int = 10  # Number of hot concepts
+    concept_heat_window: int = 5  # Concept heat calculation window
 
     # Feature selection parameters
     feature_selection_threshold: float = 0.05  # Feature importance threshold
-    max_features: int = 50              # Maximum number of features
+    max_features: int = 50  # Maximum number of features
 
 
 class IFeatureExtractor(ABC):
@@ -180,10 +180,23 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
     def get_feature_names(self) -> list[str]:
         """Get feature name list"""
         return [
-            "ma_short_ratio", "ma_long_ratio", "ma_cross_signal", "ma_divergence",
-            "rsi", "rsi_overbought", "rsi_oversold", "rsi_momentum",
-            "macd_line", "macd_signal", "macd_histogram", "macd_cross_signal",
-            "returns_1d", "returns_3d", "returns_5d", "returns_10d", "momentum_acceleration",
+            "ma_short_ratio",
+            "ma_long_ratio",
+            "ma_cross_signal",
+            "ma_divergence",
+            "rsi",
+            "rsi_overbought",
+            "rsi_oversold",
+            "rsi_momentum",
+            "macd_line",
+            "macd_signal",
+            "macd_histogram",
+            "macd_cross_signal",
+            "returns_1d",
+            "returns_3d",
+            "returns_5d",
+            "returns_10d",
+            "momentum_acceleration",
         ]
 
 
@@ -212,8 +225,7 @@ class VolatilityExtractor(IFeatureExtractor):
 
             # Volatility ratio
             features["volatility ratio"] = (
-                parkinson_vol / historical_vol
-                if historical_vol > 0 else 1
+                parkinson_vol / historical_vol if historical_vol > 0 else 1
             )
 
             # Volatility trend
@@ -242,8 +254,9 @@ class VolatilityExtractor(IFeatureExtractor):
 
         parkinson_estimator = np.log(high / low) ** 2
         parkinson_vol = np.sqrt(
-            parkinson_estimator.rolling(window=self.config.parkinson_window)
-            .mean().iloc[-1] * 252 / (4 * np.log(2)),
+            parkinson_estimator.rolling(window=self.config.parkinson_window).mean().iloc[-1]
+            * 252
+            / (4 * np.log(2)),
         )
 
         return parkinson_vol
@@ -278,8 +291,11 @@ class VolatilityExtractor(IFeatureExtractor):
     def get_feature_names(self) -> list[str]:
         """Get feature name list"""
         return [
-            "historical_volatility", "parkinson_volatility", "volatility_ratio",
-            "volatility_trend", "volatility_percentile",
+            "historical_volatility",
+            "parkinson_volatility",
+            "volatility_ratio",
+            "volatility_trend",
+            "volatility_percentile",
         ]
 
 
@@ -306,8 +322,7 @@ class VolumeExtractor(IFeatureExtractor):
             current_volume_ma = volume_ma.iloc[-1]
 
             features["volume_ratio"] = (
-                current_volume / current_volume_ma
-                if current_volume_ma > 0 else 1
+                current_volume / current_volume_ma if current_volume_ma > 0 else 1
             )
             features["volume_surge"] = (
                 1 if features["volume_ratio"] > self.config.volume_ratio_threshold else 0
@@ -343,8 +358,7 @@ class VolumeExtractor(IFeatureExtractor):
         volume_change = data["volume"].pct_change()
 
         correlation = (
-            returns.rolling(window=self.config.volume_ma_period)
-            .corr(volume_change).iloc[-1]
+            returns.rolling(window=self.config.volume_ma_period).corr(volume_change).iloc[-1]
         )
 
         return correlation if not np.isnan(correlation) else 0
@@ -356,7 +370,10 @@ class VolumeExtractor(IFeatureExtractor):
     def get_feature_names(self) -> list[str]:
         """Get feature name list"""
         return [
-            "volume_ratio", "volume_surge", "volume_trend", "price_volume_correlation",
+            "volume_ratio",
+            "volume_surge",
+            "volume_trend",
+            "price_volume_correlation",
         ]
 
 
@@ -444,8 +461,12 @@ class ConceptHeatExtractor(IFeatureExtractor):
     def get_feature_names(self) -> list[str]:
         """Get feature name list"""
         return [
-            "hot_concept_count", "concept_up_ratio", "concept_down_ratio",
-            "concept_avg_change", "concept_change_std", "concept_rotation_strength",
+            "hot_concept_count",
+            "concept_up_ratio",
+            "concept_down_ratio",
+            "concept_avg_change",
+            "concept_change_std",
+            "concept_rotation_strength",
             "concept_concentration",
         ]
 
@@ -454,9 +475,7 @@ class UnifiedMarketFeatureEngineer:
     """Unified market feature engineer"""
 
     def __init__(
-        self,
-        config: FeatureConfig | None = None,
-        cache_config: FeatureCacheConfig | None = None
+        self, config: FeatureConfig | None = None, cache_config: FeatureCacheConfig | None = None
     ):
         self.config = config or FeatureConfig()
         self.cache_config = cache_config or FeatureCacheConfig()
@@ -488,7 +507,11 @@ class UnifiedMarketFeatureEngineer:
 
         # Check cache
         cache_key = self._generate_cache_key(
-            index_data, concept_data, macro_data, industry_data, timestamp,
+            index_data,
+            concept_data,
+            macro_data,
+            industry_data,
+            timestamp,
         )
         if self.cache_config.enable_cache and cache_key in self._feature_cache:
             cached_features = self._feature_cache[cache_key]
@@ -536,7 +559,7 @@ class UnifiedMarketFeatureEngineer:
                 "concept": concept_data is not None,
                 "macro": macro_data is not None,
                 "industry": industry_data is not None,
-            }
+            },
         )
 
     def _generate_cache_key(
@@ -552,7 +575,8 @@ class UnifiedMarketFeatureEngineer:
         index_hash = hash(str(index_data.iloc[-1].to_dict()) if not index_data.empty else "empty")
         concept_hash = hash(
             str(concept_data.iloc[-1].to_dict())
-            if concept_data is not None and not concept_data.empty else "empty",
+            if concept_data is not None and not concept_data.empty
+            else "empty",
         )
 
         # Minute level cache
@@ -622,7 +646,7 @@ class UnifiedMarketFeatureEngineer:
             for indicator in macro_data["indicator_name"].unique():
                 indicator_data = macro_data[macro_data["indicator_name"] == indicator]
                 latest_value = indicator_data.iloc[-1]["value"]
-                features[f'macro_{indicator.lower().replace(" ", "_")}'] = latest_value
+                features[f"macro_{indicator.lower().replace(' ', '_')}"] = latest_value
         except Exception as e:
             logger.error(f"Macro feature extraction failed: {e}")
 
@@ -731,9 +755,7 @@ class MarketFeatureEngineer:
                 else None
             ),
             concept_heat_avg=(
-                concept_features.get("concept_heat_avg")
-                if concept_data is not None
-                else None
+                concept_features.get("concept_heat_avg") if concept_data is not None else None
             ),
             hot_concept_count=(
                 self._convert_to_int(concept_features.get("hot_concept_count"))
@@ -754,7 +776,7 @@ class MarketFeatureEngineer:
             for indicator in macro_data["indicator_name"].unique():
                 indicator_data = macro_data[macro_data["indicator_name"] == indicator]
                 latest_value = indicator_data.iloc[-1]["value"]
-                features[f'macro_{indicator.lower().replace(" ", "_")}'] = latest_value
+                features[f"macro_{indicator.lower().replace(' ', '_')}"] = latest_value
         except Exception as e:
             logger.error(f"Macro feature extraction failed: {e}")
 
@@ -806,9 +828,11 @@ class MarketFeatureEngineer:
 
         count = 0
         for feature_name, importance in sorted_features:
-            if (importance >= self.config.feature_selection_threshold and
-                count < self.config.max_features and
-                feature_name in features):
+            if (
+                importance >= self.config.feature_selection_threshold
+                and count < self.config.max_features
+                and feature_name in features
+            ):
                 selected_features[feature_name] = features[feature_name]
                 count += 1
 

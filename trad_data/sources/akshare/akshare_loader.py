@@ -1,5 +1,4 @@
-"""Akshare Data Loader
-"""
+"""Akshare Data Loader"""
 
 import akshare as ak
 import pandas as pd

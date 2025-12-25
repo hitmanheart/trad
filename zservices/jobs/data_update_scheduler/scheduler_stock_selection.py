@@ -63,7 +63,9 @@ def _build_market_data_universe(
     if challenger_candidate_universe_by_trader:
         for key in ordered:
             all_syms.extend(challenger_candidate_universe_by_trader.get(key) or [])
-        for key in sorted([x for x in challenger_candidate_universe_by_trader.keys() if x not in ordered]):
+        for key in sorted(
+            [x for x in challenger_candidate_universe_by_trader.keys() if x not in ordered]
+        ):
             all_syms.extend(challenger_candidate_universe_by_trader.get(key) or [])
 
     dedup = dedup_keep_order(all_syms)
@@ -81,7 +83,9 @@ def _resolve_top_k(
             top_k = int(max_by_trader[trader_type])
         except Exception:  # pragma: no cover
             top_k = default_top_k
-    if trader_type == "explorer" and (not isinstance(max_by_trader, dict) or trader_type not in max_by_trader):
+    if trader_type == "explorer" and (
+        not isinstance(max_by_trader, dict) or trader_type not in max_by_trader
+    ):
         top_k = 60
     return max(0, top_k)
 
@@ -103,7 +107,9 @@ def _normalize_max_candidates_by_trader(metadata: dict[str, Any]) -> dict[str, i
         max_candidates_by_trader = {}
 
     default_max = int(metadata.get("max_candidate_symbols", 200) or 200)
-    normalized: dict[str, int] = {str(k).lower(): int(v) for k, v in max_candidates_by_trader.items()}
+    normalized: dict[str, int] = {
+        str(k).lower(): int(v) for k, v in max_candidates_by_trader.items()
+    }
     normalized.setdefault("stable", default_max)
     normalized.setdefault("trend", default_max)
     normalized.setdefault("opportunistic", default_max)
@@ -147,7 +153,9 @@ def _persist_candidate_generation_shadow_snapshots(
 
     history_dir = runtime_dir / "candidate_history"
     history_dir.mkdir(parents=True, exist_ok=True)
-    dated_shadow = history_dir / f"{as_of_date}_candidate_symbols_by_trader__shadow_{version_id}.json"
+    dated_shadow = (
+        history_dir / f"{as_of_date}_candidate_symbols_by_trader__shadow_{version_id}.json"
+    )
     write_candidate_generation_snapshot(challenger_result, str(dated_shadow))
 
 
@@ -312,7 +320,9 @@ def _run_selection_for_traders(
             "trace_id": result.trace_id,
         }
 
-        if challenger_candidate_universe_by_trader and challenger_candidate_universe_by_trader.get(tt):
+        if challenger_candidate_universe_by_trader and challenger_candidate_universe_by_trader.get(
+            tt
+        ):
             shadow_universe = challenger_candidate_universe_by_trader.get(tt) or []
             shadow_req = build_stock_selection_request(
                 trader_type=tt,
@@ -517,7 +527,8 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         if candidate_universe_by_trader:
             universe_source = "candidate_generation"
 
-        # 候选预收敛（可选）：若同一 workflow 已执行 fundamental_analysis，则优先使用其 ranked_symbols
+        # 候选预收敛（可选）：若同一 workflow 已执行
+        # fundamental_analysis，则优先使用其 ranked_symbols
         workflow_id = task.metadata.get("workflow_id")
         candidate_symbols: list[str] = []
         if workflow_id:
@@ -557,10 +568,10 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
 
         # 基于统一数据管理器 + universe 加载真实行情快照
         try:
-            market_data = load_equity_market_snapshot(
+            # 使用数据管理器加载行情数据
+            market_data = data_manager.load_equity_market_data(
                 as_of_date=as_of_date,
                 universe=market_data_universe,
-                data_manager=data_manager,
             )
         except Exception as exc:  # noqa: BLE001
             msg = f"加载统一行情数据失败: {exc}"

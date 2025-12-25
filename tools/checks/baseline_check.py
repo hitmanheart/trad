@@ -52,8 +52,7 @@ def check_pytest() -> tuple[bool, str]:
 
     # Execute tests (limit failures and time)
     success, output = run_command(
-        "pytest -q --tb=short --maxfail=10 --timeout=60",
-        "Executing test cases"
+        "pytest -q --tb=short --maxfail=10 --timeout=60", "Executing test cases"
     )
 
     return success, output

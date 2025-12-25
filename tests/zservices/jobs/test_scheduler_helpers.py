@@ -61,11 +61,17 @@ def test_normalize_max_candidates_by_trader_respects_default_max() -> None:
 
 
 def test_resolve_trader_type_label_prefers_metadata() -> None:
-    assert _resolve_trader_type_label({"plan_metadata": {"trader_type": "stable"}}, path="x.json") == "stable"
+    assert (
+        _resolve_trader_type_label({"plan_metadata": {"trader_type": "stable"}}, path="x.json")
+        == "stable"
+    )
 
 
 def test_resolve_trader_type_label_falls_back_to_filename() -> None:
-    assert _resolve_trader_type_label({"plan_metadata": {}}, path="/tmp/trading_plan_trend.json") == "trend"
+    assert (
+        _resolve_trader_type_label({"plan_metadata": {}}, path="/tmp/trading_plan_trend.json")
+        == "trend"
+    )
     assert _resolve_trader_type_label({}, path="/tmp/unknown.json") == "default"
 
 

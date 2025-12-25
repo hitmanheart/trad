@@ -135,7 +135,11 @@ class EvaluationResult:
 
         # 兼容：如果未显式提供 overall_fitness，但 performance_metrics 携带该字段，则同步
         try:
-            if (self.overall_fitness == 0.0) and self.performance_metrics and hasattr(self.performance_metrics, "overall_fitness"):
+            if (
+                (self.overall_fitness == 0.0)
+                and self.performance_metrics
+                and hasattr(self.performance_metrics, "overall_fitness")
+            ):
                 self.overall_fitness = float(self.performance_metrics.overall_fitness)
         except Exception:
             pass
@@ -173,10 +177,9 @@ class EvaluationResult:
         if self.performance_metrics:
             metrics_payload = self.performance_metrics.to_dict()
             categorized_metrics = self.performance_metrics.to_categorized_dict()
+            aggregate = self.performance_metrics.aggregate_by_metric_type()
             category_scores = {
-                metric_type.value: score
-                for metric_type, score in self.performance_metrics
-                .aggregate_by_metric_type().items()
+                metric_type.value: score for metric_type, score in aggregate.items()
             }
 
         return {
@@ -193,12 +196,10 @@ class EvaluationResult:
             "trade_history": self.trade_history,
             "timestamp": self.timestamp.isoformat() if self.timestamp else None,
             "evaluation_start_time": (
-                self.evaluation_start_time.isoformat()
-                if self.evaluation_start_time else None
+                self.evaluation_start_time.isoformat() if self.evaluation_start_time else None
             ),
             "evaluation_end_time": (
-                self.evaluation_end_time.isoformat()
-                if self.evaluation_end_time else None
+                self.evaluation_end_time.isoformat() if self.evaluation_end_time else None
             ),
             "evaluation_duration_seconds": self.evaluation_duration_seconds,
             "metadata": self.metadata,

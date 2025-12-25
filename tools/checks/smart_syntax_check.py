@@ -33,10 +33,19 @@ CORE_DIRS = [
 
 # 排除目录
 EXCLUDE_DIRS = {
-    ".mypy_cache", "__pycache__", ".git", "666",
-    "vendor_zhconv", "mutants", ".benchmarks",
-    "data_cache", "runtime_data", "test_models", "models",
+    ".mypy_cache",
+    "__pycache__",
+    ".git",
+    "666",
+    "vendor_zhconv",
+    "mutants",
+    ".benchmarks",
+    "data_cache",
+    "runtime_data",
+    "test_models",
+    "models",
 }
+
 
 def load_cache():
     """加载检查缓存"""
@@ -48,6 +57,7 @@ def load_cache():
             pass
     return {}
 
+
 def save_cache(cache_data):
     """保存检查缓存"""
     try:
@@ -56,6 +66,7 @@ def save_cache(cache_data):
     except Exception as e:
         print(f"⚠️  缓存保存失败: {e}")
 
+
 def get_file_hash(file_path):
     """获取文件内容哈希"""
     try:
@@ -63,6 +74,7 @@ def get_file_hash(file_path):
             return hashlib.md5(f.read()).hexdigest()
     except Exception:
         return None
+
 
 def check_file_syntax(file_info):
     """检查单个文件语法（用于多进程）"""
@@ -74,6 +86,7 @@ def check_file_syntax(file_info):
         return file_path, False, str(e), file_hash
     except Exception as e:
         return file_path, False, f"Unexpected error: {e}", file_hash
+
 
 def find_changed_files(directories, cache_data, exclude_dirs=None):
     """查找需要检查的文件（基于修改时间和内容哈希）"""
@@ -106,14 +119,12 @@ def find_changed_files(directories, cache_data, exclude_dirs=None):
 
     return files_to_check
 
+
 def main():
     parser = argparse.ArgumentParser(description="智能Python语法检查")
-    parser.add_argument("--force", "-f", action="store_true",
-                       help="强制检查所有文件，忽略缓存")
-    parser.add_argument("--fast", action="store_true",
-                       help="快速模式：只检查market_env相关文件")
-    parser.add_argument("--workers", type=int, default=4,
-                       help="并行工作进程数")
+    parser.add_argument("--force", "-f", action="store_true", help="强制检查所有文件，忽略缓存")
+    parser.add_argument("--fast", action="store_true", help="快速模式：只检查market_env相关文件")
+    parser.add_argument("--workers", type=int, default=4, help="并行工作进程数")
 
     args = parser.parse_args()
 
@@ -187,6 +198,7 @@ def main():
         return 1
     print("\n🎉 所有检查的文件语法正确!")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

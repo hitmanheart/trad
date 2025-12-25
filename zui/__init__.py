@@ -20,15 +20,12 @@ __all__ = [
     "BasePage",
     "get_ui_utils",
     "get_page_manager",
-
     # 数据管理组件
     "DataOverviewComponent",
     "DataStatisticsComponent",
     "DataOperationsComponent",
-
     # 服务
     "get_status_query_service",
-
     # 工具
     "get_refresh_manager",
     "get_router",

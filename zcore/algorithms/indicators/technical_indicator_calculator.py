@@ -210,8 +210,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         """
         # 转换为IndicatorManager期望的格式
         indicator_configs = [
-            {"name": name, "params": params}
-            for name, params in indicators.items()
+            {"name": name, "params": params} for name, params in indicators.items()
         ]
         # 计算指标
         result_data = self.indicator_manager.calculate(data.copy(), indicator_configs)
@@ -283,6 +282,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         try:
             # 使用统一验证服务进行验证（字符串导入避免架构违规）
             import importlib
+
             try:
                 validation_factory_module = importlib.import_module(
                     "zservices.validation.validation_service_factory",
@@ -308,7 +308,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             required_columns = ["open", "high", "low", "close", "volume"]
             return all(col in data.columns for col in required_columns)
 
-    def clear_cache(self, symbol = None, indicator = None) -> bool:
+    def clear_cache(self, symbol=None, indicator=None) -> bool:
         """清空缓存目录"""
         if self.enable_cache and os.path.exists(self.cache_dir):
             for file in os.listdir(self.cache_dir):
@@ -431,6 +431,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         """
         import hashlib
         import json
+
         # 序列化参数并生成哈希
         params_str = json.dumps(params, sort_keys=True)
         hash_obj = hashlib.md5(f"{symbol}_{indicator_name}_{params_str}".encode())

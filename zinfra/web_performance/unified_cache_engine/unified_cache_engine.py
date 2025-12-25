@@ -198,9 +198,12 @@ class MemoryCacheBackend(CacheBackend):
 class UnifiedCacheEngine:
     """统一缓存引擎 - 整合所有缓存功能的核心组件"""
 
-    def __init__(self, strategy_manager: CacheStrategyManager | None = None,
-                 monitor: CacheMonitor | None = None,
-                 optimizer: CacheOptimizer | None = None):
+    def __init__(
+        self,
+        strategy_manager: CacheStrategyManager | None = None,
+        monitor: CacheMonitor | None = None,
+        optimizer: CacheOptimizer | None = None,
+    ):
         self.logger = get_logger(__name__)
         self.strategy_manager = strategy_manager or get_cache_strategy_manager()
         self.monitor = monitor or get_cache_monitor()
@@ -355,6 +358,7 @@ class UnifiedCacheEngine:
 
         # 创建默认配置
         from .cache_strategy_manager import CacheConfig, CachePriority, CacheStrategy
+
         config = CacheConfig(
             name=cache_name,
             level=level,
@@ -379,8 +383,10 @@ class UnifiedCacheEngine:
             return [CacheLevel.MEMORY, CacheLevel.SESSION, CacheLevel.PERSISTENT]
         # DISTRIBUTED
         return [
-            CacheLevel.MEMORY, CacheLevel.SESSION,
-            CacheLevel.PERSISTENT, CacheLevel.DISTRIBUTED,
+            CacheLevel.MEMORY,
+            CacheLevel.SESSION,
+            CacheLevel.PERSISTENT,
+            CacheLevel.DISTRIBUTED,
         ]
 
     def _promote_to_higher_level(self, key: str, value: Any, cache_name: str) -> None:
@@ -394,7 +400,10 @@ class UnifiedCacheEngine:
             self.logger.warning(f"缓存提升失败 {key}: {e}")
 
     def _apply_eviction_strategy(
-        self, cache_name: str, config: CacheConfig, backend: CacheBackend,
+        self,
+        cache_name: str,
+        config: CacheConfig,
+        backend: CacheBackend,
     ) -> None:
         """应用驱逐策略"""
         # 检查后端是否是MemoryCacheBackend类型
@@ -431,10 +440,7 @@ class UnifiedCacheEngine:
                     # 只对MemoryCacheBackend清理过期缓存
                     if isinstance(backend, MemoryCacheBackend):
                         entries = backend.get_entries()
-                        expired_keys = [
-                            key for key, entry in entries.items()
-                            if entry.is_expired()
-                        ]
+                        expired_keys = [key for key, entry in entries.items() if entry.is_expired()]
 
                         if expired_keys:
                             removed = backend.remove_entries(expired_keys)
@@ -448,13 +454,15 @@ class UnifiedCacheEngine:
         """估算值的大小"""
         try:
             import pickle
+
             return len(pickle.dumps(value))
         except Exception:
             return 1024  # 默认1KB
 
     # 缓存管理方法
-    def set(self, key: str, value: Any, ttl: int | None = None,
-            level: CacheLevel = CacheLevel.MEMORY) -> bool:
+    def set(
+        self, key: str, value: Any, ttl: int | None = None, level: CacheLevel = CacheLevel.MEMORY
+    ) -> bool:
         """设置缓存"""
         try:
             cache_name = self._extract_cache_name(key)
@@ -471,8 +479,7 @@ class UnifiedCacheEngine:
             self.logger.warning(f"设置缓存失败 {key}: {e}")
             return False
 
-    def get(self, key: str, default: Any = None,
-            level: CacheLevel | None = None) -> Any:
+    def get(self, key: str, default: Any = None, level: CacheLevel | None = None) -> Any:
         """获取缓存"""
         cache_name = self._extract_cache_name(key)  # 将变量定义移到try外面
         try:
@@ -537,8 +544,7 @@ class UnifiedCacheEngine:
             self.logger.warning(f"检查缓存存在性失败 {key}: {e}")
             return False
 
-    def clear(self, pattern: str | None = None,
-              level: CacheLevel | None = None) -> int:
+    def clear(self, pattern: str | None = None, level: CacheLevel | None = None) -> int:
         """清除缓存"""
         try:
             cleared_count = 0
@@ -564,9 +570,13 @@ class UnifiedCacheEngine:
             self.logger.warning(f"清除缓存失败: {e}")
             return 0
 
-    def get_or_set(self, key: str, factory: Callable[[], Any],
-                   ttl: int | None = None,
-                   level: CacheLevel = CacheLevel.MEMORY) -> Any:
+    def get_or_set(
+        self,
+        key: str,
+        factory: Callable[[], Any],
+        ttl: int | None = None,
+        level: CacheLevel = CacheLevel.MEMORY,
+    ) -> Any:
         """获取缓存，不存在则通过工厂函数创建"""
         value = self.get(key, level=level)
         if value is None:
@@ -700,8 +710,6 @@ def reset_unified_cache_engine() -> None:
         if _unified_cache_engine_instance is not None:
             _unified_cache_engine_instance.clear()
         _unified_cache_engine_instance = None
-
-
 
 
 class PersistentCacheBackendImpl(PersistentCacheBackend):

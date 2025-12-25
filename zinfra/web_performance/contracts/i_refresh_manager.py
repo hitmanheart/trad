@@ -12,11 +12,11 @@ from typing import Any
 class RefreshTrigger(Enum):
     """刷新触发器类型"""
 
-    MANUAL = "manual"           # 手动触发
-    TIME_BASED = "time_based"   # 基于时间
-    DATA_CHANGE = "data_change" # 数据变化
-    USER_ACTION = "user_action" # 用户操作
-    SYSTEM_EVENT = "system_event" # 系统事件
+    MANUAL = "manual"  # 手动触发
+    TIME_BASED = "time_based"  # 基于时间
+    DATA_CHANGE = "data_change"  # 数据变化
+    USER_ACTION = "user_action"  # 用户操作
+    SYSTEM_EVENT = "system_event"  # 系统事件
 
 
 @dataclass
@@ -24,18 +24,19 @@ class RefreshCondition:
     """刷新条件"""
 
     trigger: RefreshTrigger
-    min_interval: float = 1.0    # 最小刷新间隔(秒)
-    max_interval: float = 60.0   # 最大刷新间隔(秒)
+    min_interval: float = 1.0  # 最小刷新间隔(秒)
+    max_interval: float = 60.0  # 最大刷新间隔(秒)
     condition_func: Callable[[], bool] | None = None  # 条件函数
-    priority: int = 1            # 优先级(1-10)
+    priority: int = 1  # 优先级(1-10)
 
 
 class IRefreshManager(ABC):
     """刷新管理器接口"""
 
     @abstractmethod
-    def register_component(self, component_id: str, refresh_func: Callable,
-                          conditions: list[RefreshCondition]) -> None:
+    def register_component(
+        self, component_id: str, refresh_func: Callable, conditions: list[RefreshCondition]
+    ) -> None:
         """注册需要刷新的组件
 
         Args:

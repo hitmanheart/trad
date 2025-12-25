@@ -46,10 +46,10 @@ class EvolutionVisualizationEnhanced:
 
         # 部落颜色映射，与现有TraderType对应
         self.color_palette = {
-            TraderType.STABLE: "#1f77b4",      # 蓝色 - 稳健型
-            TraderType.TREND: "#ff7f0e",       # 橙色 - 趋势型
-            TraderType.OPPORTUNISTIC: "#2ca02c", # 绿色 - 机会型
-            TraderType.EXPLORER: "#d62728",     # 红色 - 探索型
+            TraderType.STABLE: "#1f77b4",  # 蓝色 - 稳健型
+            TraderType.TREND: "#ff7f0e",  # 橙色 - 趋势型
+            TraderType.OPPORTUNISTIC: "#2ca02c",  # 绿色 - 机会型
+            TraderType.EXPLORER: "#d62728",  # 红色 - 探索型
         }
 
         # 兼容性别名（供 unit tests / legacy UI 使用）
@@ -144,15 +144,12 @@ class EvolutionVisualizationEnhanced:
                 st.warning("📊 热力图数据列缺失，无法渲染")
                 return
 
-            pivot = (
-                data.pivot_table(
-                    index="trader_type",
-                    columns="generation",
-                    values="fitness",
-                    aggfunc="mean",
-                )
-                .sort_index()
-            )
+            pivot = data.pivot_table(
+                index="trader_type",
+                columns="generation",
+                values="fitness",
+                aggfunc="mean",
+            ).sort_index()
 
             fig = go.Figure(
                 data=go.Heatmap(
@@ -181,7 +178,9 @@ class EvolutionVisualizationEnhanced:
             if data is None or data.empty or "fitness" not in data.columns:
                 return
 
-            total_generations = int(data["generation"].nunique()) if "generation" in data.columns else 0
+            total_generations = (
+                int(data["generation"].nunique()) if "generation" in data.columns else 0
+            )
             best_fitness = float(pd.to_numeric(data["fitness"], errors="coerce").max())
             avg_fitness = float(pd.to_numeric(data["fitness"], errors="coerce").mean())
 
@@ -274,10 +273,12 @@ class EvolutionVisualizationEnhanced:
             self.logger.error(f"渲染适应度趋势分析失败: {e}")
             st.error(f"渲染适应度趋势分析失败: {e}")
 
-    def render_fitness_trend(self,
-                           trader_types: list[TraderType],
-                           time_range: EvolutionTimeRange,
-                           show_smoothed: bool = True) -> None:
+    def render_fitness_trend(
+        self,
+        trader_types: list[TraderType],
+        time_range: EvolutionTimeRange,
+        show_smoothed: bool = True,
+    ) -> None:
         """渲染适应度趋势图
 
         Args:
@@ -291,7 +292,7 @@ class EvolutionVisualizationEnhanced:
             st.subheader("🎯 适应度趋势分析")
 
             if not self.evolution_monitor:
-                st.warning("未找到进化监控器数据源")
+                st.warning("未找到进化监控器数据")
                 return
 
             # 从现有EvolutionMonitor获取数据
@@ -308,41 +309,45 @@ class EvolutionVisualizationEnhanced:
                 type_data = trend_data[trend_data["trader_type"] == trader_type.value]
                 if not type_data.empty:
                     # 原始数据线
-                    fig.add_trace(go.Scatter(
-                        x=type_data["generation"],
-                        y=type_data["fitness"],
-                        mode="lines+markers",
-                        name=f"{trader_type.value.title()}",
-                        line=dict(
-                            color=self.color_palette[trader_type],
-                            width=self.chart_config["line_width"],
-                        ),
-                        marker=dict(size=self.chart_config["marker_size"]),
-                        hovertemplate=(
-                            f"<b>{trader_type.value.title()}</b><br>"
-                            "代数: %{x}<br>"
-                            "适应度: %{y:.4f}<br>"
-                            "<extra></extra>"
-                        ),
-                    ))
+                    fig.add_trace(
+                        go.Scatter(
+                            x=type_data["generation"],
+                            y=type_data["fitness"],
+                            mode="lines+markers",
+                            name=f"{trader_type.value.title()}",
+                            line=dict(
+                                color=self.color_palette[trader_type],
+                                width=self.chart_config["line_width"],
+                            ),
+                            marker=dict(size=self.chart_config["marker_size"]),
+                            hovertemplate=(
+                                f"<b>{trader_type.value.title()}</b><br>"
+                                "代数: %{x}<br>"
+                                "适应度: %{y:.4f}<br>"
+                                "<extra></extra>"
+                            ),
+                        )
+                    )
 
                     # 平滑趋势线
                     if show_smoothed and len(type_data) > 3:
                         smoothed_fitness = self._smooth_data(type_data["fitness"].values)
-                        fig.add_trace(go.Scatter(
-                            x=type_data["generation"],
-                            y=smoothed_fitness,
-                            mode="lines",
-                            name=f"{trader_type.value.title()} (趋势)",
-                            line=dict(
-                                color=self.color_palette[trader_type],
-                                width=1,
-                                dash="dash",
-                            ),
-                            opacity=0.7,
-                            showlegend=False,
-                            hoverinfo="skip",
-                        ))
+                        fig.add_trace(
+                            go.Scatter(
+                                x=type_data["generation"],
+                                y=smoothed_fitness,
+                                mode="lines",
+                                name=f"{trader_type.value.title()} (趋势)",
+                                line=dict(
+                                    color=self.color_palette[trader_type],
+                                    width=1,
+                                    dash="dash",
+                                ),
+                                opacity=0.7,
+                                showlegend=False,
+                                hoverinfo="skip",
+                            )
+                        )
 
             # 更新布局
             fig.update_layout(
@@ -370,8 +375,9 @@ class EvolutionVisualizationEnhanced:
             self.logger.error(f"渲染适应度趋势图失败: {e}")
             st.error(f"渲染适应度趋势图失败: {e}")
 
-    def render_tribe_performance_comparison(self,
-                                          generation_range: tuple[int, int] | None = None) -> None:
+    def render_tribe_performance_comparison(
+        self, generation_range: tuple[int, int] | None = None
+    ) -> None:
         """渲染部落性能对比
 
         Args:
@@ -383,7 +389,7 @@ class EvolutionVisualizationEnhanced:
             st.subheader("🏆 部落性能对比")
 
             if not self.evolution_monitor:
-                st.warning("未找到进化监控器数据源")
+                st.warning("未找到进化监控器数据")
                 return
 
             # 获取部落KPI数据
@@ -411,9 +417,9 @@ class EvolutionVisualizationEnhanced:
             self.logger.error(f"渲染部落性能对比失败: {e}")
             st.error(f"渲染部落性能对比失败: {e}")
 
-    def render_convergence_analysis(self,
-                                  trader_type: TraderType | None = None,
-                                  analysis_window: int = 20) -> None:
+    def render_convergence_analysis(
+        self, trader_type: TraderType | None = None, analysis_window: int = 20
+    ) -> None:
         """渲染收敛分析
 
         Args:
@@ -426,7 +432,7 @@ class EvolutionVisualizationEnhanced:
             st.subheader("📈 收敛分析")
 
             if not self.evolution_monitor:
-                st.warning("未找到进化监控器数据源")
+                st.warning("未找到进化监控器数据")
                 return
 
             # 获取收敛分析数据
@@ -438,10 +444,13 @@ class EvolutionVisualizationEnhanced:
 
             # 创建收敛分析图表
             fig = make_subplots(
-                rows=2, cols=2,
+                rows=2,
+                cols=2,
                 subplot_titles=("适应度收敛", "方差变化", "改进率", "收敛状态"),
-                specs=[[{"secondary_y": False}, {"secondary_y": False}],
-                       [{"secondary_y": False}, {"secondary_y": False}]],
+                specs=[
+                    [{"secondary_y": False}, {"secondary_y": False}],
+                    [{"secondary_y": False}, {"secondary_y": False}],
+                ],
             )
 
             # 适应度收敛曲线
@@ -471,9 +480,9 @@ class EvolutionVisualizationEnhanced:
             self.logger.error(f"渲染收敛分析失败: {e}")
             st.error(f"渲染收敛分析失败: {e}")
 
-    def render_diversity_tracking(self,
-                                generations: int = 50,
-                                diversity_metrics: list[str] = None) -> None:
+    def render_diversity_tracking(
+        self, generations: int = 50, diversity_metrics: list[str] = None
+    ) -> None:
         """渲染多样性追踪
 
         Args:
@@ -486,7 +495,7 @@ class EvolutionVisualizationEnhanced:
             st.subheader("🌈 多样性追踪")
 
             if not self.evolution_monitor:
-                st.warning("未找到进化监控器数据源")
+                st.warning("未找到进化监控器数据")
                 return
 
             if diversity_metrics is None:
@@ -504,14 +513,16 @@ class EvolutionVisualizationEnhanced:
 
             for metric in diversity_metrics:
                 if metric in diversity_data.columns:
-                    fig.add_trace(go.Scatter(
-                        x=diversity_data["generation"],
-                        y=diversity_data[metric],
-                        mode="lines+markers",
-                        name=metric.replace("_", " ").title(),
-                        line=dict(width=2),
-                        marker=dict(size=4),
-                    ))
+                    fig.add_trace(
+                        go.Scatter(
+                            x=diversity_data["generation"],
+                            y=diversity_data[metric],
+                            mode="lines+markers",
+                            name=metric.replace("_", " ").title(),
+                            line=dict(width=2),
+                            marker=dict(size=4),
+                        )
+                    )
 
             fig.update_layout(
                 title="多样性指标趋势",
@@ -533,9 +544,9 @@ class EvolutionVisualizationEnhanced:
             self.logger.error(f"渲染多样性追踪失败: {e}")
             st.error(f"渲染多样性追踪失败: {e}")
 
-    def render_generation_comparison(self,
-                                   generation_list: list[int],
-                                   comparison_metrics: list[str] = None) -> None:
+    def render_generation_comparison(
+        self, generation_list: list[int], comparison_metrics: list[str] = None
+    ) -> None:
         """渲染代际对比分析
 
         Args:
@@ -556,7 +567,8 @@ class EvolutionVisualizationEnhanced:
 
             # 获取代际对比数据
             comparison_data = self._get_generation_comparison_data(
-                generation_list, comparison_metrics,
+                generation_list,
+                comparison_metrics,
             )
 
             if comparison_data.empty:
@@ -581,9 +593,9 @@ class EvolutionVisualizationEnhanced:
 
     # ==================== 私有辅助方法 ====================
 
-    def _get_fitness_trend_data(self,
-                               trader_types: list[TraderType],
-                               time_range: EvolutionTimeRange) -> pd.DataFrame:
+    def _get_fitness_trend_data(
+        self, trader_types: list[TraderType], time_range: EvolutionTimeRange
+    ) -> pd.DataFrame:
         """从EvolutionMonitor获取适应度趋势数据"""
         try:
             if not hasattr(self.evolution_monitor, "performance_archive"):
@@ -597,14 +609,16 @@ class EvolutionVisualizationEnhanced:
                     type_data = self.evolution_monitor.performance_archive[type_key]
                     for generation, records in type_data.items():
                         for record in records:
-                            trend_records.append({
-                                "generation": generation,
-                                "trader_type": trader_type.value,
-                                "fitness": record.get("fitness", 0.0),
-                                "total_return": record.get("total_return", 0.0),
-                                "sharpe_ratio": record.get("sharpe_ratio", 0.0),
-                                "timestamp": record.get("timestamp", datetime.now()),
-                            })
+                            trend_records.append(
+                                {
+                                    "generation": generation,
+                                    "trader_type": trader_type.value,
+                                    "fitness": record.get("fitness", 0.0),
+                                    "total_return": record.get("total_return", 0.0),
+                                    "sharpe_ratio": record.get("sharpe_ratio", 0.0),
+                                    "timestamp": record.get("timestamp", datetime.now()),
+                                }
+                            )
 
             df = pd.DataFrame(trend_records)
 
@@ -645,9 +659,9 @@ class EvolutionVisualizationEnhanced:
                     generations = []
 
                     for gen, records in type_data.items():
-                        if (generation_range is None or
-                                (generation_range[0] <= gen <=
-                                 generation_range[1])):
+                        if generation_range is None or (
+                            generation_range[0] <= gen <= generation_range[1]
+                        ):
                             generations.append(gen)
                             for record in records:
                                 all_fitness.append(record.get("fitness", 0.0))
@@ -662,10 +676,13 @@ class EvolutionVisualizationEnhanced:
                             "fitness_std": np.std(all_fitness),
                             "generations_tracked": len(generations),
                             "avg_return": np.mean(all_returns),
-                            "stability_score": max(0.0, min(1.0,
-                                1.0 - (np.std(all_fitness) /
-                                      (np.mean(all_fitness) + 1e-8)),
-                            )),
+                            "stability_score": max(
+                                0.0,
+                                min(
+                                    1.0,
+                                    1.0 - (np.std(all_fitness) / (np.mean(all_fitness) + 1e-8)),
+                                ),
+                            ),
                         }
 
             return kpi_data
@@ -698,7 +715,7 @@ class EvolutionVisualizationEnhanced:
                         generations = sorted(type_data.keys())
                         for i, gen in enumerate(generations):
                             window_start = max(0, i - analysis_window + 1)
-                            window_gens = generations[window_start:i+1]
+                            window_gens = generations[window_start : i + 1]
 
                             window_fitness = []
                             for w_gen in window_gens:
@@ -706,18 +723,20 @@ class EvolutionVisualizationEnhanced:
                                     window_fitness.append(record.get("fitness", 0.0))
 
                             if window_fitness:
-                                convergence_records.append({
-                                    "generation": gen,
-                                    "trader_type": type_key,
-                                    "avg_fitness": np.mean(window_fitness),
-                                    "fitness_variance": np.var(window_fitness),
-                                    "improvement_rate": self._calculate_improvement_rate(
-                                        window_fitness,
-                                    ),
-                                    "convergence_score": self._calculate_convergence_score(
-                                        window_fitness,
-                                    ),
-                                })
+                                convergence_records.append(
+                                    {
+                                        "generation": gen,
+                                        "trader_type": type_key,
+                                        "avg_fitness": np.mean(window_fitness),
+                                        "fitness_variance": np.var(window_fitness),
+                                        "improvement_rate": self._calculate_improvement_rate(
+                                            window_fitness,
+                                        ),
+                                        "convergence_score": self._calculate_convergence_score(
+                                            window_fitness,
+                                        ),
+                                    }
+                                )
 
             return pd.DataFrame(convergence_records)
         except Exception as e:
@@ -738,7 +757,9 @@ class EvolutionVisualizationEnhanced:
             self.logger.exception(f"平滑数据失败: {e}")
             return np.asarray(data, dtype=float) if data is not None else np.array([])
 
-    def _show_fitness_statistics(self, trend_data: pd.DataFrame, trader_types: list[TraderType]) -> None:
+    def _show_fitness_statistics(
+        self, trend_data: pd.DataFrame, trader_types: list[TraderType]
+    ) -> None:
         """展示适应度统计信息（辅助信息）"""
         try:
             if trend_data is None or trend_data.empty:
@@ -956,7 +977,9 @@ class EvolutionVisualizationEnhanced:
         except Exception as e:
             self.logger.exception(f"展示多样性统计失败: {e}")
 
-    def _get_generation_comparison_data(self, generation_list: list[int], metrics: list[str]) -> pd.DataFrame:
+    def _get_generation_comparison_data(
+        self, generation_list: list[int], metrics: list[str]
+    ) -> pd.DataFrame:
         """从 monitor 中抽取指定 generation 的对比数据"""
         try:
             if not hasattr(self.evolution_monitor, "performance_archive"):
@@ -991,7 +1014,9 @@ class EvolutionVisualizationEnhanced:
         except Exception as e:
             self.logger.exception(f"渲染指标对比失败: {e}")
 
-    def _render_distribution_comparison(self, comparison_data: pd.DataFrame, generation_list: list[int]) -> None:
+    def _render_distribution_comparison(
+        self, comparison_data: pd.DataFrame, generation_list: list[int]
+    ) -> None:
         try:
             if comparison_data is None or comparison_data.empty:
                 return
@@ -1013,7 +1038,9 @@ class EvolutionVisualizationEnhanced:
         except Exception as e:
             self.logger.exception(f"渲染分布对比失败: {e}")
 
-    def _render_evolution_trajectory(self, comparison_data: pd.DataFrame, generation_list: list[int]) -> None:
+    def _render_evolution_trajectory(
+        self, comparison_data: pd.DataFrame, generation_list: list[int]
+    ) -> None:
         try:
             if comparison_data is None or comparison_data.empty:
                 return
@@ -1035,12 +1062,16 @@ class EvolutionVisualizationEnhanced:
                     name="Avg Fitness",
                 )
             )
-            fig.update_layout(title="进化轨迹（平均适应度）", xaxis_title="代数", yaxis_title="Fitness")
+            fig.update_layout(
+                title="进化轨迹（平均适应度）", xaxis_title="代数", yaxis_title="Fitness"
+            )
             st.plotly_chart(fig, use_container_width=True)
         except Exception as e:
             self.logger.exception(f"渲染进化轨迹失败: {e}")
 
-    def _apply_time_range_filter(self, df: pd.DataFrame, time_range: EvolutionTimeRange) -> pd.DataFrame:
+    def _apply_time_range_filter(
+        self, df: pd.DataFrame, time_range: EvolutionTimeRange
+    ) -> pd.DataFrame:
         try:
             if df is None or df.empty or "generation" not in df.columns:
                 return df

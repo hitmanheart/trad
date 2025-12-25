@@ -184,7 +184,8 @@ class DataContract:
                 elif constraint_name == "conditional_required_fields":
                     # 条件必需字段验证
                     conditional_rules = (
-                        [constraint_config] if isinstance(constraint_config, dict)
+                        [constraint_config]
+                        if isinstance(constraint_config, dict)
                         else constraint_config
                     )
                     errors.extend(

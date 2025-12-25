@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
-from zapi.adapters.mongo_persistence import MongoPersistenceAdapter, get_db_adapter
+from zapi.endpoints.evolution import (
+    EvolutionDatabaseAdapter as MongoPersistenceAdapter,
+    get_db_adapter,
+)
 
 
 def get_db() -> MongoPersistenceAdapter:

@@ -3,6 +3,7 @@
 
 提供统一的原子写入保护机制：临时文件→原子重命名
 """
+
 import os
 import shutil
 import tempfile
@@ -35,6 +36,7 @@ class AtomicFileWriter:
 
         # 检查环境变量，优先禁用备份
         import os
+
         disable_backup = os.getenv("DISABLE_AUTO_BACKUP", "false").lower() == "true"
         self.backup = backup and not disable_backup
 

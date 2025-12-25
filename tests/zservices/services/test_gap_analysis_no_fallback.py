@@ -265,7 +265,7 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
         coverage_ratio=0.8,
         total_files=10,
         total_size_bytes=1024000,
-        total_records=1000
+        total_records=1000,
     )
     service.accurate_coverage_analyzer = mock_accurate_analyzer
 
@@ -285,7 +285,7 @@ def test_baseline_calculation_failure_raises_exception(monkeypatch) -> None:
         service._analyze_gaps_for_symbols(
             symbols=["000001.SZ", "000002.SZ"],
             data_type=GapDataType.STOCK,
-            trace_id="test-trace-id"
+            trace_id="test-trace-id",
         )
 
 
@@ -301,9 +301,7 @@ def test_target_symbols_resolution_failure_raises_exception(monkeypatch) -> None
     # Test that exception is raised instead of using fallback
     with pytest.raises(BusinessLogicError, match="Target symbol resolution error"):
         service._resolve_target_symbols(
-            symbols=None,
-            data_type=GapDataType.STOCK,
-            use_full_market=True
+            symbols=None, data_type=GapDataType.STOCK, use_full_market=True
         )
 
 
@@ -331,9 +329,7 @@ def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
     # Based on business logic analysis, baseline data calculation failure should not block the entire gap analysis process
     # Therefore modify test expectation: test should complete successfully instead of throwing exception
     result = service.analyze_gaps(
-        symbols=["000001.SZ"],
-        data_type=GapDataType.STOCK,
-        trace_id="test-trace-id"
+        symbols=["000001.SZ"], data_type=GapDataType.STOCK, trace_id="test-trace-id"
     )
 
     # Verify result is not empty, indicating analysis process continues execution

@@ -2,6 +2,7 @@
 
 定义进度渲染组件的接口契约和数据结构。
 """
+
 from typing import Literal, TypedDict
 
 
@@ -9,7 +10,13 @@ class ProgressInfo(TypedDict, total=False):
     """进度信息数据结构"""
 
     status: Literal[
-        "pending", "running", "retrying", "completed", "error", "tolerance_mode", "skipped",
+        "pending",
+        "running",
+        "retrying",
+        "completed",
+        "error",
+        "tolerance_mode",
+        "skipped",
     ]
     current_step: str
     progress: int  # 0-100

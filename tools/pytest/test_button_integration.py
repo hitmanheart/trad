@@ -86,7 +86,7 @@ def test_button_workflow():
                 f"BLOCK: {gate_summary.get('block_count', 0)}"
             )
 
-            # æ¾ç¤ºåæ°æ®ç±»åçè¯¦æ
+            # æ¾ç¤ºåæ°æ®ç±»åçè¯¦æ
             print("\nð åæ°æ®ç±»åç¼ºå£è¯¦æ:")
             analysis_results = analysis_result.get("analysis_results", {})
             for data_type, analysis in analysis_results.items():

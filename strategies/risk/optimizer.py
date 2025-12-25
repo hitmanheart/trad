@@ -31,8 +31,7 @@ class RiskOptimizerModel(nn.Module):
 
 
 class RiskParameterOptimizer:
-    """风险参数优化器，基于强化学习模型优化风险参数
-    """
+    """风险参数优化器，基于强化学习模型优化风险参数"""
 
     def __init__(self, config: dict | None = None):
         self.config = config or {}
@@ -44,11 +43,13 @@ class RiskParameterOptimizer:
         self.logger.info("初始化风险参数优化器")
         self._initialize()
 
-    @exception_handler("initialize_optimizer", "risk_optimizer",
-                     strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE)
+    @exception_handler(
+        "initialize_optimizer",
+        "risk_optimizer",
+        strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
+    )
     def _initialize(self):
-        """初始化优化器
-        """
+        """初始化优化器"""
         model_path = "models/risk_optimizer_model.pth"
         if os.path.exists(model_path):
             try:
@@ -73,7 +74,8 @@ class RiskParameterOptimizer:
         self.initialized = True
 
     @exception_handler(
-        "train_model", "risk_optimizer",
+        "train_model",
+        "risk_optimizer",
         strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
     )
     def train(
@@ -127,7 +129,8 @@ class RiskParameterOptimizer:
             )
 
     @exception_handler(
-        "predict_risk_params", "risk_optimizer",
+        "predict_risk_params",
+        "risk_optimizer",
         strategy=ExceptionHandlingStrategy.FALLBACK,
         fallback_value=[0.02, 0.05, 0.1],
     )
@@ -147,7 +150,8 @@ class RiskParameterOptimizer:
             return risk_params
 
     @exception_handler(
-        "save_model", "risk_optimizer",
+        "save_model",
+        "risk_optimizer",
         strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
     )
     def save_model(self, model_path: str = None):
@@ -166,7 +170,8 @@ class RiskParameterOptimizer:
         self.logger.info(f"模型保存成功: {model_path}")
 
     @exception_handler(
-        "load_model", "risk_optimizer",
+        "load_model",
+        "risk_optimizer",
         strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
     )
     def load_model(self, path: str = "models/risk_optimizer_model.pth"):
@@ -193,12 +198,13 @@ class RiskParameterOptimizer:
         }
 
     @exception_handler(
-        "optimize_risk_parameters", "risk_optimizer",
+        "optimize_risk_parameters",
+        "risk_optimizer",
         strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
     )
-    def optimize_risk_parameters(self, market_data: pd.DataFrame,
-                                 portfolio_data: pd.DataFrame,
-                                 constraints: dict) -> dict:
+    def optimize_risk_parameters(
+        self, market_data: pd.DataFrame, portfolio_data: pd.DataFrame, constraints: dict
+    ) -> dict:
         """风险参数优化
         :param market_data: 市场数据
         :param portfolio_data: 投资组合数据
@@ -207,7 +213,8 @@ class RiskParameterOptimizer:
         """
 
     @exception_handler(
-        "validate_risk_parameters", "risk_optimizer",
+        "validate_risk_parameters",
+        "risk_optimizer",
         strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
     )
     def validate_risk_parameters(self, risk_params: dict) -> bool:

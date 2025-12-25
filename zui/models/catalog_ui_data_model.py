@@ -191,9 +191,9 @@ class CatalogUIDataModel:
             "fund_coverage": self.fund_data_statistics.total_coverage,
             "index_coverage": 0.0,  # 待实现
             "overall_coverage": (
-                self.stock_statistics.symbol_coverage +
-                self.fund_data_statistics.total_coverage
-            ) / 2,
+                self.stock_statistics.symbol_coverage + self.fund_data_statistics.total_coverage
+            )
+            / 2,
         }
 
     @property

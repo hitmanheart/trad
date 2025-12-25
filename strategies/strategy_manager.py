@@ -186,8 +186,7 @@ class StrategyManager(UnifiedBaseManager):
         strategy_name: str,
         strategy_config: dict[str, Any],
     ) -> Optional["BaseTrader"]:
-        """加载单个策略实例。
-        """
+        """加载单个策略实例。"""
         if not strategy_config.get("enabled", False):
             logger.info(f"策略 {strategy_name} 已被禁用，跳过加载。")
             return None
@@ -199,6 +198,7 @@ class StrategyManager(UnifiedBaseManager):
             if strategy_type == "rl":
                 logger.info(f"正在加载RL策略: {strategy_name}")
                 from strategies.rl_strategy_adapter import RLStrategyAdapter
+
                 adapter = RLStrategyAdapter(strategy_config, self.data_cache)
                 try:
                     adapter.initialize()
@@ -342,8 +342,7 @@ class StrategyManager(UnifiedBaseManager):
             if strategy_id in self.strategies_config_dict:
                 del self.strategies_config_dict[strategy_id]
             self.strategies_config_list = [
-                s for s in self.strategies_config_list
-                if s.get("name") != strategy_id
+                s for s in self.strategies_config_list if s.get("name") != strategy_id
             ]
             logger.info(f"策略 {strategy_id} 已被移除。")
             return True

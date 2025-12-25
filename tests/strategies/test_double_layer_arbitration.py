@@ -235,7 +235,9 @@ class TestDoubleLayerArbitrator:
             {"param1": "value1"},
             {"sharpe_ratio": 1.2},
         )
-        self.mock_strategy_selector.get_strategy_by_name.side_effect = Exception("Strategy not found")
+        self.mock_strategy_selector.get_strategy_by_name.side_effect = Exception(
+            "Strategy not found"
+        )
 
         # Execute signal generation
         signals = self.arbitrator.generate_trading_signals(self.market_data, self.portfolio)
@@ -362,7 +364,9 @@ class TestDoubleLayerArbitrator:
     def test_error_handling_in_risk_validation(self):
         """Test error handling in risk validation"""
         # Configure mock to raise exception
-        self.mock_risk_manager.check_portfolio_risk_limits.side_effect = Exception("Risk check error")
+        self.mock_risk_manager.check_portfolio_risk_limits.side_effect = Exception(
+            "Risk check error"
+        )
 
         # Should handle exception gracefully
         validation = self.arbitrator._validate_strategy_risk(
@@ -408,7 +412,11 @@ class TestDoubleLayerArbitrator:
         # Add large number of history entries
         for i in range(100):
             self.arbitrator.arbitration_history.append(
-                {"strategy": f"strategy_{i}", "timestamp": f"2023-01-{i+1:02d}", "result": "success"}
+                {
+                    "strategy": f"strategy_{i}",
+                    "timestamp": f"2023-01-{i + 1:02d}",
+                    "result": "success",
+                }
             )
 
         # Verify memory usage is reasonable

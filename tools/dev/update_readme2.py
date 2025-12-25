@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""自动更新readme2.md中的目录结构
-"""
+"""自动更新readme2.md中的目录结构"""
 
 import subprocess
 import sys
@@ -112,8 +111,7 @@ def update_readme_structure(readme_path: Path, structure: str) -> bool:
 
 
 def setup_cron_job():
-    """设置一个cron定时任务来每天自动执行此脚本，仅适用于Linux/macOS。
-    """
+    """设置一个cron定时任务来每天自动执行此脚本，仅适用于Linux/macOS。"""
     if sys.platform == "win32":
         print("定时任务设置仅在Linux/macOS上支持。请在Windows上使用任务计划程序。")
         return
@@ -142,8 +140,7 @@ def setup_cron_job():
 
 
 def main():
-    """主函数，处理命令行参数并执行相应操作。
-    """
+    """主函数，处理命令行参数并执行相应操作。"""
     if "--setup-cron" in sys.argv:
         print("正在设置定时任务...")
         setup_cron_job()

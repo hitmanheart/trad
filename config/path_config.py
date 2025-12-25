@@ -128,20 +128,24 @@ class PathConfig:
                 },
             ),
             PathType.CONFIG: PathMapping(
-                base_path="/app/config", sub_paths={"user": "user", "system": "system"},
+                base_path="/app/config",
+                sub_paths={"user": "user", "system": "system"},
             ),
             PathType.LOG: PathMapping(
                 base_path="/app/logs",
                 sub_paths={"app": "app", "system": "system", "audit": "audit"},
             ),
             PathType.MODEL: PathMapping(
-                base_path="/app/models", sub_paths={"trained": "trained", "cache": "cache"},
+                base_path="/app/models",
+                sub_paths={"trained": "trained", "cache": "cache"},
             ),
             PathType.RESULTS: PathMapping(
-                base_path="/app/results", sub_paths={"reports": "reports", "analysis": "analysis"},
+                base_path="/app/results",
+                sub_paths={"reports": "reports", "analysis": "analysis"},
             ),
             PathType.CACHE: PathMapping(
-                base_path="/app/cache", sub_paths={"data": "data", "model": "model"},
+                base_path="/app/cache",
+                sub_paths={"data": "data", "model": "model"},
             ),
             PathType.TEMP: PathMapping(
                 base_path=tempfile.mkdtemp(prefix="trad_"),
@@ -163,21 +167,24 @@ class PathConfig:
                 },
             ),
             PathType.CONFIG: PathMapping(
-                base_path=f"{dev_base}/config", sub_paths={"user": "user", "system": "system"},
+                base_path=f"{dev_base}/config",
+                sub_paths={"user": "user", "system": "system"},
             ),
             PathType.LOG: PathMapping(
                 base_path=f"{dev_base}/logs",
                 sub_paths={"app": "app", "system": "system", "audit": "audit"},
             ),
             PathType.MODEL: PathMapping(
-                base_path=f"{dev_base}/models", sub_paths={"trained": "trained", "cache": "cache"},
+                base_path=f"{dev_base}/models",
+                sub_paths={"trained": "trained", "cache": "cache"},
             ),
             PathType.RESULTS: PathMapping(
                 base_path=f"{dev_base}/results",
                 sub_paths={"reports": "reports", "analysis": "analysis"},
             ),
             PathType.CACHE: PathMapping(
-                base_path=f"{dev_base}/cache", sub_paths={"data": "data", "model": "model"},
+                base_path=f"{dev_base}/cache",
+                sub_paths={"data": "data", "model": "model"},
             ),
             PathType.TEMP: PathMapping(
                 base_path=f"{dev_base}/temp",

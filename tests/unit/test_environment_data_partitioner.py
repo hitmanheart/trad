@@ -44,20 +44,25 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         self.test_data = self._create_test_data()
 
         # Create test instance
-        with patch('zcore.domain.environment_data_partitioner.get_unified_data_manager_factory') as mock_get_factory:
+        with patch(
+            "zcore.domain.environment_data_partitioner.get_unified_data_manager_factory"
+        ) as mock_get_factory:
             mock_get_factory.return_value = self.mock_factory
             self.partitioner = EnvironmentDataPartitioner(market_judge=self.mock_market_judge)
 
     def _create_test_data(self) -> pd.DataFrame:
         """Create test data"""
-        dates = pd.date_range('2024-01-01', periods=100, freq='D')
-        return pd.DataFrame({
-            'close': np.random.normal(100, 5, 100),
-            'volume': np.random.normal(1000000, 100000, 100),
-            'high': np.random.normal(105, 5, 100),
-            'low': np.random.normal(95, 5, 100),
-            'open': np.random.normal(100, 5, 100)
-        }, index=dates)
+        dates = pd.date_range("2024-01-01", periods=100, freq="D")
+        return pd.DataFrame(
+            {
+                "close": np.random.normal(100, 5, 100),
+                "volume": np.random.normal(1000000, 100000, 100),
+                "high": np.random.normal(105, 5, 100),
+                "low": np.random.normal(95, 5, 100),
+                "open": np.random.normal(100, 5, 100),
+            },
+            index=dates,
+        )
 
     def _create_mock_partitions(self) -> dict:
         """Create mock partition data"""
@@ -74,12 +79,14 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         assert self.partitioner.market_judge is self.mock_market_judge
         assert self.partitioner.logger is not None
         assert self.partitioner.data_manager is self.mock_data_manager
-        assert hasattr(self.partitioner, '_partition_cache')
+        assert hasattr(self.partitioner, "_partition_cache")
 
     def test_initialization_with_default_market_judge(self):
         """Test initialization with default MarketEnvJudge"""
-        with patch('zcore.domain.environment_data_partitioner.MarketEnvJudge') as mock_judge_class:
-            with patch('zcore.domain.environment_data_partitioner.get_unified_data_manager_factory') as mock_get_factory:
+        with patch("zcore.domain.environment_data_partitioner.MarketEnvJudge") as mock_judge_class:
+            with patch(
+                "zcore.domain.environment_data_partitioner.get_unified_data_manager_factory"
+            ) as mock_get_factory:
                 mock_instance = Mock()
                 mock_judge_class.return_value = mock_instance
                 mock_get_factory.return_value = self.mock_factory
@@ -96,13 +103,13 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         self.mock_market_judge.partition_data_by_environment.return_value = mock_partitions
         self.mock_market_judge.validate_environment_partition.return_value = True
 
-        result = self.partitioner.create_environment_partitions(
-            self.test_data, TraderType.STABLE
-        )
+        result = self.partitioner.create_environment_partitions(self.test_data, TraderType.STABLE)
 
         # Verify calls
         self.mock_market_judge.partition_data_by_environment.assert_called_once_with(self.test_data)
-        self.mock_market_judge.validate_environment_partition.assert_called_once_with(mock_partitions)
+        self.mock_market_judge.validate_environment_partition.assert_called_once_with(
+            mock_partitions
+        )
 
         # Verify results
         assert isinstance(result, dict)
@@ -120,9 +127,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         self.mock_market_judge.validate_environment_partition.return_value = False
 
         # Verify fallback strategy is used
-        result = self.partitioner.create_environment_partitions(
-            self.test_data, TraderType.STABLE
-        )
+        result = self.partitioner.create_environment_partitions(self.test_data, TraderType.STABLE)
 
         # Verify fallback partition results are returned
         assert isinstance(result, dict)
@@ -168,7 +173,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         env_tags = {
             MarketEnvironment.BULL_MARKET: ["strong_uptrend"],
             MarketEnvironment.BEAR_MARKET: ["deep_correction"],
-            MarketEnvironment.VOLATILE_SIDEWAYS: ["consolidation"]
+            MarketEnvironment.VOLATILE_SIDEWAYS: ["consolidation"],
         }
 
         # Execute update (actual implementation only logs)
@@ -215,6 +220,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
 
         # Verify data manager is called once (because second call uses cache)
         # Note: here's the specific implementation depends on the cache strategy
+
     def test_get_cached_partitions(self):
         """Test getting cached partitions"""
         trader_type = TraderType.STABLE
@@ -254,18 +260,14 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
     def test_error_handling_invalid_trader_type(self):
         """Test handling of invalid trader type"""
         with pytest.raises(ValueError):
-            self.partitioner.create_environment_partitions(
-                self.test_data, "invalid_trader_type"
-            )
+            self.partitioner.create_environment_partitions(self.test_data, "invalid_trader_type")
 
     def test_error_handling_empty_data(self):
         """Test handling of empty data"""
         empty_data = pd.DataFrame()
 
         with pytest.raises(ValueError, match="输入数据不能为空"):
-            self.partitioner.create_environment_partitions(
-                empty_data, TraderType.STABLE
-            )
+            self.partitioner.create_environment_partitions(empty_data, TraderType.STABLE)
 
     def test_error_handling_data_manager_failure(self):
         """Test handling of data manager failure"""
@@ -288,9 +290,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         self.mock_market_judge.partition_data_by_environment.return_value = mock_partitions
         self.mock_market_judge.validate_environment_partition.return_value = True
 
-        result = self.partitioner.create_environment_partitions(
-            self.test_data, TraderType.STABLE
-        )
+        result = self.partitioner.create_environment_partitions(self.test_data, TraderType.STABLE)
 
         # Verify integration call
         self.mock_market_judge.partition_data_by_environment.assert_called_once()
@@ -301,7 +301,9 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
     def test_integration_with_data_manager_factory(self):
         """Test integration with data manager factory"""
         # Verify factory method is called
-        with patch('zcore.domain.environment_data_partitioner.get_unified_data_manager_factory') as mock_get_factory:
+        with patch(
+            "zcore.domain.environment_data_partitioner.get_unified_data_manager_factory"
+        ) as mock_get_factory:
             mock_factory = Mock()
             mock_data_manager = Mock()
             mock_factory.get_instance.return_value = mock_data_manager  # Fix method name
@@ -318,9 +320,9 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         """Test logging integration"""
         # Verify logger is initialized and used
         assert self.partitioner.logger is not None
-        assert hasattr(self.partitioner.logger, 'info')
-        assert hasattr(self.partitioner.logger, 'error')
-        assert hasattr(self.partitioner.logger, 'debug')
+        assert hasattr(self.partitioner.logger, "info")
+        assert hasattr(self.partitioner.logger, "error")
+        assert hasattr(self.partitioner.logger, "debug")
 
     def test_all_trader_types_supported(self):
         """Test all trader types supported"""
@@ -330,9 +332,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
 
         # Test all trader types
         for trader_type in TraderType:
-            result = self.partitioner.create_environment_partitions(
-                self.test_data, trader_type
-            )
+            result = self.partitioner.create_environment_partitions(self.test_data, trader_type)
 
             assert isinstance(result, dict)
             assert len(result) > 0
@@ -346,9 +346,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         self.mock_market_judge.partition_data_by_environment.return_value = all_env_partitions
         self.mock_market_judge.validate_environment_partition.return_value = True
 
-        result = self.partitioner.create_environment_partitions(
-            self.test_data, trader_type
-        )
+        result = self.partitioner.create_environment_partitions(self.test_data, trader_type)
 
         # Verify all environments in result
         for env in MarketEnvironment:

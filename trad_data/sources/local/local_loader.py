@@ -110,7 +110,10 @@ class LocalLoader(BaseDataLoader):
             return None
 
     def _cleanup_old_stock_basic_files(
-        self, basic_dir: Path, all_files: list[Path], latest_file: Path,
+        self,
+        basic_dir: Path,
+        all_files: list[Path],
+        latest_file: Path,
     ) -> None:
         """清理超过10天的旧股票基础信息文件
 
@@ -144,7 +147,9 @@ class LocalLoader(BaseDataLoader):
                         logger.warning(f"Failed to delete old file {file.name}: {e}")
 
             if deleted_count > 0:
-                logger.info(f"Cleaned up {deleted_count} old stock basic files (older than 10 days)")
+                logger.info(
+                    f"Cleaned up {deleted_count} old stock basic files (older than 10 days)"
+                )
 
         except Exception as e:
             logger.warning(f"Failed to cleanup old stock basic files: {e}")
@@ -169,12 +174,15 @@ class LocalLoader(BaseDataLoader):
             if basic_dir.exists():
                 logger.info("🔍 [LocalLoader] 基础数据目录存在，查找 stock_basic_*.csv 文件")
                 stock_basic_files = list(basic_dir.glob("stock_basic_*.csv"))
-                logger.info(f"🔍 [LocalLoader] 找到 {len(stock_basic_files)} 个文件: {[f.name for f in stock_basic_files]}")
+                logger.info(
+                    f"🔍 [LocalLoader] 找到 {len(stock_basic_files)} 个文件: {[f.name for f in stock_basic_files]}"
+                )
 
                 if stock_basic_files:
                     # 按文件修改时间排序，获取最新的文件
                     latest_file = max(stock_basic_files, key=lambda f: f.stat().st_mtime)
                     logger.info(f"🔍 [LocalLoader] 选择最新文件: {latest_file.name}")
+
 
                     logger.info(f"Loading stock basic info from: {latest_file}")
                     df = pd.read_csv(latest_file)
@@ -185,13 +193,18 @@ class LocalLoader(BaseDataLoader):
                         logger.info(f"🔍 [LocalLoader] DataFrame 列名: {df.columns.tolist()}")
 
                         # 自动清理超过10天的旧文件
-                        self._cleanup_old_stock_basic_files(basic_dir, stock_basic_files, latest_file)
+                        self._cleanup_old_stock_basic_files(
+                            basic_dir, stock_basic_files, latest_file
+                        )
 
                         logger.info(f"✅ [LocalLoader] 成功返回包含 {len(df)} 只股票的 DataFrame")
                         return df
                     logger.warning(f"Basic file is empty: {latest_file}")
                 else:
-                    logger.info(f"No stock_basic_*.csv files found in {basic_dir}, falling back to daily directory scan")
+                    logger.info(
+                        f"No stock_basic_*.csv files found in {basic_dir}, "
+                        "falling back to daily directory scan"
+                    )
             else:
                 logger.info(
                     f"Basic directory not found: {basic_dir}, falling back to daily directory scan",
@@ -304,7 +317,10 @@ class LocalLoader(BaseDataLoader):
         return self.load_stock_basic()
 
     def load_stock_daily(
-        self, symbol: str, start_date: str = None, end_date: str = None,
+        self,
+        symbol: str,
+        start_date: str = None,
+        end_date: str = None,
     ) -> pd.DataFrame:
         """加载单只股票的日线数据
 

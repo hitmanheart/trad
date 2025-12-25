@@ -13,7 +13,8 @@ class SimpleReconciler(IReconciler):
     def __init__(self, config: dict[str, Any] | None = None):
         self.config = config or {}
         self.tolerance = self.config.get(
-            "tolerance", 0.001,
+            "tolerance",
+            0.001,
         )  # 容差
         self.reconciliation_history: list[dict[str, Any]] = []
 

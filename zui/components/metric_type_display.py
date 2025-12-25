@@ -123,8 +123,8 @@ class MetricTypeDisplay:
                 category_summary[metric_type] = {
                     "count": len(categorized_data[metric_type]),
                     "avg_score": (
-                        category_scores.get(metric_type, 0.0) /
-                        max(len(categorized_data[metric_type]), 1)
+                        category_scores.get(metric_type, 0.0)
+                        / max(len(categorized_data[metric_type]), 1)
                     ),
                 }
 
@@ -183,13 +183,13 @@ class MetricTypeDisplay:
             st.markdown(
                 f"""
                 <div style="
-                    border: 2px solid {info.get('color', '#888888')};
+                    border: 2px solid {info.get("color", "#888888")};
                     border-radius: 10px;
                     padding: 15px;
                     margin: 10px 0;
                     background: linear-gradient(
                         135deg,
-                        {info.get('color', '#888888')}20,
+                        {info.get("color", "#888888")}20,
                         transparent
                     );
                 ">
@@ -198,17 +198,17 @@ class MetricTypeDisplay:
                             {info.get("icon", "ð")}
                         </div>
                         <div style="font-weight: bold; font-size: 1.1em; margin-bottom: 5px;">
-                            {info.get('name', metric_type.value)}
+                            {info.get("name", metric_type.value)}
                         </div>
                         <div style="
                             font-size: 1.5em;
                             font-weight: bold;
-                            color: {info.get('color', '#888888')};
+                            color: {info.get("color", "#888888")};
                         ">
                             {score:.3f}
                         </div>
                         <div style="font-size: 0.8em; color: #666; margin-top: 5px;">
-                            {info.get('description', '')}
+                            {info.get("description", "")}
                         </div>
                     </div>
                 </div>
@@ -235,10 +235,9 @@ class MetricTypeDisplay:
 
         # åå»ºéé¡¹å¡ï¼æ¯ä¸ªMetricTypeä¸ä¸ª
         if len(categorized_data) > 1:
-            tabs = st.tabs([
-                cls.METRIC_TYPE_INFO.get(mt, {}).get("name", mt.value)
-                for mt in categorized_data
-            ])
+            tabs = st.tabs(
+                [cls.METRIC_TYPE_INFO.get(mt, {}).get("name", mt.value) for mt in categorized_data]
+            )
 
             for i, (metric_type, metrics_data) in enumerate(categorized_data.items()):
                 with tabs[i]:
@@ -258,15 +257,19 @@ class MetricTypeDisplay:
         # è½¬æ¢ä¸ºDataFrameä»¥ä¾¿å±ç¤º
         df_data = []
         for metric_name, metric_value in metrics_data.items():
-            df_data.append({
-                "ææ åç§°": metric_name,
-                "ææ å¼": (
-                    f"{metric_value:.6f}" if isinstance(metric_value, float)
-                    else str(metric_value) if metric_value is not None
-                    else "N/A"
-                ),
-                "ç±»å«": metric_type.value,
-            })
+            df_data.append(
+                {
+                    "ææ åç§°": metric_name,
+                    "ææ å¼": (
+                        f"{metric_value:.6f}"
+                        if isinstance(metric_value, float)
+                        else str(metric_value)
+                        if metric_value is not None
+                        else "N/A"
+                    ),
+                    "ç±»å«": metric_type.value,
+                }
+            )
 
         if df_data:
             df = pd.DataFrame(df_data)
@@ -301,11 +304,13 @@ class MetricTypeDisplay:
             chart_data = []
             for metric_type, score in category_scores.items():
                 info = cls.METRIC_TYPE_INFO.get(metric_type, {})
-                chart_data.append({
-                    "ç±»å«": info.get("name", metric_type.value),
-                    "å¾å": score,
-                    "é¢è²": info.get("color", "#888888"),
-                })
+                chart_data.append(
+                    {
+                        "ç±»å«": info.get("name", metric_type.value),
+                        "å¾å": score,
+                        "é¢è²": info.get("color", "#888888"),
+                    }
+                )
 
             if not chart_data:
                 st.info("ææ å¾è¡¨æ°æ®")
@@ -352,21 +357,24 @@ class MetricTypeDisplay:
             # åå»ºé·è¾¾å¾
             fig = go.Figure()
 
-            fig.add_trace(go.Scatterpolar(
-                r=values,
-                theta=categories,
-                fill="toself",
-                name="ææ å¾å",
-                line_color="rgb(1,90,200)",
-                fillcolor="rgba(1,90,200,0.25)",
-            ))
+            fig.add_trace(
+                go.Scatterpolar(
+                    r=values,
+                    theta=categories,
+                    fill="toself",
+                    name="ææ å¾å",
+                    line_color="rgb(1,90,200)",
+                    fillcolor="rgba(1,90,200,0.25)",
+                )
+            )
 
             fig.update_layout(
                 polar=dict(
                     radialaxis=dict(
                         visible=True,
                         range=[0, max(values[:-1]) * 1.1] if values[:-1] else [0, 1],
-                    )),
+                    )
+                ),
                 title="ð¯ ææ é·è¾¾å¾",
                 showlegend=True,
             )
@@ -381,7 +389,7 @@ class MetricTypeDisplay:
         """å°åå­è¿å¶é¢è²è½¬æ¢ä¸ºRGBå­ç¬¦ä¸²"""
         try:
             hex_color = hex_color.lstrip("#")
-            rgb = tuple(int(hex_color[i:i+2], 16) for i in (0, 2, 4))
+            rgb = tuple(int(hex_color[i : i + 2], 16) for i in (0, 2, 4))
             return f"{rgb[0]}, {rgb[1]}, {rgb[2]}"
         except (ValueError, IndexError):
             return "136, 136, 136"  # é»è®¤ç°è²
@@ -414,11 +422,13 @@ class MetricTypeDisplay:
             category_scores = metrics.aggregate_by_metric_type()
             for metric_type, score in category_scores.items():
                 info = cls.METRIC_TYPE_INFO.get(metric_type, {})
-                comparison_data.append({
-                    "ç­ç¥": label,
-                    "ææ ç±»å«": info.get("name", metric_type.value),
-                    "å¾å": score,
-                })
+                comparison_data.append(
+                    {
+                        "ç­ç¥": label,
+                        "ææ ç±»å«": info.get("name", metric_type.value),
+                        "å¾å": score,
+                    }
+                )
 
         if not comparison_data:
             st.warning("ææ å¯¹æ¯æ°æ®")

@@ -17,8 +17,9 @@ class ConstraintValidator:
         self.field_validator = FieldValidator()
         self.business_rule_validator = BusinessRuleValidator()
 
-    def validate_unique_fields(self, data: dict[str, Any], unique_fields: list[str],
-                             existing_data: list[dict[str, Any]]) -> list[str]:
+    def validate_unique_fields(
+        self, data: dict[str, Any], unique_fields: list[str], existing_data: list[dict[str, Any]]
+    ) -> list[str]:
         """验证唯一字段约束
 
         Args:
@@ -46,8 +47,9 @@ class ConstraintValidator:
 
         return errors
 
-    def validate_conditional_required_fields(self, data: dict[str, Any],
-                                           conditional_rules: list[dict[str, Any]]) -> list[str]:
+    def validate_conditional_required_fields(
+        self, data: dict[str, Any], conditional_rules: list[dict[str, Any]]
+    ) -> list[str]:
         """验证条件必需字段
 
         Args:
@@ -77,8 +79,9 @@ class ConstraintValidator:
 
         return errors
 
-    def validate_cross_field_constraints(self, data: dict[str, Any],
-                                       cross_field_rules: list[dict[str, Any]]) -> list[str]:
+    def validate_cross_field_constraints(
+        self, data: dict[str, Any], cross_field_rules: list[dict[str, Any]]
+    ) -> list[str]:
         """验证跨字段约束
 
         Args:
@@ -103,8 +106,9 @@ class ConstraintValidator:
 
         return errors
 
-    def validate_business_rules(self, data: dict[str, Any],
-                              business_rules: list[dict[str, Any]]) -> list[str]:
+    def validate_business_rules(
+        self, data: dict[str, Any], business_rules: list[dict[str, Any]]
+    ) -> list[str]:
         """验证业务规则
 
         Args:

@@ -29,28 +29,23 @@ def load_env() -> dict[str, Any]:
             "TZ": config.system.timezone,
             "PYTHONUNBUFFERED": str(config.system.python_unbuffered),
             "RANDOM_SEED": str(config.system.random_seed),
-
             # 数据源配置
             "TUSHARE_TOKEN": config.data_sources.tushare.get("token", ""),
             "TUSHARE_RATE_LIMIT": str(config.data_sources.tushare.get("rate_limit", 1000)),
-
             # 数据库配置
             "MONGO_HOST": config.mongodb.host,
             "MONGO_PORT": str(config.mongodb.port),
             "MONGO_DATABASE": config.mongodb.database,
             "MONGO_USERNAME": config.mongodb.username or "",
             "MONGO_PASSWORD": config.mongodb.password or "",
-
             # Redis配置
             "REDIS_HOST": config.redis.host,
             "REDIS_PORT": str(config.redis.port),
             "REDIS_DB": str(config.redis.db),
             "REDIS_PASSWORD": config.redis.password or "",
-
             # 路径配置
             "MODEL_SAVE_PATH": config.model_save_path,
             "DATA_CACHE_PATH": config.data_cache_path,
-
             # 训练配置
             "TRAINING_EPOCHS": str(config.training.epochs),
             "BATCH_SIZE": str(config.training.batch_size),
@@ -63,7 +58,8 @@ def load_env() -> dict[str, Any]:
 
         # 添加股票池配置路径
         stock_pool_config_path = get_config_value(
-            "stock_pool_config_path", "config/stock_pool_config.json",
+            "stock_pool_config_path",
+            "config/stock_pool_config.json",
         )
         env_config["STOCK_POOL_CONFIG_PATH"] = stock_pool_config_path
 

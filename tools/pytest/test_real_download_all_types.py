@@ -371,7 +371,6 @@ def cleanup_test_files():
     print("=" * 80)
 
     try:
-
         data_root = Path("/app/trad_data/unified/raw")
 
         # 查找所有测试文件

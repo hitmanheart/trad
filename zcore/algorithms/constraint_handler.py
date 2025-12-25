@@ -173,12 +173,14 @@ class ConstraintHandler:
 
         # 记录违规历史
         if violations:
-            self.violation_history.append({
-                "violations": violations,
-                "details": details,
-                "metrics": strategy_metrics.copy(),
-                "params": strategy_params.copy() if strategy_params else None,
-            })
+            self.violation_history.append(
+                {
+                    "violations": violations,
+                    "details": details,
+                    "metrics": strategy_metrics.copy(),
+                    "params": strategy_params.copy() if strategy_params else None,
+                }
+            )
 
         is_valid = len(violations) == 0
 
@@ -221,13 +223,11 @@ class ConstraintHandler:
 
         # 修复仓位超限
         if "position_size_exceeded" in repairable_violations:
-            original_size = repaired_params.get("position_size", 0)
             # 将仓位调整到限制的90% (留出安全边际)
             repaired_params["position_size"] = self.constraints["max_position_size"] * 0.9
 
         # 修复集中度超限
         if "concentration_exceeded" in repairable_violations:
-            original_concentration = repaired_params.get("concentration", 0)
             # 将集中度调整到限制的90%
             repaired_params["concentration"] = self.constraints["max_concentration"] * 0.9
 
@@ -331,14 +331,18 @@ class ConstraintHandler:
                 total_violations += 1
 
         # 找出最常见的违规
-        most_common_violation = max(violation_counts, key=violation_counts.get) if violation_counts else None
+        most_common_violation = (
+            max(violation_counts, key=violation_counts.get) if violation_counts else None
+        )
 
         return {
             "total_violations": total_violations,
             "total_strategies_checked": len(self.violation_history),
             "violation_types": violation_counts,
             "most_common_violation": most_common_violation,
-            "avg_violations_per_strategy": total_violations / len(self.violation_history) if self.violation_history else 0.0,
+            "avg_violations_per_strategy": total_violations / len(self.violation_history)
+            if self.violation_history
+            else 0.0,
         }
 
     def reset(self):

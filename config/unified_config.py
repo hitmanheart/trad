@@ -198,7 +198,8 @@ class UnifiedConfigManager:
     def get_training_config(self) -> dict[str, Any]:
         """获取训练配置"""
         return self.get_config(
-            "training", {"epochs": 100, "batch_size": 32, "learning_rate": 0.001},
+            "training",
+            {"epochs": 100, "batch_size": 32, "learning_rate": 0.001},
         )
 
     def get_stock_pool_config(self) -> dict[str, Any]:
@@ -390,7 +391,9 @@ class UnifiedConfigManager:
             return create_default_service_governance_config()
 
     def update_service_governance_config(
-        self, config: dict[str, Any], validate: bool = True,
+        self,
+        config: dict[str, Any],
+        validate: bool = True,
     ) -> bool:
         """更新服务治理配置
 

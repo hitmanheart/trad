@@ -66,7 +66,8 @@ class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
             if self._legacy_registry is not None:
                 if hasattr(self._legacy_registry, "register_service"):
                     self._legacy_registry.register_service(
-                        service_id, registration.service_instance,
+                        service_id,
+                        registration.service_instance,
                     )
                 elif hasattr(self._legacy_registry, "register"):
                     self._legacy_registry.register(service_id, registration.service_instance)
@@ -104,7 +105,8 @@ class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
         return self._service_mappings.get(service_id)
 
     def list_services(
-        self, service_type: ServiceType | None = None,
+        self,
+        service_type: ServiceType | None = None,
     ) -> list[ServiceRegistration[Any]]:
         """列出服务"""
         services = list(self._service_mappings.values())

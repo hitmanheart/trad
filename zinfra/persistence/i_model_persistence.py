@@ -14,7 +14,11 @@ class IModelPersistence(ABC):
 
     @abstractmethod
     def save_model(
-        self, model: Any, model_id: str, metadata: dict[str, Any] | None = None, **kwargs,
+        self,
+        model: Any,
+        model_id: str,
+        metadata: dict[str, Any] | None = None,
+        **kwargs,
     ) -> str:
         """保存模型
 
@@ -94,7 +98,8 @@ class IModelPersistence(ABC):
 
     @abstractmethod
     def list_models(
-        self, filter_criteria: dict[str, Any] | None = None,
+        self,
+        filter_criteria: dict[str, Any] | None = None,
     ) -> dict[str, dict[str, Any]]:
         """列出所有模型
         Args:
@@ -129,15 +134,12 @@ class ModelPersistenceError(Exception):
     """模型持久化通用异常"""
 
 
-
 class ModelNotFoundError(ModelPersistenceError):
     """模型未找到异常"""
 
 
-
 class ModelVersionConflictError(ModelPersistenceError):
     """模型版本冲突异常"""
-
 
 
 class ModelValidationError(ModelPersistenceError):

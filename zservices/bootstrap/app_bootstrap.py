@@ -355,6 +355,7 @@ class AppBootstrap:
             errors = self._service_registry.validate_dependencies()
             if errors:
                 from share.exceptions import ValidationError
+
                 error_msg = "\n".join(errors)
                 raise ValidationError(f"依赖验证失败:\n{error_msg}")
 
@@ -387,12 +388,14 @@ class AppBootstrap:
         """
         if not self._initialized:
             from share.exceptions import ConfigurationError
+
             raise ConfigurationError("应用未初始化")
 
         if self._service_registry is not None:
             return self._service_registry.resolve(service_type, name)
         else:
             from share.exceptions import ConfigurationError
+
             raise ConfigurationError("服务注册器未初始化")
 
     def get_config(self, key: str, default: Any = None) -> Any:
@@ -405,6 +408,7 @@ class AppBootstrap:
         """
         if not self._initialized:
             from share.exceptions import ConfigurationError
+
             raise ConfigurationError("应用未初始化")
 
         return self._config_manager.get_value(key, default)

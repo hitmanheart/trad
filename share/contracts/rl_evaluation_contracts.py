@@ -78,37 +78,43 @@ class EnhancedIndividualConfig:
     batch_size: int = 64
 
     # 111目录标准扩展 - 策略网络参数
-    policy_kwargs: dict[str, Any] = field(default_factory=lambda: {
-        "net_arch": [64, 64],  # 网络架构
-        "activation_fn": "tanh",  # 激活函数
-        "features_extractor_class": None,  # 特征提取器类
-        "features_extractor_kwargs": {},  # 特征提取器参数
-        "normalize_images": True,  # 图像归一化
-        "optimizer_class": None,  # 优化器类
-        "optimizer_kwargs": {},  # 优化器参数
-    })
+    policy_kwargs: dict[str, Any] = field(
+        default_factory=lambda: {
+            "net_arch": [64, 64],  # 网络架构
+            "activation_fn": "tanh",  # 激活函数
+            "features_extractor_class": None,  # 特征提取器类
+            "features_extractor_kwargs": {},  # 特征提取器参数
+            "normalize_images": True,  # 图像归一化
+            "optimizer_class": None,  # 优化器类
+            "optimizer_kwargs": {},  # 优化器参数
+        }
+    )
 
     # 111目录标准扩展 - 算法特定参数
-    algorithm_kwargs: dict[str, Any] = field(default_factory=lambda: {
-        "gamma": 0.99,  # 折扣因子
-        "gae_lambda": 0.95,  # GAE lambda参数
-        "clip_range": 0.2,  # PPO裁剪范围
-        "ent_coef": 0.0,  # 熵系数
-        "vf_coef": 0.5,  # 价值函数系数
-        "max_grad_norm": 0.5,  # 梯度裁剪
-        "target_kl": None,  # 目标KL散度
-        "n_epochs": 10,  # 训练轮数
-        "n_steps": 2048,  # 每次更新的步数
-    })
+    algorithm_kwargs: dict[str, Any] = field(
+        default_factory=lambda: {
+            "gamma": 0.99,  # 折扣因子
+            "gae_lambda": 0.95,  # GAE lambda参数
+            "clip_range": 0.2,  # PPO裁剪范围
+            "ent_coef": 0.0,  # 熵系数
+            "vf_coef": 0.5,  # 价值函数系数
+            "max_grad_norm": 0.5,  # 梯度裁剪
+            "target_kl": None,  # 目标KL散度
+            "n_epochs": 10,  # 训练轮数
+            "n_steps": 2048,  # 每次更新的步数
+        }
+    )
 
     # 111目录标准扩展 - 网络架构配置
-    network_arch: dict[str, Any] = field(default_factory=lambda: {
-        "hidden_sizes": [64, 64],  # 隐藏层大小
-        "activation": "tanh",  # 激活函数
-        "dropout_rate": 0.0,  # Dropout率
-        "layer_norm": False,  # 是否使用层归一化
-        "shared_layers": True,  # 是否共享层
-    })
+    network_arch: dict[str, Any] = field(
+        default_factory=lambda: {
+            "hidden_sizes": [64, 64],  # 隐藏层大小
+            "activation": "tanh",  # 激活函数
+            "dropout_rate": 0.0,  # Dropout率
+            "layer_norm": False,  # 是否使用层归一化
+            "shared_layers": True,  # 是否共享层
+        }
+    )
 
     # 兼容性字段（保持现有系统兼容）
     hyperparams: dict[str, Any] = field(default_factory=dict)

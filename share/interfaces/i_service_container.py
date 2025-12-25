@@ -102,7 +102,9 @@ class IServiceContainerRegistry(ABC):
 
     @abstractmethod
     def get_registration(
-        self, interface: type | str, name: str | None = None,
+        self,
+        interface: type | str,
+        name: str | None = None,
     ) -> dict[str, Any] | None:
         """获取服务注册信息
 
@@ -266,20 +268,16 @@ class ServiceContainerError(Exception):
     """服务容器异常基类"""
 
 
-
 class ServiceRegistrationError(ServiceContainerError):
     """服务注册异常"""
-
 
 
 class ServiceResolutionError(ServiceContainerError):
     """服务解析异常"""
 
 
-
 class CircularDependencyError(ServiceContainerError):
     """循环依赖异常"""
-
 
 
 class ServiceNotRegisteredError(ServiceContainerError):

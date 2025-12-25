@@ -26,7 +26,7 @@ warnings.warn(
     "zinfra.di.service_factory 已废弃，"
     "请使用 zservices.governance.service_factory.ServiceGovernanceFactory",
     DeprecationWarning,
-    stacklevel=2
+    stacklevel=2,
 )
 
 
@@ -49,6 +49,7 @@ class ServiceFactory:
             try:
                 # 动态导入适配器模块
                 import importlib
+
                 adapter_module = importlib.import_module("zinfra.adapters")
                 get_service_factory_adapter = adapter_module.get_service_factory_adapter
                 self._adapter = get_service_factory_adapter()
@@ -108,6 +109,7 @@ class ServiceFactory:
         """
         try:
             from zinfra.di.market_env_factory import MarketEnvFactory
+
             factory = MarketEnvFactory()
             return factory.create_market_env_judge(config=config)
         except Exception as e:

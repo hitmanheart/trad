@@ -4,8 +4,7 @@ from indicators.base import BaseIndicator
 
 
 class WilliamsR(BaseIndicator):
-    """Williams %R (WR) Indicator.
-    """
+    """Williams %R (WR) Indicator."""
 
     def __init__(self, period: int = 14):
         """Initializes the Williams %R indicator.

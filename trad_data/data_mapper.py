@@ -9,14 +9,14 @@ from zinfra.exception_handlers import (
 
 # 配置日志
 logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
 
 class DataSourceMapper:
-    """数据源字段映射器，负责将不同数据源的字段映射到标准格式
-    """
+    """数据源字段映射器，负责将不同数据源的字段映射到标准格式"""
 
     def __init__(self):
         # 定义各个数据源的字段映射
@@ -153,8 +153,7 @@ class DataSourceMapper:
         return df
 
     def map_akshare_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """新增：AkShare 指数数据字段映射，保证与 data_interface 中的标准一致
-        """
+        """新增：AkShare 指数数据字段映射，保证与 data_interface 中的标准一致"""
         try:
             akshare_index_mapping = {
                 "time": "date",
@@ -175,8 +174,7 @@ class DataSourceMapper:
             return df
 
     def map_tushare_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """将Tushare指数数据字段映射到标准格式
-        """
+        """将Tushare指数数据字段映射到标准格式"""
         try:
             tushare_index_mapping = {
                 "trade_date": "date",
@@ -197,8 +195,7 @@ class DataSourceMapper:
             return df
 
     def map_baostock_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """将Baostock指数数据字段映射到标准格式
-        """
+        """将Baostock指数数据字段映射到标准格式"""
         try:
             # Baostock指数数据格式与股票数据基本一致
             baostock_index_mapping = {
@@ -219,8 +216,7 @@ class DataSourceMapper:
             return df
 
     def map_tushare_financial_fields(self, df: pd.DataFrame) -> pd.DataFrame:
-        """将Tushare财务数据字段映射到标准格式
-        """
+        """将Tushare财务数据字段映射到标准格式"""
         try:
             # 使用统一映射器的财务字段映射
             from zcore.mapping.unified_mapper import UnifiedMapper

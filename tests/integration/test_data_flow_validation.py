@@ -3,6 +3,7 @@
 
 验证数据类型注册、数据处理器工作状态、数据下载存储和AI角色数据访问
 """
+
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -58,8 +59,11 @@ class TestDataFlowValidation:
 
         # 验证处理器必需方法存在
         required_methods = [
-            "download_data", "validate_data", "get_data_gaps",
-            "get_coverage_status", "get_data_summary",
+            "download_data",
+            "validate_data",
+            "get_data_gaps",
+            "get_coverage_status",
+            "get_data_summary",
         ]
         for method_name in required_methods:
             assert hasattr(handler, method_name), f"处理器缺少方法: {method_name}"
@@ -118,7 +122,9 @@ class TestDataFlowValidation:
             role = role_manager.get_role(role_name)
             if role and hasattr(role, "get_required_data_types"):
                 required_types = role.get_required_data_types()
-                assert DataType.DRAGON_TIGER_LIST in required_types, f"AI角色 {role_name} 未正确配置龙虎榜数据需求"
+                assert DataType.DRAGON_TIGER_LIST in required_types, (
+                    f"AI角色 {role_name} 未正确配置龙虎榜数据需求"
+                )
 
     def test_data_validation_pipeline(self, registry):
         """验证数据验证管道正常工作"""
@@ -131,8 +137,14 @@ class TestDataFlowValidation:
         assert isinstance(validation_result, dict), "验证结果应为字典类型"
 
         required_fields = [
-            "total_files", "passed_files", "warning_files", "error_files",
-            "success_rate", "has_errors", "has_warnings", "is_valid",
+            "total_files",
+            "passed_files",
+            "warning_files",
+            "error_files",
+            "success_rate",
+            "has_errors",
+            "has_warnings",
+            "is_valid",
         ]
         for field in required_fields:
             assert field in validation_result, f"验证结果缺少字段: {field}"
@@ -203,12 +215,15 @@ class TestDataFlowValidation:
 
         # 4. 执行数据下载（异步）
         import asyncio
-        download_result = asyncio.run(download_service.download_data(
-            data_type=DataType.DRAGON_TIGER_LIST,
-            symbols=test_symbols[:1],  # 只测试一个股票
-            start_date=start_date,
-            end_date=end_date,
-        ))
+
+        download_result = asyncio.run(
+            download_service.download_data(
+                data_type=DataType.DRAGON_TIGER_LIST,
+                symbols=test_symbols[:1],  # 只测试一个股票
+                start_date=start_date,
+                end_date=end_date,
+            )
+        )
 
         # 5. 验证下载结果
         assert download_result is not None

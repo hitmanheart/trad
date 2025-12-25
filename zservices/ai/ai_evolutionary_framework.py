@@ -3,6 +3,7 @@
 整合strategies版本的完整进化算法能力与zservices版本的专业RL评估能力
 提供双模式初始化，确保向后兼容性
 """
+
 import hashlib
 import json
 import logging
@@ -11,6 +12,7 @@ from typing import Any
 from zinfra.base.audit import generate_trace_id
 
 logger = logging.getLogger(__name__)
+
 
 # 定义本地类以避免导入问题
 class RLEvaluationConfig:
@@ -36,36 +38,45 @@ class RLEvaluationConfig:
         # Compatibility mapping:
         # - `n_eval_episodes` is the canonical contract name.
         # - `evaluation_episodes` is the legacy name used by the framework.
-        resolved_eval_episodes = n_eval_episodes if n_eval_episodes is not None else evaluation_episodes
+        resolved_eval_episodes = (
+            n_eval_episodes if n_eval_episodes is not None else evaluation_episodes
+        )
         self.n_eval_episodes = resolved_eval_episodes
         self.evaluation_episodes = resolved_eval_episodes
 
         self.eval_freq = eval_freq if eval_freq is not None else 1000
         self.deterministic = deterministic
 
+
 class RLEvaluationResult:
     """RL评估结果"""
 
-    def __init__(self,
-                 fitness_score: float,
-                 performance_metrics: dict[str, Any],
-                 model_path: str | None = None,
-                 evaluation_details: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        fitness_score: float,
+        performance_metrics: dict[str, Any],
+        model_path: str | None = None,
+        evaluation_details: dict[str, Any] | None = None,
+    ):
         self.fitness_score = fitness_score
         self.performance_metrics = performance_metrics
         self.model_path = model_path
         self.evaluation_details = evaluation_details or {}
 
+
 class OptimizationConfig:
     """优化配置"""
 
-    def __init__(self,
-                 param_space: dict[str, Any],
-                 n_trials: int = 100,
-                 optimization_direction: str = "maximize"):
+    def __init__(
+        self,
+        param_space: dict[str, Any],
+        n_trials: int = 100,
+        optimization_direction: str = "maximize",
+    ):
         self.param_space = param_space
         self.n_trials = n_trials
         self.optimization_direction = optimization_direction
+
 
 class AIEvolutionaryFramework:
     """统一AI进化框架
@@ -77,15 +88,17 @@ class AIEvolutionaryFramework:
     4. 统一的配置管理和依赖注入
     """
 
-    def __init__(self,
-                 # zservices版本参数 (新架构)
-                 unified_evaluator=None,
-                 config: dict[str, Any] | None = None,
-                 # strategies版本参数 (向后兼容)
-                 backtest_engine=None,
-                 evaluator=None,
-                 hyperparameter_optimizer=None,
-                 evolutionary_optimizer=None):
+    def __init__(
+        self,
+        # zservices版本参数 (新架构)
+        unified_evaluator=None,
+        config: dict[str, Any] | None = None,
+        # strategies版本参数 (向后兼容)
+        backtest_engine=None,
+        evaluator=None,
+        hyperparameter_optimizer=None,
+        evolutionary_optimizer=None,
+    ):
         """初始化统一AI进化框架
 
         支持两种初始化模式：
@@ -103,6 +116,7 @@ class AIEvolutionaryFramework:
                 from strategies.ai_traders.unified_training_evaluator import (
                     UnifiedTrainingEvaluator,
                 )
+
                 self.unified_evaluator = UnifiedTrainingEvaluator()
                 self.logger.info("自动创建UnifiedTrainingEvaluator实例")
             except ImportError:
@@ -201,13 +215,17 @@ class AIEvolutionaryFramework:
 
             rl_result = RLEvaluationResult(
                 fitness_score=evaluation_result.get("fitness_score", 0.0)
-                if isinstance(evaluation_result, dict) else 0.0,
+                if isinstance(evaluation_result, dict)
+                else 0.0,
                 performance_metrics=evaluation_result.get("performance_metrics", {})
-                if isinstance(evaluation_result, dict) else {},
+                if isinstance(evaluation_result, dict)
+                else {},
                 model_path=evaluation_result.get("model_path")
-                if isinstance(evaluation_result, dict) else None,
+                if isinstance(evaluation_result, dict)
+                else None,
                 evaluation_details=evaluation_result.get("evaluation_details", {})
-                if isinstance(evaluation_result, dict) else {},
+                if isinstance(evaluation_result, dict)
+                else {},
             )
 
             # 缓存结果
@@ -221,10 +239,12 @@ class AIEvolutionaryFramework:
             # 返回默认结果
             return RLEvaluationResult(0.0, {})
 
-    def run_parameter_optimization(self,
-                                 param_space: dict[str, Any],
-                                 optimization_config: OptimizationConfig | None = None,
-                                 **kwargs) -> dict[str, Any]:
+    def run_parameter_optimization(
+        self,
+        param_space: dict[str, Any],
+        optimization_config: OptimizationConfig | None = None,
+        **kwargs,
+    ) -> dict[str, Any]:
         """运行参数优化
 
         Args:
@@ -246,6 +266,7 @@ class AIEvolutionaryFramework:
             try:
                 # 使用动态导入避免类型检查错误
                 import importlib
+
                 parameter_optimizer_module = importlib.import_module(
                     "zservices.autogen.parameter_optimizer",
                 )
@@ -254,7 +275,9 @@ class AIEvolutionaryFramework:
                     self.parameter_optimizer = ParameterOptimizer(ai_framework=self)
 
                 result = self.parameter_optimizer.run_optimization(
-                    param_space, optimization_config, **kwargs,
+                    param_space,
+                    optimization_config,
+                    **kwargs,
                 )
 
                 self.logger.info("参数优化完成")
@@ -354,8 +377,9 @@ class AIEvolutionaryFramework:
             "evaluation_history": list(self.evaluation_cache.keys())[-10:],  # 最近10次评估
         }
 
-    def get_optimized_individual_config(self, base_config: dict[str, Any],
-                                      optimization_result: dict[str, Any]) -> dict[str, Any]:
+    def get_optimized_individual_config(
+        self, base_config: dict[str, Any], optimization_result: dict[str, Any]
+    ) -> dict[str, Any]:
         """获取优化后的个体配置
 
         将优化结果应用到基础配置上，生成优化后的个体配置
@@ -387,6 +411,7 @@ class AIEvolutionaryFramework:
 
             # 深拷贝基础配置避免修改原始数据
             import copy
+
             optimized_config = copy.deepcopy(base_config)
 
             # 应用优化参数
@@ -420,6 +445,7 @@ class AIEvolutionaryFramework:
                 # 直接赋值
                 config[key] = value
                 self.logger.debug(f"应用优化参数: {key} = {value}")
+
 
 def create_ai_evolutionary_framework(**kwargs) -> AIEvolutionaryFramework:
     """工厂函数，创建AI进化框架实例"""

@@ -7,8 +7,7 @@ from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
 
 class MarketDataProvider:
-    """市场数据提供者，包括K线和市场环境数据
-    """
+    """市场数据提供者，包括K线和市场环境数据"""
 
     def __init__(self, data_manager=None):
         # 如果没有提供data_manager，使用统一数据管理器
@@ -24,6 +23,7 @@ class MarketDataProvider:
         """创建市场环境判断器实例，使用服务注册机制避免循环依赖"""
         try:
             from share.di import get_global_registry
+
             registry = get_global_registry()
             market_judge_service = registry.get_service("market_env_judge_service")
             if market_judge_service:

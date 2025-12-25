@@ -20,9 +20,9 @@ class TestServiceHealthStatusContract:
     def test_health_status_values(self):
         """测试健康状态枚举"""
         # 验证必需的健康状态存在
-        assert hasattr(ServiceHealthStatus, 'HEALTHY')
-        assert hasattr(ServiceHealthStatus, 'UNHEALTHY')
-        assert hasattr(ServiceHealthStatus, 'UNKNOWN')
+        assert hasattr(ServiceHealthStatus, "HEALTHY")
+        assert hasattr(ServiceHealthStatus, "UNHEALTHY")
+        assert hasattr(ServiceHealthStatus, "UNKNOWN")
 
         # 验证枚举值类型
         assert isinstance(ServiceHealthStatus.HEALTHY, ServiceHealthStatus)
@@ -35,6 +35,7 @@ class TestServiceGovernanceBaseContract:
 
     def test_base_class_structure(self):
         """测试基类结构"""
+
         # 创建测试服务
         class TestService(ServiceGovernanceBase):
             def __init__(self, service_name: str = "test_service"):
@@ -43,14 +44,14 @@ class TestServiceGovernanceBaseContract:
         service = TestService()
 
         # 验证必需属性存在
-        assert hasattr(service, 'service_name')
-        assert hasattr(service, 'health_status')
-        assert hasattr(service, 'start_time')
+        assert hasattr(service, "service_name")
+        assert hasattr(service, "health_status")
+        assert hasattr(service, "start_time")
 
         # 验证必需方法存在
-        assert hasattr(service, 'get_health_status')
-        assert hasattr(service, 'set_health_status')
-        assert hasattr(service, 'get_service_info')
+        assert hasattr(service, "get_health_status")
+        assert hasattr(service, "set_health_status")
+        assert hasattr(service, "get_service_info")
 
         # 验证方法可调用
         assert callable(service.get_health_status)
@@ -59,6 +60,7 @@ class TestServiceGovernanceBaseContract:
 
     def test_health_status_management(self):
         """测试健康状态管理"""
+
         class TestService(ServiceGovernanceBase):
             def __init__(self):
                 super().__init__("health_test_service")
@@ -78,6 +80,7 @@ class TestServiceGovernanceBaseContract:
 
     def test_service_info(self):
         """测试服务信息获取"""
+
         class TestService(ServiceGovernanceBase):
             def __init__(self):
                 super().__init__("info_test_service")
@@ -105,8 +108,12 @@ class TestServiceRegistryContract:
 
         # 验证必需方法存在
         required_methods = [
-            'register_service', 'get_service', 'unregister_service',
-            'list_services', 'health_check', 'get_service_info'
+            "register_service",
+            "get_service",
+            "unregister_service",
+            "list_services",
+            "health_check",
+            "get_service_info",
         ]
 
         for method in required_methods:
@@ -178,8 +185,11 @@ class TestServiceGovernanceFactoryContract:
 
         # 验证必需方法存在
         required_methods = [
-            'create_service', 'register_service', 'get_service',
-            'get_registry', 'health_check_all'
+            "create_service",
+            "register_service",
+            "get_service",
+            "get_registry",
+            "health_check_all",
         ]
 
         for method in required_methods:
@@ -294,8 +304,11 @@ class TestBackwardCompatibilityGovernance:
         # 测试ServiceGovernanceFactory接口稳定性
         factory = ServiceGovernanceFactory()
         required_factory_methods = [
-            'create_service', 'register_service', 'get_service',
-            'get_registry', 'health_check_all'
+            "create_service",
+            "register_service",
+            "get_service",
+            "get_registry",
+            "health_check_all",
         ]
 
         for method in required_factory_methods:
@@ -305,8 +318,12 @@ class TestBackwardCompatibilityGovernance:
         # 测试ServiceRegistry接口稳定性
         registry = ServiceRegistry()
         required_registry_methods = [
-            'register_service', 'get_service', 'unregister_service',
-            'list_services', 'health_check', 'get_service_info'
+            "register_service",
+            "get_service",
+            "unregister_service",
+            "list_services",
+            "health_check",
+            "get_service_info",
         ]
 
         for method in required_registry_methods:

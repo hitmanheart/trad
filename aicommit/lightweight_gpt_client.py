@@ -33,6 +33,7 @@ class LightweightGPTClient:
         # Try to import openai
         try:
             import openai
+
             self.client = openai.OpenAI(api_key=self.api_key)
             self.openai_available = True
         except ImportError:
@@ -65,13 +66,13 @@ class LightweightGPTClient:
                                 "content": (
                                     "You are a helpful assistant that generates "
                                     "concise, meaningful git commit messages."
-                                )
+                                ),
                             },
-                            {"role": "user", "content": prompt}
+                            {"role": "user", "content": prompt},
                         ],
                         max_tokens=200,
                         temperature=0.7,
-                        timeout=self.timeout
+                        timeout=self.timeout,
                     )
 
                     commit_message = response.choices[0].message.content.strip()
@@ -81,7 +82,7 @@ class LightweightGPTClient:
                     self.logger.warning(f"Attempt {attempt + 1} failed: {e}")
                     if attempt == self.max_retries - 1:
                         raise
-                    time.sleep(2 ** attempt)  # Exponential backoff
+                    time.sleep(2**attempt)  # Exponential backoff
 
         except Exception as e:
             self.logger.error(f"Failed to generate AI commit message: {e}")
@@ -108,20 +109,20 @@ Requirements:
     def _clean_commit_message(self, message: str) -> str:
         """Clean and format commit message"""
         # Remove quotes if present
-        message = message.strip('"\'')
+        message = message.strip("\"'")
 
         # Ensure it doesn't start with "commit:" or similar
         prefixes_to_remove = ["commit:", "git commit:", "message:"]
         for prefix in prefixes_to_remove:
             if message.lower().startswith(prefix):
-                message = message[len(prefix):].strip()
+                message = message[len(prefix) :].strip()
 
         # Limit first line to 72 characters
-        lines = message.split('\n')
+        lines = message.split("\n")
         if lines and len(lines[0]) > 72:
             lines[0] = lines[0][:69] + "..."
 
-        return '\n'.join(lines)
+        return "\n".join(lines)
 
     def _fallback_commit_message(self, diff_content: str) -> str:
         """Generate fallback commit message when AI is unavailable"""
@@ -143,22 +144,22 @@ Requirements:
             "total_files": len(files),
             "file_types": {},
             "change_categories": [],
-            "risk_level": "low"
+            "risk_level": "low",
         }
 
         # Analyze file types
         for file_path in files:
-            ext = file_path.split('.')[-1] if '.' in file_path else 'no_ext'
+            ext = file_path.split(".")[-1] if "." in file_path else "no_ext"
             analysis["file_types"][ext] = analysis["file_types"].get(ext, 0) + 1
 
         # Determine change categories
         if any("test" in f.lower() for f in files):
             analysis["change_categories"].append("testing")
-        if any(f.endswith(('.py', '.js', '.ts', '.java')) for f in files):
+        if any(f.endswith((".py", ".js", ".ts", ".java")) for f in files):
             analysis["change_categories"].append("code")
-        if any(f.lower().endswith(('.md', '.txt', '.rst')) for f in files):
+        if any(f.lower().endswith((".md", ".txt", ".rst")) for f in files):
             analysis["change_categories"].append("documentation")
-        config_extensions = ('.json', '.yaml', '.yml', '.toml')
+        config_extensions = (".json", ".yaml", ".yml", ".toml")
         if any("config" in f.lower() or f.endswith(config_extensions) for f in files):
             analysis["change_categories"].append("configuration")
 

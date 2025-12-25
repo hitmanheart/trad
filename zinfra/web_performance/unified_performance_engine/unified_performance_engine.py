@@ -51,10 +51,11 @@ class EngineState(Enum):
 class PerformanceMode(Enum):
     """性能模式"""
 
-    POWER_SAVING = "power_saving"      # 节能模式
-    BALANCED = "balanced"              # 平衡模式
-    PERFORMANCE = "performance"        # 性能模式
-    CUSTOM = "custom"                  # 自定义模式
+    POWER_SAVING = "power_saving"  # 节能模式
+    BALANCED = "balanced"  # 平衡模式
+    PERFORMANCE = "performance"  # 性能模式
+    CUSTOM = "custom"  # 自定义模式
+
 
 @dataclass
 class EngineStats:
@@ -188,13 +189,22 @@ class UnifiedPerformanceEngine:
 
                 # 注册组件到协调器
                 self.coordinator.register_component(
-                    "cache_engine", self.cache_engine, "high", "cache",
+                    "cache_engine",
+                    self.cache_engine,
+                    "high",
+                    "cache",
                 )
                 self.coordinator.register_component(
-                    "optimization_engine", self.optimization_engine, "medium", "optimization",
+                    "optimization_engine",
+                    self.optimization_engine,
+                    "medium",
+                    "optimization",
                 )
                 self.coordinator.register_component(
-                    "refresh_manager", self.refresh_manager, "medium", "refresh",
+                    "refresh_manager",
+                    self.refresh_manager,
+                    "medium",
+                    "refresh",
                 )
 
                 # 初始化监控器
@@ -639,7 +649,8 @@ class UnifiedPerformanceEngine:
         return metrics
 
     def _determine_optimization_targets(
-        self, current_metrics: dict[str, float],
+        self,
+        current_metrics: dict[str, float],
     ) -> dict[str, float]:
         """确定优化目标"""
         targets = {}

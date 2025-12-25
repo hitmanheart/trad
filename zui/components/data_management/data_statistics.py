@@ -32,22 +32,31 @@ class DataStatisticsComponent(BaseUIComponent):
 
     def _safe_tabs(self, count: int) -> list[Any]:
         """在打桩环境下提供可迭代的标签占位，避免解包错误。"""
-        tabs = st.tabs([
-            "📊 数据覆盖统计",
-            "📋 数据类型分布",
-            "🏢 基金类型统计",
-            "📅 时间范围分析",
-        ])
-        if not isinstance(tabs, (list, tuple)):
-            tabs = list(tabs) if hasattr(tabs, "__iter__") else []
-        if len(tabs) < count:
+        tabs_raw = st.tabs(
+            [
+                "📊 数据覆盖统计",
+                "📋 数据类型分布",
+                "🏢 基金类型统计",
+                "📅 时间范围分析",
+            ]
+        )
+        tabs_list: list[Any] = (
+            list(tabs_raw)
+            if isinstance(tabs_raw, (list, tuple))
+            else list(tabs_raw)
+            if hasattr(tabs_raw, "__iter__")
+            else []
+        )
+        if len(tabs_list) < count:
             from contextlib import nullcontext
 
-            tabs.extend([nullcontext()] * (count - len(tabs)))
+            tabs_list.extend([nullcontext()] * (count - len(tabs_list)))
         # 确保每个 tab 都可用作上下文管理器
         normalized = []
         for idx in range(count):
-            tab = tabs[idx] if idx < len(tabs) else nullcontext()
+            from contextlib import nullcontext
+
+            tab = tabs_list[idx] if idx < len(tabs_list) else nullcontext()
             if hasattr(tab, "__enter__"):
                 normalized.append(tab)
             else:
@@ -205,10 +214,16 @@ class DataStatisticsComponent(BaseUIComponent):
                 distribution_data = type_stats["distribution"]
 
                 # 转换为DataFrame用于显示
-                df = pd.DataFrame([
-                    {"数据类型": k, "数量": v, "占比": f"{v/sum(distribution_data.values()):.2%}"}
-                    for k, v in distribution_data.items()
-                ])
+                df = pd.DataFrame(
+                    [
+                        {
+                            "数据类型": k,
+                            "数量": v,
+                            "占比": f"{v / sum(distribution_data.values()):.2%}",
+                        }
+                        for k, v in distribution_data.items()
+                    ]
+                )
 
                 col1, col2 = st.columns([1, 1])
 
@@ -239,15 +254,17 @@ class DataStatisticsComponent(BaseUIComponent):
                 type_data = fund_type_stats["by_type"]
 
                 # 转换为DataFrame
-                df = pd.DataFrame([
-                    {
-                        "基金类型": k,
-                        "数量": v.get("count", 0),
-                        "占比": f"{v.get('percentage', 0):.2%}",
-                        "平均规模": v.get("avg_size", "N/A"),
-                    }
-                    for k, v in type_data.items()
-                ])
+                df = pd.DataFrame(
+                    [
+                        {
+                            "基金类型": k,
+                            "数量": v.get("count", 0),
+                            "占比": f"{v.get('percentage', 0):.2%}",
+                            "平均规模": v.get("avg_size", "N/A"),
+                        }
+                        for k, v in type_data.items()
+                    ]
+                )
 
                 st.dataframe(df, use_container_width=True)
 
@@ -288,15 +305,17 @@ class DataStatisticsComponent(BaseUIComponent):
                 st.subheader("数据完整性分析")
                 completeness_data = time_range_info["completeness"]
 
-                completeness_df = pd.DataFrame([
-                    {
-                        "时间段": k,
-                        "完整性": f"{v.get('completeness', 0):.2%}",
-                        "缺失天数": v.get("missing_days", 0),
-                        "总天数": v.get("total_days", 0),
-                    }
-                    for k, v in completeness_data.items()
-                ])
+                completeness_df = pd.DataFrame(
+                    [
+                        {
+                            "时间段": k,
+                            "完整性": f"{v.get('completeness', 0):.2%}",
+                            "缺失天数": v.get("missing_days", 0),
+                            "总天数": v.get("total_days", 0),
+                        }
+                        for k, v in completeness_data.items()
+                    ]
+                )
 
                 st.dataframe(completeness_df, use_container_width=True)
 

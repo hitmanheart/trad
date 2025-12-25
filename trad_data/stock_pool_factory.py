@@ -42,12 +42,18 @@ class StockPoolManagerFactory:
             self._initialized = True
             self.logger.info("StockPoolManagerFactory 初始化完成")
 
-    def create(self, config_manager: Any | None = None, force_recreate: bool = False) -> StockPoolManager:
+    def create(
+        self, config_manager: Any | None = None, force_recreate: bool = False
+    ) -> StockPoolManager:
         """Legacy alias: create a configured StockPoolManager instance."""
-        return self.get_stock_pool_manager(config_manager=config_manager, force_recreate=force_recreate)
+        return self.get_stock_pool_manager(
+            config_manager=config_manager, force_recreate=force_recreate
+        )
 
     def get_stock_pool_manager(
-        self, config_manager: Any | None = None, force_recreate: bool = False,
+        self,
+        config_manager: Any | None = None,
+        force_recreate: bool = False,
     ) -> StockPoolManager:
         """获取StockPoolManager实例
 
@@ -60,14 +66,26 @@ class StockPoolManagerFactory:
 
         """
         with self._lock:
-            print(f"🔍 [FACTORY] 步骤1: get_stock_pool_manager被调用, _stock_pool_manager is None = {self._stock_pool_manager is None}, force_recreate = {force_recreate}")
+            print(
+                f"🔍 [FACTORY] 步骤1: get_stock_pool_manager被调用, _stock_pool_manager is None = "
+                f"{self._stock_pool_manager is None}, "
+                f"force_recreate = {force_recreate}"
+            )
             if self._stock_pool_manager is None or force_recreate:
-                print("🔍 [FACTORY] 步骤2: 需要创建StockPoolManager，调用_create_stock_pool_manager")
+                print(
+                    "🔍 [FACTORY] 步骤2: 需要创建StockPoolManager，调用_create_stock_pool_manager"
+                )
                 self._create_stock_pool_manager(config_manager)
             else:
-                print(f"🔍 [FACTORY] 步骤2: 使用已存在的StockPoolManager, data_loader = {self._stock_pool_manager.data_loader}")
+                print(
+                    f"🔍 [FACTORY] 步骤2: 使用已存在的StockPoolManager, data_loader = "
+                    f"{self._stock_pool_manager.data_loader}"
+                )
 
-            print(f"🔍 [FACTORY] 步骤3: 返回StockPoolManager, data_loader = {self._stock_pool_manager.data_loader if self._stock_pool_manager else None}")
+            print(
+                f"🔍 [FACTORY] 步骤3: 返回StockPoolManager, data_loader = "
+                f"{self._stock_pool_manager.data_loader if self._stock_pool_manager else None}"
+            )
             return self._stock_pool_manager
 
     def _create_stock_pool_manager(self, config_manager: Any | None = None) -> None:
@@ -78,7 +96,9 @@ class StockPoolManagerFactory:
 
         """
         try:
-            print(f"🔍 [FACTORY] 步骤4: 开始创建StockPoolManager, config_manager = {config_manager}")
+            print(
+                f"🔍 [FACTORY] 步骤4: 开始创建StockPoolManager, config_manager = {config_manager}"
+            )
             # 创建StockPoolManager实例
             if config_manager:
                 self._stock_pool_manager = StockPoolManager(config_manager)
@@ -98,7 +118,10 @@ class StockPoolManagerFactory:
             # 注入DataLoader到StockPoolManager
             print("🔍 [FACTORY] 步骤9: 开始注入DataLoader到StockPoolManager")
             self._stock_pool_manager.set_data_loader(self._data_loader)
-            print(f"🔍 [FACTORY] 步骤10: DataLoader注入完成, spm.data_loader = {self._stock_pool_manager.data_loader}")
+            print(
+                f"🔍 [FACTORY] 步骤10: DataLoader注入完成, spm.data_loader = "
+                f"{self._stock_pool_manager.data_loader}"
+            )
 
             self.logger.info("StockPoolManager实例创建完成，DataLoader已注入")
             print("🔍 [FACTORY] ✅ StockPoolManager实例创建完成，DataLoader已注入")
@@ -107,6 +130,7 @@ class StockPoolManagerFactory:
             print(f"🔍 [FACTORY] ❌ 创建StockPoolManager实例失败: {e}")
             self.logger.error(f"创建StockPoolManager实例失败: {e}")
             import traceback
+
             print(f"🔍 [FACTORY] 异常堆栈:\n{traceback.format_exc()}")
             raise
 
@@ -124,7 +148,8 @@ class StockPoolManagerFactory:
 
             # 获取股票基础信息的数据源优先级
             stock_basic_sources = source_priority.get(
-                "stock_basic", ["tushare", "akshare", "baostock"],
+                "stock_basic",
+                ["tushare", "akshare", "baostock"],
             )
 
             # 使用优先级最高的数据源
@@ -133,9 +158,13 @@ class StockPoolManagerFactory:
             self.logger.info(f"使用数据源: {preferred_source}，优先级: {stock_basic_sources}")
 
             # 创建DataLoader实例
-            return get_unified_data_manager_factory().get_instance(
-                source=preferred_source,
-            ).get_loader()
+            return (
+                get_unified_data_manager_factory()
+                .get_instance(
+                    source=preferred_source,
+                )
+                .get_loader()
+            )
 
         except Exception as e:
             self.logger.warning(f"从配置获取数据源失败，使用默认tushare: {e}")

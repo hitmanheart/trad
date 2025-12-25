@@ -50,16 +50,20 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         # 服务特定配置
         self._service_config = {
             "health_check_interval": self.get_config(
-                "services.data_operation_service.health_check_interval", 300,
+                "services.data_operation_service.health_check_interval",
+                300,
             ),
             "max_retry_attempts": self.get_config(
-                "services.data_operation_service.max_retry_attempts", 3,
+                "services.data_operation_service.max_retry_attempts",
+                3,
             ),
             "timeout_seconds": self.get_config(
-                "services.data_operation_service.timeout_seconds", 1800,
+                "services.data_operation_service.timeout_seconds",
+                1800,
             ),
             "enable_performance_monitoring": self.get_config(
-                "services.data_operation_service.enable_performance_monitoring", True,
+                "services.data_operation_service.enable_performance_monitoring",
+                True,
             ),
         }
 
@@ -115,6 +119,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             try:
                 # 延迟导入避免循环依赖
                 import importlib
+
                 mod = importlib.import_module("zservices.data.data_operation_service")
                 DataOperationService = mod.DataOperationService
 
@@ -307,7 +312,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             # 更新性能指标
             operation_time = (datetime.now() - start_time).total_seconds()
             self._update_metrics(
-                "incremental_update", success=result, operation_time=operation_time,
+                "incremental_update",
+                success=result,
+                operation_time=operation_time,
             )
 
             # 审计操作结果
@@ -335,7 +342,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             raise
 
     def trigger_unified_download(
-        self, dry_run: bool = False, trace_id: str | None = None,
+        self,
+        dry_run: bool = False,
+        trace_id: str | None = None,
     ) -> dict[str, Any]:
         """触发统一下载（带治理增强）
         Args:
@@ -468,15 +477,15 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             raise
 
     def stop_task_manager(self):
-        """停止任务管理器（带治理增强）
-        """
+        """停止任务管理器（带治理增强）"""
         try:
             service = self._get_service()
             service.stop_task_manager()
 
             # 审计任务停止
             self.audit_operation(
-                operation="stop_task_manager", data={"stop_time": datetime.now().isoformat()},
+                operation="stop_task_manager",
+                data={"stop_time": datetime.now().isoformat()},
             )
 
         except Exception as e:
@@ -521,8 +530,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         return self._metrics.copy()
 
     def shutdown(self):
-        """关闭服务
-        """
+        """关闭服务"""
         try:
             if self._service:
                 # 停止任务管理器
@@ -551,9 +559,12 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                 # 这里仅释放引用，避免再次复用旧实例。
                 self._service = None
             self.audit_operation(
-                operation='service_shutdown',
-                data={'shutdown_time': datetime.now().isoformat(), 'final_metrics': self._metrics.copy()},
+                operation="service_shutdown",
+                data={
+                    "shutdown_time": datetime.now().isoformat(),
+                    "final_metrics": self._metrics.copy(),
+                },
             )
         except Exception as e:
-            self.logger.error(f'关闭服务时出错: {e}')
-            self.audit_exception(exception=e, operation='service_shutdown')
+            self.logger.error(f"关闭服务时出错: {e}")
+            self.audit_exception(exception=e, operation="service_shutdown")

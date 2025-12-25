@@ -26,7 +26,9 @@ class BusinessRuleValidator:
         self._custom_validators[name] = validator
 
     def validate_business_rules(
-        self, data: dict[str, Any], rules: list[dict[str, Any]],
+        self,
+        data: dict[str, Any],
+        rules: list[dict[str, Any]],
     ) -> list[str]:
         """验证业务规则
 
@@ -196,7 +198,9 @@ class BusinessRuleValidator:
 
         return errors
 
-    def _validate_custom_function_rule(self, data: dict[str, Any], rule: dict[str, Any]) -> list[str]:
+    def _validate_custom_function_rule(
+        self, data: dict[str, Any], rule: dict[str, Any]
+    ) -> list[str]:
         """验证自定义函数规则（custom_function）
 
         当前 contracts 内核只定义契约结构，不在这里执行任意字符串函数调用。

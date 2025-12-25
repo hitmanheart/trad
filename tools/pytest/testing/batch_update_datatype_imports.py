@@ -24,9 +24,20 @@ class DataTypeImportUpdater:
     def should_skip_file(self, file_path: Path) -> bool:
         """判断是否应该跳过文件"""
         skip_dirs = {
-            ".git", "__pycache__", ".pytest_cache", "node_modules",
-            "venv", ".venv", "env", ".env", "build", "dist",
-            ".benchmarks", "data_cache", "runtime_data", "backup"
+            ".git",
+            "__pycache__",
+            ".pytest_cache",
+            "node_modules",
+            "venv",
+            ".venv",
+            "env",
+            ".env",
+            "build",
+            "dist",
+            ".benchmarks",
+            "data_cache",
+            "runtime_data",
+            "backup",
         }
 
         # 跳过特定目录
@@ -43,7 +54,7 @@ class DataTypeImportUpdater:
     def update_file_imports(self, file_path: Path) -> bool:
         """更新单个文件的导入"""
         try:
-            with open(file_path, encoding='utf-8') as f:
+            with open(file_path, encoding="utf-8") as f:
                 content = f.read()
 
             # original_content = content  # 注释掉未使用的变量
@@ -57,7 +68,7 @@ class DataTypeImportUpdater:
 
             # 如果有更新，写回文件
             if updated:
-                with open(file_path, 'w', encoding='utf-8', newline='\n') as f:
+                with open(file_path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(content)
                 self.updated_files.append(str(file_path))
                 print(f"✅ 已更新: {file_path}")
@@ -66,10 +77,7 @@ class DataTypeImportUpdater:
             return False
 
         except Exception as e:
-            self.errors.append({
-                "file": str(file_path),
-                "error": str(e)
-            })
+            self.errors.append({"file": str(file_path), "error": str(e)})
             print(f"❌ 更新失败: {file_path} - {e}")
             return False
 
@@ -89,7 +97,7 @@ class DataTypeImportUpdater:
 
             # 检查文件是否包含需要更新的导入
             try:
-                with open(py_file, encoding='utf-8') as f:
+                with open(py_file, encoding="utf-8") as f:
                     content = f.read()
 
                 needs_update = any(re.search(pattern, content) for pattern in self.old_patterns)
@@ -99,16 +107,13 @@ class DataTypeImportUpdater:
                         updated_count += 1
 
             except Exception as e:
-                self.errors.append({
-                    "file": str(py_file),
-                    "error": f"读取文件失败: {e}"
-                })
+                self.errors.append({"file": str(py_file), "error": f"读取文件失败: {e}"})
 
         result = {
             "total_files_checked": total_files,
             "updated_files_count": updated_count,
             "updated_files": self.updated_files,
-            "errors": self.errors
+            "errors": self.errors,
         }
 
         print("\n=== 更新完成 ===")
@@ -136,7 +141,7 @@ class DataTypeImportUpdater:
                 continue
 
             try:
-                with open(py_file, encoding='utf-8') as f:
+                with open(py_file, encoding="utf-8") as f:
                     content = f.read()
 
                 # 检查是否还有旧的导入
@@ -151,15 +156,12 @@ class DataTypeImportUpdater:
                     new_imports += 1
 
             except Exception as e:
-                verification_errors.append({
-                    "file": str(py_file),
-                    "error": str(e)
-                })
+                verification_errors.append({"file": str(py_file), "error": str(e)})
 
         result = {
             "remaining_old_imports": remaining_old_imports,
             "new_imports": new_imports,
-            "verification_errors": verification_errors
+            "verification_errors": verification_errors,
         }
 
         print(f"剩余旧导入: {remaining_old_imports}")
@@ -195,6 +197,7 @@ def main():
 
         # 保存结果
         import json
+
         with open("datatype_import_update_result.json", "w", encoding="utf-8") as f:
             json.dump(result, f, indent=2, ensure_ascii=False)
         print("\n结果已保存到 datatype_import_update_result.json")
@@ -204,6 +207,7 @@ def main():
 
         # 保存验证结果
         import json
+
         with open("datatype_import_verification.json", "w", encoding="utf-8") as f:
             json.dump(result, f, indent=2, ensure_ascii=False)
         print("\n验证结果已保存到 datatype_import_verification.json")

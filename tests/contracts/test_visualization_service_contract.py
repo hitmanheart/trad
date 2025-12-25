@@ -21,13 +21,13 @@ class TestVisualizationServiceContract(BaseTestCase):
         super().setup_method(method)
 
         # 重置工厂实例
-        if hasattr(VisualizationServiceFactory, '_instance'):
+        if hasattr(VisualizationServiceFactory, "_instance"):
             VisualizationServiceFactory._instance = None
 
     def test_service_class_exists(self):
         """测试服务类存在"""
         # 验证类存在
-        self.assertTrue(hasattr(VisualizationService, '__init__'))
+        self.assertTrue(hasattr(VisualizationService, "__init__"))
         self.assertTrue(inspect.isclass(VisualizationService))
 
     def test_service_initialization_signature(self):
@@ -37,13 +37,13 @@ class TestVisualizationServiceContract(BaseTestCase):
 
         # 验证参数
         params = list(init_signature.parameters.keys())
-        self.assertIn('self', params)
-        self.assertIn('config', params)
-        self.assertIn('config_manager', params)
+        self.assertIn("self", params)
+        self.assertIn("config", params)
+        self.assertIn("config_manager", params)
 
         # 验证参数默认值
-        config_param = init_signature.parameters['config']
-        config_manager_param = init_signature.parameters['config_manager']
+        config_param = init_signature.parameters["config"]
+        config_manager_param = init_signature.parameters["config_manager"]
 
         self.assertEqual(config_param.default, None)
         self.assertEqual(config_manager_param.default, None)
@@ -51,22 +51,20 @@ class TestVisualizationServiceContract(BaseTestCase):
     def test_service_required_methods_exist(self):
         """测试服务必需方法存在"""
         required_methods = [
-            'render_evolution_chart',
-            'render_system_dashboard',
-            'export_chart',
-            'clear_cache',
-            'get_service_status',
-            'health_check'
+            "render_evolution_chart",
+            "render_system_dashboard",
+            "export_chart",
+            "clear_cache",
+            "get_service_status",
+            "health_check",
         ]
 
         for method_name in required_methods:
             self.assertTrue(
-                hasattr(VisualizationService, method_name),
-                f"方法 {method_name} 不存在"
+                hasattr(VisualizationService, method_name), f"方法 {method_name} 不存在"
             )
             self.assertTrue(
-                callable(getattr(VisualizationService, method_name)),
-                f"方法 {method_name} 不可调用"
+                callable(getattr(VisualizationService, method_name)), f"方法 {method_name} 不可调用"
             )
 
     def test_render_evolution_chart_signature(self):
@@ -76,11 +74,11 @@ class TestVisualizationServiceContract(BaseTestCase):
 
         # 验证参数
         params = list(signature.parameters.keys())
-        self.assertIn('self', params)
-        self.assertIn('evolution_data', params)
+        self.assertIn("self", params)
+        self.assertIn("evolution_data", params)
 
         # 验证参数类型注解
-        evolution_data_param = signature.parameters['evolution_data']
+        evolution_data_param = signature.parameters["evolution_data"]
         self.assertIsNotNone(evolution_data_param.annotation)
 
     def test_render_system_dashboard_signature(self):
@@ -90,8 +88,8 @@ class TestVisualizationServiceContract(BaseTestCase):
 
         # 验证参数
         params = list(signature.parameters.keys())
-        self.assertIn('self', params)
-        self.assertIn('system_metrics', params)
+        self.assertIn("self", params)
+        self.assertIn("system_metrics", params)
 
     def test_export_chart_signature(self):
         """测试导出图表方法签名"""
@@ -100,25 +98,19 @@ class TestVisualizationServiceContract(BaseTestCase):
 
         # 验证参数
         params = list(signature.parameters.keys())
-        self.assertIn('self', params)
-        self.assertIn('chart_data', params)
-        self.assertIn('file_path', params)
+        self.assertIn("self", params)
+        self.assertIn("chart_data", params)
+        self.assertIn("file_path", params)
 
     def test_service_properties_exist(self):
         """测试服务属性存在"""
         service = VisualizationService()
 
         # 验证必需属性
-        required_properties = [
-            'is_initialized',
-            'service_name'
-        ]
+        required_properties = ["is_initialized", "service_name"]
 
         for prop_name in required_properties:
-            self.assertTrue(
-                hasattr(service, prop_name),
-                f"属性{prop_name} 不存在"
-            )
+            self.assertTrue(hasattr(service, prop_name), f"属性{prop_name} 不存在")
 
     def test_service_initialization_contract(self):
         """测试服务初始化契约"""
@@ -139,13 +131,13 @@ class TestVisualizationServiceContract(BaseTestCase):
         # 测试 get_service_status 返回类型
         status = service.get_service_status()
         self.assertIsInstance(status, dict)
-        self.assertIn('service_name', status)
-        self.assertIn('status', status)
+        self.assertIn("service_name", status)
+        self.assertIn("status", status)
 
         # 测试 health_check 返回类型
         health = service.health_check()
         self.assertIsInstance(health, dict)
-        self.assertIn('healthy', health)
+        self.assertIn("healthy", health)
 
         # 测试 clear_cache 返回类型
         result = service.clear_cache()
@@ -174,7 +166,7 @@ class TestVisualizationServiceFactoryContract(BaseTestCase):
         super().setup_method(method)
 
         # 重置工厂实例
-        if hasattr(VisualizationServiceFactory, '_instance'):
+        if hasattr(VisualizationServiceFactory, "_instance"):
             VisualizationServiceFactory._instance = None
 
     def test_factory_class_exists(self):
@@ -184,7 +176,7 @@ class TestVisualizationServiceFactoryContract(BaseTestCase):
     def test_factory_singleton_contract(self):
         """测试工厂单例契约"""
         # 验证单例方法存在
-        self.assertTrue(hasattr(VisualizationServiceFactory, 'get_instance'))
+        self.assertTrue(hasattr(VisualizationServiceFactory, "get_instance"))
 
         # 验证单例行为
         factory1 = VisualizationServiceFactory.get_instance()
@@ -196,7 +188,7 @@ class TestVisualizationServiceFactoryContract(BaseTestCase):
         factory = VisualizationServiceFactory.get_instance()
 
         # 验证 get_instance 方法存在
-        self.assertTrue(hasattr(factory, 'get_instance'))
+        self.assertTrue(hasattr(factory, "get_instance"))
 
         # 获取方法签名
         method = factory.get_instance
@@ -204,24 +196,17 @@ class TestVisualizationServiceFactoryContract(BaseTestCase):
 
         # 验证参数
         params = list(signature.parameters.keys())
-        self.assertIn('self', params)
+        self.assertIn("self", params)
 
     def test_factory_configuration_methods(self):
         """测试工厂配置方法"""
         factory = VisualizationServiceFactory.get_instance()
 
         # 验证配置相关方法存在
-        config_methods = [
-            'get_service_config',
-            'validate_service_config',
-            'reset_service'
-        ]
+        config_methods = ["get_service_config", "validate_service_config", "reset_service"]
 
         for method_name in config_methods:
-            self.assertTrue(
-                hasattr(factory, method_name),
-                f"方法 {method_name} 不存在"
-            )
+            self.assertTrue(hasattr(factory, method_name), f"方法 {method_name} 不存在")
 
     def test_factory_service_creation_contract(self):
         """测试工厂服务创建契约"""
@@ -252,25 +237,24 @@ class TestVisualizationManagerContract(BaseTestCase):
 
         # 验证参数
         params = list(init_signature.parameters.keys())
-        self.assertIn('self', params)
-        self.assertIn('config', params)
-        self.assertIn('config_manager', params)
+        self.assertIn("self", params)
+        self.assertIn("config", params)
+        self.assertIn("config_manager", params)
 
     def test_manager_required_methods_exist(self):
         """测试管理器必需方法存在"""
         required_methods = [
-            'get_visualization_service',
-            'render_evolution_chart',
-            'render_system_dashboard',
-            'export_chart',
-            'clear_cache',
-            'get_service_status'
+            "get_visualization_service",
+            "render_evolution_chart",
+            "render_system_dashboard",
+            "export_chart",
+            "clear_cache",
+            "get_service_status",
         ]
 
         for method_name in required_methods:
             self.assertTrue(
-                hasattr(VisualizationManager, method_name),
-                f"方法 {method_name} 不存在"
+                hasattr(VisualizationManager, method_name), f"方法 {method_name} 不存在"
             )
 
     def test_manager_service_integration_contract(self):
@@ -293,7 +277,7 @@ class TestVisualizationManagerContract(BaseTestCase):
         # 测试方法委托行为
         status = manager.get_service_status()
         self.assertIsInstance(status, dict)
-        self.assertIn('manager_name', status)
+        self.assertIn("manager_name", status)
 
         # 测试缓存清理委托
         result = manager.clear_cache()
@@ -308,7 +292,7 @@ class TestVisualizationManagerFactoryContract(BaseTestCase):
         super().setup_method(method)
 
         # 重置工厂实例
-        if hasattr(VisualizationManagerFactory, '_instance'):
+        if hasattr(VisualizationManagerFactory, "_instance"):
             VisualizationManagerFactory._instance = None
 
     def test_manager_factory_class_exists(self):
@@ -327,17 +311,10 @@ class TestVisualizationManagerFactoryContract(BaseTestCase):
         factory = VisualizationManagerFactory.get_instance()
 
         # 验证配置相关方法存在
-        config_methods = [
-            'get_manager_config',
-            'validate_manager_config',
-            'reset_manager'
-        ]
+        config_methods = ["get_manager_config", "validate_manager_config", "reset_manager"]
 
         for method_name in config_methods:
-            self.assertTrue(
-                hasattr(factory, method_name),
-                f"方法 {method_name} 不存在"
-            )
+            self.assertTrue(hasattr(factory, method_name), f"方法 {method_name} 不存在")
 
     def test_manager_factory_creation_contract(self):
         """测试管理器工厂创建契约"""
@@ -433,6 +410,7 @@ class TestVisualizationConfigurationContract(BaseTestCase):
 
         # 验证配置结构（通过工厂获取）
         from zservices.visualization import get_visualization_service_factory
+
         factory = get_visualization_service_factory()
 
         # 测试配置验证方法
@@ -440,7 +418,7 @@ class TestVisualizationConfigurationContract(BaseTestCase):
             "theme": {"primary_color": "#1f77b4"},
             "charts": {"default_width": 800, "default_height": 600},
             "cache": {"enabled": True, "ttl": 300},
-            "export": {"default_format": "png"}
+            "export": {"default_format": "png"},
         }
 
         is_valid = factory.validate_service_config(valid_config)
@@ -450,13 +428,14 @@ class TestVisualizationConfigurationContract(BaseTestCase):
         """测试管理器配置模式"""
         # 获取管理器工厂并测试配置验证
         from zservices.visualization import get_visualization_manager_factory
+
         factory = get_visualization_manager_factory()
 
         valid_config = {
             "service_config": {"theme": {"primary_color": "#1f77b4"}},
             "performance_monitoring": {"enabled": True, "metrics_interval": 60},
             "health_check": {"enabled": True, "check_interval": 30},
-            "cache_management": {"auto_cleanup": True, "cleanup_interval": 300}
+            "cache_management": {"auto_cleanup": True, "cleanup_interval": 300},
         }
 
         is_valid = factory.validate_manager_config(valid_config)

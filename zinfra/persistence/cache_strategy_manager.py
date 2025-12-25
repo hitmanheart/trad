@@ -14,6 +14,16 @@ from pathlib import Path
 from typing import Any
 
 from zinfra.interfaces.i_cache_manager import CacheStats, ICacheManager
+
+
+# 兼容策略名称：支持 Enum 或字符串输入
+def _normalize_strategy_name(strategy: object) -> str:
+    from enum import Enum
+
+    if isinstance(strategy, Enum):
+        return str(getattr(strategy, 'value', strategy.name))
+    return str(strategy)
+
 from zinfra.logging.log_config import get_logger
 
 
@@ -486,6 +496,20 @@ class CacheStrategyManager:
                 priority=CachePriority.MEDIUM,
                 max_size=1500,
             ),
+            CacheStrategy(
+                name="memory",
+                ttl_seconds=3600,
+                level=CacheLevel.MEMORY_ONLY,
+                priority=CachePriority.MEDIUM,
+                max_size=1000,
+            ),
+            CacheStrategy(
+                name="redis",
+                ttl_seconds=3600,
+                level=CacheLevel.DISTRIBUTED,
+                priority=CachePriority.HIGH,
+                max_size=2000,
+            ),
         ]
 
         for strategy in default_strategies:
@@ -502,19 +526,20 @@ class CacheStrategyManager:
             self.logger.error(f"注册缓存策略失败 {strategy.name}: {e}")
             return False
 
-    def get_cache_manager(self, strategy_name: str) -> UnifiedCacheManager | None:
+    def get_cache_manager(self, strategy_name: str | object) -> UnifiedCacheManager | None:
         """获取缓存管理器"""
         try:
+            strategy_key = _normalize_strategy_name(strategy_name)
             with self._lock:
-                if strategy_name not in self._managers:
-                    if strategy_name in self._strategies:
-                        strategy = self._strategies[strategy_name]
-                        self._managers[strategy_name] = UnifiedCacheManager(strategy)
+                if strategy_key not in self._managers:
+                    if strategy_key in self._strategies:
+                        strategy = self._strategies[strategy_key]
+                        self._managers[strategy_key] = UnifiedCacheManager(strategy)
                     else:
-                        self.logger.warning(f"未找到缓存策略: {strategy_name}")
+                        self.logger.warning(f"未找到缓存策略: {strategy_key}")
                         return None
 
-                return self._managers[strategy_name]
+                return self._managers[strategy_key]
         except Exception as e:
             self.logger.error(f"获取缓存管理器失败 {strategy_name}: {e}")
             return None

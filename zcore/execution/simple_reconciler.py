@@ -21,8 +21,7 @@ class SimpleReconciler(IReconciler):
         expected_positions: dict[str, float],
         executed_trades: list[ITrade],
     ) -> dict[str, Any]:
-        """执行对账
-        """
+        """执行对账"""
         # 获取实际持仓
         actual_positions = portfolio.get_all_positions()
 
@@ -80,8 +79,7 @@ class SimpleReconciler(IReconciler):
         return result
 
     def generate_reconciliation_report(self) -> dict[str, Any]:
-        """生成对账报告
-        """
+        """生成对账报告"""
         if not self.reconciliation_history:
             return {
                 "status": "no_reconciliation_history",

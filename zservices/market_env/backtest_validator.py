@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BacktestConfig:
     """回测配置"""
+
     start_date: datetime
     end_date: datetime
     validation_strategy: str = "time_series"  # time_series, cross_validation, monte_carlo
@@ -49,6 +50,7 @@ class BacktestConfig:
 @dataclass
 class BacktestResult:
     """回测结果"""
+
     model_version: str
     config: BacktestConfig
 
@@ -88,6 +90,7 @@ class BacktestResult:
 @dataclass
 class ModelComparisonResult:
     """模型对比结果"""
+
     baseline_version: str
     comparison_version: str
 
@@ -112,7 +115,7 @@ class MarketEnvBacktestValidator:
         self,
         model_registry: ModelRegistry,
         data_source: Any,  # 历史数据源
-        config: dict[str, Any] | None = None
+        config: dict[str, Any] | None = None,
     ):
         self.model_registry = model_registry
         self.data_source = data_source
@@ -125,11 +128,7 @@ class MarketEnvBacktestValidator:
 
         logger.info("MarketEnvBacktestValidator 初始化完成")
 
-    def run_backtest(
-        self,
-        model_version: str,
-        config: BacktestConfig
-    ) -> BacktestResult:
+    def run_backtest(self, model_version: str, config: BacktestConfig) -> BacktestResult:
         """运行单个模型的回测"""
         logger.info(f"开始回测模型版本 {model_version}")
 
@@ -156,17 +155,11 @@ class MarketEnvBacktestValidator:
         # 生成回测报告
         backtest_result = self._generate_backtest_result(model_version, config, results)
 
-        logger.info(
-            f"回测完成: {model_version}, "
-            f"整体准确性 {backtest_result.overall_accuracy:.2%}"
-        )
+        logger.info(f"回测完成: {model_version}, 整体准确性 {backtest_result.overall_accuracy:.2%}")
         return backtest_result
 
     def compare_models(
-        self,
-        baseline_version: str,
-        comparison_version: str,
-        config: BacktestConfig
+        self, baseline_version: str, comparison_version: str, config: BacktestConfig
     ) -> ModelComparisonResult:
         """对比两个模型版本的性能"""
         logger.info(f"开始模型对比 {baseline_version} vs {comparison_version}")
@@ -201,25 +194,27 @@ class MarketEnvBacktestValidator:
             "overall_accuracy": {
                 "baseline": baseline_result.overall_accuracy,
                 "comparison": comparison_result.overall_accuracy,
-                "improvement": accuracy_improvement
+                "improvement": accuracy_improvement,
             },
             "environment_accuracy": {
                 "baseline": baseline_result.environment_accuracy,
                 "comparison": comparison_result.environment_accuracy,
-                "improvement": (comparison_result.environment_accuracy -
-                    baseline_result.environment_accuracy)
+                "improvement": (
+                    comparison_result.environment_accuracy - baseline_result.environment_accuracy
+                ),
             },
             "trend_accuracy": {
                 "baseline": baseline_result.trend_accuracy,
                 "comparison": comparison_result.trend_accuracy,
-                "improvement": comparison_result.trend_accuracy - baseline_result.trend_accuracy
+                "improvement": comparison_result.trend_accuracy - baseline_result.trend_accuracy,
             },
             "volatility_accuracy": {
                 "baseline": baseline_result.volatility_accuracy,
                 "comparison": comparison_result.volatility_accuracy,
-                "improvement": (comparison_result.volatility_accuracy -
-                    baseline_result.volatility_accuracy)
-            }
+                "improvement": (
+                    comparison_result.volatility_accuracy - baseline_result.volatility_accuracy
+                ),
+            },
         }
 
         comparison_result_obj = ModelComparisonResult(
@@ -231,7 +226,7 @@ class MarketEnvBacktestValidator:
             effect_size=effect_size,
             metric_comparison=metric_comparison,
             recommendation=recommendation,
-            confidence_level=config.confidence_level
+            confidence_level=config.confidence_level,
         )
 
         logger.info(
@@ -259,14 +254,18 @@ class MarketEnvBacktestValidator:
             logger.info(f"准备历史数据: {start_date} 到 {end_date}")
 
             # 模拟历史数据
-            date_range = pd.date_range(start=start_date, end=end_date, freq='H')
-            data = pd.DataFrame({
-                'timestamp': date_range,
-                'actual_environment': np.random.choice(list(MarketEnvironment), len(date_range)),
-                'actual_trend': np.random.choice(list(TrendDirection), len(date_range)),
-                'actual_volatility': np.random.choice(list(VolatilityState), len(date_range)),
-                # 其他特征数据...
-            })
+            date_range = pd.date_range(start=start_date, end=end_date, freq="H")
+            data = pd.DataFrame(
+                {
+                    "timestamp": date_range,
+                    "actual_environment": np.random.choice(
+                        list(MarketEnvironment), len(date_range)
+                    ),
+                    "actual_trend": np.random.choice(list(TrendDirection), len(date_range)),
+                    "actual_volatility": np.random.choice(list(VolatilityState), len(date_range)),
+                    # 其他特征数据...
+                }
+            )
 
             return data
         except Exception as e:
@@ -274,10 +273,7 @@ class MarketEnvBacktestValidator:
             return pd.DataFrame()
 
     def _run_time_series_validation(
-        self,
-        model: Any,
-        historical_data: pd.DataFrame,
-        config: BacktestConfig
+        self, model: Any, historical_data: pd.DataFrame, config: BacktestConfig
     ) -> list[AccuracyRecord]:
         """运行时间序列验证"""
         logger.info("执行时间序列验证")
@@ -285,26 +281,27 @@ class MarketEnvBacktestValidator:
         results = []
 
         # 按时间窗口滑动验证
-        for i in range(0, len(historical_data) -
-            config.time_window_hours, config.time_window_hours):
-            window_data = historical_data.iloc[i:i + config.time_window_hours]
+        for i in range(
+            0, len(historical_data) - config.time_window_hours, config.time_window_hours
+        ):
+            window_data = historical_data.iloc[i : i + config.time_window_hours]
 
             # 对每个时间点进行预测
             for _, row in window_data.iterrows():
                 prediction = self._predict_with_model(model, row)
 
                 accuracy_record = AccuracyRecord(
-                    timestamp=row['timestamp'],
+                    timestamp=row["timestamp"],
                     predicted_environment=prediction.environment,
-                    actual_environment=row['actual_environment'],
+                    actual_environment=row["actual_environment"],
                     predicted_trend=prediction.trend_direction,
-                    actual_trend=row['actual_trend'],
+                    actual_trend=row["actual_trend"],
                     predicted_volatility=prediction.volatility_state,
-                    actual_volatility=row['actual_volatility'],
+                    actual_volatility=row["actual_volatility"],
                     confidence=prediction.confidence,
                     prediction_latency_ms=prediction.processing_time_ms or 0.0,
-                    model_version=model['version'],
-                    market_session="backtest"
+                    model_version=model["version"],
+                    market_session="backtest",
                 )
 
                 results.append(accuracy_record)
@@ -312,10 +309,7 @@ class MarketEnvBacktestValidator:
         return results
 
     def _run_cross_validation(
-        self,
-        model: Any,
-        historical_data: pd.DataFrame,
-        config: BacktestConfig
+        self, model: Any, historical_data: pd.DataFrame, config: BacktestConfig
     ) -> list[AccuracyRecord]:
         """运行交叉验证"""
         logger.info(f"执行 {config.cross_validation_folds} 折交叉验证")
@@ -325,8 +319,11 @@ class MarketEnvBacktestValidator:
 
         for fold in range(config.cross_validation_folds):
             start_idx = fold * fold_size
-            end_idx = (start_idx + fold_size if fold <
-                config.cross_validation_folds - 1 else len(historical_data))
+            end_idx = (
+                start_idx + fold_size
+                if fold < config.cross_validation_folds - 1
+                else len(historical_data)
+            )
 
             fold_data = historical_data.iloc[start_idx:end_idx]
 
@@ -339,17 +336,17 @@ class MarketEnvBacktestValidator:
                 prediction = self._predict_with_model(model, row)
 
                 accuracy_record = AccuracyRecord(
-                    timestamp=row['timestamp'],
+                    timestamp=row["timestamp"],
                     predicted_environment=prediction.environment,
-                    actual_environment=row['actual_environment'],
+                    actual_environment=row["actual_environment"],
                     predicted_trend=prediction.trend_direction,
-                    actual_trend=row['actual_trend'],
+                    actual_trend=row["actual_trend"],
                     predicted_volatility=prediction.volatility_state,
-                    actual_volatility=row['actual_volatility'],
+                    actual_volatility=row["actual_volatility"],
                     confidence=prediction.confidence,
                     prediction_latency_ms=prediction.processing_time_ms or 0.0,
-                    model_version=model['version'],
-                    market_session=f"cv_fold_{fold + 1}"
+                    model_version=model["version"],
+                    market_session=f"cv_fold_{fold + 1}",
                 )
 
                 results.append(accuracy_record)
@@ -357,10 +354,7 @@ class MarketEnvBacktestValidator:
         return results
 
     def _run_monte_carlo_validation(
-        self,
-        model: Any,
-        historical_data: pd.DataFrame,
-        config: BacktestConfig
+        self, model: Any, historical_data: pd.DataFrame, config: BacktestConfig
     ) -> list[AccuracyRecord]:
         """运行蒙特卡洛验证"""
         logger.info(f"执行蒙特卡洛验证: {config.monte_carlo_iterations} 次迭代")
@@ -377,17 +371,17 @@ class MarketEnvBacktestValidator:
                 prediction = self._predict_with_model(model, row)
 
                 accuracy_record = AccuracyRecord(
-                    timestamp=row['timestamp'],
+                    timestamp=row["timestamp"],
                     predicted_environment=prediction.environment,
-                    actual_environment=row['actual_environment'],
+                    actual_environment=row["actual_environment"],
                     predicted_trend=prediction.trend_direction,
-                    actual_trend=row['actual_trend'],
+                    actual_trend=row["actual_trend"],
                     predicted_volatility=prediction.volatility_state,
-                    actual_volatility=row['actual_volatility'],
+                    actual_volatility=row["actual_volatility"],
                     confidence=prediction.confidence,
                     prediction_latency_ms=prediction.processing_time_ms or 0.0,
-                    model_version=model['version'],
-                    market_session=f"mc_iter_{iteration + 1}"
+                    model_version=model["version"],
+                    market_session=f"mc_iter_{iteration + 1}",
                 )
 
                 results.append(accuracy_record)
@@ -406,20 +400,17 @@ class MarketEnvBacktestValidator:
             trend_direction=random.choice(list(TrendDirection)),
             volatility_state=random.choice(list(VolatilityState)),
             confidence=random.uniform(0.3, 0.95),
-            probability_distribution={env: 1/len(MarketEnvironment) for env in MarketEnvironment},
+            probability_distribution={env: 1 / len(MarketEnvironment) for env in MarketEnvironment},
             trend_strength=random.uniform(-1, 1),
-            timestamp=data_row['timestamp'],
-            model_version=model['version'],
-            processing_time_ms=random.uniform(10, 100)
+            timestamp=data_row["timestamp"],
+            model_version=model["version"],
+            processing_time_ms=random.uniform(10, 100),
         )
 
         return prediction
 
     def _generate_backtest_result(
-        self,
-        model_version: str,
-        config: BacktestConfig,
-        accuracy_records: list[AccuracyRecord]
+        self, model_version: str, config: BacktestConfig, accuracy_records: list[AccuracyRecord]
     ) -> BacktestResult:
         """生成回测结果报告"""
         if not accuracy_records:
@@ -428,16 +419,22 @@ class MarketEnvBacktestValidator:
         # 计算基础性能指标
         total_predictions = len(accuracy_records)
 
-        environment_correct = sum(1 for r in accuracy_records
-            if r.predicted_environment == r.actual_environment)
+        environment_correct = sum(
+            1 for r in accuracy_records if r.predicted_environment == r.actual_environment
+        )
         trend_correct = sum(1 for r in accuracy_records if r.predicted_trend == r.actual_trend)
-        volatility_correct = sum(1 for r in accuracy_records
-            if r.predicted_volatility == r.actual_volatility)
-        overall_correct = sum(1 for r in accuracy_records if (
-            r.predicted_environment == r.actual_environment and
-            r.predicted_trend == r.actual_trend and
-            r.predicted_volatility == r.actual_volatility
-        ))
+        volatility_correct = sum(
+            1 for r in accuracy_records if r.predicted_volatility == r.actual_volatility
+        )
+        overall_correct = sum(
+            1
+            for r in accuracy_records
+            if (
+                r.predicted_environment == r.actual_environment
+                and r.predicted_trend == r.actual_trend
+                and r.predicted_volatility == r.actual_volatility
+            )
+        )
 
         overall_accuracy = overall_correct / total_predictions
         environment_accuracy = environment_correct / total_predictions
@@ -455,7 +452,7 @@ class MarketEnvBacktestValidator:
                 config.confidence_level,
                 len(accuracy_values) - 1,
                 loc=np.mean(accuracy_values),
-                scale=stats.sem(accuracy_values)
+                scale=stats.sem(accuracy_values),
             )
         else:
             confidence_interval = (overall_accuracy, overall_accuracy)
@@ -500,7 +497,7 @@ class MarketEnvBacktestValidator:
             confusion_matrix=confusion_matrix,
             common_errors=common_errors,
             performance_trend=performance_trend,
-            statistical_tests=statistical_tests
+            statistical_tests=statistical_tests,
         )
 
     def _calculate_daily_accuracies(self, records: list[AccuracyRecord]) -> dict[str, float]:
@@ -512,9 +509,9 @@ class MarketEnvBacktestValidator:
                 daily_data[date_key] = []
 
             correct = (
-                record.predicted_environment == record.actual_environment and
-                record.predicted_trend == record.actual_trend and
-                record.predicted_volatility == record.actual_volatility
+                record.predicted_environment == record.actual_environment
+                and record.predicted_trend == record.actual_trend
+                and record.predicted_volatility == record.actual_volatility
             )
             daily_data[date_key].append(1.0 if correct else 0.0)
 
@@ -532,9 +529,9 @@ class MarketEnvBacktestValidator:
                 weekly_data[week_key] = []
 
             correct = (
-                record.predicted_environment == record.actual_environment and
-                record.predicted_trend == record.actual_trend and
-                record.predicted_volatility == record.actual_volatility
+                record.predicted_environment == record.actual_environment
+                and record.predicted_trend == record.actual_trend
+                and record.predicted_volatility == record.actual_volatility
             )
             weekly_data[week_key].append(1.0 if correct else 0.0)
 
@@ -549,9 +546,9 @@ class MarketEnvBacktestValidator:
                 monthly_data[month_key] = []
 
             correct = (
-                record.predicted_environment == record.actual_environment and
-                record.predicted_trend == record.actual_trend and
-                record.predicted_volatility == record.actual_volatility
+                record.predicted_environment == record.actual_environment
+                and record.predicted_trend == record.actual_trend
+                and record.predicted_volatility == record.actual_volatility
             )
             monthly_data[month_key].append(1.0 if correct else 0.0)
 
@@ -565,12 +562,13 @@ class MarketEnvBacktestValidator:
         for env in MarketEnvironment:
             env_records = [r for r in records if r.actual_environment == env]
             if env_records:
-                env_correct = sum(1 for r in env_records
-                    if r.predicted_environment == r.actual_environment)
+                env_correct = sum(
+                    1 for r in env_records if r.predicted_environment == r.actual_environment
+                )
                 env_data[env.value] = {
                     "accuracy": env_correct / len(env_records),
                     "count": len(env_records),
-                    "avg_confidence": np.mean([r.confidence for r in env_records])
+                    "avg_confidence": np.mean([r.confidence for r in env_records]),
                 }
         return env_data
 
@@ -583,26 +581,28 @@ class MarketEnvBacktestValidator:
             "low": (0.4, 0.6),
             "medium": (0.6, 0.8),
             "high": (0.8, 0.9),
-            "very_high": (0.9, 1.0)
+            "very_high": (0.9, 1.0),
         }
 
         result = {}
         for bucket_name, (min_conf, max_conf) in confidence_buckets.items():
-            bucket_records = [
-                r for r in records
-                if min_conf <= r.confidence < max_conf
-            ]
+            bucket_records = [r for r in records if min_conf <= r.confidence < max_conf]
 
             if bucket_records:
-                correct = sum(1 for r in bucket_records
-                    if (r.predicted_environment == r.actual_environment and
-                        r.predicted_trend == r.actual_trend and
-                        r.predicted_volatility == r.actual_volatility))
+                correct = sum(
+                    1
+                    for r in bucket_records
+                    if (
+                        r.predicted_environment == r.actual_environment
+                        and r.predicted_trend == r.actual_trend
+                        and r.predicted_volatility == r.actual_volatility
+                    )
+                )
 
                 result[bucket_name] = {
                     "accuracy": correct / len(bucket_records),
                     "count": len(bucket_records),
-                    "avg_confidence": np.mean([r.confidence for r in bucket_records])
+                    "avg_confidence": np.mean([r.confidence for r in bucket_records]),
                 }
 
         return result
@@ -618,10 +618,14 @@ class MarketEnvBacktestValidator:
         for actual_env in MarketEnvironment:
             env_matrix[actual_env.value] = {}
             for predicted_env in MarketEnvironment:
-                count = sum(1 for r in records if (
-                    r.actual_environment == actual_env and
-                    r.predicted_environment == predicted_env
-                ))
+                count = sum(
+                    1
+                    for r in records
+                    if (
+                        r.actual_environment == actual_env
+                        and r.predicted_environment == predicted_env
+                    )
+                )
                 env_matrix[actual_env.value][predicted_env.value] = count
 
         matrix["environment"] = env_matrix
@@ -632,21 +636,22 @@ class MarketEnvBacktestValidator:
         error_patterns = {}
 
         for record in records:
-            if (record.predicted_environment != record.actual_environment or
-                record.predicted_trend != record.actual_trend or
-                record.predicted_volatility != record.actual_volatility):
-
+            if (
+                record.predicted_environment != record.actual_environment
+                or record.predicted_trend != record.actual_trend
+                or record.predicted_volatility != record.actual_volatility
+            ):
                 error_key = (
                     f"{record.actual_environment.value}->{record.predicted_environment.value}",
                     f"{record.actual_trend.value}->{record.predicted_trend.value}",
-                    f"{record.actual_volatility.value}->{record.predicted_volatility.value}"
+                    f"{record.actual_volatility.value}->{record.predicted_volatility.value}",
                 )
 
                 if error_key not in error_patterns:
                     error_patterns[error_key] = {
                         "count": 0,
                         "avg_confidence": 0.0,
-                        "confidences": []
+                        "confidences": [],
                     }
 
                 error_patterns[error_key]["count"] += 1
@@ -656,12 +661,14 @@ class MarketEnvBacktestValidator:
         common_errors = []
         for error_key, data in error_patterns.items():
             data["avg_confidence"] = np.mean(data["confidences"])
-            common_errors.append({
-                "error_pattern": error_key,
-                "count": data["count"],
-                "avg_confidence": data["avg_confidence"],
-                "frequency": data["count"] / len(records)
-            })
+            common_errors.append(
+                {
+                    "error_pattern": error_key,
+                    "count": data["count"],
+                    "avg_confidence": data["avg_confidence"],
+                    "frequency": data["count"] / len(records),
+                }
+            )
 
         # 按频率排序，返回前10个
         common_errors.sort(key=lambda x: x["count"], reverse=True)
@@ -677,26 +684,25 @@ class MarketEnvBacktestValidator:
                 hourly_data[hour_key] = []
 
             correct = (
-                record.predicted_environment == record.actual_environment and
-                record.predicted_trend == record.actual_trend and
-                record.predicted_volatility == record.actual_volatility
+                record.predicted_environment == record.actual_environment
+                and record.predicted_trend == record.actual_trend
+                and record.predicted_volatility == record.actual_volatility
             )
-            hourly_data[hour_key].append({
-                "correct": correct,
-                "confidence": record.confidence
-            })
+            hourly_data[hour_key].append({"correct": correct, "confidence": record.confidence})
 
         trend_data = []
         for hour, hour_records in sorted(hourly_data.items()):
             accuracy = np.mean([r["correct"] for r in hour_records])
             avg_confidence = np.mean([r["confidence"] for r in hour_records])
 
-            trend_data.append({
-                "timestamp": hour.isoformat(),
-                "accuracy": accuracy,
-                "avg_confidence": avg_confidence,
-                "count": len(hour_records)
-            })
+            trend_data.append(
+                {
+                    "timestamp": hour.isoformat(),
+                    "accuracy": accuracy,
+                    "avg_confidence": avg_confidence,
+                    "count": len(hour_records),
+                }
+            )
 
         return trend_data
 
@@ -713,15 +719,19 @@ class MarketEnvBacktestValidator:
             tests["normality_test"] = {
                 "statistic": shapiro_stat,
                 "p_value": shapiro_p,
-                "is_normal": shapiro_p > 0.05
+                "is_normal": shapiro_p > 0.05,
             }
 
         # 置信度与准确率的相关性
         confidences = [r.confidence for r in records]
         accuracies = [
-            1.0 if (r.predicted_environment == r.actual_environment
-                    and r.predicted_trend == r.actual_trend
-                    and r.predicted_volatility == r.actual_volatility) else 0.0
+            1.0
+            if (
+                r.predicted_environment == r.actual_environment
+                and r.predicted_trend == r.actual_trend
+                and r.predicted_volatility == r.actual_volatility
+            )
+            else 0.0
             for r in records
         ]
 
@@ -730,7 +740,7 @@ class MarketEnvBacktestValidator:
             tests["confidence_accuracy_correlation"] = {
                 "correlation": correlation,
                 "p_value": correlation_p,
-                "is_significant": correlation_p < 0.05
+                "is_significant": correlation_p < 0.05,
             }
 
         return tests
@@ -740,9 +750,13 @@ class MarketEnvBacktestValidator:
         if not baseline or not comparison:
             return 0.0
 
-        pooled_std = np.sqrt(((len(baseline) - 1) * np.var(baseline, ddof=1) +
-                             (len(comparison) - 1) * np.var(comparison, ddof=1)) /
-                            (len(baseline) + len(comparison) - 2))
+        pooled_std = np.sqrt(
+            (
+                (len(baseline) - 1) * np.var(baseline, ddof=1)
+                + (len(comparison) - 1) * np.var(comparison, ddof=1)
+            )
+            / (len(baseline) + len(comparison) - 2)
+        )
 
         if pooled_std == 0:
             return 0.0
@@ -750,10 +764,7 @@ class MarketEnvBacktestValidator:
         return (np.mean(comparison) - np.mean(baseline)) / pooled_std
 
     def _generate_recommendation(
-        self,
-        accuracy_improvement: float,
-        statistical_significance: bool,
-        effect_size: float
+        self, accuracy_improvement: float, statistical_significance: bool, effect_size: float
     ) -> str:
         """生成推荐结论"""
         if accuracy_improvement > 0.05 and statistical_significance and abs(effect_size) > 0.5:

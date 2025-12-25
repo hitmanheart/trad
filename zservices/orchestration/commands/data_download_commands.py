@@ -11,9 +11,11 @@ from zcore.interfaces.i_command_bus import Command
 COMMAND_UNIFIED_DOWNLOAD = "unified_download"
 COMMAND_FUND_GAP_DOWNLOAD = "fund_gap_download"
 
+
 @dataclass
 class UnifiedDownloadCommand(Command):
     """统一数据下载命令"""
+
     """封装统一数据下载操作的参数，对应 UnifiedDataDownloader.trigger_unified_download 方法"""
 
     symbols: list[str] | None = None
@@ -37,9 +39,11 @@ class UnifiedDownloadCommand(Command):
         if self.data_type is not None and not isinstance(self.data_type, str):
             raise ValueError("data_type 必须是字符串类型或 None")
 
+
 @dataclass
 class FundGapDownloadCommand(Command):
     """基金缺口数据下载命令"""
+
     """封装基金缺口数据下载操作的参数，对应
     UnifiedDataDownloader.trigger_fund_gap_based_download 方法"""
 
@@ -56,6 +60,7 @@ class FundGapDownloadCommand(Command):
             raise ValueError("gaps 必须是字典类型")
         if not self.gaps:
             raise ValueError("gaps 不能为空字典")
+
 
 # 命令工厂函数
 def create_unified_download_command(

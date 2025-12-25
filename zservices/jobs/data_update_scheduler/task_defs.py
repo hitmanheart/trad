@@ -15,6 +15,7 @@ class TaskPriority(Enum):
     NORMAL = "normal"
     LOW = "low"
 
+
 _DEFAULT_TASK_PARAMS: dict[str, dict] = {
     "data_type": "stock",
     "use_full_market": True,

@@ -117,11 +117,14 @@ class RewardFunctionFactory:
             },
         }
 
-        weights = weight_configs.get(trader_type, {
-            RewardFunctionType.SHARPE_RATIO: 1.0,
-            RewardFunctionType.MAX_DRAWDOWN: 1.0,
-            RewardFunctionType.VOLATILITY_PENALTY: 1.0,
-        })
+        weights = weight_configs.get(
+            trader_type,
+            {
+                RewardFunctionType.SHARPE_RATIO: 1.0,
+                RewardFunctionType.MAX_DRAWDOWN: 1.0,
+                RewardFunctionType.VOLATILITY_PENALTY: 1.0,
+            },
+        )
 
         # 创建基础奖励函数
         base_functions = [
@@ -170,7 +173,8 @@ class RewardFunctionFactory:
 
     @classmethod
     def create_preset_registry(
-        cls, trader_types: list[TraderType] | None = None,
+        cls,
+        trader_types: list[TraderType] | None = None,
     ) -> RewardFunctionRegistry:
         """创建预设注册表"""
         registry = cls.create_registry_with_preset("balanced")
@@ -192,7 +196,9 @@ class RewardFunctionFactory:
 
     @classmethod
     def create_function(
-        cls, function_type: RewardFunctionType, parameters: dict[str, Any] | None = None,
+        cls,
+        function_type: RewardFunctionType,
+        parameters: dict[str, Any] | None = None,
     ) -> IRewardFunction:
         """创建奖励函数实例"""
         if function_type not in cls._FUNCTION_CLASSES:
@@ -320,7 +326,9 @@ class RewardFunctionFactory:
 
     @classmethod
     def create_trader_type_registry(
-        cls, trader_type: TraderType, base_preset: str = "balanced",
+        cls,
+        trader_type: TraderType,
+        base_preset: str = "balanced",
     ) -> RewardFunctionRegistry:
         """为特定交易者类型创建优化的注册表"""
         registry = cls.create_registry_with_preset(base_preset)

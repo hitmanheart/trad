@@ -107,8 +107,9 @@ class EvolutionDataAdapterEnhanced:
                 last_updated=datetime.now(),
             )
 
-    def get_fitness_trend_data(self, trader_types: list[TraderType],
-                              time_range: EvolutionTimeRange) -> dict[str, Any]:
+    def get_fitness_trend_data(
+        self, trader_types: list[TraderType], time_range: EvolutionTimeRange
+    ) -> dict[str, Any]:
         """获取适应度趋势数据，使用现有历史档案
 
         Args:
@@ -291,7 +292,8 @@ class EvolutionDataAdapterEnhanced:
         """清理过期缓存"""
         now = datetime.now()
         expired_keys = [
-            key for key, timestamp in self._cache_timestamps.items()
+            key
+            for key, timestamp in self._cache_timestamps.items()
             if now - timestamp > self._cache_ttl
         ]
 
@@ -373,8 +375,9 @@ class EvolutionDataAdapterEnhanced:
             # 为每个交易员类型生成模拟适应度数据
             base_fitness = 0.3 + hash(trader_type.value) % 100 / 1000
             fitness_values = [
-                base_fitness + 0.5 * (1 - 1 / ((g / 10) + 1)) +
-                0.05 * np.sin(g / 10) * (hash(trader_type.value) % 3)
+                base_fitness
+                + 0.5 * (1 - 1 / ((g / 10) + 1))
+                + 0.05 * np.sin(g / 10) * (hash(trader_type.value) % 3)
                 for g in generations
             ]
             fitness_data[trader_type.value] = fitness_values
@@ -395,8 +398,9 @@ class EvolutionDataAdapterEnhanced:
                 }
         return stats
 
-    def _extract_tribe_performance(self, trader_type: TraderType,
-                                  start_gen: int, end_gen: int) -> dict[str, Any]:
+    def _extract_tribe_performance(
+        self, trader_type: TraderType, start_gen: int, end_gen: int
+    ) -> dict[str, Any]:
         """提取部落性能数据"""
         # 模拟部落性能数据
         return {
@@ -410,27 +414,30 @@ class EvolutionDataAdapterEnhanced:
     def _calculate_tribe_comparison_metrics(self, tribe_data: dict[str, Any]) -> dict[str, Any]:
         """计算部落对比指标"""
         return {
-            "best_performer": max(tribe_data.keys(),
-                                key=lambda k: tribe_data[k]["average_fitness"]),
-            "most_stable": max(tribe_data.keys(),
-                             key=lambda k: tribe_data[k]["stability"]),
-            "fastest_improving": max(tribe_data.keys(),
-                                   key=lambda k: tribe_data[k]["improvement_rate"]),
+            "best_performer": max(
+                tribe_data.keys(), key=lambda k: tribe_data[k]["average_fitness"]
+            ),
+            "most_stable": max(tribe_data.keys(), key=lambda k: tribe_data[k]["stability"]),
+            "fastest_improving": max(
+                tribe_data.keys(), key=lambda k: tribe_data[k]["improvement_rate"]
+            ),
         }
 
     def _calculate_tribe_rankings(self, tribe_data: dict[str, Any]) -> list[dict[str, Any]]:
         """计算部落排名"""
         rankings = []
         for trader_type, data in tribe_data.items():
-            rankings.append({
-                "trader_type": trader_type,
-                "score": (
-                    data["average_fitness"] * 0.5 +
-                    data["stability"] * 0.3 +
-                    data["improvement_rate"] * 0.2
-                ),
-                "metrics": data,
-            })
+            rankings.append(
+                {
+                    "trader_type": trader_type,
+                    "score": (
+                        data["average_fitness"] * 0.5
+                        + data["stability"] * 0.3
+                        + data["improvement_rate"] * 0.2
+                    ),
+                    "metrics": data,
+                }
+            )
 
         return sorted(rankings, key=lambda x: x["score"], reverse=True)
 
@@ -472,8 +479,7 @@ class EvolutionDataAdapterEnhanced:
 
     def _calculate_diversity_trends(self, generations: int) -> list[float]:
         """计算多样性趋势"""
-        return [2.0 + 0.3 * np.sin(g / 10) + np.random.random() * 0.1
-                for g in range(generations)]
+        return [2.0 + 0.3 * np.sin(g / 10) + np.random.random() * 0.1 for g in range(generations)]
 
     def _calculate_tribe_diversity(self, generations: int) -> dict[str, float]:
         """计算部落多样性"""

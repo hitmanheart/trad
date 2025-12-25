@@ -84,7 +84,8 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
             container = ServiceLocator.get_instance()
 
         self.assertFalse(
-            container.is_registered(service_name), f"服务 '{service_name}' 已注册，但期望未注册",
+            container.is_registered(service_name),
+            f"服务 '{service_name}' 已注册，但期望未注册",
         )
 
     def create_mock_service(self, service_interface, **mock_kwargs) -> Mock:

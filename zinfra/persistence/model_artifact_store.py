@@ -25,8 +25,12 @@ class ModelArtifactStore(IModelArtifactStore):
         persistence_config: dict[str, Any] | None = None,
         instance_name: str = "artifact_store",
     ) -> None:
-        self._persistence_type = (persistence_type or os.getenv("MODEL_PERSISTENCE_TYPE") or "filesystem").lower()
-        self._persistence_config = dict(persistence_config) if isinstance(persistence_config, dict) else None
+        self._persistence_type = (
+            persistence_type or os.getenv("MODEL_PERSISTENCE_TYPE") or "filesystem"
+        ).lower()
+        self._persistence_config = (
+            dict(persistence_config) if isinstance(persistence_config, dict) else None
+        )
         self._instance_name = str(instance_name)
         self._persistence = None
 
@@ -52,7 +56,9 @@ class ModelArtifactStore(IModelArtifactStore):
         if self._persistence_type in ("auto",):
             # AUTO 会在 Mongo 不可用时回落到 FS，属于“静默降级”风险；
             # 因此在该适配器里不允许使用 auto。
-            raise ValueError("MODEL_PERSISTENCE_TYPE=auto is not allowed; use filesystem or mongodb explicitly")
+            raise ValueError(
+                "MODEL_PERSISTENCE_TYPE=auto is not allowed; use filesystem or mongodb explicitly"
+            )
 
         raise ValueError(f"unsupported MODEL_PERSISTENCE_TYPE: {self._persistence_type!r}")
 

@@ -65,7 +65,9 @@ class CandidateGenerationConfigRegistry:
 _REGISTRY: CandidateGenerationConfigRegistry | None = None
 
 
-def get_candidate_generation_config_registry(*, bootstrap: bool = False) -> CandidateGenerationConfigRegistry:
+def get_candidate_generation_config_registry(
+    *, bootstrap: bool = False
+) -> CandidateGenerationConfigRegistry:
     global _REGISTRY
     if _REGISTRY is None:
         _REGISTRY = CandidateGenerationConfigRegistry()

@@ -28,6 +28,7 @@ from zinfra.base.audit import AuditLevel, AuditLogger, generate_trace_id
 logger = logging.getLogger(__name__)
 audit_logger = AuditLogger()
 
+
 def get_unified_config(key: str | None = None) -> dict[str, Any]:
     """Compatibility shim for tests that patch config access."""
     try:
@@ -44,8 +45,8 @@ class GatingStrategy(Enum):
     """门控策略枚举"""
 
     SOFTMAX = "softmax"  # 标准softmax门控
-    TOP_K = "top_k"      # Top-K稀疏门控
-    SPARSE = "sparse"    # 稀疏门控（阈值过滤）
+    TOP_K = "top_k"  # Top-K稀疏门控
+    SPARSE = "sparse"  # 稀疏门控（阈值过滤）
     ADAPTIVE = "adaptive"  # 自适应门控
 
 
@@ -54,11 +55,11 @@ class GatingDecision:
     """门控决策结果"""
 
     expert_weights: dict[str, float]  # 专家权重分配
-    selected_experts: list[str]       # 选中的专家列表
-    confidence_score: float           # 决策置信度
-    trace_id: str                     # 审计追踪ID
-    timestamp: datetime               # 决策时间戳
-    market_regime: str                # 市场状态
+    selected_experts: list[str]  # 选中的专家列表
+    confidence_score: float  # 决策置信度
+    trace_id: str  # 审计追踪ID
+    timestamp: datetime  # 决策时间戳
+    market_regime: str  # 市场状态
     feature_importance: dict[str, float]  # 特征重要性
 
 
@@ -164,11 +165,13 @@ class GatingNetwork(nn.Module):
 
         # 隐藏层
         for hidden_dim in self.hidden_dims:
-            layers.extend([
-                nn.Linear(prev_dim, hidden_dim),
-                nn.ReLU(),
-                nn.Dropout(self.dropout_rate),
-            ])
+            layers.extend(
+                [
+                    nn.Linear(prev_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Dropout(self.dropout_rate),
+                ]
+            )
             prev_dim = hidden_dim
 
         # 输出层
@@ -289,7 +292,8 @@ class GatingNetwork(nn.Module):
                 "weights": weights.detach().cpu().numpy(),
                 "attention_weights": (
                     attention_weights.detach().cpu().numpy()
-                    if attention_weights is not None else None
+                    if attention_weights is not None
+                    else None
                 ),
                 "market_env": market_env,
                 "timestamp": datetime.now().isoformat(),
@@ -326,7 +330,9 @@ class GatingNetwork(nn.Module):
 
         # 自注意力
         attended_features, attention_weights = self.attention(
-            features, features, features,
+            features,
+            features,
+            features,
         )
 
         # 残差连接和层归一化
@@ -379,8 +385,7 @@ class GatingNetwork(nn.Module):
             # 高置信度时使用稀疏门控，低置信度时使用均匀分布
             uniform_weights = torch.ones_like(probs) / self.num_experts
             adaptive_weights = (
-                confidence.unsqueeze(-1) * probs +
-                (1 - confidence.unsqueeze(-1)) * uniform_weights
+                confidence.unsqueeze(-1) * probs + (1 - confidence.unsqueeze(-1)) * uniform_weights
             )
             return adaptive_weights
 
@@ -389,10 +394,10 @@ class GatingNetwork(nn.Module):
 
     def make_gating_decision(
         self,
-            market_env: dict[str, Any],
-            stock_features: dict[str, Any],
-            trace_id: str | None = None,
-        ) -> GatingDecision:
+        market_env: dict[str, Any],
+        stock_features: dict[str, Any],
+        trace_id: str | None = None,
+    ) -> GatingDecision:
         """做出门控决策
 
         Args:
@@ -413,7 +418,9 @@ class GatingNetwork(nn.Module):
         # 前向传播
         with torch.no_grad():
             weights, decision_info = self.forward(
-                input_tensor.unsqueeze(0), market_env=market_env, trace_id=trace_id,
+                input_tensor.unsqueeze(0),
+                market_env=market_env,
+                trace_id=trace_id,
                 return_info=True,
             )
 
@@ -424,14 +431,12 @@ class GatingNetwork(nn.Module):
             self._update_feature_importance_cache(input_tensor, weights)
 
         # 提取权重和选中的专家
-        expert_weights = {
-            name: float(weights[0, i])
-            for i, name in enumerate(self.expert_names)
-        }
+        expert_weights = {name: float(weights[0, i]) for i, name in enumerate(self.expert_names)}
 
         # 选择权重大于阈值的专家
         selected_experts = [
-            name for name, weight in expert_weights.items()
+            name
+            for name, weight in expert_weights.items()
             if weight > 0.01  # 最小权重阈值
         ]
 
@@ -479,8 +484,8 @@ class GatingNetwork(nn.Module):
         total = self.performance_stats["total_decisions"]
         current_avg = self.performance_stats["average_confidence"]
         self.performance_stats["average_confidence"] = (
-            (current_avg * (total - 1) + confidence) / total
-        )
+            current_avg * (total - 1) + confidence
+        ) / total
 
     def _audit_decision(self, decision_info: dict[str, Any], trace_id: str):
         """审计决策过程"""
@@ -493,9 +498,11 @@ class GatingNetwork(nn.Module):
                     else decision_info["weights"]
                 ),
                 "max_weight": float(np.max(decision_info["weights"])),
-                "entropy": float(-np.sum(
-                    decision_info["weights"] * np.log(decision_info["weights"] + 1e-8),
-                )),
+                "entropy": float(
+                    -np.sum(
+                        decision_info["weights"] * np.log(decision_info["weights"] + 1e-8),
+                    )
+                ),
                 "market_env_available": decision_info["market_env"] is not None,
                 "attention_enabled": decision_info["attention_weights"] is not None,
             }
@@ -533,17 +540,24 @@ class GatingNetwork(nn.Module):
         features.extend(market_probs)
 
         # 市场指标
-        features.extend([
-            market_env.get("volatility", 0.0),
-            market_env.get("trend_strength", 0.0),
-            market_env.get("volume_ratio", 1.0),
-            market_env.get("market_sentiment", 0.0),
-        ])
+        features.extend(
+            [
+                market_env.get("volatility", 0.0),
+                market_env.get("trend_strength", 0.0),
+                market_env.get("volume_ratio", 1.0),
+                market_env.get("market_sentiment", 0.0),
+            ]
+        )
 
         # 股票技术特征
         technical_features = [
-            "rsi14", "macd", "bb_position", "volume_ma_ratio",
-            "price_momentum", "volatility_rank", "trend_score",
+            "rsi14",
+            "macd",
+            "bb_position",
+            "volume_ma_ratio",
+            "price_momentum",
+            "volatility_rank",
+            "trend_score",
         ]
 
         for feature in technical_features:
@@ -551,8 +565,12 @@ class GatingNetwork(nn.Module):
 
         # 股票基本面特征（如果可用）
         fundamental_features = [
-            "pe_ratio", "pb_ratio", "roe", "debt_ratio",
-            "revenue_growth", "profit_margin",
+            "pe_ratio",
+            "pb_ratio",
+            "roe",
+            "debt_ratio",
+            "revenue_growth",
+            "profit_margin",
         ]
 
         for feature in fundamental_features:
@@ -562,7 +580,7 @@ class GatingNetwork(nn.Module):
         while len(features) < self.input_dim:
             features.append(0.0)
 
-        features = features[:self.input_dim]  # 截断到指定维度
+        features = features[: self.input_dim]  # 截断到指定维度
 
         return torch.tensor(features, dtype=torch.float32)
 
@@ -572,23 +590,38 @@ class GatingNetwork(nn.Module):
             attention_weights = torch.sigmoid(self.feature_attention(input_tensor))
 
             # 特征名称（简化版）
-            feature_names = [
-                f"market_prob_{i}" for i in range(4)
-            ] + [
-                "volatility", "trend_strength", "volume_ratio", "market_sentiment",
-            ] + [
-                "rsi14", "macd", "bb_position", "volume_ma_ratio",
-                "price_momentum", "volatility_rank", "trend_score",
-            ] + [
-                "pe_ratio", "pb_ratio", "roe", "debt_ratio",
-                "revenue_growth", "profit_margin",
-            ]
+            feature_names = (
+                [f"market_prob_{i}" for i in range(4)]
+                + [
+                    "volatility",
+                    "trend_strength",
+                    "volume_ratio",
+                    "market_sentiment",
+                ]
+                + [
+                    "rsi14",
+                    "macd",
+                    "bb_position",
+                    "volume_ma_ratio",
+                    "price_momentum",
+                    "volatility_rank",
+                    "trend_score",
+                ]
+                + [
+                    "pe_ratio",
+                    "pb_ratio",
+                    "roe",
+                    "debt_ratio",
+                    "revenue_growth",
+                    "profit_margin",
+                ]
+            )
 
             # 确保名称数量匹配
             while len(feature_names) < len(attention_weights):
                 feature_names.append(f"feature_{len(feature_names)}")
 
-            feature_names = feature_names[:len(attention_weights)]
+            feature_names = feature_names[: len(attention_weights)]
 
             return {
                 name: float(weight)

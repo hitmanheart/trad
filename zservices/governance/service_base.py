@@ -317,8 +317,7 @@ class ServiceGovernanceBase(ABC):
         return True
 
     def shutdown(self):
-        """服务关闭处理
-        """
+        """服务关闭处理"""
         try:
             # 执行具体的关闭逻辑
             self._perform_shutdown()

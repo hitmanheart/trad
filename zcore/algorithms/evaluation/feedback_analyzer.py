@@ -87,7 +87,9 @@ class FeedbackAnalyzer:
         ]
 
     def get_rebalance_cycles(
-        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None,
+        self,
+        logs: list[dict[str, Any]] | None = None,
+        trace_id: str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """从日志中提取完整的再平衡周期
 
@@ -117,7 +119,9 @@ class FeedbackAnalyzer:
         return cycles
 
     def get_gating_decisions(
-        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None,
+        self,
+        logs: list[dict[str, Any]] | None = None,
+        trace_id: str | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """从日志中提取门控网络决策事件
 
@@ -145,7 +149,9 @@ class FeedbackAnalyzer:
         return decisions
 
     def get_decision_fusion_cycles(
-        self, logs: list[dict[str, Any]] | None = None, trace_id: str | None = None,
+        self,
+        logs: list[dict[str, Any]] | None = None,
+        trace_id: str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """从日志中提取完整的决策融合周期
 
@@ -177,10 +183,7 @@ class FeedbackAnalyzer:
                 if current_trace_id not in cycles:
                     cycles[current_trace_id] = {}
                 # 对于错误事件,一个周期可能有多个,需要累积
-                if (
-                    event == "strategy_decision_error"
-                    and event not in cycles[current_trace_id]
-                ):
+                if event == "strategy_decision_error" and event not in cycles[current_trace_id]:
                     cycles[current_trace_id][event] = []
                     cycles[current_trace_id][event].append(log.get("data"))
                 else:
@@ -206,18 +209,16 @@ class FeedbackAnalyzer:
         # 安全导入pandas
         try:
             import pandas as pd
+
             df = pd.DataFrame(scaling_factors)
             logger.info("再平衡缩放因子统计:")
             logger.info(f"\n{df['scaling_factor'].describe().to_string()}")
             # 识别异常的缩放因子
-            extreme_scaling = df[
-                (df["scaling_factor"] > 1.5) | (df["scaling_factor"] < 0.5)
-            ]
+            extreme_scaling = df[(df["scaling_factor"] > 1.5) | (df["scaling_factor"] < 0.5)]
             if not extreme_scaling.empty:
                 # 进一步分析(例如,与阈值的比较)
                 logger.warning(
-                    f"发现 {len(extreme_scaling)} 次极端的缩放调整 "
-                    f"(大于1.5或小于0.5)",
+                    f"发现 {len(extreme_scaling)} 次极端的缩放调整 (大于1.5或小于0.5)",
                 )
                 logger.warning(f"\n{extreme_scaling.to_string()}")
         except Exception:
@@ -234,21 +235,23 @@ class FeedbackAnalyzer:
                 )
 
                 # 识别异常的缩放因子
-                extreme_scaling = [item for item in scaling_factors
-                                 if item["scaling_factor"] > 1.5 or item["scaling_factor"] < 0.5]
+                extreme_scaling = [
+                    item
+                    for item in scaling_factors
+                    if item["scaling_factor"] > 1.5 or item["scaling_factor"] < 0.5
+                ]
                 if extreme_scaling:
                     logger.warning(
-                        f"发现 {len(extreme_scaling)} 次极端的缩放调整 "
-                        f"(大于1.5或小于0.5)",
+                        f"发现 {len(extreme_scaling)} 次极端的缩放调整 (大于1.5或小于0.5)",
                     )
                     for item in extreme_scaling:
                         logger.warning(
-                            f"  Trace ID: {item['trace_id']}, "
-                            f"缩放因子: {item['scaling_factor']}",
+                            f"  Trace ID: {item['trace_id']}, 缩放因子: {item['scaling_factor']}",
                         )
 
     def analyze_gating_performance(
-        self, decisions: dict[str, list[dict[str, Any]]],
+        self,
+        decisions: dict[str, list[dict[str, Any]]],
     ) -> dict[str, Any]:
         """分析门控决策的性能,并返回结构化的分析结果
 
@@ -279,16 +282,13 @@ class FeedbackAnalyzer:
         # 安全导入pandas
         try:
             import pandas as pd
+
             df = pd.DataFrame(decision_events)
             decision_counts = df["decision"].value_counts()
             logger.info(f"门控决策统计: {decision_counts}")
             total_decisions = len(df)
-            warn_frequency = (
-                decision_counts.get("WARN", 0) / total_decisions
-            )
-            block_frequency = (
-                decision_counts.get("BLOCK", 0) / total_decisions
-            )
+            warn_frequency = decision_counts.get("WARN", 0) / total_decisions
+            block_frequency = decision_counts.get("BLOCK", 0) / total_decisions
             # 准备返回的分析结果
             analysis_result = {
                 "decision_counts": decision_counts.to_dict(),
@@ -307,12 +307,8 @@ class FeedbackAnalyzer:
 
             logger.info(f"门控决策统计: {decision_counts}")
             total_decisions = len(decision_events)
-            warn_frequency = (
-                decision_counts.get("WARN", 0) / total_decisions
-            )
-            block_frequency = (
-                decision_counts.get("BLOCK", 0) / total_decisions
-            )
+            warn_frequency = decision_counts.get("WARN", 0) / total_decisions
+            block_frequency = decision_counts.get("BLOCK", 0) / total_decisions
 
             # 准备返回的分析结果
             analysis_result = {
@@ -355,17 +351,20 @@ class FeedbackAnalyzer:
                     weighted_avg_pos /= total_weight
                 # 计算融合效果
                 fusion_effect = abs(final_pos - weighted_avg_pos)
-                analysis_data.append({
-                    "trace_id": trace_id,
-                    "symbol": symbol,
-                    "final_position": final_pos,
-                    "weighted_avg_position": weighted_avg_pos,
-                    "fusion_effect": fusion_effect,
-                })
+                analysis_data.append(
+                    {
+                        "trace_id": trace_id,
+                        "symbol": symbol,
+                        "final_position": final_pos,
+                        "weighted_avg_position": weighted_avg_pos,
+                        "fusion_effect": fusion_effect,
+                    }
+                )
         if analysis_data:
             # 安全导入pandas
             try:
                 import pandas as pd
+
                 df = pd.DataFrame(analysis_data)
                 logger.info("决策融合效果分析完成")
                 logger.info(f"\n融合效果统计:\n{df['fusion_effect'].describe().to_string()}")
@@ -389,8 +388,7 @@ class FeedbackAnalyzer:
 
                     # 识别融合效果显著的案例
                     significant_fusion = [
-                        item for item in analysis_data
-                        if item["fusion_effect"] > 10
+                        item for item in analysis_data if item["fusion_effect"] > 10
                     ]
                     if significant_fusion:
                         logger.info(f"发现 {len(significant_fusion)} 次显著的融合调整")
@@ -402,7 +400,8 @@ class FeedbackAnalyzer:
                             )
 
     def analyze_moe_performance_trends(
-        self, time_window: timedelta = timedelta(days=7),
+        self,
+        time_window: timedelta = timedelta(days=7),
     ) -> dict[str, Any]:
         """分析MoE性能趋势
 
@@ -474,9 +473,10 @@ class FeedbackAnalyzer:
         moe_decisions = []
         for log in logs:
             # 检查是否为MoE决策相关日志
-            if (log.get("stage") in ["moe_decision", "gate_decision"] and
-                log.get("event") in ["decision", "moe_decision_made"]):
-
+            if log.get("stage") in ["moe_decision", "gate_decision"] and log.get("event") in [
+                "decision",
+                "moe_decision_made",
+            ]:
                 # 解析时间戳
                 try:
                     log_time = datetime.fromisoformat(log.get("timestamp", ""))
@@ -522,12 +522,10 @@ class FeedbackAnalyzer:
             usage_frequency[expert_name] = {
                 "usage_count": expert_counts[expert_name],
                 "usage_rate": (
-                    expert_counts[expert_name] / total_decisions
-                    if total_decisions > 0 else 0
+                    expert_counts[expert_name] / total_decisions if total_decisions > 0 else 0
                 ),
                 "average_weight": (
-                    expert_weights_sum[expert_name] / total_decisions
-                    if total_decisions > 0 else 0
+                    expert_weights_sum[expert_name] / total_decisions if total_decisions > 0 else 0
                 ),
             }
 
@@ -535,8 +533,7 @@ class FeedbackAnalyzer:
             "by_expert": usage_frequency,
             "total_decisions": total_decisions,
             "most_used_expert": (
-                max(expert_counts.items(), key=lambda x: x[1])[0]
-                if expert_counts else None
+                max(expert_counts.items(), key=lambda x: x[1])[0] if expert_counts else None
             ),
         }
 
@@ -578,8 +575,8 @@ class FeedbackAnalyzer:
         trend_analysis = {}
         if len(confidence_scores) >= 2:
             # 简单线性趋势分析
-            first_half = confidence_scores[:len(confidence_scores)//2]
-            second_half = confidence_scores[len(confidence_scores)//2:]
+            first_half = confidence_scores[: len(confidence_scores) // 2]
+            second_half = confidence_scores[len(confidence_scores) // 2 :]
 
             first_avg = sum(first_half) / len(first_half) if first_half else 0
             second_avg = sum(second_half) / len(second_half) if second_half else 0
@@ -596,8 +593,7 @@ class FeedbackAnalyzer:
             "decision_type_distribution": decision_types,
             "trend_analysis": trend_analysis,
             "average_confidence": (
-                sum(confidence_scores) / len(confidence_scores)
-                if confidence_scores else 0
+                sum(confidence_scores) / len(confidence_scores) if confidence_scores else 0
             ),
         }
 
@@ -620,10 +616,12 @@ class FeedbackAnalyzer:
 
             if feature_importance:
                 timestamp = decision.get("timestamp", "")
-                feature_importance_timeline.append({
-                    "timestamp": timestamp,
-                    "features": feature_importance,
-                })
+                feature_importance_timeline.append(
+                    {
+                        "timestamp": timestamp,
+                        "features": feature_importance,
+                    }
+                )
                 all_features.update(feature_importance.keys())
 
         # 分析每个特征的重要性变化
@@ -635,8 +633,8 @@ class FeedbackAnalyzer:
 
             if len(importance_values) >= 2:
                 # 计算趋势
-                first_half = importance_values[:len(importance_values)//2]
-                second_half = importance_values[len(importance_values)//2:]
+                first_half = importance_values[: len(importance_values) // 2]
+                second_half = importance_values[len(importance_values) // 2 :]
 
                 first_avg = sum(first_half) / len(first_half) if first_half else 0
                 second_avg = sum(second_half) / len(second_half) if second_half else 0
@@ -663,8 +661,7 @@ class FeedbackAnalyzer:
 
             # 变化最大的特征
             volatility = {
-                feature: data["change_magnitude"]
-                for feature, data in feature_trends.items()
+                feature: data["change_magnitude"] for feature, data in feature_trends.items()
             }
             most_volatile_feature = max(volatility.items(), key=lambda x: x[1])[0]
 

@@ -121,7 +121,9 @@ class UniverseResolver:
                         exchange=exchange,
                         list_date=self._format_date(row.get("list_date")),
                         delist_date=self._format_date(row.get("delist_date")),
-                        metadata={k: row.get(k) for k in ("board", "industry", "market_cap") if k in row},
+                        metadata={
+                            k: row.get(k) for k in ("board", "industry", "market_cap") if k in row
+                        },
                     )
                     stock_assets.append(asset)
                 except Exception as e:
@@ -176,11 +178,11 @@ class UniverseResolver:
 
         if isinstance(asset_type, str):
             normalized = asset_type.strip().lower()
-            if normalized in ('stock', 'stocks'):
+            if normalized in ("stock", "stocks"):
                 asset_type = AssetType.STOCK
-            elif normalized in ('index', 'indices'):
+            elif normalized in ("index", "indices"):
                 asset_type = AssetType.INDEX
-            elif normalized in ('fund', 'funds'):
+            elif normalized in ("fund", "funds"):
                 asset_type = AssetType.FUND
             else:
                 return []

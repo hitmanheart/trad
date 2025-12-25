@@ -102,7 +102,10 @@ class AutogenService:
             for trader_type in TraderType:
                 current_mutation_rate = self.get_current_mutation_rate(trader_type)
                 evaluated_population = self._evolve_one_generation(
-                    trader_type, {}, crossover_rate, current_mutation_rate,
+                    trader_type,
+                    {},
+                    crossover_rate,
+                    current_mutation_rate,
                 )
                 all_evaluated_populations[trader_type] = evaluated_population
                 fitnesses = [

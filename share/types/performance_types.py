@@ -27,12 +27,12 @@ class RecoveryAction(Enum):
 class ServiceState(Enum):
     """服务状态"""
 
-    STOPPED = "stopped"      # 已停止
-    STARTING = "starting"    # 启动中
-    RUNNING = "running"      # 运行中
-    STOPPING = "stopping"    # 停止中
-    FAILED = "failed"        # 失败
-    UNKNOWN = "unknown"      # 未知状态
+    STOPPED = "stopped"  # 已停止
+    STARTING = "starting"  # 启动中
+    RUNNING = "running"  # 运行中
+    STOPPING = "stopping"  # 停止中
+    FAILED = "failed"  # 失败
+    UNKNOWN = "unknown"  # 未知状态
 
 
 class EvaluationMetric(Enum):
@@ -85,23 +85,19 @@ ERROR_CATEGORY_MAPPING: dict[str, ErrorCategory] = {
     "RuntimeError": ErrorCategory.SYSTEM,
     "MemoryError": ErrorCategory.SYSTEM,
     "OSError": ErrorCategory.SYSTEM,
-
     # 数据相关错误
     "ValueError": ErrorCategory.DATA,
     "TypeError": ErrorCategory.DATA,
     "KeyError": ErrorCategory.DATA,
     "IndexError": ErrorCategory.DATA,
-
     # 网络相关错误
     "ConnectionError": ErrorCategory.NETWORK,
     "TimeoutError": ErrorCategory.NETWORK,
     "URLError": ErrorCategory.NETWORK,
-
     # 文件相关错误
     "FileNotFoundError": ErrorCategory.MISSING_FILES,
     "PermissionError": ErrorCategory.PERMISSION_ERROR,
     "IsADirectoryError": ErrorCategory.FILE_CORRUPTION,
-
     # 业务逻辑错误
     "ValidationError": ErrorCategory.VALIDATION,
     "BusinessError": ErrorCategory.BUSINESS,
@@ -113,17 +109,14 @@ ERROR_SEVERITY_MAPPING: dict[str, ErrorSeverity] = {
     "SystemError": ErrorSeverity.CRITICAL,
     "MemoryError": ErrorSeverity.CRITICAL,
     "KeyboardInterrupt": ErrorSeverity.CRITICAL,
-
     # 高级错误
     "ConnectionError": ErrorSeverity.HIGH,
     "TimeoutError": ErrorSeverity.HIGH,
     "PermissionError": ErrorSeverity.HIGH,
-
     # 中级错误
     "ValueError": ErrorSeverity.MEDIUM,
     "TypeError": ErrorSeverity.MEDIUM,
     "FileNotFoundError": ErrorSeverity.MEDIUM,
-
     # 低级错误
     "KeyError": ErrorSeverity.LOW,
     "IndexError": ErrorSeverity.LOW,

@@ -24,7 +24,11 @@ class IServiceOrchestrator(ABC):
 
     @abstractmethod
     def register_service_dependency(
-        self, service_name: str, depends_on: list[str], required: bool = True, timeout: int = 300,
+        self,
+        service_name: str,
+        depends_on: list[str],
+        required: bool = True,
+        timeout: int = 300,
     ) -> None:
         """注册服务依赖关系
 
@@ -38,7 +42,10 @@ class IServiceOrchestrator(ABC):
 
     @abstractmethod
     def start_service(
-        self, service_name: str, wait_for_dependencies: bool = True, timeout: int | None = None,
+        self,
+        service_name: str,
+        wait_for_dependencies: bool = True,
+        timeout: int | None = None,
     ) -> str:
         """启动服务
 

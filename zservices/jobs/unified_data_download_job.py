@@ -4,6 +4,7 @@
 
 这个模块只是对已有功能的简单包装，让定时任务和手工按钮使用同一套代码。
 """
+
 import logging
 from datetime import datetime
 from typing import Any
@@ -117,7 +118,8 @@ def _refresh_metadata_for_downloaded_types(
     from trad_data.metadata.manager_factory import MetaManagerFactory
 
     downloaded_types = [
-        dt for dt, details in download_details.items()
+        dt
+        for dt, details in download_details.items()
         if not details.get("skipped") and details.get("completed", 0) > 0
     ]
     if not downloaded_types:
@@ -303,7 +305,9 @@ def execute_daily_data_update(
                 mongodb_task_id,
                 status="running",
                 progress=progress,
-                current_step=f"正在处理 {data_type_str} ({completed_data_types}/{total_data_types})",
+                current_step=(
+                    f"正在处理 {data_type_str} ({completed_data_types}/{total_data_types})"
+                ),
             )
 
             # 跳过错误或无缺口的数据类型
@@ -326,6 +330,7 @@ def execute_daily_data_update(
 
                 # 从字符串转换为DataType枚举
                 from share.types import DataType
+
                 data_type = DataType.from_string(data_type_str)
 
                 # 提取需要下载的股票列表（从缺口信息中获取）

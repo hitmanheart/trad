@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Reward registry tests."""
 
-
 import pytest
 
 from share.contracts.reward_function_contracts import (
@@ -57,7 +56,7 @@ class TestRewardRegistryBasic:
             weight=1.0,
             enabled=True,
             trader_types=[TraderType.STABLE],
-            parameters={}
+            parameters={},
         )
 
         # Register the function
@@ -75,7 +74,7 @@ class TestRewardRegistryBasic:
             trader_type=TraderType.STABLE,
             performance_metrics={},
             historical_data={"returns": test_data},
-            metadata={}
+            metadata={},
         )
         result = retrieved_func.calculate(context)
         expected = sum(test_data) / len(test_data)
@@ -117,7 +116,7 @@ class TestRewardRegistryBasic:
             weight=1.0,
             enabled=True,
             trader_types=[TraderType.STABLE],
-            parameters={}
+            parameters={},
         )
 
         config2 = RewardFunctionConfig(
@@ -126,7 +125,7 @@ class TestRewardRegistryBasic:
             weight=1.0,
             enabled=True,
             trader_types=[TraderType.TREND],
-            parameters={}
+            parameters={},
         )
 
         # Register functions
@@ -154,7 +153,7 @@ class TestRewardRegistryBasic:
             weight=1.0,
             enabled=True,
             trader_types=[TraderType.STABLE],
-            parameters={}
+            parameters={},
         )
 
         registry.register(config, mock_func)

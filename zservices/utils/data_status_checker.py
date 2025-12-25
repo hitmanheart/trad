@@ -2,6 +2,7 @@
 
 用于检查股票数据的完整性和有效性
 """
+
 import json
 import os
 from datetime import datetime
@@ -109,7 +110,8 @@ class DataStatusChecker:
 
             # 统计股票数据文件
             stock_files = [
-                f for f in os.listdir(self.data_dir)
+                f
+                for f in os.listdir(self.data_dir)
                 if f.endswith(".csv") and not f.startswith("_") and not f.startswith(".")
             ]
             status["file_count"] = len(stock_files)
@@ -126,8 +128,7 @@ class DataStatusChecker:
 
                 # 检查元数据文件
                 metadata_files = [
-                    f for f in os.listdir(self.data_dir)
-                    if f.endswith("_metadata.json")
+                    f for f in os.listdir(self.data_dir) if f.endswith("_metadata.json")
                 ]
 
                 if metadata_files:

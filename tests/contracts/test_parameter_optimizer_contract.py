@@ -28,18 +28,27 @@ class TestOptimizationConfigContract:
         config = OptimizationConfig()
 
         # 验证是数据类
-        assert hasattr(config, '__dataclass_fields__')
+        assert hasattr(config, "__dataclass_fields__")
 
         # 验证必需字段存在
         required_fields = {
-            'population_size', 'generations', 'mutation_rate', 'crossover_rate',
-            'elite_ratio', 'early_stopping_patience', 'convergence_threshold',
-            'tournament_size', 'adaptive_mutation', 'diversity_threshold',
-            'evaluation_config'
+            "population_size",
+            "generations",
+            "mutation_rate",
+            "crossover_rate",
+            "elite_ratio",
+            "early_stopping_patience",
+            "convergence_threshold",
+            "tournament_size",
+            "adaptive_mutation",
+            "diversity_threshold",
+            "evaluation_config",
         }
 
         actual_fields = set(config.__dataclass_fields__.keys())
-        assert required_fields.issubset(actual_fields), f"缺少必需字段: {required_fields - actual_fields}"
+        assert required_fields.issubset(actual_fields), (
+            f"缺少必需字段: {required_fields - actual_fields}"
+        )
 
     def test_config_serialization_contract(self):
         """验证配置序列化契约"""
@@ -53,6 +62,7 @@ class TestOptimizationConfigContract:
         def is_serializable(obj):
             try:
                 import json
+
                 json.dumps(obj)
                 return True
             except (TypeError, ValueError):
@@ -86,14 +96,18 @@ class TestOptimizationConfigContract:
         assert isinstance(eval_config, dict), "评估配置应为字典"
 
         # 验证必需的评估参数
-        expected_keys = {'n_eval_episodes', 'eval_freq', 'deterministic'}
+        expected_keys = {"n_eval_episodes", "eval_freq", "deterministic"}
         actual_keys = set(eval_config.keys())
-        assert expected_keys.issubset(actual_keys), f"评估配置缺少必需键: {expected_keys - actual_keys}"
+        assert expected_keys.issubset(actual_keys), (
+            f"评估配置缺少必需键: {expected_keys - actual_keys}"
+        )
 
         # 验证参数类型和范围
-        assert isinstance(eval_config['n_eval_episodes'], int) and eval_config['n_eval_episodes'] > 0
-        assert isinstance(eval_config['eval_freq'], int) and eval_config['eval_freq'] > 0
-        assert isinstance(eval_config['deterministic'], bool)
+        assert (
+            isinstance(eval_config["n_eval_episodes"], int) and eval_config["n_eval_episodes"] > 0
+        )
+        assert isinstance(eval_config["eval_freq"], int) and eval_config["eval_freq"] > 0
+        assert isinstance(eval_config["deterministic"], bool)
 
 
 class TestRewardMechanismContract:
@@ -106,10 +120,10 @@ class TestRewardMechanismContract:
     def test_initialization_contract(self):
         """验证初始化契约"""
         # 验证必需属性存在
-        assert hasattr(self.reward_mechanism, 'reward_functions')
-        assert hasattr(self.reward_mechanism, 'weights')
-        assert hasattr(self.reward_mechanism, 'config')
-        assert hasattr(self.reward_mechanism, 'logger')
+        assert hasattr(self.reward_mechanism, "reward_functions")
+        assert hasattr(self.reward_mechanism, "weights")
+        assert hasattr(self.reward_mechanism, "config")
+        assert hasattr(self.reward_mechanism, "logger")
 
         # 验证属性类型
         assert isinstance(self.reward_mechanism.reward_functions, dict)
@@ -117,12 +131,15 @@ class TestRewardMechanismContract:
         assert isinstance(self.reward_mechanism.config, dict)
 
         # 验证默认奖励函数注册
-        default_functions = {'fitness_reward', 'diversity_reward', 'stability_reward'}
+        default_functions = {"fitness_reward", "diversity_reward", "stability_reward"}
         registered_functions = set(self.reward_mechanism.reward_functions.keys())
-        assert default_functions.issubset(registered_functions), f"缺少默认奖励函数: {default_functions - registered_functions}"
+        assert default_functions.issubset(registered_functions), (
+            f"缺少默认奖励函数: {default_functions - registered_functions}"
+        )
 
     def test_reward_function_registration_contract(self):
         """验证奖励函数注册契约"""
+
         def test_reward_function(individual, context):
             return 0.5
 
@@ -186,6 +203,7 @@ class TestRewardMechanismContract:
 
     def test_reward_function_error_handling_contract(self):
         """验证奖励函数错误处理契约"""
+
         def error_function(individual, context):
             raise ValueError("Test error")
 
@@ -208,19 +226,24 @@ class TestParameterOptimizerContract:
         """测试前置设置"""
         self.mock_ai_framework = Mock(spec=AIEvolutionaryFramework)
         self.config = OptimizationConfig(population_size=10, generations=5)
-        self.optimizer = ParameterOptimizer(
-            ai_framework=self.mock_ai_framework,
-            config=self.config
-        )
+        self.optimizer = ParameterOptimizer(ai_framework=self.mock_ai_framework, config=self.config)
 
     def test_initialization_contract(self):
         """验证初始化契约"""
         # 验证必需属性存在
         required_attributes = [
-            'ai_framework', 'config', 'reward_mechanism', 'logger',
-            'config_manager', '_current_generation', '_best_individual',
-            '_best_fitness', '_fitness_history', '_diversity_history',
-            '_convergence_counter', '_stats'
+            "ai_framework",
+            "config",
+            "reward_mechanism",
+            "logger",
+            "config_manager",
+            "_current_generation",
+            "_best_individual",
+            "_best_fitness",
+            "_fitness_history",
+            "_diversity_history",
+            "_convergence_counter",
+            "_stats",
         ]
 
         for attr in required_attributes:
@@ -228,7 +251,7 @@ class TestParameterOptimizerContract:
 
         # 验证初始状态
         assert self.optimizer._current_generation == 0
-        assert self.optimizer._best_fitness == float('-inf')
+        assert self.optimizer._best_fitness == float("-inf")
         assert self.optimizer._best_individual is None
         assert isinstance(self.optimizer._fitness_history, list)
         assert isinstance(self.optimizer._stats, dict)
@@ -239,7 +262,7 @@ class TestParameterOptimizerContract:
         assert isinstance(self.optimizer.config_manager, UnifiedConfigManagerV2)
 
         # 验证配置管理器方法可用
-        assert hasattr(self.optimizer.config_manager, 'get_config')
+        assert hasattr(self.optimizer.config_manager, "get_config")
 
         # 验证可以获取配置（即使为空）
         try:
@@ -252,7 +275,7 @@ class TestParameterOptimizerContract:
         """验证AI框架集成契约"""
         # 验证AI框架接口
         if self.optimizer.ai_framework:
-            assert hasattr(self.optimizer.ai_framework, '_evaluate_individual_with_rl')
+            assert hasattr(self.optimizer.ai_framework, "_evaluate_individual_with_rl")
 
         # 验证评估配置转换
         rl_config = RLEvaluationConfig(**self.config.evaluation_config)
@@ -279,11 +302,8 @@ class TestParameterOptimizerContract:
             "numeric_range": (1.0, 10.0),
             "integer_range": (1, 10),
             "discrete_choice": ["A", "B", "C"],
-            "nested_config": {
-                "sub_param1": (0.1, 1.0),
-                "sub_param2": ["X", "Y"]
-            },
-            "fixed_value": "constant"
+            "nested_config": {"sub_param1": (0.1, 1.0), "sub_param2": ["X", "Y"]},
+            "fixed_value": "constant",
         }
 
         population = self.optimizer.initialize_population(param_space, 5)
@@ -314,7 +334,7 @@ class TestParameterOptimizerContract:
         population = [
             {"id": "ind1", "param": 1.0},
             {"id": "ind2", "param": 2.0},
-            {"id": "ind3", "param": 3.0}
+            {"id": "ind3", "param": 3.0},
         ]
         fitness_scores = [0.1, 0.9, 0.5]
 
@@ -356,8 +376,12 @@ class TestParameterOptimizerContract:
 
         # 验证结果结构契约
         required_keys = {
-            "best_individual", "best_fitness", "generations_completed",
-            "fitness_history", "statistics", "convergence_info"
+            "best_individual",
+            "best_fitness",
+            "generations_completed",
+            "fitness_history",
+            "statistics",
+            "convergence_info",
         }
 
         actual_keys = set(result.keys())
@@ -387,6 +411,7 @@ class TestParameterOptimizerContract:
 
     def test_concurrent_evaluation_contract(self):
         """验证并发评估契约"""
+
         # 模拟多个评估结果
         def mock_evaluate(individual, context):
             time.sleep(0.01)  # 模拟处理时间
@@ -406,6 +431,7 @@ class TestParameterOptimizerContract:
 
     def test_error_handling_contract(self):
         """验证错误处理契约"""
+
         # 模拟评估失败
         def failing_evaluate(individual, context):
             raise RuntimeError("模拟评估失败")
@@ -426,16 +452,9 @@ class TestParameterOptimizerContract:
     def test_config_override_contract(self):
         """验证配置覆盖契约"""
         # 验证可以使用自定义配置
-        custom_config = OptimizationConfig(
-            population_size=20,
-            generations=10,
-            mutation_rate=0.2
-        )
+        custom_config = OptimizationConfig(population_size=20, generations=10, mutation_rate=0.2)
 
-        optimizer = ParameterOptimizer(
-            ai_framework=self.mock_ai_framework,
-            config=custom_config
-        )
+        optimizer = ParameterOptimizer(ai_framework=self.mock_ai_framework, config=custom_config)
 
         # 验证配置被正确应用
         assert optimizer.config.population_size == 20
@@ -454,7 +473,7 @@ class TestParameterOptimizerContract:
         optimizer.custom_method = custom_method.__get__(optimizer, ParameterOptimizer)
 
         # 验证方法可用
-        assert hasattr(optimizer, 'custom_method')
+        assert hasattr(optimizer, "custom_method")
         assert optimizer.custom_method() == "custom"
 
 

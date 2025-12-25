@@ -4,8 +4,7 @@ from .base import BaseIndicator
 
 
 class KDJ(BaseIndicator):
-    """KDJ Indicator.
-    """
+    """KDJ Indicator."""
 
     name = "kdj"
 

@@ -64,28 +64,28 @@ class DownloadMixin:
 
         """
         try:
-              # 检查适配器是否存在
-              if not hasattr(self, "data_adapter") or self.data_adapter is None:
-                  return DownloadValidationResult(
-                      success=False,
-                      message="Data download adapter not initialized",
-                      can_proceed=False,
-                  )
+            # 检查适配器是否存在
+            if not hasattr(self, "data_adapter") or self.data_adapter is None:
+                return DownloadValidationResult(
+                    success=False,
+                    message="Data download adapter not initialized",
+                    can_proceed=False,
+                )
 
             # 检查适配器是否可用（如果有is_ready方法）
-              if hasattr(self.data_adapter, "is_ready"):
-                  if not self.data_adapter.is_ready():
-                      return DownloadValidationResult(
-                          success=False,
-                          message="Data download adapter not ready",
-                          can_proceed=False,
-                      )
+            if hasattr(self.data_adapter, "is_ready"):
+                if not self.data_adapter.is_ready():
+                    return DownloadValidationResult(
+                        success=False,
+                        message="Data download adapter not ready",
+                        can_proceed=False,
+                    )
 
-              return DownloadValidationResult(
-                  success=True,
-                  message="Adapter validation passed",
-                  can_proceed=True,
-              )
+            return DownloadValidationResult(
+                success=True,
+                message="Adapter validation passed",
+                can_proceed=True,
+            )
 
         except Exception as e:
             self._download_logger.error(f"适配器校验异常: {e}")

@@ -9,6 +9,7 @@
 版本: v1.0.0
 创建时间: 2024年
 """
+
 import json
 import uuid
 from datetime import datetime
@@ -46,6 +47,7 @@ class FileSystemAdapter(BaseAdapter):
             self.generation_dir.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             raise PersistenceError(f"Failed to create directories: {e}", e) from e
+
     def save_monitoring_data(self, data: dict[str, Any]) -> str:
         """
         保存监控数据到文件系统

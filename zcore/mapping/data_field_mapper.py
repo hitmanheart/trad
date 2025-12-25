@@ -31,7 +31,10 @@ class DataFieldMapper:
         logger.info(f"数据字段映射器初始化完成, 支持数据: {', '.join(self._supported_sources)}")
 
     def map_fields(
-        self, df: pd.DataFrame, source: str, mapping_type: str = "default",
+        self,
+        df: pd.DataFrame,
+        source: str,
+        mapping_type: str = "default",
     ) -> pd.DataFrame:
         """映射DataFrame字段到标准格式
 

@@ -5,8 +5,7 @@ from .base import BaseIndicator
 
 
 class OBV(BaseIndicator):
-    """On-Balance Volume (OBV) with its Simple Moving Average.
-    """
+    """On-Balance Volume (OBV) with its Simple Moving Average."""
 
     def __init__(self, sma_period: int = 20, **kwargs):
         """Initializes the OBV indicator.
@@ -16,8 +15,7 @@ class OBV(BaseIndicator):
         self.sma_period = sma_period
 
     def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Calculates OBV and its SMA.
-        """
+        """Calculates OBV and its SMA."""
         if "volume" not in data.columns or "close" not in data.columns:
             raise ValueError("Input data must contain 'volume' and 'close' columns.")
 
