@@ -3,7 +3,7 @@ import os
 import time
 from collections import defaultdict
 from threading import Lock
-from typing import Any, Callable, ClassVar, ContextManager, DefaultDict
+from typing import Any, Callable, ClassVar, ContextManager, DefaultDict, cast
 
 import psutil
 
@@ -24,7 +24,7 @@ try:
         cache_operation_context,
         cache_operation_monitor,
     )
-    from trad_data.cache_writeback_manager import CacheWritebackManager
+    from trad_data.cache_writeback_manager import CacheWritebackManager  # type: ignore[assignment]
 except ImportError:
     def cache_operation_monitor(operation_type: str = "unknown") -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -45,7 +45,7 @@ except ImportError:
 
         return nullcontext()
 
-    class CacheWritebackManager:
+    class _FallbackCacheWritebackManager:
         def __init__(self, **kwargs: Any) -> None:
             pass
 
@@ -58,6 +58,7 @@ except ImportError:
         def delete_from_all_levels(self, key: str) -> int:
             return 0
 
+    CacheWritebackManager = cast(Any, _FallbackCacheWritebackManager)
 
 # 尝试导入可选缓存后端，失败则安全降级
 try:
