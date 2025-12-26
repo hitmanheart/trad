@@ -221,7 +221,7 @@ def _trigger_dependent_tasks(self, completed_task):
 - **上层入口（统一为 1 个）**：`config/path_manager.py:get_path_manager()`（业务代码统一从这里取路径；其它路径模块仅允许作为薄委托/兼容导入面）
 - **唯一定义源**：`zinfra/config/path_settings.py`（路径 SSOT；禁止绕过 SSOT 直接读取 `DATA_DIR/TRAD_DATA_DIR/TEST_DATA_DIR`）
 - **临时/可丢弃数据**：统一落到项目根 `temp/`（已在 `.gitignore` 中排除），禁止重新引入根 `data/` 或 `/app/data`
-  - **UI 可选输入/产物（统一）**：默认读取 temp/ui/（仪表盘指标、股票池概览、近期交易等；兼容旧根目录 data 但会逐步废弃）
+- **UI 可选输入/产物（统一）**：默认读取 temp/ui/（仪表盘指标、股票池概览、近期交易等）
 - **缓存目录约定（统一）**：
   - `UnifiedDataManager` 默认缓存：`temp/cache/unified_data_manager/`
   - 其它已有缓存目录（如 `cache/`、`data_cache/`、`runtime_data/`）保持目录语义不变，但禁止再引入 `data/` 作为根
