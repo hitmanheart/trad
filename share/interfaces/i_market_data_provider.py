@@ -4,7 +4,7 @@
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -23,15 +23,9 @@ class MarketDataRequest:
     end_date: str
     frequency: DataFrequency = DataFrequency.DAILY
     market_type: MarketType = MarketType.STOCK
-    fields: list[str] | None = None
+    fields: list[str] = field(default_factory=lambda: ["open", "high", "low", "close", "volume"])
     adjust: bool = True
-    metadata: dict[str, Any] = None
-
-    def __post_init__(self):
-        if self.metadata is None:
-            self.metadata = {}
-        if self.fields is None:
-            self.fields = ["open", "high", "low", "close", "volume"]
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

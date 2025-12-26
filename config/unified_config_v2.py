@@ -247,6 +247,7 @@ class UnifiedConfigManagerV2:
 
     _instance: Optional["UnifiedConfigManagerV2"] = None
     _config: UnifiedConfig | None = None
+    _config_data: dict[str, Any] | None = None
 
     def __new__(cls) -> "UnifiedConfigManagerV2":
         if cls._instance is None:
@@ -276,6 +277,7 @@ class UnifiedConfigManagerV2:
         self._apply_env_overrides(config_data)
 
         # 6. 创建配置对象
+        self._config_data = config_data
         self._config = self._create_config_object(config_data)
 
     def _load_json_config(self, config_path: Path) -> dict[str, Any]:
@@ -640,6 +642,7 @@ class UnifiedConfigManagerV2:
         """获取统一配置对象"""
         if self._config is None:
             self._load_config()
+        assert self._config is not None
         return self._config
 
     def get_data_source_config(self) -> DataSourceConfig:
@@ -672,15 +675,17 @@ class UnifiedConfigManagerV2:
 
     def get_risk_management_config(self) -> RiskManagementConfig:
         """获取风险管理配置"""
+        assert self._config is not None
         return self._config.risk_management
 
     def get_moe_config(self) -> MoEConfig:
         """获取MoE配置"""
+        assert self._config is not None
         return self._config.moe
 
     def get_moe_detailed_config(self) -> dict[str, Any]:
         """获取详细MoE配置"""
-        return self._config_data.get("moe_detailed", {})
+        return (self._config_data or {}).get("moe_detailed", {})
 
     def get_evolution_enhancement_config(self, section: str | None = None) -> dict[str, Any]:
         """获取进化增强配置"""
@@ -926,7 +931,7 @@ def get_mongodb_config() -> dict[str, Any]:
     }
 
 
-def get_config(key_path: str = None, default: Any = None) -> Any:
+def get_config(key_path: str | None = None, default: Any = None) -> Any:
     """获取配置"""
     if key_path is None:
         return _unified_config_manager._config_to_dict()

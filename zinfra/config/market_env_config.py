@@ -22,3 +22,15 @@ def get_market_env_config() -> dict[str, Any]:
 
     # 过滤空值
     return {k: v for k, v in config.items() if v}
+
+
+class MarketEnvConfig:
+    """市场环境配置占位实现，用于兼容旧代码导入"""
+
+    def __init__(self, **kwargs):
+        self.config = get_market_env_config()
+        # 允许通过 kwargs 覆盖字段
+        self.config.update(kwargs)
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(self.config)

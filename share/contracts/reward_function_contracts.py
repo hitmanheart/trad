@@ -6,7 +6,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
@@ -33,7 +33,7 @@ class RewardFunctionConfig:
 
     name: str
     function_type: RewardFunctionType
-    reward_registry: dict[str, Any] = {}
+    reward_registry: dict[str, Any] = field(default_factory=dict)
     parameters: dict[str, Any] | None = None
     enabled: bool = True
     trader_types: list[TraderType] | None = None  # None表示适用于所有类型

@@ -6,7 +6,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -38,11 +38,7 @@ class CacheStrategy:
     eviction_policy: str = "lru"
     compression: bool = False
     serialization: str = "pickle"
-    tags: list[str] = None
-
-    def __post_init__(self):
-        if self.tags is None:
-            self.tags = []
+    tags: list[str] = field(default_factory=list)
 
 
 class ICacheManager(ABC):
