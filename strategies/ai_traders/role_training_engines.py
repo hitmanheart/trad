@@ -822,17 +822,17 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
                 "training_time": training_time,
                 "eval_episodes": eval_episodes,
                 "opportunistic_focus": True,
-                "learning_rate": rl_params.get("learning_rate", config.learning_rate),
-                "batch_size": rl_params.get("batch_size", config.batch_size),
+                "learning_rate": float(rl_params.get("learning_rate", getattr(config, "learning_rate", 0.0))),
+                "batch_size": int(rl_params.get("batch_size", getattr(config, "batch_size", 0))),
             }
 
             # 9. 构建训练历史（简化版）
             history = {
                 "training_algorithm": algorithm,
-                "training_timesteps": total_timesteps,
-                "final_mean_reward": float(mean_reward),
-                "final_std_reward": float(std_reward),
-                "training_duration": training_time,
+                "training_timesteps": [float(total_timesteps)],
+                "final_mean_reward": [float(mean_reward)],
+                "final_std_reward": [float(std_reward)],
+                "training_duration": [float(training_time)],
             }
 
             # 10. 模型持久化（如果配置了保存路径）
@@ -980,9 +980,9 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
     def _execute_sl_training(
         self,
         config: TrainingConfig,
-        train_loader,
-        val_loader,
-        **kwargs,
+        train_loader: Any,
+        val_loader: Any,
+        **kwargs: Any,
     ) -> TrainingResult:
         """执行监督学习训练 - 机会主义真实实现
 
@@ -1015,22 +1015,22 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
             model = model.to(device)
 
             # 4. 设置优化器和损失函数
-            optimizer_name = sl_params.get("optimizer", "adam").lower()
+            optimizer_name = str(sl_params.get("optimizer", "adam")).lower()
             if optimizer_name == "adam":
                 optimizer = optim.Adam(
                     model.parameters(),
-                    lr=sl_params.get("learning_rate", config.learning_rate),
+                    lr=float(sl_params.get("learning_rate", getattr(config, "learning_rate", 0.001))),
                 )
             elif optimizer_name == "sgd":
                 optimizer = optim.SGD(
                     model.parameters(),
-                    lr=sl_params.get("learning_rate", config.learning_rate),
-                    momentum=sl_params.get("momentum", 0.9),
+                    lr=float(sl_params.get("learning_rate", getattr(config, "learning_rate", 0.001))),
+                    momentum=float(sl_params.get("momentum", 0.9)),
                 )
             else:
                 raise ValueError(f"不支持的优化器: {optimizer_name}")
 
-            loss_function_name = sl_params.get("loss_function", "mse").lower()
+            loss_function_name = str(sl_params.get("loss_function", "mse")).lower()
             if loss_function_name == "mse":
                 criterion = nn.MSELoss()
             elif loss_function_name == "crossentropy":
