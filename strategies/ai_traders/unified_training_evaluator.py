@@ -162,7 +162,7 @@ class UnifiedTrainingEvaluator:
     def calculate_performance_metrics(self, performance_data: Any) -> dict[str, float]:
         """兼容旧调用链/测试：从收益序列或 dict 生成指标字典。"""
         # 支持 pandas Series/DataFrame 的 pct_change 或直接 dict
-        returns = None
+        returns: Series[float] | None = None
         if isinstance(performance_data, pd.DataFrame) and "portfolio_value" in performance_data:
             returns = performance_data.dropna()["portfolio_value"].pct_change().dropna()
         elif isinstance(performance_data, pd.Series):
@@ -194,13 +194,14 @@ class UnifiedTrainingEvaluator:
                 "kurtosis": 0.0,
             }
 
+        assert returns is not None
         if not isinstance(returns, pd.Series):
-            returns = pd.Series(returns, dtype=float)
+            returns = Series(returns, dtype=float)
         else:
-            returns = returns.astype(float, copy=False)
+            returns = cast(Series[float], returns.astype(float, copy=False))
 
         # 强制数值化并保持 float dtype，避免对象/日期混入
-        numeric_returns = pd.Series(pd.to_numeric(returns, errors="coerce"), dtype=float).dropna()
+        numeric_returns: Series[float] = Series(pd.to_numeric(returns, errors="coerce"), dtype=float).dropna()
         if numeric_returns.empty or not pd.api.types.is_numeric_dtype(numeric_returns.dtype):
             return {
                 "total_return": 0.0,
@@ -241,44 +242,61 @@ class UnifiedTrainingEvaluator:
                 "kurtosis": 0.0,
             }
 
-        total_return = float((numeric_returns + 1.0).prod() - 1.0) if len(numeric_returns) > 0 else 0.0
-        annualized_return = float(total_return)
-        volatility = float(numeric_returns.std()) if len(numeric_returns) > 1 else 0.0
-        downside = numeric_returns[numeric_returns < 0]
-        downside_deviation = float(downside.std()) if len(downside) > 1 else 0.0
-        max_drawdown = 0.0
-        if len(numeric_returns) > 0:
-            cum_returns = (1 + numeric_returns).cumprod()
-            peak = cum_returns.cummax()
-            dd = (cum_returns - peak) / peak
-            max_drawdown = float(dd.min()) if not dd.empty else 0.0
+        returns_array = numeric_returns.to_numpy(dtype=float)
+        if returns_array.size == 0:
+            return {
+                "total_return": 0.0,
+                "annualized_return": 0.0,
+                "volatility": 0.0,
+                "max_drawdown": 0.0,
+                "var_95": 0.0,
+                "cvar_95": 0.0,
+                "sharpe_ratio": 0.0,
+                "sortino_ratio": 0.0,
+                "calmar_ratio": 0.0,
+                "information_ratio": 0.0,
+                "win_rate": 0.0,
+                "profit_factor": 0.0,
+                "recovery_factor": 0.0,
+                "stability_score": 0.0,
+                "skewness": 0.0,
+                "kurtosis": 0.0,
+            }
 
-        var_95 = float(np.percentile(numeric_returns, 5)) if len(numeric_returns) > 0 else 0.0
-        tail = numeric_returns[numeric_returns <= var_95] if len(numeric_returns) > 0 else pd.Series([], dtype=float)
-        cvar_95 = float(tail.mean()) if len(tail) > 0 else 0.0
+        total_return = float(np.prod(returns_array + 1.0) - 1.0)
+        annualized_return = float(total_return)
+        volatility = float(np.std(returns_array, ddof=1)) if returns_array.size > 1 else 0.0
+        downside = returns_array[returns_array < 0]
+        downside_deviation = float(np.std(downside, ddof=1)) if downside.size > 1 else 0.0
+        max_drawdown = 0.0
+        if returns_array.size > 0:
+            cum_returns = np.cumprod(1 + returns_array)
+            peak = np.maximum.accumulate(cum_returns)
+            dd = (cum_returns - peak) / peak
+            max_drawdown = float(dd.min()) if dd.size > 0 else 0.0
+
+        var_95 = float(np.percentile(returns_array, 5)) if returns_array.size > 0 else 0.0
+        tail = returns_array[returns_array <= var_95] if returns_array.size > 0 else np.array([], dtype=float)
+        cvar_95 = float(tail.mean()) if tail.size > 0 else 0.0
         sharpe_ratio = (
-            float((numeric_returns.mean() / (numeric_returns.std() + 1e-9)) * np.sqrt(252))
-            if len(numeric_returns) > 1
+            float((returns_array.mean() / (np.std(returns_array, ddof=1) + 1e-9)) * np.sqrt(252))
+            if returns_array.size > 1
             else 0.0
         )
         sortino_ratio = (
-            float((numeric_returns.mean() / (downside_deviation + 1e-9)) * np.sqrt(252))
-            if len(numeric_returns) > 1
+            float((returns_array.mean() / (downside_deviation + 1e-9)) * np.sqrt(252))
+            if returns_array.size > 1
             else 0.0
         )
-        calmar_ratio = (
-            float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
-        )
+        calmar_ratio = float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
         information_ratio = sharpe_ratio
-        win_rate = float((numeric_returns > 0).mean()) if len(numeric_returns) > 0 else 0.0
+        win_rate = float(np.mean(returns_array > 0)) if returns_array.size > 0 else 0.0
         profit_factor = (
-            float((numeric_returns[numeric_returns > 0].sum()) / (abs(numeric_returns[numeric_returns < 0].sum()) + 1e-9))
-            if len(numeric_returns) > 0 and len(numeric_returns[numeric_returns < 0]) > 0
+            float((returns_array[returns_array > 0].sum()) / (abs(returns_array[returns_array < 0].sum()) + 1e-9))
+            if returns_array.size > 0 and returns_array[returns_array < 0].size > 0
             else 0.0
         )
-        recovery_factor = (
-            float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
-        )
+        recovery_factor = float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
         stability_score = float(max(0.0, 1.0 - abs(max_drawdown)))
         skewness = float(numeric_returns.skew()) if len(numeric_returns) > 2 else 0.0
         kurtosis = float(numeric_returns.kurtosis()) if len(numeric_returns) > 3 else 0.0
