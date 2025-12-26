@@ -625,17 +625,19 @@ class RiskMetrics:
             # 计算回撤持续时间
             drawdown_periods = (drawdown < 0).astype(int)
             if drawdown_periods.sum() > 0:
-                # 找到最大回撤的位置
-                max_dd_idx = drawdown.idxmin()
-                # 计算从开始回撤到恢复的时间
-                before_dd = drawdown.loc[:max_dd_idx]
-                zeros_before = before_dd[before_dd == 0]
-                drawdown_start = zeros_before.index[-1] if len(zeros_before) > 0 else drawdown.index[0]
+                # 找到最大回撤的位置（使用整数位置，避免重复索引导致 slice）
+                max_dd_label = drawdown.idxmin()
+                max_dd_pos = int(drawdown.index.get_indexer_for([max_dd_label])[0])
 
-                after_dd = drawdown.loc[max_dd_idx:]
+                before_dd = drawdown.iloc[: max_dd_pos + 1]
+                zeros_before = before_dd[before_dd == 0]
+                drawdown_start_label = zeros_before.index[-1] if len(zeros_before) > 0 else drawdown.index[0]
+                drawdown_start_pos = int(drawdown.index.get_indexer_for([drawdown_start_label])[0])
+
+                after_dd = drawdown.iloc[max_dd_pos:]
                 recovery_idx = after_dd[after_dd >= 0].index
-                recovery_time = int(len(recovery_idx)) if len(recovery_idx) > 0 else int(len(drawdown) - drawdown.index.get_loc(max_dd_idx))
-                drawdown_duration = int(drawdown.index.get_loc(max_dd_idx) - drawdown.index.get_loc(drawdown_start))
+                recovery_time = int(len(recovery_idx)) if len(recovery_idx) > 0 else int(len(drawdown) - max_dd_pos)
+                drawdown_duration = int(max_dd_pos - drawdown_start_pos)
             else:
                 drawdown_duration = 0
                 recovery_time = 0

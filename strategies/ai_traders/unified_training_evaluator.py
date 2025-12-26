@@ -171,7 +171,32 @@ class UnifiedTrainingEvaluator:
                 for k, v in performance_data.items()
             }
 
-        if returns is None or len(returns) == 0:
+        if returns is None:
+            return {
+                "total_return": 0.0,
+                "annualized_return": 0.0,
+                "volatility": 0.0,
+                "max_drawdown": 0.0,
+                "var_95": 0.0,
+                "cvar_95": 0.0,
+                "sharpe_ratio": 0.0,
+                "sortino_ratio": 0.0,
+                "calmar_ratio": 0.0,
+                "information_ratio": 0.0,
+                "win_rate": 0.0,
+                "profit_factor": 0.0,
+                "recovery_factor": 0.0,
+                "stability_score": 0.0,
+                "skewness": 0.0,
+                "kurtosis": 0.0,
+            }
+
+        if not isinstance(returns, pd.Series):
+            returns = pd.Series(returns, dtype=float)
+        else:
+            returns = returns.astype(float, copy=False)
+
+        if len(returns) == 0:
             return {
                 "total_return": 0.0,
                 "annualized_return": 0.0,
