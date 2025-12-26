@@ -174,6 +174,26 @@ class UnifiedTrainingEvaluator:
         if returns is None or len(returns) == 0:
             returns = pd.Series([], dtype=float)
 
+        if len(returns) == 0:
+            return {
+                "total_return": 0.0,
+                "annualized_return": 0.0,
+                "volatility": 0.0,
+                "max_drawdown": 0.0,
+                "var_95": 0.0,
+                "cvar_95": 0.0,
+                "sharpe_ratio": 0.0,
+                "sortino_ratio": 0.0,
+                "calmar_ratio": 0.0,
+                "information_ratio": 0.0,
+                "win_rate": 0.0,
+                "profit_factor": 0.0,
+                "recovery_factor": 0.0,
+                "stability_score": 0.0,
+                "skewness": 0.0,
+                "kurtosis": 0.0,
+            }
+
         total_return = (
             float((returns + 1.0).prod() - 1.0) if len(returns) > 0 else float(returns.sum())
         )
@@ -189,9 +209,8 @@ class UnifiedTrainingEvaluator:
             max_drawdown = float(dd.min()) if not dd.empty else 0.0
 
         var_95 = float(np.percentile(returns, 5)) if len(returns) > 0 else 0.0
-        cvar_95 = (
-            float(returns[returns <= var_95].mean()) if len(returns[returns <= var_95]) > 0 else 0.0
-        )
+        tail = returns[returns <= var_95] if len(returns) > 0 else pd.Series([], dtype=float)
+        cvar_95 = float(tail.mean()) if len(tail) > 0 else 0.0
         sharpe_ratio = (
             float((returns.mean() / (returns.std() + 1e-9)) * np.sqrt(252))
             if len(returns) > 1

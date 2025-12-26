@@ -1,0 +1,147 @@
+# 目录治理调研（data/ 目录来源 + 产物目录SSOT + 方案B可行性）
+
+- 结论小结（先结论）
+  - `data/` 目录的直接来源是**默认落盘路径指向 `data/`**：`zinfra/persistence/unified_data_manager.py` 在未配置 `base_path` 时默认使用 `"data"`，并在 `save_data()` 中写入 `data/{data_type}/{symbol}.parquet`，与当前 `data/stock/*.parquet` 完全吻合。
+  - `data/` 目录还会被**“确保目录存在”类逻辑**触发：`config/data_config.py` 默认将 `data_root/stock_data_root/...` 指向 `/app/data*`，并在加载配置时主动 `mkdir(parents=True, exist_ok=True)`；即使不写文件也会创建目录。
+  - 当前项目内存在**多套“路径/产物目录”真源（SSOT）并存**的情况：`DESIGN.md` 明确要求路径 SSOT 为 `zinfra.config.path_settings`，但仓库中还有 `config.path_manager`、`config.path_service/path_config`、`config.data_config`、`unified_data_manager.base_path` 等各自为政的来源，导致 `data/` 被“回退默认值”重新引入。
+  - **【高风险】不建议在仓库根目录创建名为 `zdata/` 的“纯数据目录”**：代码中已有 `from zdata.stock_pool import ...`（`zui/stock_pool_stats_ui.py`），即使不放 `__init__.py`，根目录 `zdata/` 也可能被 Python 视为命名空间包（PEP 420），造成导入解析与数据目录语义冲突（甚至“意外修复/意外覆盖”导入）。
+  - `data/` 是否可安全删除：从 Git 角度当前主要是被忽略的 parquet 产物（`.gitignore` 有 `/data/**/*.parquet`），删除不会影响 Git 跟踪；但从运行角度会清掉当前缓存数据，需确认这些 parquet 是否可随时重下/可丢弃。
+
+- 1) `data/` 目录来源定位（触发链路与证据）
+  - 1.1 直接写入 `data/stock/*.parquet` 的实现（最关键证据）
+    - `zinfra/persistence/unified_data_manager.py:224`：`self.base_path = base_path or self.get_config_value("base_path", "data")`
+    - `zinfra/persistence/unified_data_manager.py:1154+`：`save_dir = os.path.join(self.base_path, data_type)`，当 `format == "parquet"` 时写入 `f"{symbol}.parquet"`
+    - 当前观测到的实际文件：`data/stock/000001.SZ.parquet` 等（时间戳为 2025-12-25 22:56），与上述默认路径一致。
+  - 1.2 仅加载配置也会创建 `/app/data*` 目录的实现（次要但会“复活 data”）
+    - `config/data_config.py:18+`：默认配置 `DEFAULT_DATA_CONFIG["data_root"] = "/app/data"` 且 `stock_data_root = "/app/data/stock"` 等
+    - `config/data_config.py:169+`：`_ensure_paths_exist()` 对 `data_root/stock_data_root/...` 逐一 `mkdir(parents=True, exist_ok=True)`
+    - 该模块被 `trad_data/metadata/typed_data_meta_managers.py:28` 引用（`from config.data_config import get_data_config`）。
+  - 1.3 Compose 测试环境的宿主机目录映射（会在本地生成 `./data`）
+    - `docker-compose.test.yml:27`：`- ./data:/app/data`
+    - 若测试/脚本仍在容器内使用 `/app/data` 或相对 `data/`，宿主机根目录会出现 `data/`（即使 `.gitignore` 忽略文件类型，也会造成“项目里出现 data 目录”的感知问题）。
+  - 1.4 文档/示例层面的 `./data` 约定（可能引导开发者误用）
+    - `autogen/persistence/__init__.py:18` 与 `zservices/autogen/persistence/__init__.py:12`：示例写法 `FileSystemAdapter("./data")`（示例本身不创建目录，但会强化“默认 data/”的心智）。
+
+- 2) `data/` 是否可安全删除（结论与条件）
+  - 2.1 Git 层面
+    - 当前 `data/stock/*.parquet` 由 `.gitignore` 规则 `/data/**/*.parquet` 忽略，不是被 Git 跟踪文件；删除不会破坏 Git 历史。
+    - 但 `.gitignore` 中“企图禁止根目录 `/data/` 存在”的那一行疑似格式不正确（见 3.3），导致只能“忽略文件类型”而不是“忽略目录本身”。
+  - 2.2 运行/业务层面（需你确认的关键点）
+    - 若这些 parquet 是“可再生的下载缓存”，删除风险低（最多触发重新下载）。
+    - 若这些 parquet 是“离线训练/回测的唯一落盘事实（SSOT）”，删除风险高（会丢历史结果/复现能力）。
+  - 2.3 推荐动作（不执行删除，先给方案）
+    - 先完成“默认落盘路径不再指向 `data/`”的治理（见 4.2），再删除 `data/`，避免被自动再生成。
+
+- 3) 现有“产物/缓存/数据”目录清点（为方案B做准备）
+  - 3.1 当前仓库顶层目录（节选）
+    - 源码/配置/测试：`config/`、`share/`、`zcore/`、`zinfra/`、`zservices/`、`zui/`、`tests/`、`tools/`、`scripts/`、`trad_data/`、`news/`、`strategies/` 等（原则上需要备份/需要 Git 跟踪）
+    - 运行产物/缓存/结果（当前多已被 `.gitignore` 忽略）：`cache/`、`data_cache/`、`runtime_data/`、`evaluation_results/`、`logs/`、`results/`、`reports/`、`backups/`、`docker_data/`、`.mypy_cache/`、`.pytest_cache/`、`.ruff_cache/` 等
+    - 异常点：`data/`（按你的规则“不应存在”，但目前仍被默认路径与测试 compose 引入）
+  - 3.2 已验证的忽略规则（示例）
+    - `cache/`、`data_cache/`、`runtime_data/`、`evaluation_results/`、`logs/`、`results/`、`reports/`、`backups/`、`docker_data/` 都有明确 `.gitignore` 规则在忽略。
+    - `data/` 目前是“按文件类型忽略”（如 `/data/**/*.parquet`），而不是“目录级忽略”。
+  - 3.3 `.gitignore` 的一个潜在坑（会影响你对 data 的治理预期）
+    - `.gitignore` 中存在一行类似 `/data/         # ...` 的写法：在 `.gitignore` 语义下，`#` 不在行首时并不一定被当作注释，可能导致该规则不匹配 `data/` 目录本身。
+    - 观测：`git check-ignore -v data` 未命中；但 `git check-ignore -v data/stock/000001.SZ.parquet` 命中 `/data/**/*.parquet`。
+
+- 4) “可配置统一入口”是否可落地（以及如何落地）
+  - 4.1 现状：路径 SSOT 多源并存（核心冲突点）
+    - `DESIGN.md` 指定路径 SSOT：`zinfra.config.path_settings`（当前默认 `DEFAULT_DATA_DIR = "/app/data"`，env 名为 `TRAD_DATA_DIR/TEST_DATA_DIR/DATA_DIR`）
+    - `config/path_manager.py`：试图通过 `TRAD_DATA_ROOT` 将数据统一到 `trad_data/`（且注释写明“不再创建 data 目录”）
+    - `config/path_service.py + config/path_config.py`：提供另一套集中化 PathService（Docker 下 DATA base_path 设为 `/app/trad_data`，但在 dev/test 场景仍出现 `.../data` 相关默认）
+    - `zinfra/persistence/unified_data_manager.py`：base_path 默认 `"data"`（最容易重新引入 `data/`）
+    - `config/data_config.py`：默认 `/app/data*`（会主动 mkdir）
+  - 4.2 推荐落地路线（不跨层、可渐进、可回滚）
+    - 最小入侵（优先）：只做“默认值收敛”，让任何未配置场景不再落到 `data/`
+      - 将 `unified_data_manager` 的 `base_path` 默认从 `"data"` 收敛到**同一 SSOT 输出**（例如来自 `zinfra.config.path_settings` 或既有 PathService/PathManager 的 data_dir）
+      - 将 `config/data_config.py` 的默认 `data_root/stock_data_root/...` 从 `/app/data*` 收敛到与 SSOT 一致的目录（例如 `/app/trad_data/...` 或你后续认可的专用产物根）
+      - 调整 `docker-compose.test.yml` 取消 `./data:/app/data` 或改为映射到新的产物根，避免宿主机产生 `data/`
+    - 长期最优（方案B前置）：建立单一“非备份数据根”（但目录名需避免与 Python 包冲突）
+      - **反对直接使用 `zdata/` 作为纯目录名**（见 0 节高风险），建议改为例如：`zdata_store/`、`zruntime/`、`zartifacts/`、`_zdata/`（待你确认）
+      - 通过环境变量/配置将所有不需要备份的数据输出统一指向该根目录下的子目录（cache/results/logs/downloaded_data 等）
+  - 4.3 影响面评估（你关心的“会不会大范围路径改动”）
+    - 低影响：只改默认值与配置读取处（SSOT），调用方保持“通过服务获取路径”，不直接拼字符串
+    - 中影响：少量模块仍硬编码 `"data"` 或 `"/app/data"`，需要逐个替换为 SSOT
+    - 高影响：如果大量业务逻辑依赖相对路径语义（`../`）或把路径当作协议/契约字段外传，则需要契约层同步调整（本次不做，先停在“默认值收敛”）
+
+- 5) Anti-Split 调研记录（关键词与关键命中）
+  - 关键词（≤10）：`data/stock`、`/app/data`、`base_path`、`DEFAULT_DATA_DIR`、`resolve_data_dir`、`TRAD_DATA_ROOT`、`TRAD_DATA_DIR`、`FileSystemAdapter("./data")`、`docker-compose.test.yml ./data`、`save_data`
+  - 关键命中（≤10）
+    - `zinfra/persistence/unified_data_manager.py`（base_path 默认与 save_data parquet 落盘）
+    - `config/data_config.py`（默认 `/app/data*` + ensure_paths_exist mkdir）
+    - `trad_data/metadata/typed_data_meta_managers.py`（引用 data_config 并对 stock_data_root 回退）
+    - `zinfra/config/path_settings.py`（DESIGN 指定的 SSOT，但默认仍是 `/app/data`）
+    - `zservices/governance/adapters/unified_data_downloader_adapter.py`（调用 resolve_data_dir）
+    - `docker-compose.test.yml`（`./data:/app/data` 映射）
+    - `config/environment_config.py`（开发 profile 的 `path_mappings` 仍写 `./data`）
+    - `config/path_manager.py`（注释明确“不再创建 data 目录”；且实现当前调用 `get_env_path("TRAD_DATA_ROOT")` 可能无法读到该值）
+    - `config/path_service.py` + `config/path_config.py`（集中化路径服务）
+    - `zui/stock_pool_stats_ui.py`（存在 `zdata.*` 导入，导致 `zdata/` 目录名风险）
+
+- 6) 待你确认的问题（≤7，影响后续是否能立即修复“data 目录复活”）
+  - `data/stock/*.parquet` 是否纯缓存、可随时重下？还是必须保留的历史落盘事实？
+  - 你期望的“数据根目录”到底是：`trad_data/`（当前与源码同目录）还是“新建的专用产物根”（推荐）？
+  - 你提出的“根目录 zdata 目录”是否一定要叫 `zdata`？（当前存在 `zdata.*` 导入风险；建议换名）
+  - 测试环境是否允许在宿主机生成大体积数据？（若不允许，需要调整 `docker-compose.test.yml` 的 volume）
+
+- 7) 更新记录（截至 2025-12-26）
+  - 结论小结（先结论）
+    - 根目录 `data/` 已删除；并通过“默认路径改造 + 漂移检测”阻断其自动复活。
+    - 路径 SSOT 已按 `DESIGN.md` 收敛到 `zinfra/config/path_settings.py`：默认数据根为 `/app/trad_data`；临时/缓存根为 `/app/temp`。
+    - “漂移检测 + README 规则”已落地：`tools/checks/check_path_conventions.py` 与 `README.md` 的 SSOT 章节同步更新。
+  - 已落地的关键点（证据）
+    - SSOT：`zinfra/config/path_settings.py` 的 `DEFAULT_DATA_DIR` 已改为 `/app/trad_data`。
+    - Compose：`docker-compose.test.yml` 已从 `./data:/app/data` 改为 `./temp:/app/temp`。
+    - 临时落盘：`zinfra/persistence/unified_data_manager.py` 默认 `base_path/cache_dir` 已改到 `temp/` 体系（避免根目录 `data/`）。
+    - 旧回退清理：涉及 `/app/data` 或 `data/` 的 fallback 已在若干模块移除/改为委托 SSOT（避免“导入即 mkdir 复活旧目录”）。
+
+- 8) 方案A：多委托并存的收敛与优化（SSOT 单头决策）
+  - 8.1 核心判断：这不是“必须立刻删除所有委托模块”，而是“先统一规则，再逐步删委托”
+    - 不是脑裂（只要所有委托都 100% 委托 SSOT、且有漂移检测兜底）；
+    - 但会带来心智负担（入口太多），因此需要规划“删除窗口 + 停止条件”。
+  - 8.2 统一原则（Contract-First，适用于路径类配置）
+    - 唯一允许读取 env 的位置：`zinfra/config/path_settings.py`（SSOT）。
+    - 其它模块允许存在的唯一理由：
+      - 兼容旧导入面（thin shim），或
+      - 提供稳定的上层 API（但内部只委托 SSOT，不得自创默认值/fallback）。
+  - 8.3 当前“委托面”清点（用于评估影响面与删除窗口）
+    - `config/path_manager.py` 直接引用点（需逐步迁移/保留薄 shim）
+      - `config/data_config.py`
+      - `config/unified_config.py`
+      - `tools/analysis/investigate_data_consistency.py`
+      - `tools/analysis/validate_data_consistency.py`
+      - `trad_data/metadata/data_meta_manager.py`
+      - `trad_data/metadata/metadata_config.py`
+      - `zinfra/config/unified_data_type_manager.py`
+      - `zinfra/persistence/filesystem_model_persistence.py`
+      - `zservices/data/gap_analysis_service.py`
+    - `config/path_service.py` 直接引用点
+      - `zservices/jobs/data_update_scheduler/scheduler.py`
+      - `zservices/jobs/data_update_scheduler/scheduler_settings_service.py`
+    - `config/path_config.py` 直接引用点
+      - `tests/test_state_manager.py`（以及经由 `config/path_service.py`、`news/config/ml_config.py` 的间接引用）
+  - 8.4 分阶段推进路线（不跨层、可回滚）
+    - A1（已完成/持续约束）：所有默认值与落盘路径不再指向 `data/`，并用漂移检测锁死
+      - 停止条件：`python tools/checks/check_path_conventions.py` 持续全绿
+    - A2（建议下一步）：把“上层入口”收敛为 1 个
+      - 选项：保留 `config/path_service.py` 作为对外入口（内部只委托 SSOT），并逐步把调用方从 `path_manager/data_config` 迁移到 `path_service` 或 SSOT 的 `resolve_*`。
+      - 停止条件：`git grep -n "config\.path_manager"` 命中逐步归零（按目录分批）。
+    - A3（最终清理）：当引用点为 0 后再删除 `path_manager` 等历史委托面
+      - 停止条件：引用点为 0 + 最小验证通过（漂移检测 + 关键路径自检/少量单测）。
+
+- 9) 目录清点：哪些该进 Git / 哪些不该进 Git（为后续治理统一口径）
+  - 9.1 应纳入 Git（保证“只靠 Git 可重现项目”）
+    - 源码/配置/契约/工具/测试：`config/`、`share/`、`zcore/`、`zinfra/`、`zservices/`、`zui/`、`tools/`、`scripts/`、`tests/`、`docs/`、`DESIGN.md`、`README.md`。
+  - 9.2 不应纳入 Git（可丢弃/可再生/可重新下载）
+    - 统一临时根：`temp/`（建议未来所有临时缓存/下载缓存/中间产物都落这里的子目录）。
+    - 常见产物：`cache/`、`data_cache/`、`runtime_data/`、`evaluation_results/`、`logs/`、`results/`、`reports/`、`docker_data/`、`.mypy_cache/`、`.pytest_cache/`、`.ruff_cache/`。
+  - 9.3 命名约束（避免与 Python 包名冲突）
+    - 不建议新增根目录 `zdata/` 作为纯数据目录：仓库存在 `zdata.*` 导入面，存在命名空间包冲突风险。
+    - `temp/` 语义明确且不与现有包名冲突，推荐作为“非备份数据根”。
+
+- 10) 文件改写/补丁失败经验（给团队排障用）
+  - 现象：在 Windows + 大块中文文档场景，`apply_patch` 偶发报 “✘ Failed to apply patch”。
+  - 推荐工作流：
+    - 小改动优先 `apply_patch`（上下文稳定、易审计）。
+    - 大段文本用容器内重定向写入（例如 PowerShell here-string 管道到 `cat >> file`），并在提交时依赖 `pre-commit` 的换行规范化（mixed line ending）。
+  - 最小自检：每次目录/路径相关改动后必跑 `python tools/checks/check_path_conventions.py`，防止 `data/` 字符串/`/app/data` 硬编码回流。

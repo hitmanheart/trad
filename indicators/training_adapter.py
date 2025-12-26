@@ -287,7 +287,7 @@ class TechnicalIndicators:
         data: pd.Series,
         window: int = 60,
         method: str = "hybrid",
-        min_periods: int = None,
+        min_periods: int | None = None,
         outlier_threshold: float = 3.0,
     ) -> float:
         """计算趋势一致性指标
@@ -551,7 +551,7 @@ class TechnicalIndicators:
     def calculate_roc(
         data: pd.Series,
         period: int = 12,
-        periods: list[int] = None,
+        periods: list[int] | None = None,
     ) -> pd.Series | dict[str, pd.Series]:
         """计算变化率指标"""
         try:

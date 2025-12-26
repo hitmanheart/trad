@@ -124,7 +124,7 @@ class FeatureEngineering:
         data: pd.DataFrame,
         columns: list[str],
         windows: list[int],
-        functions: list[str] = None,
+        functions: list[str] | None = None,
     ) -> pd.DataFrame:
         """创建滚动窗口特征
 
@@ -297,7 +297,7 @@ class FeatureEngineering:
     @staticmethod
     def detect_anomalies(
         data,
-        columns: list[str] = None,
+        columns: list[str] | None = None,
         method: str = "zscore",
         threshold: float = 3.0,
         window: int | None = None,
@@ -340,7 +340,9 @@ class FeatureEngineering:
             # 处理 DataFrame 输入
             result_data = data.copy()
             target_columns = (
-                columns if columns is not None else data.select_dtypes(include=[np.number]).columns
+                columns
+                if columns is not None
+                else list(data.select_dtypes(include=[np.number]).columns)
             )
 
             for col in target_columns:
@@ -382,22 +384,21 @@ class DataPreprocessing:
     def handle_missing_values(
         data: pd.DataFrame,
         method: str = "forward_fill",
-        columns: list[str] = None,
+        columns: list[str] | None = None,
     ) -> pd.DataFrame:
         """处理缺失值
 
         Args:
             data: 原始数据
             method: 处理方法 ('forward_fill', 'backward_fill', 'interpolate', 'drop')
-            columns: 需要处理的列，None表示所有列
+            columns: 需要处理的列，None 表示所有列
 
         Returns:
             处理后的数据框
-
         """
         try:
             result_data = data.copy()
-            target_columns = columns if columns is not None else data.columns
+            target_columns = columns if columns is not None else list(data.columns)
 
             for col in target_columns:
                 if col not in data.columns:
@@ -426,7 +427,7 @@ class DataPreprocessing:
     def normalize_data(
         data: pd.DataFrame,
         method: str = "standard",
-        columns: list[str] = None,
+        columns: list[str] | None = None,
     ) -> tuple[pd.DataFrame, Any]:
         """数据标准化
 
@@ -633,14 +634,8 @@ class RiskMetrics:
                     else drawdown.index[0]
                 )
                 recovery_idx = drawdown[max_dd_idx:][drawdown[max_dd_idx:] >= 0].index
-                recovery_time = (
-                    len(recovery_idx)
-                    if len(recovery_idx) > 0
-                    else len(drawdown) - drawdown.index.get_loc(max_dd_idx)
-                )
-                drawdown_duration = drawdown.index.get_loc(max_dd_idx) - drawdown.index.get_loc(
-                    drawdown_start,
-                )
+                recovery_time = int(len(recovery_idx)) if len(recovery_idx) > 0 else int(len(drawdown) - drawdown.index.get_loc(max_dd_idx))
+                drawdown_duration = int(drawdown.index.get_loc(max_dd_idx) - drawdown.index.get_loc(drawdown_start))
             else:
                 drawdown_duration = 0
                 recovery_time = 0
