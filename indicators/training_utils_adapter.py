@@ -405,9 +405,9 @@ class DataPreprocessing:
                     continue
 
                 if method == "forward_fill":
-                    result_data[col] = result_data[col].fillna(method="ffill")
+                    result_data[col] = result_data[col].ffill()
                 elif method == "backward_fill":
-                    result_data[col] = result_data[col].fillna(method="bfill")
+                    result_data[col] = result_data[col].bfill()
                 elif method == "interpolate":
                     result_data[col] = result_data[col].interpolate()
                 elif method == "drop":
@@ -628,12 +628,12 @@ class RiskMetrics:
                 # 找到最大回撤的位置
                 max_dd_idx = drawdown.idxmin()
                 # 计算从开始回撤到恢复的时间
-                drawdown_start = (
-                    drawdown[:max_dd_idx][drawdown[:max_dd_idx] == 0].index[-1]
-                    if len(drawdown[:max_dd_idx][drawdown[:max_dd_idx] == 0]) > 0
-                    else drawdown.index[0]
-                )
-                recovery_idx = drawdown[max_dd_idx:][drawdown[max_dd_idx:] >= 0].index
+                before_dd = drawdown.loc[:max_dd_idx]
+                zeros_before = before_dd[before_dd == 0]
+                drawdown_start = zeros_before.index[-1] if len(zeros_before) > 0 else drawdown.index[0]
+
+                after_dd = drawdown.loc[max_dd_idx:]
+                recovery_idx = after_dd[after_dd >= 0].index
                 recovery_time = int(len(recovery_idx)) if len(recovery_idx) > 0 else int(len(drawdown) - drawdown.index.get_loc(max_dd_idx))
                 drawdown_duration = int(drawdown.index.get_loc(max_dd_idx) - drawdown.index.get_loc(drawdown_start))
             else:

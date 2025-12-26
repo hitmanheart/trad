@@ -172,9 +172,6 @@ class UnifiedTrainingEvaluator:
             }
 
         if returns is None or len(returns) == 0:
-            returns = pd.Series([], dtype=float)
-
-        if len(returns) == 0:
             return {
                 "total_return": 0.0,
                 "annualized_return": 0.0,

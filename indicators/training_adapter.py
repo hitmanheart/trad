@@ -378,7 +378,7 @@ class TechnicalIndicators:
                 raise ValueError(f"不支持的计算方法: {method}")
 
             # 确保结果在[0, 1]范围内
-            consistency = np.clip(consistency, 0.0, 1.0)
+            consistency = pd.Series(np.clip(consistency, 0.0, 1.0), index=consistency.index)
 
             # 处理NaN值：用中性值填充
             consistency = consistency.fillna(0.5)
@@ -564,7 +564,7 @@ class TechnicalIndicators:
                 return result.get(key, result.get("roc", pd.Series(dtype=float, index=data.index)))
             # 多周期ROC
             df = pd.DataFrame({"close": data})
-            result = {}
+            result: dict[str, pd.Series] = {}
 
             for p in periods:
                 roc_indicator = ROC(period=p)
