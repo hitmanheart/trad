@@ -32,8 +32,8 @@ class MockFactory(BaseFactory[T]):
             logger: 日志记录器，默认为None
         """
         super().__init__(name, config, logger)
-        self._mock_instances = {}
-        self._mock_behaviors = {}
+        self._mock_instances: dict[str, Mock] = {}
+        self._mock_behaviors: dict[str, dict[str, dict[str, Any]]] = {}
 
     def register_mock(self, key: str, mock_class: type | None = None, **mock_kwargs) -> Mock:
         """注册模拟类型
@@ -166,8 +166,8 @@ class TestFactoryHelper:
             factory: 要测试的工厂实例
         """
         self.factory = factory
-        self._original_registry = {}
-        self._original_instances = {}
+        self._original_registry: dict[str, type] = {}
+        self._original_instances: dict[str, Any] = {}
 
     def __enter__(self):
         """进入上下文

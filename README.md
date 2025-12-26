@@ -228,17 +228,12 @@ def _trigger_dependent_tasks(self, completed_task):
   - 运行：`docker compose exec -T app sh -lc "python tools/checks/check_path_conventions.py"`
   - 规则：检测 `/app/data`、`./data`/`"data/..."` 以及绕过 SSOT 读取 `DATA_DIR*` env 的行为（出现即视为严重回退）
 
-**PathService 删除计划（安全删除）**：
-- **目标**：最终可删除 `config/path_service.py`，并保证全仓库只消费一个入口：`config/path_manager.py:get_path_manager()`。
-- **影响面（已验证）**：业务/服务代码已完成迁移，不再直接 `import config.path_service`；保留文件仅作为薄委托/兼容面。
-- **删除前停止条件**：
-  - `grep -R "config.path_service"`（仅限 `*.py`）在仓库内无命中（除 `config/path_service.py` 本身）。
-  - `docker compose exec -T app sh -lc "python tools/checks/check_path_conventions.py"` 全绿。
-- **分阶段执行**：
-  - Phase 1：迁移所有调用点到 `get_path_manager()`（已完成）。
-  - Phase 2：移除测试/脚本中对 PathService 的硬依赖（已完成：测试重置逻辑改为 reset_path_manager）。
-  - Phase 3：执行删除：`git rm config/path_service.py`（需要明确确认后再做）。
-- **回滚**：默认 `git revert HEAD`。
+**PathService 删除（已完成）**：
+- 完成时间：2025-12-26
+- 删除方式：已执行 `git rm config/path_service.py`（不再允许作为上层入口被消费）
+- 单头入口：`config/path_manager.py:get_path_manager()`
+- 验证：仓库 `*.py` 无 `config.path_service/get_path_service/reset_path_service` 引用；漂移检测与语法闸门通过
+- 回滚：默认 `git revert HEAD`
 
 ### 快速启动
 ```bash
@@ -5495,14 +5490,14 @@ def test_your_new_type_manager():
   ```
   config/
   ├── path_config.py          # 路径配置核心类
-  ├── path_service.py         # 统一路径服务
+  ├── (removed)               # path_service.py 已删除（统一入口为 path_manager.py）
   ├── environment_config.py   # 环境配置管理
   └── path_manager.py         # 原有接口适配
   ```
 - **验证状态**: ✅ 已验证成功 - 38个测试用例全部通过，涵盖环境检测、路径获取、缓存管理和兼容性测试
 - **相关文件**:
   - config/path_config.py (环境感知路径配置)
-  - config/path_service.py (统一路径服务)
+  - (removed) config/path_service.py（已删除；统一入口为 config/path_manager.py）
   - config/environment_config.py (环境配置管理)
   - tests/config/test_path_management_refactor.py (完整测试覆盖)
 - **系统价值**:

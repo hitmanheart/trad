@@ -3,7 +3,7 @@ import os
 import time
 from collections import defaultdict
 from threading import Lock
-from typing import Any, Callable, ClassVar, ContextManager, DefaultDict, cast
+from typing import Any, Callable, ClassVar, ContextManager, DefaultDict, TYPE_CHECKING
 
 import psutil
 
@@ -17,48 +17,56 @@ cache_operation_monitor: Any
 cache_exception_handler: Any
 cache_operation_context: Any
 
-# 导入缓存装饰器和回写管理器（无则提供类型兼容的降级实现）
-try:
+if TYPE_CHECKING:
     from trad_data.cache_decorators import (
         cache_exception_handler,
         cache_operation_context,
         cache_operation_monitor,
     )
-    from trad_data.cache_writeback_manager import CacheWritebackManager  # type: ignore[assignment]
-except ImportError:
-    def cache_operation_monitor(operation_type: str = "unknown") -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
-            return func
+    from trad_data.cache_writeback_manager import CacheWritebackManager
+else:
+    # 导入缓存装饰器和回写管理器（无则提供类型兼容的降级实现）
+    try:
+        from trad_data.cache_decorators import (
+            cache_exception_handler,
+            cache_operation_context,
+            cache_operation_monitor,
+        )
+    except ImportError:
+        def cache_operation_monitor(operation_type: str = "unknown") -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+            def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+                return func
 
-        return decorator
+            return decorator
 
-    def cache_exception_handler(
-        fallback_value: Any = None, log_errors: bool = True
-    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
-            return func
+        def cache_exception_handler(
+            fallback_value: Any = None, log_errors: bool = True
+        ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+            def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+                return func
 
-        return decorator
+            return decorator
 
-    def cache_operation_context(operation_name: str, key: str | None = None) -> ContextManager[Any]:
-        from contextlib import nullcontext
+        def cache_operation_context(operation_name: str, key: str | None = None) -> ContextManager[Any]:
+            from contextlib import nullcontext
 
-        return nullcontext()
+            return nullcontext()
 
-    class _FallbackCacheWritebackManager:
-        def __init__(self, **kwargs: Any) -> None:
-            pass
+    try:
+        from trad_data.cache_writeback_manager import CacheWritebackManager
+    except ImportError:
+        class CacheWritebackManager:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
 
-        def get_with_writeback(self, key: str) -> tuple[Any | None, str | None]:
-            return None, None
+            def get_with_writeback(self, key: str) -> tuple[Any | None, str | None]:
+                return None, None
 
-        def set_with_cascade(self, key: str, value: Any, ttl: int | None = None) -> bool:
-            return False
+            def set_with_cascade(self, key: str, value: Any, ttl: int | None = None) -> bool:
+                return False
 
-        def delete_from_all_levels(self, key: str) -> int:
-            return 0
-
-    CacheWritebackManager = cast(Any, _FallbackCacheWritebackManager)
+            def delete_from_all_levels(self, key: str) -> int:
+                return 0
 
 # 尝试导入可选缓存后端，失败则安全降级
 try:
