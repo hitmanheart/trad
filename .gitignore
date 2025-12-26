@@ -188,7 +188,8 @@ evaluation_results/
 /docker_data/
 /backups/
 /temp/
-/data/         # ⚠️ 禁止：根目录data目录不允许存在，临时文件应放在temp/目录
+# ⚠️ 禁止：根目录data目录不允许存在，临时文件应放在temp/目录
+/data/
 # 开发环境
 /.venv/
 /venv/
