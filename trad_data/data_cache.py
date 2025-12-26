@@ -3,7 +3,7 @@ import os
 import time
 from collections import defaultdict
 from threading import Lock
-from typing import Any, ClassVar
+from typing import Any, Callable, ClassVar, ContextManager, DefaultDict
 
 import psutil
 
@@ -13,7 +13,11 @@ from zinfra.config.mongo_settings import (
     resolve_mongo_uri,
 )
 
-# 导入缓存装饰器和回写管理器
+cache_operation_monitor: Any
+cache_exception_handler: Any
+cache_operation_context: Any
+
+# 导入缓存装饰器和回写管理器（无则提供类型兼容的降级实现）
 try:
     from trad_data.cache_decorators import (
         cache_exception_handler,
@@ -22,20 +26,21 @@ try:
     )
     from trad_data.cache_writeback_manager import CacheWritebackManager
 except ImportError:
-    # 如果装饰器模块不存在，提供空实现
-    def cache_operation_monitor(operation_type="unknown"):
-        def decorator(func):
+    def cache_operation_monitor(operation_type: str = "unknown") -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
             return func
 
         return decorator
 
-    def cache_exception_handler(fallback_value=None, log_errors=True):
-        def decorator(func):
+    def cache_exception_handler(
+        fallback_value: Any = None, log_errors: bool = True
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
             return func
 
         return decorator
 
-    def cache_operation_context(operation_name, key=None):
+    def cache_operation_context(operation_name: str, key: str | None = None) -> ContextManager[Any]:
         from contextlib import contextmanager
 
         @contextmanager
@@ -45,14 +50,17 @@ except ImportError:
         return context
 
     class CacheWritebackManager:
-        def __init__(self, **kwargs):
+        def __init__(self, **kwargs: Any) -> None:
             pass
 
-        def get_with_writeback(self, key):
+        def get_with_writeback(self, key: str) -> tuple[Any | None, str | None]:
             return None, None
 
-        def set_with_cascade(self, key, value, ttl=None):
+        def set_with_cascade(self, key: str, value: Any, ttl: int | None = None) -> bool:
             return False
+
+        def delete_from_all_levels(self, key: str) -> int:
+            return 0
 
 
 # 尝试导入可选缓存后端，失败则安全降级
@@ -145,7 +153,7 @@ class DataCache:
             self.mongo_cache = None
 
         # 缓存统计信息
-        self.cache_stats = defaultdict(int)
+        self.cache_stats: DefaultDict[str, int] = defaultdict(int)
         self._kv_dict: dict[str, Any] = {}
         self._mongo_lock = Lock()
 
@@ -356,10 +364,14 @@ class DataCache:
             self._miss_count += 1
             self._check_and_report_stats()
 
-    def _record_error(self) -> None:
-        """记录缓存错误"""
+    def _record_error(self, backend: str | None = None, message: str | None = None) -> None:
+        """记录缓存错误并可选附带来源信息"""
         with self._stats_lock:
             self._error_count += 1
+            if backend:
+                self.cache_stats[f"{backend}_errors"] += 1
+            if message:
+                self.cache_stats.setdefault("last_error", 0)
             self._check_and_report_stats()
 
     def _record_performance(self, operation: str, elapsed_time: float) -> None:

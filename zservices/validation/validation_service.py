@@ -13,7 +13,7 @@ from share.interfaces.i_unified_data_validation_service import (
     IUnifiedDataValidationService,
     ValidationRule,
 )
-from share.types.business.data_types import (
+from share.interfaces.i_validation_framework import (
     ValidationIssue,
     ValidationLevel,
     ValidationReport,
@@ -51,35 +51,38 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
             if data is None:
                 issues.append(
                     ValidationIssue(
-                        level=ValidationSeverity.ERROR.value,
-                        category="data",
+                        severity=ValidationSeverity.ERROR,
                         message="data is None",
+                        file_path="",
+                        details={"data_type": data_type},
                     )
                 )
-                return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type})
+                return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
             is_empty = getattr(data, "empty", False)
             if bool(is_empty):
                 issues.append(
                     ValidationIssue(
-                        level=ValidationSeverity.ERROR.value,
-                        category="data",
+                        severity=ValidationSeverity.ERROR,
                         message="dataframe is empty",
+                        file_path="",
+                        details={"data_type": data_type},
                     )
                 )
-                return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type})
+                return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
-            return ValidationReport(1, 1, 0, 0, issues, summary={"data_type": data_type})
+            return ValidationReport(1, 1, 0, 0, issues, 0.0)
         except Exception as e:
             self._logger.error("validate_dataframe failed: %s", e)
             issues.append(
                 ValidationIssue(
-                    level=ValidationSeverity.ERROR.value, category="exception", message=str(e)
+                    severity=ValidationSeverity.ERROR,
+                    message=str(e),
+                    file_path="",
+                    details={"data_type": data_type, "exception": str(e)},
                 )
             )
-            return ValidationReport(
-                1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)}
-            )
+            return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
     def validate_file(
         self,
@@ -94,42 +97,38 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
             if not path.exists() or not path.is_file():
                 issues.append(
                     ValidationIssue(
-                        level=ValidationSeverity.ERROR.value,
-                        category="io",
+                        severity=ValidationSeverity.ERROR,
                         message="file not found",
                         file_path=str(path),
                     )
                 )
-                return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type})
+                return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
             try:
                 if path.stat().st_size <= 0:
                     issues.append(
                         ValidationIssue(
-                            level=ValidationSeverity.WARNING.value,
-                            category="io",
+                            severity=ValidationSeverity.WARNING,
                             message="empty file",
                             file_path=str(path),
                         )
                     )
-                    return ValidationReport(1, 0, 1, 0, issues, summary={"data_type": data_type})
+                    return ValidationReport(1, 0, 1, 0, issues, 0.0)
             except OSError:
                 pass
 
-            return ValidationReport(1, 1, 0, 0, issues, summary={"data_type": data_type})
+            return ValidationReport(1, 1, 0, 0, issues, 0.0)
         except Exception as e:
             self._logger.error("validate_file failed: %s", e)
             issues.append(
                 ValidationIssue(
-                    level=ValidationSeverity.ERROR.value,
-                    category="exception",
+                    severity=ValidationSeverity.ERROR,
                     message=str(e),
                     file_path=str(path),
+                    details={"data_type": data_type, "exception": str(e)},
                 )
             )
-            return ValidationReport(
-                1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)}
-            )
+            return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
     def validate_directory(
         self,
@@ -145,13 +144,13 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
             if not directory.exists() or not directory.is_dir():
                 issues.append(
                     ValidationIssue(
-                        level=ValidationSeverity.ERROR.value,
-                        category="io",
+                        severity=ValidationSeverity.ERROR,
                         message="directory not found",
                         file_path=str(directory),
+                        details={"data_type": data_type},
                     )
                 )
-                return ValidationReport(1, 0, 0, 1, issues, summary={"data_type": data_type})
+                return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
             files = [p for p in directory.glob("**/*") if p.is_file()]
             if symbols:
@@ -161,13 +160,13 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
             if not files:
                 issues.append(
                     ValidationIssue(
-                        level=ValidationSeverity.WARNING.value,
-                        category="io",
+                        severity=ValidationSeverity.WARNING,
                         message="no files to validate",
                         file_path=str(directory),
+                        details={"data_type": data_type},
                     )
                 )
-                return ValidationReport(1, 0, 1, 0, issues, summary={"data_type": data_type})
+                return ValidationReport(1, 0, 1, 0, issues, 0.0)
 
             passed = 0
             warnings = 0
@@ -179,21 +178,18 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 errors += r.error_files
                 issues.extend(r.issues)
 
-            summary = {"data_type": data_type, "directory": str(directory)}
-            return ValidationReport(len(files), passed, warnings, errors, issues, summary=summary)
+            return ValidationReport(len(files), passed, warnings, errors, issues, 0.0)
         except Exception as e:
             self._logger.error("validate_directory failed: %s", e)
             issues.append(
                 ValidationIssue(
-                    level=ValidationSeverity.ERROR.value,
-                    category="exception",
+                    severity=ValidationSeverity.ERROR,
                     message=str(e),
                     file_path=str(directory),
+                    details={"data_type": data_type, "exception": str(e)},
                 )
             )
-            return ValidationReport(
-                1, 0, 0, 1, issues, summary={"data_type": data_type, "exception": str(e)}
-            )
+            return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
     def register_validation_rule(
         self, rule: ValidationRule, data_types: list[str], priority: int = 100
