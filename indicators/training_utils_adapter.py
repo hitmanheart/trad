@@ -850,7 +850,10 @@ class ModelUtils:
 
     @staticmethod
     def format_training_result(
-        success: bool, metrics: dict = None, model_path: str = None, training_time: float = None
+        success: bool,
+        metrics: dict | None = None,
+        model_path: str | None = None,
+        training_time: float | None = None,
     ) -> dict:
         """格式化训练结果
 
