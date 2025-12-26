@@ -41,13 +41,9 @@ except ImportError:
         return decorator
 
     def cache_operation_context(operation_name: str, key: str | None = None) -> ContextManager[Any]:
-        from contextlib import contextmanager
+        from contextlib import nullcontext
 
-        @contextmanager
-        def context():
-            yield
-
-        return context
+        return nullcontext()
 
     class CacheWritebackManager:
         def __init__(self, **kwargs: Any) -> None:
