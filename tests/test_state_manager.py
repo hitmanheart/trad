@@ -144,9 +144,9 @@ class TestStateManager:
 
         try:
             # Reset PathConfig
-            from config.path_config import reset_path_config
+            from config.path_manager import reset_path_manager
 
-            reset_path_config()
+            reset_path_manager()
             reset_list.append("PathConfig")
         except Exception as e:
             self.logger.debug(f"Failed to reset PathConfig: {e}")

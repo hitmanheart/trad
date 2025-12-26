@@ -218,6 +218,7 @@ def _trigger_dependent_tasks(self, completed_task):
 **服务启动**：项目依赖的服务通过 Docker Compose 进行管理。
 **日志系统**：统一集中式日志管理，所有日志输出到 `logs/` 目录
 **路径管理（SSOT）**：
+- **上层入口（统一为 1 个）**：`config/path_manager.py:get_path_manager()`（业务代码统一从这里取路径；其它路径模块仅允许作为薄委托/兼容导入面）
 - **唯一定义源**：`zinfra/config/path_settings.py`（路径 SSOT；禁止绕过 SSOT 直接读取 `DATA_DIR/TRAD_DATA_DIR/TEST_DATA_DIR`）
 - **临时/可丢弃数据**：统一落到项目根 `temp/`（已在 `.gitignore` 中排除），禁止重新引入根 `data/` 或 `/app/data`
 - **缓存目录约定（统一）**：

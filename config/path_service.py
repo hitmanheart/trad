@@ -7,11 +7,11 @@
 """
 
 import logging
-import os
 from pathlib import Path
 from threading import Lock
 
-from .path_config import PathType, get_path_config
+from .path_config import PathType
+from .path_manager import get_path_manager
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ class PathService:
     """
 
     def __init__(self):
-        self._config = get_path_config()
+        self._path_manager = get_path_manager()
         self._logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         self._path_cache: dict[str, Path] = {}
         self._cache_lock = Lock()
@@ -37,8 +37,8 @@ class PathService:
         self._aliases = {
             # 数据路径别名
             "data_root": (PathType.DATA, None),
-            "raw_data": (PathType.DATA, "raw"),
-            "processed_data": (PathType.DATA, "processed"),
+            "raw_data": (PathType.DATA, "unified/raw"),
+            "processed_data": (PathType.DATA, "unified/processed"),
             "unified_data": (PathType.DATA, "unified"),
             "data_cache": (PathType.DATA, "cache"),
             "data_backup": (PathType.DATA, "backup"),
@@ -69,7 +69,10 @@ class PathService:
             "temp_download": (PathType.TEMP, "download"),
         }
 
-        self._logger.info(f"路径服务初始化完成，环境: {self._config.environment.value}")
+        env = "docker" if self._path_manager.in_docker else "local"
+        if self._path_manager.is_testing:
+            env = f"{env}-testing"
+        self._logger.info(f"路径服务初始化完成，环境: {env}")
 
     def get_path(
         self,
@@ -109,8 +112,8 @@ class PathService:
         else:
             path_type = path_identifier
 
-        # 获取路径
-        path = self._config.get_path(path_type, sub_path)
+        # 获取路径（统一委托 PathManager，确保“单头决策”）
+        path = self._resolve_path(path_type, sub_path)
 
         # 缓存路径
         if cache_key and use_cache:
@@ -146,6 +149,26 @@ class PathService:
     def get_temp_path(self, sub_path: str | None = None) -> Path:
         """获取临时路径"""
         return self.get_path(PathType.TEMP, sub_path)
+
+    def _resolve_path(self, path_type: PathType, sub_path: str | None) -> Path:
+        if path_type == PathType.DATA:
+            base = self._path_manager.get_trad_data_root()
+        elif path_type == PathType.CONFIG:
+            base = self._path_manager.get_config_dir()
+        elif path_type == PathType.LOG:
+            base = self._path_manager.get_log_dir()
+        elif path_type == PathType.MODEL:
+            base = self._path_manager.get_model_dir()
+        elif path_type == PathType.RESULTS:
+            base = self._path_manager.get_results_dir()
+        elif path_type == PathType.CACHE:
+            base = self._path_manager.get_cache_dir()
+        elif path_type == PathType.TEMP:
+            base = self._path_manager.get_temp_dir()
+        else:
+            raise ValueError(f"未知的路径类型: {path_type}")
+
+        return (base / sub_path) if sub_path else base
 
     def get_paths_batch(self, path_requests: list[dict[str, str | PathType]]) -> dict[str, Path]:
         """批量获取路径
@@ -275,7 +298,9 @@ class PathService:
 
     def get_environment_info(self) -> dict[str, str | bool | list[str]]:
         """获取环境信息"""
-        info = self._config.get_environment_info()
+        info = {
+            **self._path_manager.get_environment_info(),
+        }
         info.update(
             {
                 "available_aliases": list(self._aliases.keys()),

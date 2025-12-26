@@ -117,7 +117,8 @@ class UnifiedTrainingEvaluator:
         metrics = self._performance_metrics_from_dict(metrics_payload)
         success = bool(payload.get("success", True))
         raw_error = payload.get("error_message")
-        error_message = str(raw_error) if raw_error is not None else ""
+        # 契约字段为 str，成功时也保持空字符串以满足类型约束
+        error_message = str(raw_error or "")
 
         timestamp = payload.get("timestamp")
         if timestamp is None and hasattr(request, "timestamp"):
@@ -132,7 +133,7 @@ class UnifiedTrainingEvaluator:
             evaluator_type=request.config.evaluator_type,
             evaluation_mode=request.config.evaluation_mode,
             success=success,
-            error_message=error_message if not success else None,
+            error_message=error_message if not success else "",
             performance_metrics=metrics,
             overall_fitness=float(
                 payload.get("fitness") or getattr(metrics, "overall_fitness", 0.0) or 0.0
@@ -197,11 +198,9 @@ class UnifiedTrainingEvaluator:
         else:
             returns = returns.astype(float, copy=False)
 
-        # 强制数值化，过滤非数值条目
-        returns = pd.to_numeric(returns, errors="coerce")
-        returns = returns.dropna()
-
-        if len(returns) == 0:
+        # 强制数值化并保持 float dtype，避免对象/日期混入
+        numeric_returns = pd.Series(pd.to_numeric(returns, errors="coerce"), dtype=float).dropna()
+        if numeric_returns.empty or not pd.api.types.is_numeric_dtype(numeric_returns.dtype):
             return {
                 "total_return": 0.0,
                 "annualized_return": 0.0,
@@ -221,49 +220,67 @@ class UnifiedTrainingEvaluator:
                 "kurtosis": 0.0,
             }
 
-        total_return = (
-            float((returns + 1.0).prod() - 1.0) if len(returns) > 0 else float(returns.sum())
-        )
+        if len(numeric_returns) == 0:
+            return {
+                "total_return": 0.0,
+                "annualized_return": 0.0,
+                "volatility": 0.0,
+                "max_drawdown": 0.0,
+                "var_95": 0.0,
+                "cvar_95": 0.0,
+                "sharpe_ratio": 0.0,
+                "sortino_ratio": 0.0,
+                "calmar_ratio": 0.0,
+                "information_ratio": 0.0,
+                "win_rate": 0.0,
+                "profit_factor": 0.0,
+                "recovery_factor": 0.0,
+                "stability_score": 0.0,
+                "skewness": 0.0,
+                "kurtosis": 0.0,
+            }
+
+        total_return = float((numeric_returns + 1.0).prod() - 1.0) if len(numeric_returns) > 0 else 0.0
         annualized_return = float(total_return)
-        volatility = float(returns.std()) if len(returns) > 1 else 0.0
-        downside = returns[returns < 0]
+        volatility = float(numeric_returns.std()) if len(numeric_returns) > 1 else 0.0
+        downside = numeric_returns[numeric_returns < 0]
         downside_deviation = float(downside.std()) if len(downside) > 1 else 0.0
         max_drawdown = 0.0
-        if len(returns) > 0:
-            cum_returns = (1 + returns).cumprod()
+        if len(numeric_returns) > 0:
+            cum_returns = (1 + numeric_returns).cumprod()
             peak = cum_returns.cummax()
             dd = (cum_returns - peak) / peak
             max_drawdown = float(dd.min()) if not dd.empty else 0.0
 
-        var_95 = float(np.percentile(returns, 5)) if len(returns) > 0 else 0.0
-        tail = returns[returns <= var_95] if len(returns) > 0 else pd.Series([], dtype=float)
+        var_95 = float(np.percentile(numeric_returns, 5)) if len(numeric_returns) > 0 else 0.0
+        tail = numeric_returns[numeric_returns <= var_95] if len(numeric_returns) > 0 else pd.Series([], dtype=float)
         cvar_95 = float(tail.mean()) if len(tail) > 0 else 0.0
         sharpe_ratio = (
-            float((returns.mean() / (returns.std() + 1e-9)) * np.sqrt(252))
-            if len(returns) > 1
+            float((numeric_returns.mean() / (numeric_returns.std() + 1e-9)) * np.sqrt(252))
+            if len(numeric_returns) > 1
             else 0.0
         )
         sortino_ratio = (
-            float((returns.mean() / (downside_deviation + 1e-9)) * np.sqrt(252))
-            if len(returns) > 1
+            float((numeric_returns.mean() / (downside_deviation + 1e-9)) * np.sqrt(252))
+            if len(numeric_returns) > 1
             else 0.0
         )
         calmar_ratio = (
             float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
         )
         information_ratio = sharpe_ratio
-        win_rate = float((returns > 0).mean()) if len(returns) > 0 else 0.0
+        win_rate = float((numeric_returns > 0).mean()) if len(numeric_returns) > 0 else 0.0
         profit_factor = (
-            float((returns[returns > 0].sum()) / (abs(returns[returns < 0].sum()) + 1e-9))
-            if len(returns) > 0 and len(returns[returns < 0]) > 0
+            float((numeric_returns[numeric_returns > 0].sum()) / (abs(numeric_returns[numeric_returns < 0].sum()) + 1e-9))
+            if len(numeric_returns) > 0 and len(numeric_returns[numeric_returns < 0]) > 0
             else 0.0
         )
         recovery_factor = (
             float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
         )
         stability_score = float(max(0.0, 1.0 - abs(max_drawdown)))
-        skewness = float(returns.skew()) if len(returns) > 2 else 0.0
-        kurtosis = float(returns.kurtosis()) if len(returns) > 3 else 0.0
+        skewness = float(numeric_returns.skew()) if len(numeric_returns) > 2 else 0.0
+        kurtosis = float(numeric_returns.kurtosis()) if len(numeric_returns) > 3 else 0.0
 
         return {
             "total_return": total_return,
@@ -419,11 +436,10 @@ class UnifiedTrainingEvaluator:
     def get_evaluation_summary(self, results: dict[str, EvaluationResult]) -> pd.DataFrame:
         rows = []
         for name, res in results.items():
-            metrics = (
-                res.performance_metrics.to_dict()
-                if hasattr(res, "performance_metrics") and getattr(res, "performance_metrics") is not None
-                else {}
-            )
+            if res is None or not getattr(res, "performance_metrics", None):
+                metrics = {}
+            else:
+                metrics = res.performance_metrics.to_dict()
             rows.append({"model": name, **metrics})
         return pd.DataFrame(rows)
 

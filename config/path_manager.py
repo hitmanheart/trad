@@ -81,6 +81,10 @@ class PathManager:
         base.mkdir(parents=True, exist_ok=True)
         return base
 
+    def get_trad_data_root(self) -> Path:
+        """获取 trad_data 数据根（不带 unified 子目录）。"""
+        return self._get_trad_data_root()
+
     def get_data_dir(self, subdir: str | None = None) -> Path:
         """获取数据目录路径
 
@@ -100,6 +104,38 @@ class PathManager:
 
         data_dir.mkdir(parents=True, exist_ok=True)
         return data_dir
+
+    def get_temp_dir(self, subdir: str | None = None) -> Path:
+        """获取统一临时目录（用于可丢弃缓存/中间产物）。"""
+        if self._in_docker:
+            base_dir = Path("/app/temp")
+        else:
+            base_dir = self._project_root / "temp"
+
+        if self._is_testing:
+            base_dir = base_dir / "test"
+
+        if subdir:
+            base_dir = base_dir / subdir
+
+        base_dir.mkdir(parents=True, exist_ok=True)
+        return base_dir
+
+    def get_cache_dir(self, subdir: str | None = None) -> Path:
+        """获取缓存目录（与 temp 区分：cache 更偏长期可再生缓存）。"""
+        if self._in_docker:
+            base_dir = Path("/app/cache")
+        else:
+            base_dir = self._project_root / "cache"
+
+        if self._is_testing:
+            base_dir = base_dir / "test"
+
+        if subdir:
+            base_dir = base_dir / subdir
+
+        base_dir.mkdir(parents=True, exist_ok=True)
+        return base_dir
 
     def get_processed_data_dir(self) -> Path:
         """获取处理后数据目录路径
@@ -316,7 +352,10 @@ class PathManager:
             "project_root": str(self._project_root),
             "in_docker": self._in_docker,
             "is_testing": self._is_testing,
+            "trad_data_root": str(self.get_trad_data_root()),
             "data_dir": str(self.get_data_dir()),
+            "temp_dir": str(self.get_temp_dir()),
+            "cache_dir": str(self.get_cache_dir()),
             "config_dir": str(self.get_config_dir()),
             "log_dir": str(self.get_log_dir()),
             "model_dir": str(self.get_model_dir()),
