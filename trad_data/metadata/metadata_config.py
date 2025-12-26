@@ -6,7 +6,7 @@
 from datetime import datetime
 from typing import Any
 
-from config.path_manager import PathManager
+from config.path_manager import get_path_manager
 
 # 元数据文件版本
 METADATA_VERSION = "1.0.0"
@@ -440,7 +440,7 @@ def _abspath_for_data(path_str: str) -> str:
     if not path_str:
         return path_str
 
-    pm = PathManager()
+    pm = get_path_manager()
     s = str(path_str)
     prefix = "/app/trad_data/unified/"
 
@@ -465,7 +465,7 @@ def _abspath_for_metadata(path_str: str) -> str:
     if not path_str:
         return path_str
 
-    pm = PathManager()
+    pm = get_path_manager()
     s = str(path_str)
     prefix = "/app/trad_data/metadata/"
 

@@ -6,11 +6,14 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 import pandas as pd
+
+from config.path_manager import get_path_manager
 
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.utils.error_handler import error_handler
@@ -60,6 +63,10 @@ class DashboardMetrics:
 # -----------------------------
 
 
+def _ui_artifacts_root() -> Path:
+    return get_path_manager().get_temp_dir("ui")
+
+
 def _format_pct(value: float | None, with_sign: bool = False) -> str:
     if value is None:
         return "-"
@@ -99,11 +106,13 @@ def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) 
         if provider is not None:
             data = provider() or {}
         else:
-            # 默认尝试读取 data/dashboard_metrics.csv 和 data/dashboard_metrics.json，若不存在则为空
-            metrics_csv = os.path.join("data", "dashboard_metrics.csv")
-            metrics_json = os.path.join("data", "dashboard_metrics.json")
+            ui_root = _ui_artifacts_root()
+            metrics_csv = ui_root / "dashboard_metrics.csv"
+            metrics_json = ui_root / "dashboard_metrics.json"
+            legacy_csv = Path("data") / "dashboard_metrics.csv"
+            legacy_json = Path("data") / "dashboard_metrics.json"
             data = {}
-            if os.path.exists(metrics_csv):
+            if metrics_csv.exists():
                 try:
                     df = pd.read_csv(metrics_csv)
                     if not df.empty:
@@ -115,16 +124,49 @@ def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) 
                         {"trace_id": trace_id, "stage": "metrics_csv_read", "error": str(e)},
                         trace_id=trace_id,
                     )
-            elif os.path.exists(metrics_json):
+            elif metrics_json.exists():
                 try:
                     import json
 
-                    with open(metrics_json, encoding="utf-8") as f:
+                    with metrics_json.open(encoding="utf-8") as f:
                         data = json.load(f)
                 except Exception as e:
                     audit_logger.log(
                         "ui_data_adapter",
                         {"trace_id": trace_id, "stage": "metrics_json_read", "error": str(e)},
+                        trace_id=trace_id,
+                    )
+            elif legacy_csv.exists():
+                audit_logger.log(
+                    "ui_data_adapter",
+                    {"trace_id": trace_id, "stage": "legacy_metrics_csv_path_used", "path": str(legacy_csv)},
+                    trace_id=trace_id,
+                )
+                try:
+                    df = pd.read_csv(legacy_csv)
+                    if not df.empty:
+                        data = df.iloc[0].to_dict()
+                except Exception as e:
+                    audit_logger.log(
+                        "ui_data_adapter",
+                        {"trace_id": trace_id, "stage": "legacy_metrics_csv_read", "error": str(e)},
+                        trace_id=trace_id,
+                    )
+            elif legacy_json.exists():
+                audit_logger.log(
+                    "ui_data_adapter",
+                    {"trace_id": trace_id, "stage": "legacy_metrics_json_path_used", "path": str(legacy_json)},
+                    trace_id=trace_id,
+                )
+                try:
+                    import json
+
+                    with legacy_json.open(encoding="utf-8") as f:
+                        data = json.load(f)
+                except Exception as e:
+                    audit_logger.log(
+                        "ui_data_adapter",
+                        {"trace_id": trace_id, "stage": "legacy_metrics_json_read", "error": str(e)},
                         trace_id=trace_id,
                     )
         metrics = DashboardMetrics(
@@ -154,7 +196,7 @@ def get_stock_pool_overview(
     """获取股票池概览
 
     - 支持fetcher() -> DataFrame 自定义数据源
-    - 默认尝试读取 data/stock_pool.csv
+    - 默认尝试读取 temp/ui/stock_pool.csv（兼容旧路径）
     - 空状态时返回空列的DataFrame 便于UI接口污染/判断
     """
     columns = ["股票代码", "股票名称", "价格", "涨跌幅", "市值"]
@@ -166,10 +208,17 @@ def get_stock_pool_overview(
             return _ensure_columns(df, columns)
         except Exception:
             return pd.DataFrame(columns=columns)
-    default_path = os.path.join("data", "stock_pool.csv")
-    if os.path.exists(default_path):
+    default_path = _ui_artifacts_root() / "stock_pool.csv"
+    legacy_path = Path("data") / "stock_pool.csv"
+    if default_path.exists():
         try:
             df = pd.read_csv(default_path)
+            return _ensure_columns(df, columns)
+        except Exception:
+            return pd.DataFrame(columns=columns)
+    if legacy_path.exists():
+        try:
+            df = pd.read_csv(legacy_path)
             return _ensure_columns(df, columns)
         except Exception:
             return pd.DataFrame(columns=columns)
@@ -183,7 +232,7 @@ def get_recent_trades(
     """获取近期交易记录
 
     - 支持fetcher() -> DataFrame
-    - 默认尝试读取 data/trades/recent_trades.csv
+    - 默认尝试读取 temp/ui/trades/recent_trades.csv（兼容旧路径）
     - 空状态时返回空列的DataFrame
     """
     columns = ["时间", "股票", "操作", "价格", "数量"]
@@ -195,10 +244,17 @@ def get_recent_trades(
             return _ensure_columns(df, columns)
         except Exception:
             return pd.DataFrame(columns=columns)
-    default_path = os.path.join("data", "trades", "recent_trades.csv")
-    if os.path.exists(default_path):
+    default_path = _ui_artifacts_root() / "trades" / "recent_trades.csv"
+    legacy_path = Path("data") / "trades" / "recent_trades.csv"
+    if default_path.exists():
         try:
             df = pd.read_csv(default_path)
+            return _ensure_columns(df, columns)
+        except Exception:
+            return pd.DataFrame(columns=columns)
+    if legacy_path.exists():
+        try:
+            df = pd.read_csv(legacy_path)
             return _ensure_columns(df, columns)
         except Exception:
             return pd.DataFrame(columns=columns)

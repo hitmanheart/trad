@@ -25,7 +25,7 @@ import pandas as pd
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, "/app")
 
-from config.data_config import get_data_config
+from config.path_manager import get_path_manager
 from share.types import DataType
 from trad_data.metadata.unified_data_meta_manager import (
     UnifiedDataGap,
@@ -310,8 +310,7 @@ class StockDataMetaManager(UnifiedDataMetaManager):
         if directories:
             return Path(directories[0])
         # 返回默认目录
-        data_config = get_data_config()
-        return Path(data_config.get("stock_data_root", "/app/trad_data/unified/raw/stock"))
+        return get_path_manager().get_data_dir("raw/stock")
 
     def scan_data_files(self) -> list[Path]:
         """扫描数据文件（实现抽象方法）
@@ -397,8 +396,7 @@ class FundDataMetaManager(UnifiedDataMetaManager):
         """获取基金数据目录路径（实现抽象方法）"""
         if self.data_dir:
             return Path(self.data_dir)
-        data_config = get_data_config()
-        return Path(data_config.get("fund_data_root", "/app/trad_data/unified/raw/fund"))
+        return get_path_manager().get_data_dir("raw/fund")
 
     def get_data_directories(self) -> list[str]:
         """获取基金数据目录列表"""
@@ -522,8 +520,7 @@ class IndexDataMetaManager(UnifiedDataMetaManager):
         """获取指数数据目录路径（实现抽象方法）"""
         if self.data_dir:
             return Path(self.data_dir)
-        data_config = get_data_config()
-        return Path(data_config.get("index_data_root", "/app/trad_data/unified/raw/index"))
+        return get_path_manager().get_data_dir("raw/index")
 
     def get_data_directories(self) -> list[str]:
         """获取指数数据目录列表"""

@@ -8,10 +8,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from config.path_manager import PathManager
+from config.path_manager import get_path_manager
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
+from zinfra.logging.log_config import get_logger
 
 from .config_manager import ConfigManager
+
+logger = get_logger(__name__)
 
 # 默认数据配置
 DEFAULT_DATA_CONFIG = {
@@ -85,8 +88,9 @@ DEFAULT_DATA_CONFIG = {
             "debug_mode": True,
             "log_level": "DEBUG",
             "cache_enabled": False,
-            "data_root": tempfile.mkdtemp(prefix="test_data_"),
-            "metadata_root": tempfile.mkdtemp(prefix="test_metadata_"),
+            # lazy-created in _load_config() to avoid import-time side effects
+            "data_root": None,
+            "metadata_root": None,
         },
         "production": {"debug_mode": False, "log_level": "INFO", "cache_enabled": True},
     },
@@ -126,6 +130,12 @@ class DataConfigManager:
             env_config = config["environment"][current_env]
             config.update(env_config)
 
+        if current_env == "testing":
+            if config.get("data_root") is None:
+                config["data_root"] = tempfile.mkdtemp(prefix="test_data_")
+            if config.get("metadata_root") is None:
+                config["metadata_root"] = tempfile.mkdtemp(prefix="test_metadata_")
+
         # 尝试从配置管理器获取额外配置
         config_manager = self._get_config_manager()
         if config_manager:
@@ -143,7 +153,7 @@ class DataConfigManager:
                         if key.endswith("_root") or key.endswith("_dir"):
                             config[key] = value
             except Exception as e:
-                print(f"Warning: Failed to load config from ConfigManager: {e}")
+                logger.warning("Failed to load config from ConfigManager: %s", e)
 
         # 基于路径 SSOT 补齐默认路径（避免散落默认值与 data/ 复活）
         # testing 环境保持原有临时目录策略，避免污染真实数据目录
@@ -168,9 +178,6 @@ class DataConfigManager:
 
         # 从环境变量覆盖配置（非路径项）
         self._apply_env_overrides(config)
-
-        # 确保路径存在
-        self._ensure_paths_exist(config)
 
         self._config = config
         return config
@@ -199,8 +206,10 @@ class DataConfigManager:
                 else:
                     config[config_key] = env_value
 
-    def _ensure_paths_exist(self, config: dict[str, Any]) -> None:
-        """确保配置的路径存在"""
+    def ensure_paths_exist(self, config: dict[str, Any] | None = None) -> None:
+        """显式确保配置的路径存在（避免加载期副作用）。"""
+        if config is None:
+            config = self._load_config()
         path_keys = ["metadata_root", "metadata_storage_root", "cache_root"]
 
         for key in path_keys:
@@ -209,7 +218,7 @@ class DataConfigManager:
                 try:
                     path.mkdir(parents=True, exist_ok=True)
                 except Exception as e:
-                    print(f"Warning: Failed to create directory {path}: {e}")
+                    logger.warning("Failed to create directory %s: %s", path, e)
 
     def get_config(self) -> dict[str, Any]:
         """获取完整的数据配置"""
@@ -239,7 +248,7 @@ class DataConfigManager:
         """获取元数据根目录（委托 PathManager，失败兜底旧值）"""
         config = self._load_config()
         try:
-            return str(PathManager().get_metadata_dir())
+            return str(get_path_manager().get_metadata_dir())
         except Exception:
             return config.get("metadata_root", "/app/trad_data/metadata")
 
@@ -346,6 +355,11 @@ def is_quality_check_enabled() -> bool:
 def reload_data_config() -> None:
     """重新加载数据配置"""
     _data_config_manager.reload()
+
+
+def ensure_data_paths_exist() -> None:
+    """显式创建数据相关目录（避免加载期副作用）。"""
+    _data_config_manager.ensure_paths_exist()
 
 
 # 向后兼容的别名

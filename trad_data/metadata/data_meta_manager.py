@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from config.path_manager import PathManager
+from config.path_manager import get_path_manager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zservices.events import MetadataUpdateEvent, UnifiedQueueProcessor
 from zservices.events.fingerprint_manager import FingerprintManager
@@ -89,7 +89,7 @@ class DataMetaManager(UnifiedBaseManager):
             base_metadata_dir = self.get_config_value("metadata_root")
         if not base_metadata_dir:
             # 统一走 PathManager 真源（TRAD_DATA_ROOT）
-            base_metadata_dir = str(PathManager().get_metadata_dir())
+            base_metadata_dir = str(get_path_manager().get_metadata_dir())
 
         self.metadata_dir = Path(base_metadata_dir) / data_type
         self.metadata_dir.mkdir(parents=True, exist_ok=True)

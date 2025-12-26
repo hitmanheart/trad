@@ -12,7 +12,7 @@ import os
 import pandas as pd
 from zservices.services.unified_data_status_service import unified_data_status_service
 
-from config.path_manager import PathManager
+from config.path_manager import get_path_manager
 from trad_data.metadata.manager_factory import MetaManagerFactory
 from zservices.services.gap_analysis_service import (  # type: ignore[attr-defined]
     get_gap_analysis_service,
@@ -25,7 +25,7 @@ def investigate_path_consistency():
 
     try:
         # 1. 获取各服务的路径配置
-        path_manager = PathManager()
+        path_manager = get_path_manager()
         gap_service = get_gap_analysis_service()
 
         print("\n1. 路径配置对比:")
@@ -83,7 +83,7 @@ def investigate_data_ground_truth():
     print("\n=== 地面真值数据调研 ===")
 
     try:
-        path_manager = PathManager()
+        path_manager = get_path_manager()
         data_root = path_manager.get_data_dir()
 
         # 1. 统计实际文件数量和大小
@@ -215,7 +215,7 @@ def investigate_system_vs_ground_truth():
         # 2. 地面真值验证
         print("\n2. 地面真值验证:")
 
-        path_manager = PathManager()
+        path_manager = get_path_manager()
         data_root = path_manager.get_data_dir()
         stock_daily_dir = os.path.join(data_root, "stock", "daily")
 
