@@ -115,7 +115,7 @@ class LRUStrategy(CacheStrategyBase):
 
     def __init__(self, config: CacheConfig):
         super().__init__(config)
-        self.access_order = OrderedDict()
+        self.access_order: OrderedDict[str, bool] = OrderedDict()
 
     def should_evict(self, entries: dict[str, CacheEntry]) -> list[str]:
         """LRU驱逐策略"""
@@ -226,10 +226,10 @@ class AdaptiveStrategy(CacheStrategyBase):
 
     def __init__(self, config: CacheConfig):
         super().__init__(config)
-        self.hit_rate_window = []
-        self.window_size = 100
-        self.current_strategy = LRUStrategy(config)
-        self.strategy_performance = defaultdict(list)
+        self.hit_rate_window: list[float] = []
+        self.window_size: int = 100
+        self.current_strategy: CacheStrategyBase = LRUStrategy(config)
+        self.strategy_performance: dict[str, list[float]] = defaultdict(list)
 
     def should_evict(self, entries: dict[str, CacheEntry]) -> list[str]:
         """自适应驱逐策略"""
@@ -283,7 +283,7 @@ class CacheStrategyManager:
         self._configs: dict[str, CacheConfig] = {}
 
         # 策略工厂
-        self._strategy_factories = {
+        self._strategy_factories: dict[CacheStrategy, type[CacheStrategyBase]] = {
             CacheStrategy.LRU: LRUStrategy,
             CacheStrategy.LFU: LFUStrategy,
             CacheStrategy.FIFO: FIFOStrategy,
