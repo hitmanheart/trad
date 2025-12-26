@@ -413,9 +413,9 @@ class DataPreprocessing:
                 elif method == "drop":
                     result_data = result_data.dropna(subset=[col])
                 elif method == "mean":
-                    result_data[col] = result_data[col].fillna(result_data[col].mean())
+                    result_data[col] = result_data[col].fillna(result_data[col].mean(skipna=True))
                 elif method == "median":
-                    result_data[col] = result_data[col].fillna(result_data[col].median())
+                    result_data[col] = result_data[col].fillna(result_data[col].median(skipna=True))
 
             return result_data
 
