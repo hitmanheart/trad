@@ -11,12 +11,12 @@ import threading
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Deque
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from config.path_service import get_path_service
+from config.path_manager import get_path_manager
 from share.tasks.task_scheduler import BaseTaskScheduler
 from share.types import TaskStatus
 from zservices.governance.service_orchestrator import ServiceOrchestrator
@@ -88,7 +88,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
         history_dir = self.config.history_dir
         try:
             if history_dir == DEFAULT_HISTORY_DIR:
-                cache_root = get_path_service().get_cache_path("data")
+                cache_root = get_path_manager().get_cache_dir("data")
                 history_path = cache_root / "data_update_history"
             else:
                 history_path = Path(history_dir)
@@ -97,7 +97,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
 
         history_path.mkdir(parents=True, exist_ok=True)
         self.config.history_dir = str(history_path)
-        self.task_queues = {
+        self.task_queues: dict[TaskPriority, Deque[DataUpdateTask]] = {
             TaskPriority.EMERGENCY: deque(),
             TaskPriority.HIGH: deque(),
             TaskPriority.NORMAL: deque(),
@@ -1635,6 +1635,7 @@ class DataUpdateScheduler(BaseTaskScheduler):
 
         return execute_stock_selection(self, task, trace_id)
 
+    @staticmethod
     def _json_safe(value: Any) -> Any:
         if value is None:
             return None

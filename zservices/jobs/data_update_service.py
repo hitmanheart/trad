@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from zinfra.base.audit import audit_logger, generate_trace_id
 
@@ -29,6 +30,8 @@ class DataUpdateService:
         self.dsm = data_source_manager
         self.data_cache = data_cache
         self.service_orchestrator = service_orchestrator
+        # 运行期可由 orchestrator 注入；默认 None 以避免 attr 缺失
+        self.system_status: Any | None = None
 
     # ---------------------------- 对外接口(核心测试点) ----------------------------
     def execute_plan(

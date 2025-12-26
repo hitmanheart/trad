@@ -137,6 +137,22 @@ class PathManager:
         base_dir.mkdir(parents=True, exist_ok=True)
         return base_dir
 
+    def get_runtime_dir(self, subdir: str | None = None) -> Path:
+        """获取运行期目录（runtime_data）。用于写入快照/回放事实/轻量开关配置等。"""
+        if self._in_docker:
+            base_dir = Path("/app/runtime_data")
+        else:
+            base_dir = self._project_root / "runtime_data"
+
+        if self._is_testing:
+            base_dir = base_dir / "test"
+
+        if subdir:
+            base_dir = base_dir / subdir
+
+        base_dir.mkdir(parents=True, exist_ok=True)
+        return base_dir
+
     def get_processed_data_dir(self) -> Path:
         """获取处理后数据目录路径
 
@@ -356,6 +372,7 @@ class PathManager:
             "data_dir": str(self.get_data_dir()),
             "temp_dir": str(self.get_temp_dir()),
             "cache_dir": str(self.get_cache_dir()),
+            "runtime_dir": str(self.get_runtime_dir()),
             "config_dir": str(self.get_config_dir()),
             "log_dir": str(self.get_log_dir()),
             "model_dir": str(self.get_model_dir()),

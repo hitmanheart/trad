@@ -228,6 +228,18 @@ def _trigger_dependent_tasks(self, completed_task):
   - 运行：`docker compose exec -T app sh -lc "python tools/checks/check_path_conventions.py"`
   - 规则：检测 `/app/data`、`./data`/`"data/..."` 以及绕过 SSOT 读取 `DATA_DIR*` env 的行为（出现即视为严重回退）
 
+**PathService 删除计划（安全删除）**：
+- **目标**：最终可删除 `config/path_service.py`，并保证全仓库只消费一个入口：`config/path_manager.py:get_path_manager()`。
+- **影响面（已验证）**：业务/服务代码已完成迁移，不再直接 `import config.path_service`；保留文件仅作为薄委托/兼容面。
+- **删除前停止条件**：
+  - `grep -R "config.path_service"`（仅限 `*.py`）在仓库内无命中（除 `config/path_service.py` 本身）。
+  - `docker compose exec -T app sh -lc "python tools/checks/check_path_conventions.py"` 全绿。
+- **分阶段执行**：
+  - Phase 1：迁移所有调用点到 `get_path_manager()`（已完成）。
+  - Phase 2：移除测试/脚本中对 PathService 的硬依赖（已完成：测试重置逻辑改为 reset_path_manager）。
+  - Phase 3：执行删除：`git rm config/path_service.py`（需要明确确认后再做）。
+- **回滚**：默认 `git revert HEAD`。
+
 ### 快速启动
 ```bash
 # 启动所有服务 (MongoDB, Redis, and the main application)

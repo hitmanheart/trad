@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from config.path_service import get_runtime_dir
+from config.path_manager import get_path_manager
 
 """Scheduler settings service for DataUpdateScheduler.
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 # 当前文件位于 zservices/jobs/data_update_scheduler/ 下，向上三级为项目根目录
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-SETTINGS_PATH = Path(get_runtime_dir("system_scheduler_settings.json"))
+SETTINGS_PATH = get_path_manager().get_runtime_dir("system_scheduler_settings.json")
 
 _DEFAULT_SETTINGS: dict[str, Any] = {"enable_daily_scheduler": True}
 

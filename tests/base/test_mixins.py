@@ -25,7 +25,6 @@ class SingletonResetMixin:
         "zservices.data.gap_analysis_service.GapAnalysisService",
         "services.validation.validation_service_factory.ValidationServiceFactory",
         "config.time_window_config.TimeWindowConfig",
-        "config.path_service.PathService",
         "config.path_config.PathConfig",
         "services.error_status_handler.ErrorStatusHandler",
         "trad_data.loader.data_loader.DataLoader",
@@ -46,6 +45,12 @@ class SingletonResetMixin:
                     cls._instance = None
 
                 # 处理特殊的单例模块
+                # 注：部分模块的“单例”是模块级变量（不在 class 上），需调用对应 reset_* 函数。
+                if hasattr(module, "reset_path_manager") and callable(getattr(module, "reset_path_manager")):
+                    module.reset_path_manager()
+                if hasattr(module, "reset_path_config") and callable(getattr(module, "reset_path_config")):
+                    module.reset_path_config()
+
                 if hasattr(cls, "_unified_mapper_instance"):
                     cls._unified_mapper_instance = None
                 if hasattr(cls, "_gap_analysis_service_instance"):
