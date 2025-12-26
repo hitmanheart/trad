@@ -346,7 +346,7 @@ class ConfigManager:
                 default_config = RoleSpecificConfig(
                     role_type=RoleType(role_type) if isinstance(role_type, str) else role_type,
                     risk_tolerance=0.5,
-                    holding_period_preference=30,
+                    holding_period_preference="30",
                 )
                 # 转换为字典格式
                 moe_config["role_configs"][role_type] = {
@@ -371,7 +371,7 @@ class ConfigManager:
                 temp_config = RoleSpecificConfig(
                     role_type=role_config["role_type"],
                     risk_tolerance=role_config["risk_tolerance"],
-                    holding_period_preference=role_config["holding_period_preference"],
+                    holding_period_preference=str(role_config["holding_period_preference"]),
                     feature_importance_weights=role_config.get("feature_importance_weights", {}),
                     evaluation_metrics_weights=role_config.get("evaluation_metrics_weights", {}),
                     model_complexity_preference=role_config.get(

@@ -323,7 +323,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
 
         try:
             # 最小可运行实现：创建基础训练结果
-            metrics = {
+            metrics: dict[str, float | int | bool] = {
                 "train_loss": 0.1,  # 占位值，实际应从训练中获得
                 "val_loss": 0.12,
                 "train_accuracy": 0.85,
@@ -333,7 +333,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             }
 
             # 模拟训练历史
-            history = {
+            history: dict[str, list[float]] = {
                 "train_loss": [0.5 - i * 0.01 for i in range(10)],  # 模拟损失下降
                 "val_loss": [0.52 - i * 0.01 for i in range(10)],
                 "train_accuracy": [0.6 + i * 0.025 for i in range(10)],  # 模拟准确率提升
@@ -354,6 +354,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             return TrainingResult(
                 success=False,
                 metrics={"error": str(e)},
+                history={},
                 metadata={"engine_type": "trend", "training_mode": "sl"},
             )
 
