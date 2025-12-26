@@ -10,10 +10,11 @@ from __future__ import annotations
 import logging
 import warnings
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+from pandas import Series
 
 from share.contracts.evaluation_contracts import (
     EvaluationConfig,
@@ -436,10 +437,11 @@ class UnifiedTrainingEvaluator:
     def get_evaluation_summary(self, results: dict[str, EvaluationResult]) -> pd.DataFrame:
         rows = []
         for name, res in results.items():
-            if res is None or not getattr(res, "performance_metrics", None):
+            perf = res.performance_metrics if res is not None else None
+            if perf is None:
                 metrics = {}
             else:
-                metrics = res.performance_metrics.to_dict()
+                metrics = perf.to_dict()
             rows.append({"model": name, **metrics})
         return pd.DataFrame(rows)
 
