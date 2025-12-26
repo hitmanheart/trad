@@ -6,7 +6,7 @@
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -627,12 +627,12 @@ class RiskMetrics:
             if drawdown_periods.sum() > 0:
                 # 找到最大回撤的位置（使用整数位置，避免重复索引导致 slice）
                 max_dd_label = drawdown.idxmin()
-                max_dd_pos = int(drawdown.index.get_loc(max_dd_label))
+                max_dd_pos = int(cast(int, drawdown.index.get_indexer([max_dd_label])[0]))
 
                 before_dd = drawdown.iloc[: max_dd_pos + 1]
                 zeros_before = before_dd[before_dd == 0]
                 drawdown_start_label = zeros_before.index[-1] if len(zeros_before) > 0 else drawdown.index[0]
-                drawdown_start_pos = int(drawdown.index.get_loc(drawdown_start_label))
+                drawdown_start_pos = int(cast(int, drawdown.index.get_indexer([drawdown_start_label])[0]))
 
                 after_dd = drawdown.iloc[max_dd_pos:]
                 recovery_idx = after_dd[after_dd >= 0].index
