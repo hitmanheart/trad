@@ -298,8 +298,8 @@ class UnifiedTrainingEvaluator:
         )
         recovery_factor = float(total_return / (abs(max_drawdown) + 1e-9)) if max_drawdown != 0 else 0.0
         stability_score = float(max(0.0, 1.0 - abs(max_drawdown)))
-        skewness = float(numeric_returns.skew()) if len(numeric_returns) > 2 else 0.0
-        kurtosis = float(numeric_returns.kurtosis()) if len(numeric_returns) > 3 else 0.0
+        skewness = float(cast(float, numeric_returns.skew())) if len(numeric_returns) > 2 else 0.0
+        kurtosis = float(cast(float, numeric_returns.kurtosis())) if len(numeric_returns) > 3 else 0.0
 
         return {
             "total_return": total_return,
