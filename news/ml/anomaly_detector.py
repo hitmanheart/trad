@@ -66,7 +66,7 @@ class NewsAnomalyDetector:
         self.scaler = StandardScaler()
         self.pca = PCA(n_components=0.95)
         self.feature_extractor = NewsFeatureExtractor()
-        self.history_buffer = deque(maxlen=1000)
+        self.history_buffer: deque[dict] = deque(maxlen=1000)
         self.is_fitted = False
 
     def fit(self, training_data: list[dict]) -> None:
@@ -165,9 +165,10 @@ class RealTimeAnomalyMonitor:
         self.window_size = window_size
         self.update_frequency = update_frequency
         self.detector = NewsAnomalyDetector()
-        self.current_window = deque(maxlen=window_size)
-        self.anomaly_history = deque(maxlen=1000)
+        self.current_window: deque[dict] = deque(maxlen=window_size)
+        self.anomaly_history: deque[dict[str, Any]] = deque(maxlen=1000)
         self.last_update = datetime.now()
+        self.history_buffer: deque[dict] = deque(maxlen=window_size)
 
     def add_news(self, news_item: dict) -> dict | None:
         """添加新闻并检测异常"""
@@ -207,18 +208,16 @@ class RealTimeAnomalyMonitor:
 
     def get_anomaly_statistics(self) -> dict[str, Any]:
         """获取异常统计"""
-        stats = {
+        stats: dict[str, Any] = {
             "total_anomalies": len(self.anomaly_history),
             "anomaly_types": {},
             "severity_distribution": {},
         }
         for anomaly in self.anomaly_history:
-            stats["anomaly_types"][anomaly["anomaly_type"]] = (
-                stats["anomaly_types"].get(anomaly["anomaly_type"], 0) + 1
-            )
-            stats["severity_distribution"][anomaly["severity"]] = (
-                stats["severity_distribution"].get(anomaly["severity"], 0) + 1
-            )
+            anomaly_type = anomaly.get("anomaly_type", "unknown")
+            severity = anomaly.get("severity", "unknown")
+            stats["anomaly_types"][anomaly_type] = stats["anomaly_types"].get(anomaly_type, 0) + 1
+            stats["severity_distribution"][severity] = stats["severity_distribution"].get(severity, 0) + 1
         return stats
 
 

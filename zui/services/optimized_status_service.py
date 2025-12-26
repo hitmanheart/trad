@@ -11,7 +11,7 @@ import asyncio
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Callable
 
 from zinfra.logging import get_logger
 
@@ -87,8 +87,8 @@ class OptimizedStatusService:
         self._cache_timestamps: dict[str, float] = {}
 
         # 订阅者管理
-        self._subscribers: dict[str, list[callable]] = {}
-        self._type_subscribers: dict[StatusType, list[callable]] = {}
+        self._subscribers: dict[str, list[Callable[[StatusInfo], None]]] = {}
+        self._type_subscribers: dict[StatusType, list[Callable[[StatusInfo], None]]] = {}
 
         # 异步任务管理
         self._update_queue: asyncio.Queue = asyncio.Queue()
@@ -365,7 +365,7 @@ class OptimizedStatusService:
 
     def subscribe(
         self,
-        callback: callable,
+        callback: Callable[[StatusInfo], None],
         status_id: str | None = None,
         status_type: StatusType | None = None,
     ) -> str:

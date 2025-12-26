@@ -222,20 +222,23 @@ def evaluate_and_maybe_promote_candidate_generation(
         vals: list[float] = []
         for item in per_day:
             for m in _safe_dict(item.get("by_trader")).values():
+                j = _safe_dict(m).get("jaccard")
+                if j is None:
+                    continue
                 try:
-                    vals.append(float(_safe_dict(m).get("jaccard")))
+                    vals.append(float(j))
                 except Exception:
                     continue
         if vals:
             avg_jaccard = sum(vals) / len(vals)
 
-    metrics: dict[str, Any] = {
-        "sample_count": sample_count,
-        "avg_jaccard": avg_jaccard,
-        "window_start": start.isoformat(),
-        "window_end": as_of.isoformat(),
-        "per_day": per_day,
-    }
+        metrics: dict[str, Any] = {
+            "sample_count": sample_count,
+            "avg_jaccard": avg_jaccard,
+            "window_start": start.isoformat(),
+            "window_end": as_of.isoformat(),
+            "per_day": per_day,
+        }
     evidence: dict[str, Any] = {
         "env_tag": str(env_tag),
         "as_of_date": str(as_of_date),

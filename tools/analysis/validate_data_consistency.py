@@ -16,7 +16,9 @@ from zservices.unified_data_status_service import unified_data_status_service
 
 from config.path_manager import get_path_manager
 from share.types import DataType
-from zservices.services.gap_analysis_service import get_gap_analysis_service
+from zservices.services.gap_analysis_service import (  # type: ignore[attr-defined]
+    get_gap_analysis_service,
+)
 
 
 def get_sample_symbols():

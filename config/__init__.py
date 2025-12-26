@@ -17,6 +17,7 @@
 """
 
 # 导入新的统一配置系统
+from . import unified_config_v2 as unified_config_v2  # noqa: F401
 from .unified_config_v2 import (
     BacktestConfig,
     DatabaseConfig,
@@ -26,13 +27,10 @@ from .unified_config_v2 import (
     StrategyConfig,
     SystemConfig,
     TrainingConfig,
-    # 配置数据类
     UnifiedConfig,
-    # 配置管理器
     UnifiedConfigManagerV2,
     get_backtest_config,
     get_cache_config,
-    # 向后兼容函数
     get_config,
     get_config_value,
     get_data_source_config,
@@ -45,7 +43,6 @@ from .unified_config_v2 import (
     get_system_config,
     get_training_config,
     get_tushare_config,
-    # 主要访问函数
     get_unified_config,
 )
 
@@ -54,7 +51,7 @@ try:
     from .config_manager import ConfigManager
 except ImportError:
     # 如果旧的ConfigManager不存在，使用UnifiedConfigManagerV2作为替代
-    ConfigManager = UnifiedConfigManagerV2
+    ConfigManager = UnifiedConfigManagerV2  # type: ignore[assignment]
 
 
 # 向后兼容函数

@@ -149,7 +149,7 @@ class ConstantSlippageModel(ISlippageModel):
         self.slippage_bps: float = float(cfg.get("slippage_bps", 0.0))
 
     def calculate_slippage(self, order: IOrder, market_data: dict[str, Any]) -> float:
-        price = float(order.limit_price)
+        price = float(order.limit_price or 0.0)
         offset = price * (self.slippage_bps / 10000.0)
         side = str(getattr(order, "side", "")).lower()
         if side == "sell":
@@ -201,7 +201,7 @@ class PaperTradingPortfolio:
         asset_id = trade.order.asset_id
         qty = float(trade.executed_quantity)
         price = float(trade.executed_price)
-        fee = float(trade.fees)
+        fee = float(trade.fees or 0.0)
         side = trade.order.side.lower()
         if side == "buy":
             self.cash -= qty * price + fee
@@ -308,9 +308,9 @@ class PaperTradingVenue:
             return None
         upper = prev * 1.1
         lower = prev * 0.9
-        if order.side == "buy" and order.limit_price > upper + 1e-8:
+        if order.side == "buy" and order.limit_price is not None and order.limit_price > upper + 1e-8:
             return "Order price exceeds price limit"
-        if order.side == "sell" and order.limit_price < lower - 1e-8:
+        if order.side == "sell" and order.limit_price is not None and order.limit_price < lower - 1e-8:
             return "Order price exceeds price limit"
         return None
 
@@ -329,8 +329,9 @@ class PaperTradingVenue:
                 self.orders[order.order_id] = order
                 return order.order_id
 
+        base_price = order.limit_price or 0.0
         price_offset = self.slippage_model.calculate_slippage(order, {})
-        exec_price = round(order.limit_price + price_offset, 4)
+        exec_price = round(base_price + price_offset, 4)
 
         trade = PaperTradingTrade(
             order=order,

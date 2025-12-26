@@ -128,6 +128,9 @@ class AsyncDownloadExtension:
                 if isinstance(result, Exception):
                     self.logger.error(f"Batch failed: {result}")
                     continue
+                if not isinstance(result, dict):
+                    self.logger.error(f"Unexpected batch result type: {type(result)}")
+                    continue
 
                 completed.extend(result.get("completed", []))
                 failed.extend(result.get("failed", []))
@@ -194,12 +197,15 @@ class AsyncDownloadExtension:
                     kwargs
                 )
 
+                failed_symbols = getattr(result, "failed_symbols", [])
+                if not isinstance(failed_symbols, list):
+                    failed_symbols = []
                 return {
                     "completed": [
                         symbol for symbol in batch
-                        if symbol not in result.failed_symbols
+                        if symbol not in failed_symbols
                     ],
-                    "failed": result.failed_symbols
+                    "failed": failed_symbols,
                 }
 
             except Exception as e:
@@ -240,22 +246,23 @@ class AsyncDownloadExtension:
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         # 处理异常
-        processed_results = []
+        processed_results: list[DownloadResult] = []
         for i, result in enumerate(results):
-            if isinstance(result, Exception):
-                self.logger.error(f"Request {i} failed: {result}")
-                processed_results.append(
-                    DownloadResult(
-                        status=DownloadStatus.FAILED,
-                        data_type=download_requests[i].data_type.value,
-                        total_symbols=len(download_requests[i].symbols),
-                        completed_symbols=0,
-                        failed_symbols=download_requests[i].symbols,
-                        error_message=str(result)
-                    )
-                )
-            else:
+            if isinstance(result, DownloadResult):
                 processed_results.append(result)
+                continue
+
+            self.logger.error(f"Request {i} failed: {result}")
+            processed_results.append(
+                DownloadResult(
+                    status=DownloadStatus.FAILED,
+                    data_type=download_requests[i].data_type.value,
+                    total_symbols=len(download_requests[i].symbols),
+                    completed_symbols=0,
+                    failed_symbols=download_requests[i].symbols,
+                    error_message=str(result)
+                )
+            )
 
         return processed_results
 

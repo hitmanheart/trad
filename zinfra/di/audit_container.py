@@ -31,6 +31,14 @@ class AuditServiceContainer:
         self.audit_logger = AuditLogger()
         self.logger.info("AuditServiceContainer初始化完成")
 
+    def register(
+        self, interface: type[T], implementation: type[T] | None = None, name: str | None = None, scope: str = "singleton"
+    ) -> "AuditServiceContainer":
+        """兼容注册入口，默认按单例注册；scope=transient 时走瞬态。"""
+        if scope == "transient":
+            return self.register_transient(interface, implementation or interface, name=name)
+        return self.register_singleton(interface, implementation or interface, name=name)
+
     def register_singleton(
         self,
         interface: type[T],

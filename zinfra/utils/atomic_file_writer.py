@@ -23,7 +23,7 @@ class AtomicFileWriter:
 
     def __init__(
         self,
-        target_path: str | Path = None,
+        target_path: str | Path | None = None,
         temp_dir: str | Path | None = None,
         backup: bool = False,
     ):
@@ -38,9 +38,9 @@ class AtomicFileWriter:
         self.logger = logging.getLogger(__name__)
         self.target_path = Path(target_path) if target_path else None
         # Set temp_dir based on target_path if not provided
-        if temp_dir:
-            self.temp_dir = Path(temp_dir)
-        elif self.target_path:
+        if temp_dir is not None:
+            self.temp_dir: Path | None = Path(temp_dir)
+        elif self.target_path is not None:
             self.temp_dir = self.target_path.parent
         else:
             self.temp_dir = None
@@ -49,8 +49,8 @@ class AtomicFileWriter:
         disable_backup = os.getenv("DISABLE_AUTO_BACKUP", "false").lower() == "true"
         self.backup = backup and not disable_backup
 
-        self.temp_file = None
-        self.backup_file = None
+        self.temp_file: Path | None = None
+        self.backup_file: Path | None = None
 
     @contextmanager
     def open(self, mode="w", encoding="utf-8", **kwargs):
@@ -364,7 +364,11 @@ class AtomicFileWriter:
             "created_time": stat_info.st_ctime,
         }
 
-    def validate_file_integrity(self, file_path: str, expected_content: str = None) -> bool:
+    def validate_file_integrity(
+        self,
+        file_path: str,
+        expected_content: str | None = None,
+    ) -> bool:
         """验证文件完整性
 
         Args:

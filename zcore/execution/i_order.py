@@ -29,6 +29,12 @@ class OrderStatus(Enum):
 class IOrder(ABC):
     """订单接口定义"""
 
+    order_id: str
+    asset_id: str
+    quantity: float
+    limit_price: float | None
+    side: str
+
     @abstractmethod
     def to_dict(self) -> dict[str, Any]:
         """将订单转换为字典"""

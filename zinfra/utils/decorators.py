@@ -7,6 +7,7 @@ import functools
 import logging
 import time
 from collections.abc import Callable
+from typing import Any
 
 from ..exceptions import TimeoutError as RetryError
 
@@ -84,8 +85,8 @@ class DecoratorUtils:
         Returns:
             Callable: 装饰器函数
         """
-        cache = {}
-        cache_keys = []
+        cache: dict[str, tuple[object, float]] = {}
+        cache_keys: list[str] = []
 
         def decorator(func: Callable) -> Callable:
             @functools.wraps(func)
@@ -223,7 +224,7 @@ class DecoratorUtils:
 
         return decorator
 
-    def singleton(self, cls: type) -> type:
+    def singleton(self, cls: type) -> Any:
         """单例装饰器
 
         Args:

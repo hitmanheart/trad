@@ -4,7 +4,7 @@
 """
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +13,7 @@ class RewardFunctionFactory:
     """奖励函数工厂"""
 
     # 预定义的奖励函数类映射
-    _FUNCTION_CLASSES = {}
+    _FUNCTION_CLASSES: dict[str, Any] = {}
 
     # 默认配置
     _DEFAULT_CONFIGS = {
@@ -180,19 +180,23 @@ class RewardFunctionFactory:
 
         preset_config = self._DEFAULT_CONFIGS[preset_name]
         # 创建简单的注册表对象
-        registry = {"functions": {}, "configs": {}, "register": self._registry_register}
+        registry: dict[str, Any] = {"functions": {}, "configs": {}, "register": self._registry_register}
 
         for func_name, func_config in preset_config.items():
             try:
                 # 推断函数类型
                 function_type = self._infer_function_type(func_name)
                 # 创建配置
+                weight_val = float(cast(float, func_config.get("weight", 1.0)))
+                parameters_val = func_config.get("parameters")
+                if not isinstance(parameters_val, dict):
+                    parameters_val = {}
                 config = self.create_config(
                     name=func_name,
                     function_type=function_type,
-                    weight=func_config["weight"],
-                    parameters=func_config["parameters"],
-                    enabled=func_config.get("enabled", True),
+                    weight=weight_val,
+                    parameters=parameters_val,
+                    enabled=bool(func_config.get("enabled", True)),
                 )
                 # 创建函数实例
                 function = self.create_function(function_type, config["parameters"])
@@ -244,13 +248,19 @@ class RewardFunctionFactory:
     ) -> Any:
         """使用自定义配置创建注册表"""
         # 创建简单的注册表对象
-        registry = {"functions": {}, "configs": {}, "register": self._registry_register}
+        registry: dict[str, Any] = {"functions": {}, "configs": {}, "register": self._registry_register}
         for config_data in function_configs:
             try:
                 # 解析配置
                 function_type = config_data["function_type"]
-                weight = config_data.get("weight", 1.0)
+                raw_weight = config_data.get("weight", 1.0)
+                try:
+                    weight = float(raw_weight)
+                except Exception:
+                    weight = 1.0
                 parameters = config_data.get("parameters", {})
+                if not isinstance(parameters, dict):
+                    parameters = {}
                 name = config_data.get("name", function_type)
                 # 创建配置
                 config = self.create_config(

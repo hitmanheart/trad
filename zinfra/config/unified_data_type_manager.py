@@ -157,10 +157,10 @@ class UnifiedDataTypeManager:
         self._trace_id = None
 
         # 核心类型集合（延迟初始化）
-        self._core_types: dict[Any, CoreTypeInfo] | None = None
+        self._core_types: dict[Any, CoreTypeInfo] = {}
 
         # 配置管理（延迟初始化）
-        self._configurations: dict[Any, DataTypeConfig] | None = None
+        self._configurations: dict[Any, DataTypeConfig] = {}
 
         # 路径管理器集成（延迟初始化）
         self._path_manager = None
@@ -453,7 +453,7 @@ class UnifiedDataTypeManager:
     def get_all_configs(self) -> dict[Any, DataTypeConfig]:  # dict[DataType, DataTypeConfig]
         """获取所有配置"""
         self._ensure_initialized()
-        return self._configs.copy()
+        return self._configurations.copy()
 
     def validate_config(self, data_type) -> list[str]:
         """验证数据类型配置
@@ -803,7 +803,7 @@ class UnifiedDataTypeManager:
     def get_type_mapping_summary(self) -> dict[str, Any]:
         """获取类型映射摘要"""
         self._ensure_initialized()
-        categories = {}
+        categories: dict[str, list[dict[str, Any]]] = {}
         for dt, info in self._core_types.items():
             if info.category not in categories:
                 categories[info.category] = []
@@ -836,7 +836,7 @@ class UnifiedDataTypeManager:
                 issues.append(f"核心类型{data_type}不是有效的DataType枚举")
 
         # 检查存储键的唯一性（对于主要类型）
-        storage_keys = {}
+        storage_keys: dict[str, Any] = {}
         for dt, info in self._core_types.items():
             if info.is_primary:
                 if info.storage_key in storage_keys:
@@ -894,7 +894,7 @@ class UnifiedDataTypeManager:
             Dict[str, Any]: 路径映射摘要信息
         """
         self._ensure_initialized()
-        summary = {
+        summary: dict[str, Any] = {
             "path_manager_available": False,
             "primary_type_paths": {},
             "path_consistency_issues": [],

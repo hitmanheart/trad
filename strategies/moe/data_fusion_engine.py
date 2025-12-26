@@ -33,10 +33,15 @@ class DataFusionEngine:
         # 融合权重配置
         default_weights = {"technical": 0.5, "fundamental": 0.3, "news": 0.2}
         weights_cfg = config.get("data_source_weights") or config.get("fusion_weights", {})
-        self.fusion_weights = weights_cfg if weights_cfg else default_weights
+        self.fusion_weights: dict[str, float] = (
+            {k: float(v) for k, v in weights_cfg.items()}
+            if weights_cfg
+            else default_weights
+        )
 
         # 数据源优先级
-        self.source_priority = config.get("source_priority", ["technical", "fundamental", "news"])
+        priority_cfg = config.get("source_priority", ["technical", "fundamental", "news"])
+        self.source_priority: list[str] = list(priority_cfg)
 
         # 降级策略配置
         self.fallback_enabled = config.get("fallback_enabled", True)
@@ -48,7 +53,7 @@ class DataFusionEngine:
         self,
         technical_features: dict[str, Any],
         fundamental_features: dict[str, Any],
-        news_features: dict[str, Any] = None,
+        news_features: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """融合多源特征数据
 
@@ -63,7 +68,7 @@ class DataFusionEngine:
         """
         try:
             # 初始化融合结果
-            fused_features = {
+            fused_features: dict[str, Any] = {
                 "technical": technical_features,
                 "fundamental": fundamental_features,
                 "fusion_timestamp": datetime.now().isoformat(),
@@ -74,14 +79,14 @@ class DataFusionEngine:
             }
 
             # 验证必需数据源
-            available_sources = []
+            available_sources: list[str] = []
             if technical_features:
                 available_sources.append("technical")
             if fundamental_features:
                 available_sources.append("fundamental")
 
             # 检查新闻数据质量
-            news_quality_passed = False
+            news_quality_passed: bool = False
             if news_features:
                 news_quality_passed = self.news_monitor.should_use_news_data(news_features)
                 if news_quality_passed:
@@ -136,12 +141,12 @@ class DataFusionEngine:
                 else 0.0,
                 "news_quality_passed": news_quality_passed,
             }
-            quality_values = [
-                fused_features["quality_metrics"]["technical_quality"],
-                fused_features["quality_metrics"]["fundamental_quality"],
+            quality_values: list[float] = [
+                float(fused_features["quality_metrics"]["technical_quality"]),
+                float(fused_features["quality_metrics"]["fundamental_quality"]),
             ]
             if news_features is not None:
-                quality_values.append(fused_features["quality_metrics"]["news_quality"])
+                quality_values.append(float(fused_features["quality_metrics"]["news_quality"]))
             fused_features["quality_metrics"]["overall_quality"] = float(np.mean(quality_values))
 
             logger.info(f"特征融合完成，使用数据源: {available_sources}")
@@ -171,7 +176,7 @@ class DataFusionEngine:
             融合后的特征字典
 
         """
-        fusion_result = {}
+        fusion_result: dict[str, Any] = {}
 
         # 动态调整权重
         adjusted_weights = self._adjust_fusion_weights(available_sources)
@@ -293,8 +298,8 @@ class DataFusionEngine:
             调整后的权重字典
 
         """
-        adjusted_weights = {}
-        total_original_weight = 0
+        adjusted_weights: dict[str, float] = {}
+        total_original_weight: float = 0.0
 
         # 计算可用数据源的原始权重总和
         for source in available_sources:
@@ -332,11 +337,11 @@ class DataFusionEngine:
             融合统计信息字典
 
         """
-        stats = {
-            "technical_feature_count": len(technical_features) if technical_features else 0,
-            "fundamental_feature_count": len(fundamental_features) if fundamental_features else 0,
-            "news_feature_count": len(news_features) if news_features else 0,
-            "total_feature_count": 0,
+        stats: dict[str, float] = {
+            "technical_feature_count": float(len(technical_features)) if technical_features else 0.0,
+            "fundamental_feature_count": float(len(fundamental_features)) if fundamental_features else 0.0,
+            "news_feature_count": float(len(news_features)) if news_features else 0.0,
+            "total_feature_count": 0.0,
         }
 
         stats["total_feature_count"] = (
@@ -357,7 +362,7 @@ class DataFusionEngine:
             if count > 0
         )
 
-        stats["source_coverage_rate"] = actual_sources / total_possible_sources
+        stats["source_coverage_rate"] = float(actual_sources) / float(total_possible_sources)
 
         return stats
 

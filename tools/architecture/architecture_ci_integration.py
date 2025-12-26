@@ -14,7 +14,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 
 class ArchitectureCIIntegration:
@@ -27,7 +27,14 @@ class ArchitectureCIIntegration:
         self.ci_dir.mkdir(parents=True, exist_ok=True)
 
         # CI configuration
-        self.config = {
+        class CIConfig(TypedDict):
+            fail_on_violations: bool
+            max_violations: int
+            min_health_score: int
+            fail_on_complexity: bool
+            max_complexity_functions: int
+
+        self.config: CIConfig = {
             "fail_on_violations": os.getenv("ARCH_FAIL_ON_VIOLATIONS", "false").lower() == "true",
             "max_violations": int(os.getenv("ARCH_MAX_VIOLATIONS", "0")),
             "min_health_score": int(os.getenv("ARCH_MIN_HEALTH_SCORE", "70")),
@@ -38,7 +45,7 @@ class ArchitectureCIIntegration:
     def run_ci_checks(self) -> dict[str, Any]:
         """Run CI architecture checks"""
         print("🚀 Starting architecture CI checks...")
-        results = {
+        results: dict[str, Any] = {
             "timestamp": datetime.now().isoformat(),
             "ci_config": self.config,
             "checks": {
@@ -52,13 +59,16 @@ class ArchitectureCIIntegration:
         }
 
         # Health assessment
-        results["checks"]["health_assessment"] = self._assess_health(results)
+        health = self._assess_health(results)
+        results["checks"]["health_assessment"] = health
 
         # Generate summary
         results["summary"] = self._generate_summary(results)
 
         # Determine CI status
-        results["ci_status"], results["exit_code"] = self._determine_ci_status(results)
+        ci_status, exit_code = self._determine_ci_status(results)
+        results["ci_status"] = ci_status
+        results["exit_code"] = exit_code
 
         # Save CI report
         ci_report_file = self.ci_dir / f"ci_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"

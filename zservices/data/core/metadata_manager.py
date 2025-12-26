@@ -8,6 +8,7 @@
 import json
 import logging
 from datetime import datetime
+from typing import Any
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -282,7 +283,7 @@ class MetadataManager:
         """
         storage_mode = self._get_storage_mode(data_type)
 
-        metadata = {
+        metadata: dict[str, Any] = {
             "data_type": data_type.value,
             "storage_mode": storage_mode,
             "version": "1.0",

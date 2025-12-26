@@ -217,7 +217,15 @@ def _trigger_dependent_tasks(self, completed_task):
 **服务依赖**：项目所需的 MongoDB 和 Redis 服务也通过 Docker Compose 进行管理。
 **服务启动**：项目依赖的服务通过 Docker Compose 进行管理。
 **日志系统**：统一集中式日志管理，所有日志输出到 `logs/` 目录
-**路径管理**：✅ **已完成** - 实现了统一的路径管理架构，支持环境感知的路径配置和自动映射
+**路径管理（SSOT）**：
+- **唯一定义源**：`zinfra/config/path_settings.py`（路径 SSOT；禁止绕过 SSOT 直接读取 `DATA_DIR/TRAD_DATA_DIR/TEST_DATA_DIR`）
+- **临时/可丢弃数据**：统一落到项目根 `temp/`（已在 `.gitignore` 中排除），禁止重新引入根 `data/` 或 `/app/data`
+- **缓存目录约定（统一）**：
+  - `UnifiedDataManager` 默认缓存：`temp/cache/unified_data_manager/`
+  - 其它已有缓存目录（如 `cache/`、`data_cache/`、`runtime_data/`）保持目录语义不变，但禁止再引入 `data/` 作为根
+- **漂移检测（强制）**：
+  - 运行：`docker compose exec -T app sh -lc "python tools/checks/check_path_conventions.py"`
+  - 规则：检测 `/app/data`、`./data`/`"data/..."` 以及绕过 SSOT 读取 `DATA_DIR*` env 的行为（出现即视为严重回退）
 
 ### 快速启动
 ```bash

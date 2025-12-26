@@ -502,7 +502,7 @@ def create_config_error(
     return ConfigurationError(message=message, config_key=config_key, config_value=config_value)
 
 
-def create_service_error(message: str, service_name: str, operation: str = None) -> ServiceError:
+def create_service_error(message: str, service_name: str, operation: str | None = None) -> ServiceError:
     """创建服务错误"""
     return ServiceError(message=message, service_name=service_name, operation=operation)
 
@@ -510,7 +510,7 @@ def create_service_error(message: str, service_name: str, operation: str = None)
 def create_timeout_error(
     message: str,
     timeout_seconds: float,
-    operation: str = None,
+    operation: str | None = None,
 ) -> TimeoutError:
     """创建超时错误"""
     return TimeoutError(message=message, timeout_seconds=timeout_seconds, operation=operation)

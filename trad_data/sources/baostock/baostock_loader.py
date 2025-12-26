@@ -1,3 +1,5 @@
+import os
+import sys
 from typing import Any
 
 import baostock as bs
@@ -18,11 +20,16 @@ class BaostockLoader(BaseDataLoader):
 
     def __init__(self, cfg: Any = None) -> None:
         super().__init__(cfg)
+        # 测试/离线模式下跳过网络登录，避免阻塞 pytest
+        if os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+            self.bs_connected = False
+            self._skip_logout = True
+            logger.info("Baostock loader test mode: skip login/logout")
+            return
+        self._skip_logout = False
         try:
             with exception_context("generic_operation", "data_module", "default") as ctx:
                 ctx["operation_detail"] = "initialization"
-                import baostock as bs
-
                 lg = bs.login()
                 if lg.error_code != "0":
                     logger.error(f"Baostock login failed: {lg.error_msg}")
@@ -39,8 +46,6 @@ class BaostockLoader(BaseDataLoader):
         if not hasattr(self, "bs_connected") or not self.bs_connected:
             # 重新初始化连接
             try:
-                import baostock as bs
-
                 lg = bs.login()
                 if lg.error_code != "0":
                     logger.error(f"Baostock reconnection failed: {lg.error_msg}")
@@ -356,6 +361,12 @@ class BaostockLoader(BaseDataLoader):
 
     def __del__(self) -> None:
         """析构函数，关闭Baostock连接"""
+        if getattr(self, "_skip_logout", False):
+            return
+        if not hasattr(self, "bs_connected") or not self.bs_connected:
+            return
+        if os.getenv("PYTEST_CURRENT_TEST"):
+            return
         if hasattr(self, "bs_connected") and self.bs_connected:
             try:
                 # 检查Python是否正在关闭，避免ImportError

@@ -565,7 +565,7 @@ def exception_context(
             data = load_data()
             ctx["result"] = data
     """
-    context = {
+    context: dict[str, Any] = {
         "operation": operation,
         "module": module,
         "category": category,

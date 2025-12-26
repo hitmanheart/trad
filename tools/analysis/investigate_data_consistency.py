@@ -14,7 +14,9 @@ from zservices.services.unified_data_status_service import unified_data_status_s
 
 from config.path_manager import PathManager
 from trad_data.metadata.manager_factory import MetaManagerFactory
-from zservices.services.gap_analysis_service import get_gap_analysis_service
+from zservices.services.gap_analysis_service import (  # type: ignore[attr-defined]
+    get_gap_analysis_service,
+)
 
 
 def investigate_path_consistency():

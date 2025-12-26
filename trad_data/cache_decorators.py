@@ -139,7 +139,7 @@ def cache_exception_handler(fallback_value: Any = None, log_errors: bool = True)
 
 
 @contextmanager
-def cache_operation_context(operation_name: str, key: str = None):
+def cache_operation_context(operation_name: str, key: str | None = None):
     """缓存操作上下文管理器
 
     提供统一的日志记录和性能监控上下文。

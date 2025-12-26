@@ -21,7 +21,7 @@ class VolumeBasedSlippageModel(ISlippageModel):
 
     def calculate_slippage(self, order: IOrder, market_data: dict[str, Any]) -> float:
         """基于平方根冲击的滑点价格偏移（绝对价格差）."""
-        base_price = float(order.limit_price)
+        base_price = float(order.limit_price or 0.0)
         qty = float(order.quantity)
         order_value = max(0.0, qty * base_price)
 

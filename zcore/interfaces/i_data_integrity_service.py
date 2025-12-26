@@ -22,9 +22,9 @@ class IntegrityIssue:
     level: str  # error, warning, info
     category: str  # file_missing, data_invalid, metadata_inconsistent, quality_low
     message: str  # 问题描述
-    symbol: str = None  # 相关股票代码
-    file_path: str = None  # 相关文件路径
-    details: dict = None  # 详细信息
+    symbol: str | None = None  # 相关股票代码
+    file_path: str | None = None  # 相关文件路径
+    details: dict[str, Any] | None = None  # 详细信息
 
 
 @dataclass
@@ -50,7 +50,7 @@ class IDataIntegrityService(ABC):
         symbols: list[str],
         data_type: str = "stock",
         level: IntegrityLevel = IntegrityLevel.STANDARD,
-        data_dir: str = None,
+        data_dir: str | None = None,
     ) -> IntegrityReport:
         """检查数据完整性
 
@@ -64,7 +64,7 @@ class IDataIntegrityService(ABC):
             完整性检查报告
 
         """
-
+        raise NotImplementedError
     @abstractmethod
     def validate_before_display_no_download(
         self,
@@ -81,3 +81,4 @@ class IDataIntegrityService(ABC):
             验证结果字典
 
         """
+        raise NotImplementedError

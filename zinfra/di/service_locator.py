@@ -18,7 +18,7 @@ class ServiceLocator:
 
     def __init__(self, container: Container):
         self._container = container
-        self._cache = {}
+        self._cache: dict[str, object] = {}
 
         # 为缓存统一契约测试提供兼容性
         try:
@@ -32,7 +32,7 @@ class ServiceLocator:
 
             cache_strategy_manager = get_cache_strategy_manager()
             cache_manager = cache_strategy_manager.get_cache_manager("service_locator")
-            self._cache_manager = CacheCompatibilityAdapter(cache_manager)
+            self._cache_manager: CacheCompatibilityAdapter | None = CacheCompatibilityAdapter(cache_manager)
         except (ImportError, ModuleNotFoundError, AttributeError):
             # 如果导入失败，设置为None
             self._cache_manager = None
@@ -98,7 +98,9 @@ class ServiceLocator:
         Returns:
             是否已注册
         """
-        return self._container.is_registered(service_type, name)
+        if hasattr(self._container, "is_registered"):
+            return self._container.is_registered(service_type, name)  # type: ignore[call-arg,attr-defined]
+        return False
 
     def get_cached(self, service_type: type[T], name: str | None = None) -> T:
         """获取缓存的服务实例
@@ -114,7 +116,7 @@ class ServiceLocator:
         key = self._get_service_key(service_type, name)
         if key not in self._cache:
             self._cache[key] = self.get(service_type, name)
-        return self._cache[key]
+        return self._cache[key]  # type: ignore[return-value]
 
     def clear_cache(self) -> None:
         """清除缓存"""
@@ -124,6 +126,11 @@ class ServiceLocator:
     def set_config(self, config: object) -> None:
         """注入配置（兼容旧接口，无副作用）"""
         self._config = config
+
+    @staticmethod
+    def get_instance():
+        """兼容旧口径，返回全局 ServiceLocator 实例。"""
+        return get_service_locator()
 
 
 # 全局服务定位器实例

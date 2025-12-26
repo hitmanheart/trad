@@ -29,7 +29,7 @@ class TrainingTaskConfig:
     dependencies: list[str]  # 依赖的任务ID列表
     timeout_seconds: int = 3600
     retry_count: int = 3
-    created_at: datetime = None
+    created_at: datetime | None = None
 
     def __post_init__(self):
         if self.created_at is None:

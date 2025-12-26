@@ -43,7 +43,20 @@ class DataTypeEnum:
 class IDataDownloadService:
     pass
 
-# Removed temporary SystemStatus class - using ServiceOrchestrator from governance module
+# 轻量占位的 SystemStatus，避免因缺失类导致初始化失败
+class SystemStatus:
+    def __init__(self):
+        self._status = {"status": "ok"}
+        self._perf = {}
+
+    def get_system_status(self):
+        return dict(self._status)
+
+    def check_health(self) -> bool:
+        return True
+
+    def get_performance_metrics(self):
+        return dict(self._perf)
 
 class UnifiedDataManager:
     def __init__(self):

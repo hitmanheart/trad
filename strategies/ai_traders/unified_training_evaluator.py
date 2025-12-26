@@ -161,9 +161,9 @@ class UnifiedTrainingEvaluator:
         # 支持 pandas Series/DataFrame 的 pct_change 或直接 dict
         returns = None
         if isinstance(performance_data, pd.DataFrame) and "portfolio_value" in performance_data:
-            returns = performance_data["portfolio_value"].pct_change().dropna()
+            returns = performance_data.dropna()["portfolio_value"].pct_change().dropna()
         elif isinstance(performance_data, pd.Series):
-            returns = performance_data.dropna()
+            returns = performance_data.dropna().dropna()
         elif isinstance(performance_data, dict):
             # 已经是指标 dict，直接返回数值化结果
             return {
@@ -189,7 +189,9 @@ class UnifiedTrainingEvaluator:
             max_drawdown = float(dd.min()) if not dd.empty else 0.0
 
         var_95 = float(np.percentile(returns, 5)) if len(returns) > 0 else 0.0
-        cvar_95 = float(returns[returns <= var_95].mean()) if len(returns) > 0 else 0.0
+        cvar_95 = (
+            float(returns[returns <= var_95].mean()) if len(returns[returns <= var_95]) > 0 else 0.0
+        )
         sharpe_ratio = (
             float((returns.mean() / (returns.std() + 1e-9)) * np.sqrt(252))
             if len(returns) > 1
@@ -207,7 +209,7 @@ class UnifiedTrainingEvaluator:
         win_rate = float((returns > 0).mean()) if len(returns) > 0 else 0.0
         profit_factor = (
             float((returns[returns > 0].sum()) / (abs(returns[returns < 0].sum()) + 1e-9))
-            if len(returns) > 0
+            if len(returns) > 0 and len(returns[returns < 0]) > 0
             else 0.0
         )
         recovery_factor = (

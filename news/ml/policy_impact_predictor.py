@@ -19,13 +19,13 @@ try:
     HAS_ML_LIBS = True
 except ImportError:
     HAS_ML_LIBS = False
-    np = None
-    torch = None
-    nn = None
-    optim = None
-    train_test_split = None
-    MinMaxScaler = None
-    StandardScaler = None
+    np = None  # type: ignore[assignment]
+    torch = None  # type: ignore[assignment]
+    nn = None  # type: ignore[assignment]
+    optim = None  # type: ignore[assignment]
+    train_test_split = None  # type: ignore[assignment]
+    MinMaxScaler = None  # type: ignore[assignment]
+    StandardScaler = None  # type: ignore[assignment]
 
 # 配置日志
 logging.basicConfig(level=logging.INFO)

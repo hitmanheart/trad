@@ -40,11 +40,11 @@ class OrchestrationStep:
     service_name: str
     method_name: str
     parameters: dict[str, Any]
-    dependencies: list[str] = None  # 依赖的步骤ID列表
+    dependencies: list[str] | None = None  # 依赖的步骤ID列表
     condition: Callable | None = None  # 执行条件函数
     retry_count: int = 0
     timeout_seconds: int = 300
-    metadata: dict[str, Any] = None
+    metadata: dict[str, Any] | None = None
 
 
 @dataclass
@@ -92,7 +92,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             编排任务ID
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def execute_orchestration(
@@ -106,7 +106,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             编排执行结果
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def get_orchestration_status(self, orchestration_id: str) -> dict[str, Any]:
@@ -117,7 +117,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             编排任务状态信息
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def cancel_orchestration(self, orchestration_id: str, force: bool = False) -> bool:
@@ -130,7 +130,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             是否成功取消
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def register_service(
@@ -146,7 +146,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             是否成功注册
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def unregister_service(self, service_name: str) -> bool:
@@ -158,7 +158,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             是否成功注销
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def validate_orchestration(self, steps: list[OrchestrationStep]) -> dict[str, Any]:
@@ -170,7 +170,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             验证结果字典，包含is_valid和error_messages
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def get_service_health(self) -> dict[str, Any]:
@@ -178,7 +178,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             服务健康状态字典
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def create_data_download_orchestration(
@@ -200,7 +200,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             编排任务ID
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def create_gap_analysis_orchestration(
@@ -215,7 +215,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             编排任务ID
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def create_data_validation_orchestration(
@@ -230,7 +230,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             编排任务ID
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def get_orchestration_history(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
@@ -242,7 +242,7 @@ class IDataOrchestrationService(ABC):
         Returns:
             编排任务历史列表
         """
-        pass
+        raise NotImplementedError
 
     @abstractmethod
     def cleanup_completed_orchestrations(self, days_old: int = 30) -> int:
@@ -253,4 +253,4 @@ class IDataOrchestrationService(ABC):
         Returns:
             清理的任务数量
         """
-        pass
+        raise NotImplementedError

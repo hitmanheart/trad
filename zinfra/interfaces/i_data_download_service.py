@@ -61,6 +61,7 @@ class IDataDownloadService(ABC):
         Returns:
             下载结果信息字典
         """
+        raise NotImplementedError
 
     @abstractmethod
     def dry_run_analysis(
@@ -83,6 +84,7 @@ class IDataDownloadService(ABC):
         Returns:
             分析结果字典, 包含缺口信息、预估时间等
         """
+        raise NotImplementedError
 
     @abstractmethod
     def get_download_progress(self, task_id: str | None = None) -> dict[str, Any]:
@@ -94,6 +96,7 @@ class IDataDownloadService(ABC):
         Returns:
             进度信息字典
         """
+        raise NotImplementedError
 
     @abstractmethod
     def cancel_download(self, task_id: str | None = None) -> bool:
@@ -105,6 +108,7 @@ class IDataDownloadService(ABC):
         Returns:
             是否成功取消
         """
+        raise NotImplementedError
 
     @abstractmethod
     def validate_symbols(
@@ -121,6 +125,7 @@ class IDataDownloadService(ABC):
         Returns:
             验证结果字典, 包含valid和invalid两个列表
         """
+        raise NotImplementedError
 
     @abstractmethod
     def estimate_download_resources(
@@ -139,3 +144,4 @@ class IDataDownloadService(ABC):
         Returns:
             资源预估字典, 包含时间、存储、网络流量等
         """
+        raise NotImplementedError

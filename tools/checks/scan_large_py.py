@@ -7,7 +7,7 @@ docker compose exec app python scripts/scan_large_py.py
 - 起始根目录 /app
 - 只统计 .py 文件
 - 排除以下目录，包括其子目录：
-  /app/tests, /app/reports, /app/docker_data, /app/data, /app/hpo_results,
+  /app/tests, /app/reports, /app/docker_data, /app/hpo_results,
   /app/_audit_out, /app/models/news_weights, /app/.venv, /app/venv,
   /app/.git, /app/build, /app/dist, /app/.pytest_cache, /app/.mypy_cache,
   /app/reports/coverage/html
@@ -28,7 +28,6 @@ EXCLUDED_DIRS: tuple[str, ...] = (
     "/app/tests",
     "/app/reports",
     "/app/docker_data",
-    "/app/data",
     "/app/hpo_results",
     "/app/_audit_out",
     "/app/models/news_weights",

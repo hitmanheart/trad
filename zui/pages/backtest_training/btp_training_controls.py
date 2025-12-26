@@ -1,3 +1,4 @@
+from typing import Any, Callable
 """Training Controls Component
 
 Handles training control panel UI including data selection,
@@ -19,9 +20,9 @@ class TrainingControlsRenderer:
 
     def render(
         self,
-        start_training_callback: callable,
-        pause_training_callback: callable,
-        stop_training_callback: callable,
+        start_training_callback: Callable,
+        pause_training_callback: Callable,
+        stop_training_callback: Callable,
     ) -> None:
         """Render training controls UI
 
@@ -73,8 +74,10 @@ class TrainingControlsRenderer:
         }
 
         data_cols = st.columns(training_data_config["num_columns"])
-        for idx, component in enumerate(training_data_config["components"]):
-            with data_cols[idx]:
+        data_components_obj = training_data_config.get("components") or []
+        data_components: list[dict[str, Any]] = data_components_obj if isinstance(data_components_obj, list) else []
+        for idx, component in enumerate(data_components):
+            with data_cols[idx % len(data_cols)]:
                 if component["type"] == "selectbox":
                     _ = st.selectbox(
                         component["label"],
@@ -128,8 +131,10 @@ class TrainingControlsRenderer:
             }
 
             params_cols = st.columns(training_params_config["num_columns"])
-            for idx, component in enumerate(training_params_config["components"]):
-                with params_cols[idx]:
+            components_obj = training_params_config.get("components") or []
+            components: list[dict[str, Any]] = components_obj if isinstance(components_obj, list) else []
+            for idx, component in enumerate(components):
+                with params_cols[idx % len(params_cols)]:
                     _ = st.number_input(
                         component["label"],
                         min_value=component["min_value"],
@@ -141,9 +146,9 @@ class TrainingControlsRenderer:
 
     def _render_training_execution(
         self,
-        start_callback: callable,
-        pause_callback: callable,
-        stop_callback: callable,
+        start_callback: Callable,
+        pause_callback: Callable,
+        stop_callback: Callable,
     ) -> None:
         """Render training execution controls"""
         training_control_config = {
@@ -168,15 +173,18 @@ class TrainingControlsRenderer:
         }
 
         training_cols = st.columns(training_control_config["num_columns"])
-        for idx, button_config in enumerate(training_control_config["buttons"]):
-            with training_cols[idx]:
+        buttons_obj = training_control_config.get("buttons", [])
+        buttons: list[dict[str, Any]] = buttons_obj if isinstance(buttons_obj, list) else []
+        for idx, button_config in enumerate(buttons):
+            with training_cols[idx % len(training_cols)]:
                 button_type = button_config.get("type")
+                action = button_config.get("action")
                 if button_type == "primary":
-                    if st.button(button_config["label"], type="primary"):
-                        button_config["action"]()
+                    if st.button(button_config["label"], type="primary") and action:
+                        action()
                 else:
-                    if st.button(button_config["label"]):
-                        button_config["action"]()
+                    if st.button(button_config["label"]) and action:
+                        action()
 
     def _render_progress_display(self) -> None:
         """Render training progress display"""

@@ -19,7 +19,7 @@ from loguru import logger
 
 # Default configuration for the engine
 DEFAULT_CONFIG = {
-    "data_dir": "data/news_weights",
+    "data_dir": "temp/news_weights",
     "alpha": 0.5,  # Learning rate for Bayesian update
     "beta": 1.0,  # Confidence parameter
     "default_weight": 0.5,

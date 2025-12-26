@@ -99,13 +99,15 @@ class EnvironmentDataPartitioner:
             from share.di import get_global_registry
 
             registry = get_global_registry()
-            market_judge_service = registry.get_service("market_env_judge_service")
-            if market_judge_service:
-                return market_judge_service
+
+            # 避免 get_service 抛异常导致重复 WARN：先检查再取
+            if registry.has_service("market_env_judge_service"):
+                return registry.get_service("market_env_judge_service")
+
+            return MarketEnvJudge()
         except Exception as e:
             self.logger.warning(f"无法获取MarketEnvJudge服务: {e}")
-
-        return MarketEnvJudge()
+            return MarketEnvJudge()
 
     def create_environment_partitions(
         self,

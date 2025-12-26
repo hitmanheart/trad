@@ -8,6 +8,13 @@ from .i_order import IOrder
 class ITrade(ABC):
     """成交接口定义"""
 
+    order: IOrder
+    executed_quantity: float
+    executed_price: float
+    execution_time: datetime
+    fees: float | None
+    slippage: float | None
+
     @abstractmethod
     def __init__(
         self,

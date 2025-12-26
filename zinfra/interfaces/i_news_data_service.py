@@ -52,6 +52,7 @@ class INewsDataService(ABC):
         Returns:
             下载结果字典
         """
+        raise NotImplementedError
 
     @abstractmethod
     def dry_run_analysis_interface(
@@ -66,6 +67,7 @@ class INewsDataService(ABC):
         Returns:
             分析结果字典
         """
+        raise NotImplementedError
 
     @abstractmethod
     def get_download_status_interface(self) -> dict[str, Any]:
@@ -81,6 +83,7 @@ class INewsDataService(ABC):
             - error_count: int 错误数量
             - last_update: str 最后更新时间
         """
+        raise NotImplementedError
 
     @abstractmethod
     def cancel_download_interface(self) -> bool:
@@ -89,6 +92,7 @@ class INewsDataService(ABC):
         Returns:
             是否成功取消
         """
+        raise NotImplementedError
 
     @abstractmethod
     def get_available_news_types_interface(self) -> list[NewsType]:
@@ -97,3 +101,4 @@ class INewsDataService(ABC):
         Returns:
             可用新闻类型列表
         """
+        raise NotImplementedError

@@ -46,14 +46,14 @@ class BacktestConfigValidator:
             错误信息列表
 
         """
-        type_rules = {
+        type_rules: dict[str, tuple[type, ...]] = {
             "initial_capital": (int, float),
             "commission_rate": (int, float),
             "slippage": (int, float),
-            "max_positions": int,
-            "rebalance_frequency": str,
-            "strategy_name": str,
-            "data_source": str,
+            "max_positions": (int,),
+            "rebalance_frequency": (str,),
+            "strategy_name": (str,),
+            "data_source": (str,),
         }
 
         errors = []

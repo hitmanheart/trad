@@ -146,7 +146,7 @@ class MultiScaleFeatureExtractor(BaseFeaturesExtractor):
         self,
         observation_space,
         features_dim: int = 128,
-        kernel_sizes: list[int] = None,
+        kernel_sizes: list[int] | None = None,
         channels_per_scale: int = 16,
     ):
         super().__init__(observation_space, features_dim)

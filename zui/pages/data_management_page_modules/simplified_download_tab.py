@@ -182,14 +182,15 @@ def render_simplified_download_tab() -> None:
                         years=years, progress_callback=progress_callback
                     )
 
-                    if result.get("status") == "success":
+                    status = result.get("status")
+                    if status == "success":
                         st.success(
                             f"✅ 数据下载完成！\n\n"
                             f"总交易日: {result['total_days']} 天\n"
                             f"成功: {result['success_days']} 天\n"
                             f"失败: {result['failed_days']} 天"
                         )
-                    elif result.get("status") == "error":
+                    elif status == "error":
                         st.error(f"❌ 下载失败: {result.get('error', '未知错误')}")
 
             st.caption("💡 首次运行建议下载近3年数据，后续通过当日更新维护")

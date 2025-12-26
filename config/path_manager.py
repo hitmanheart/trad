@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from config.environment_config import get_env_path
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -71,15 +71,13 @@ class PathManager:
         return False
 
     def _get_trad_data_root(self) -> Path:
-        """获取规范的数据根目录（基于环境配置 TRAD_DATA_ROOT）
-        - 直接使用trad_data目录，不再创建data目录
+        """获取规范的数据根目录（路径 SSOT：zinfra.config.path_settings）
+
+        说明：
+        - 以 resolve_data_dir() 作为唯一事实源，避免多套默认值导致 data/ 复活。
+        - 当未显式提供 env 时，默认落到 DEFAULT_DATA_DIR（当前为 /app/trad_data）。
         """
-        env_root = get_env_path("TRAD_DATA_ROOT")
-        if env_root:
-            base = Path(env_root)
-        else:
-            # 非容器默认指向项目本地 trad_data（移除data前缀）
-            base = self._project_root / "trad_data"
+        base = Path(resolve_data_dir(default=DEFAULT_DATA_DIR))
         base.mkdir(parents=True, exist_ok=True)
         return base
 

@@ -200,7 +200,7 @@ class UnifiedDataDownloader:
 
         """
         self.config = config or {}
-        self.data_sources = {}
+        self.data_sources: dict[str, DataSource] = {}
         self._setup_data_sources()
 
     def _setup_data_sources(self) -> None:

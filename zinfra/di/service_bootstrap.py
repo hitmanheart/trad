@@ -308,7 +308,7 @@ class ServiceBootstrap:
         """注册增强训练相关服务"""
         # 增强训练服务通过接口抽象注册，避免直接依赖zservices
         try:
-            from share.interfaces import IEnhancedTrainingService
+            from share.interfaces import IEnhancedTrainingService  # type: ignore[attr-defined]
 
             # 注册增强训练服务接口（占位符，由zservices层提供实现）
             self.container.register(
@@ -325,7 +325,7 @@ class ServiceBootstrap:
         """注册进化可视化相关服务"""
         # 进化可视化服务通过接口抽象注册，避免直接依赖zservices
         try:
-            from share.interfaces import IEvolutionVisualizationService
+            from share.interfaces import IEvolutionVisualizationService  # type: ignore[attr-defined]
 
             # 注册进化可视化服务接口（占位符，由zservices层提供实现）
             self.container.register(
@@ -342,7 +342,7 @@ class ServiceBootstrap:
         """注册可视化相关服务"""
         # 可视化服务通过接口抽象注册，避免直接依赖zservices
         try:
-            from share.interfaces import IVisualizationService
+            from share.interfaces import IVisualizationService  # type: ignore[attr-defined]
 
             # 注册可视化服务接口（占位符，由zservices层提供实现）
             self.container.register(
@@ -384,7 +384,7 @@ class ServiceBootstrap:
         try:
             from zservices.autogen.zoned_evolution_runner import ZonedEvolutionRunner
         except ImportError:
-            ZonedEvolutionRunner = None
+            ZonedEvolutionRunner = None  # type: ignore[misc,assignment]
 
         def create_runner():
             if ZonedEvolutionRunner is None:
@@ -439,7 +439,7 @@ class ServiceBootstrap:
 
         missing_services = []
         for service_name in required_services:
-            if not self.container.has(service_name):
+            if hasattr(self.container, "has") and not self.container.has(service_name):  # type: ignore[arg-type]
                 missing_services.append(service_name)
 
         if missing_services:

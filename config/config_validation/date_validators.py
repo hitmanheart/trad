@@ -33,7 +33,7 @@ class DateValidator:
             错误信息列表
 
         """
-        errors = []
+        errors: list[str] = []
         format_to_use = date_format or self.default_format
 
         for field in date_fields:
@@ -65,7 +65,7 @@ class DateValidator:
             错误信息列表
 
         """
-        errors = []
+        errors: list[str] = []
         format_to_use = date_format or self.default_format
 
         for start_field, end_field in date_pairs:
@@ -111,7 +111,7 @@ class DateValidator:
             错误信息列表
 
         """
-        errors = []
+        errors: list[str] = []
         format_to_use = date_format or self.default_format
 
         if field not in config or config[field] is None:
@@ -150,7 +150,7 @@ class DateValidator:
             错误信息列表
 
         """
-        errors = []
+        errors: list[str] = []
         format_to_use = date_format or self.default_format
 
         for field in date_fields:

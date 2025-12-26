@@ -1213,13 +1213,13 @@ class DataOperationService(UnifiedManager, IDataOperationService):
 
 
 # 工厂函数
-def get_data_operation_service(config_manager=None):
+def get_data_operation_service(config: dict[str, Any] | None = None, config_manager=None) -> DataOperationService:
     """获取DataOperationService的单例实例"""
     from zinfra.base.factory_base import SingletonFactory
 
     class DataOperationServiceFactory(SingletonFactory[DataOperationService]):
         def _create_instance(self, **kwargs) -> DataOperationService:
-            return DataOperationService(config_manager=config_manager, **kwargs)
+            return DataOperationService(config_manager=config_manager if config_manager is not None else config, **kwargs)
 
     factory = DataOperationServiceFactory.get_instance()
     return factory.get_instance()

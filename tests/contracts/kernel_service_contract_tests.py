@@ -1,6 +1,7 @@
 """服务契约测试模块
 基于ServiceContract创建自动化测试，验证服务接口的输入输出契约一致性。
 """
+# mypy: ignore-errors
 
 import asyncio
 import time

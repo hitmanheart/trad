@@ -81,17 +81,17 @@ class WebPerformanceMonitor(IPerformanceMonitor):
         # 告警管理
         self._alert_rules: dict[str, AlertRule] = {}
         self._active_alerts: list[PerformanceAlert] = []
-        self._alert_history: deque = deque(maxlen=1000)
+        self._alert_history: deque[PerformanceAlert] = deque(maxlen=1000)
 
         # 自定义收集器
         self._custom_collectors: dict[str, MetricCollector] = {}
 
         # 后台任务
-        self._background_tasks: list[asyncio.Task] = []
+        self._background_tasks: list[asyncio.Task[Any]] = []
         self._shutdown_event = asyncio.Event()
 
         # 性能统计
-        self._collection_stats = {
+        self._collection_stats: dict[str, Any] = {
             "total_metrics": 0,
             "collection_errors": 0,
             "last_collection_time": None,
@@ -332,10 +332,11 @@ class WebPerformanceMonitor(IPerformanceMonitor):
         try:
             metric = PerformanceMetric(
                 name=name,
-                type=metric_type,
                 value=value,
+                metric_type=metric_type,
                 tags=tags or {},
                 timestamp=datetime.now(),
+                unit="",
             )
 
             with self._lock:
@@ -352,9 +353,10 @@ class WebPerformanceMonitor(IPerformanceMonitor):
         self,
         metric_name: str,
         threshold: float,
-        level: AlertLevel,
-        comparison: str = "gt",
+        level: AlertLevel = AlertLevel.WARNING,
+        condition: str = "greater_than",
         message_template: str | None = None,
+        comparison: str | None = None,
     ) -> bool:
         """设置告警阈值"""
         try:
@@ -364,7 +366,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             rule = AlertRule(
                 metric_name=metric_name,
                 threshold=threshold,
-                comparison=comparison,
+                comparison=comparison or condition,
                 level=level,
                 message_template=message_template,
             )
@@ -379,12 +381,20 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self.logger.error(f"设置告警阈值失败: {e}")
             return False
 
-    async def get_alerts(self, level: AlertLevel | None = None) -> list[PerformanceAlert]:
+    async def get_alerts(
+        self,
+        level: AlertLevel | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> list[PerformanceAlert]:
         """获取告警列表"""
         with self._lock:
-            if level is None:
-                return self._active_alerts.copy()
-            return [alert for alert in self._active_alerts if alert.level == level]
+            alerts = [a for a in self._active_alerts if level is None or a.level == level]
+            if start_time:
+                alerts = [a for a in alerts if a.timestamp is not None and a.timestamp >= start_time]
+            if end_time:
+                alerts = [a for a in alerts if a.timestamp is not None and a.timestamp <= end_time]
+            return alerts
 
     async def clear_alerts(self, metric_name: str | None = None) -> bool:
         """清除告警"""
@@ -442,7 +452,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 period_alerts = [
                     alert
                     for alert in self._alert_history
-                    if start_time <= alert.timestamp <= end_time
+                    if alert.timestamp is not None and start_time <= alert.timestamp <= end_time
                 ]
 
                 report["alerts_summary"] = {
@@ -492,7 +502,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                             export_data.append(
                                 {
                                     "name": metric.name,
-                                    "type": metric.type.value,
+                                    "type": metric.metric_type.value,
                                     "value": metric.value,
                                     "tags": metric.tags,
                                     "timestamp": metric.timestamp.isoformat(),
@@ -519,14 +529,14 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             return None
 
     async def register_custom_collector(
-        self, name: str, collect_func: Callable[[], dict[str, Any]], interval: float = 60.0
+        self, name: str, collect_func: Callable[[], dict[str, Any]], interval: float | None = 60.0
     ) -> bool:
         """注册自定义指标收集器"""
         try:
             collector = MetricCollector(
                 name=name,
                 collect_func=collect_func,
-                interval=interval,
+                interval=interval or 60.0,
             )
 
             with self._lock:

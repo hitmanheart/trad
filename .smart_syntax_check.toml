@@ -69,7 +69,7 @@ skip_file_types = [
 skip_directories = [
     "docs/",
     "tests/fixtures/",
-    "data/",
+    "temp/",
     "logs/",
     "backups/",
     ".github/"

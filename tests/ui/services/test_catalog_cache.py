@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# mypy: ignore-errors
 """Tests for ui.services.catalog_cache module."""
 
 import importlib

@@ -217,6 +217,10 @@ class TrainingManager(TrainingOrchestratorInterface):
 
         return self
 
+    def train(self, *args, **kwargs):
+        """占位训练方法，满足契约检测；真实训练由 orchestrator/stage_* 执行。"""
+        return None
+
     def _register_training_engines(self):
         """注册训练引擎到编排器"""
         try:

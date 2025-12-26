@@ -45,7 +45,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         **kwargs: Any,
-    ) -> ValidationReport:
+    ) -> ValidationReport:  # type: ignore[override]
         issues: list[ValidationIssue] = []
         try:
             if data is None:
@@ -87,7 +87,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         **kwargs: Any,
-    ) -> ValidationReport:
+    ) -> ValidationReport:  # type: ignore[override]
         path = Path(file_path)
         issues: list[ValidationIssue] = []
         try:

@@ -1,3 +1,4 @@
+# mypy: ignore-errors
 """
 SubPageComponent 依赖注入契约测试
 

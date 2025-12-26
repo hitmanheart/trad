@@ -14,7 +14,8 @@ class AccurateCoverageAnalyzer:
     def __init__(self, calendar_service, cache_ttl_seconds: int = 3600):
         self.calendar_service = calendar_service
         self.cache_ttl_seconds = cache_ttl_seconds
-        self._trading_days_cache = {}
+        # 缓存 key -> (写入时间, 交易日列表)
+        self._trading_days_cache: dict[str, tuple[datetime, list[str]]] = {}
 
     def _get_trading_days(self, start_date: str, end_date: str) -> list[str]:
         """Get trading days list"""

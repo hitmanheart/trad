@@ -138,16 +138,16 @@ class MetricsGrid:
         # Legacy signature: (metrics_dict, config_manager, page_type)
         if len(args) >= 1 and isinstance(args[0], dict):
             metrics_dict = args[0]
-            title = kwargs.get("title")
-            num_columns = kwargs.get("num_columns", max(1, len(metrics_dict)))
-            self.render_basic(metrics_dict, title=title, num_columns=num_columns)
+            basic_title = kwargs.get("title")
+            basic_num_columns = kwargs.get("num_columns", max(1, len(metrics_dict)))
+            self.render_basic(metrics_dict, title=basic_title, num_columns=basic_num_columns)
             return
 
         # New signature
         page_type: str = args[0] if len(args) > 0 else kwargs["page_type"]
         section: str | None = args[1] if len(args) > 1 else kwargs.get("section")
         values: list[Any] = args[2] if len(args) > 2 else kwargs.get("values", [])
-        deltas: list[Any] | None = kwargs.get("deltas")
+        deltas: list[float | int | None] = []  # placeholder for comparison grid
         title: str | None = kwargs.get("title")
         num_columns: int = int(kwargs.get("num_columns", 4))
 
@@ -165,8 +165,9 @@ class MetricsGrid:
             return
 
         metrics_data: list[dict[str, Any]] = []
+        deltas_list: list[Any] | None = list(deltas) if isinstance(deltas, list) else deltas
         for i, config in enumerate(configs):
-            delta = deltas[i] if deltas and i < len(deltas) else None
+            delta = deltas_list[i] if deltas_list and i < len(deltas_list) else None
             metrics_data.append(
                 {
                     "label": config.label,
@@ -201,7 +202,8 @@ class MetricsGrid:
             return
 
         # Calculate deltas and prepare metrics data
-        metrics_data = []
+        metrics_data: list[dict[str, Any]] = []
+        deltas: list[float | int | None] = []  # placeholder for comparison grid
         for current, previous in zip(current_metrics, previous_metrics, strict=False):
             current_value = current.get("value", 0)
             previous_value = previous.get("value", 0)
@@ -245,8 +247,8 @@ class MetricsGrid:
         configs = self.config_manager.get_metrics_config(page_type, section)
 
         # Extract values from status data based on configuration
-        values = []
-        deltas = []
+        values: list[Any] = []
+        deltas: list[Any] = []
 
         for config in configs:
             # Map configuration labels to status data keys

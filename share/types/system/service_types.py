@@ -42,7 +42,7 @@ class ServiceRegistration(BaseEntity):
     """服务注册字段"""
 
     name: str = field(default="")
-    service_type: ServiceType = field(default=None)
+    service_type: ServiceType | None = field(default=None)
     status: HealthStatus = HealthStatus.UNKNOWN
     lifecycle_state: ServiceLifecycleState = ServiceLifecycleState.INITIALIZING
     endpoint: str | None = None

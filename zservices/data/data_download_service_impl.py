@@ -333,7 +333,7 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
         mongodb_config = self.get_config_value("mongodb", {})
         env_mongo_uri = mongo_uri_from_env()
         mongo_uri = mongodb_config.get("uri") or env_mongo_uri or DEFAULT_MONGO_URI
-        self.mongo_client = MongoClient(mongo_uri)
+        self.mongo_client: MongoClient = MongoClient(mongo_uri)
 
         # 初始化断点续传管理器
         env_db_name = mongo_db_name_from_env()
@@ -424,7 +424,7 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             return {
                 "status": "failed",
                 "task_id": None,
-                "symbols_count": len(symbols),
+                "symbols_count": len(symbols or []),
                 "completed_count": 0,
                 "errors": [str(e)],
                 "download_results": {},
@@ -917,6 +917,7 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
         }
 
 
-def get_unified_download_service():
+def get_unified_download_service(config: dict[str, Any] | None = None) -> UnifiedDataDownloadService:
     """获取统一数据下载服务实例"""
+    _ = config  # 预留兼容位，当前实现忽略传入配置
     return UnifiedDataDownloadService()

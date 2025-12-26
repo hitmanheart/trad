@@ -48,7 +48,7 @@ class NotificationService:
         self.opponent_analyzer = opponent_analyzer
         logger.info("OpponentAnalyzer已注入到NotificationService")
 
-    def send_opponent_risk_alert(self, symbol: str, risk_alert: dict = None) -> bool:
+    def send_opponent_risk_alert(self, symbol: str, risk_alert: dict | None = None) -> bool:
         """发送OpponentAnalyzer风险预警通知
 
         Args:

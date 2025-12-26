@@ -9,7 +9,7 @@ import os
 
 ENV_DATA_DIR_NAMES: tuple[str, ...] = ("TRAD_DATA_DIR", "TEST_DATA_DIR", "DATA_DIR")
 
-DEFAULT_DATA_DIR = "/app/data"
+DEFAULT_DATA_DIR = "/app/trad_data"
 
 
 def _get_first_env_non_empty(names: tuple[str, ...], *, label: str) -> str | None:

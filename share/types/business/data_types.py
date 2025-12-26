@@ -481,7 +481,7 @@ __all__ = [
 class DataEntityFields(BaseEntity):
     """数据实体字段"""
 
-    data_type: DataType = field(default=None)
+    data_type: DataType | None = field(default=None)
     source: DataSource = DataSource.SESSION_STATE
     format: DataFormat = DataFormat.JSON
     status: DataStatus = DataStatus.UNKNOWN

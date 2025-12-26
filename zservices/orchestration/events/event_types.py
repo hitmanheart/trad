@@ -49,6 +49,7 @@ class EventType(Enum):
     DATA_LOADED = "data_loaded"
     DATA_ERROR = "data_error"
     DATA_GAP_DETECTED = "data_gap_detected"
+    DATA_UPDATED = "data_updated"
 
     # Backtesting events
     BACKTEST_START = "backtest_start"

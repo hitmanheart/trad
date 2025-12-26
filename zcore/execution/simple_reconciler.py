@@ -48,8 +48,8 @@ class SimpleReconciler(IReconciler):
         cash_change_from_trades = sum(
             trade.executed_price
             * trade.executed_quantity
-            * (-1 if trade.order.side == "buy" else 1)
-            - trade.fees
+            * (-1 if getattr(trade.order, "side", "buy") == "buy" else 1)
+            - float(trade.fees or 0.0)
             for trade in executed_trades
         )
 

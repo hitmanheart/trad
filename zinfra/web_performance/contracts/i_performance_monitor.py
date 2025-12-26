@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Awaitable
 
 
 class MetricType(Enum):
@@ -46,21 +46,22 @@ class PerformanceAlert:
 
     metric_name: str
     level: AlertLevel
-    threshold: float
-    current_value: float
-    message: str
-    timestamp: datetime
+    threshold: float = 0.0
+    current_value: float | None = None
+    message: str = ""
+    timestamp: datetime | None = None
+    value: float | None = None
 
 
 class IPerformanceMonitor(ABC):
     """性能监控器接口"""
 
     @abstractmethod
-    def start_monitoring(self) -> None:
+    def start_monitoring(self) -> Awaitable[bool] | bool:
         """启动监控"""
 
     @abstractmethod
-    def stop_monitoring(self) -> None:
+    def stop_monitoring(self) -> Awaitable[bool] | bool:
         """停止监控"""
 
     @abstractmethod
@@ -94,7 +95,7 @@ class IPerformanceMonitor(ABC):
         """设置仪表盘值"""
 
     @abstractmethod
-    def record_timer(self, name: str, duration: float, tags: dict[str, str] | None = None) -> None:
+    def record_timer(self, name: str, duration: float, tags: dict[str, str] | None = None) -> Awaitable[bool] | bool:
         """记录计时器"""
 
     @abstractmethod
@@ -123,7 +124,9 @@ class IPerformanceMonitor(ABC):
         threshold: float,
         level: AlertLevel = AlertLevel.WARNING,
         condition: str = "greater_than",
-    ) -> None:
+        message_template: str | None = None,
+        comparison: str | None = None,
+    ) -> Awaitable[bool] | bool:
         """设置告警阈值
 
         Args:
@@ -140,17 +143,17 @@ class IPerformanceMonitor(ABC):
         level: AlertLevel | None = None,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
-    ) -> list[PerformanceAlert]:
+    ) -> list[PerformanceAlert] | Awaitable[list[PerformanceAlert]]:
         """获取告警"""
 
     @abstractmethod
-    def clear_alerts(self, metric_name: str | None = None) -> None:
+    def clear_alerts(self, metric_name: str | None = None) -> Awaitable[bool] | bool:
         """清除告警"""
 
     @abstractmethod
     def generate_report(
         self, start_time: datetime | None = None, end_time: datetime | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | Awaitable[dict[str, Any]]:
         """生成性能报告"""
 
     @abstractmethod
@@ -159,17 +162,18 @@ class IPerformanceMonitor(ABC):
         format: str = "json",
         start_time: datetime | None = None,
         end_time: datetime | None = None,
-    ) -> str:
+    ) -> str | Awaitable[str | None]:
         """导出指标数据"""
 
     @abstractmethod
     def register_custom_collector(
         self,
         name: str,
-        collector: Callable[[], dict[str, float]],
-    ) -> None:
+        collector: Callable[[], dict[str, Any]],
+        interval: float | None = None,
+    ) -> Awaitable[bool] | bool:
         """注册自定义指标收集器"""
 
     @abstractmethod
-    def unregister_custom_collector(self, name: str) -> None:
+    def unregister_custom_collector(self, name: str) -> Awaitable[bool] | bool:
         """注销自定义指标收集器"""

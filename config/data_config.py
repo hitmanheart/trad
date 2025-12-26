@@ -9,20 +9,21 @@ from pathlib import Path
 from typing import Any
 
 from config.path_manager import PathManager
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 
 from .config_manager import ConfigManager
 
 # 默认数据配置
 DEFAULT_DATA_CONFIG = {
     # 数据根目录配置
-    "data_root": "/app/data",
-    "stock_data_root": "/app/data/stock",
-    "fund_data_root": "/app/data/fund",
-    "index_data_root": "/app/data/index",
-    "news_data_root": "/app/data/news",
-    "technical_data_root": "/app/data/technical",
-    "fundamental_data_root": "/app/data/fundamental",
-    "minute_data_root": "/app/data/minute",
+    "data_root": "/app/trad_data/unified/raw",
+    "stock_data_root": "/app/trad_data/unified/raw/stock",
+    "fund_data_root": "/app/trad_data/unified/raw/fund",
+    "index_data_root": "/app/trad_data/unified/raw/index",
+    "news_data_root": "/app/trad_data/unified/raw/news",
+    "technical_data_root": "/app/trad_data/unified/raw/stock/technical",
+    "fundamental_data_root": "/app/trad_data/unified/raw/stock/fundamental",
+    "minute_data_root": "/app/trad_data/unified/raw/stock/minute",
     # 元数据存储配置
     "metadata_root": "/app/trad_data/metadata",
     "metadata_storage_root": "/app/trad_data/metadata/storage",
@@ -144,7 +145,28 @@ class DataConfigManager:
             except Exception as e:
                 print(f"Warning: Failed to load config from ConfigManager: {e}")
 
-        # 从环境变量覆盖配置
+        # 基于路径 SSOT 补齐默认路径（避免散落默认值与 data/ 复活）
+        # testing 环境保持原有临时目录策略，避免污染真实数据目录
+        if current_env != "testing":
+            trad_data_root = resolve_data_dir(default=DEFAULT_DATA_DIR).rstrip("/")
+            derived_defaults = {
+                "data_root": f"{trad_data_root}/unified/raw",
+                "stock_data_root": f"{trad_data_root}/unified/raw/stock",
+                "fund_data_root": f"{trad_data_root}/unified/raw/fund",
+                "index_data_root": f"{trad_data_root}/unified/raw/index",
+                "news_data_root": f"{trad_data_root}/unified/raw/news",
+                "technical_data_root": f"{trad_data_root}/unified/raw/stock/technical",
+                "fundamental_data_root": f"{trad_data_root}/unified/raw/stock/fundamental",
+                "minute_data_root": f"{trad_data_root}/unified/raw/stock/minute",
+                "metadata_root": f"{trad_data_root}/metadata",
+                "metadata_storage_root": f"{trad_data_root}/metadata/storage",
+            }
+            for key, value in derived_defaults.items():
+                current_value = config.get(key)
+                if current_value is None or str(current_value).startswith("/app/trad_data"):
+                    config[key] = value
+
+        # 从环境变量覆盖配置（非路径项）
         self._apply_env_overrides(config)
 
         # 确保路径存在
@@ -156,12 +178,6 @@ class DataConfigManager:
     def _apply_env_overrides(self, config: dict[str, Any]) -> None:
         """应用环境变量覆盖"""
         env_mappings = {
-            "DATA_ROOT": "data_root",
-            "STOCK_DATA_ROOT": "stock_data_root",
-            "FUND_DATA_ROOT": "fund_data_root",
-            "INDEX_DATA_ROOT": "index_data_root",
-            "METADATA_ROOT": "metadata_root",
-            "CACHE_ROOT": "cache_root",
             "CACHE_ENABLED": "cache_enabled",
             "QUALITY_CHECK_ENABLED": "quality_check_enabled",
             "MAX_WORKERS": "max_workers",
@@ -185,15 +201,7 @@ class DataConfigManager:
 
     def _ensure_paths_exist(self, config: dict[str, Any]) -> None:
         """确保配置的路径存在"""
-        path_keys = [
-            "data_root",
-            "stock_data_root",
-            "fund_data_root",
-            "index_data_root",
-            "metadata_root",
-            "metadata_storage_root",
-            "cache_root",
-        ]
+        path_keys = ["metadata_root", "metadata_storage_root", "cache_root"]
 
         for key in path_keys:
             if key in config:
@@ -223,9 +231,9 @@ class DataConfigManager:
 
         if data_type:
             key = f"{data_type}_data_root"
-            return config.get(key, config.get("data_root", "/app/data"))
+            return config.get(key, config.get("data_root", "/app/trad_data/unified/raw"))
 
-        return config.get("data_root", "/app/data")
+        return config.get("data_root", "/app/trad_data/unified/raw")
 
     def get_metadata_root(self) -> str:
         """获取元数据根目录（委托 PathManager，失败兜底旧值）"""

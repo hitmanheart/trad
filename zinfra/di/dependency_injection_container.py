@@ -260,8 +260,8 @@ class Container:
     def _create_instance_with_injection(self, cls: type) -> Any:
         """使用依赖注入创建实例"""
         try:
-            # 获取构造函数签名
-            signature = inspect.signature(cls.__init__)
+            # 获取构造函数签名（使用类型上的 __init__ 避免实例 __init__ 绑定问题）
+            signature = inspect.signature(getattr(cls, "__init__", object.__init__))
             parameters = signature.parameters
 
             # 构建参数

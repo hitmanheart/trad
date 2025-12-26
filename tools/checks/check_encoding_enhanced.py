@@ -1,3 +1,4 @@
+# mypy: ignore-errors
 #!/usr/bin/env python3
 """增强版编码检查脚本
 检查项目中所有文件的编码是否为UTF-8，并提供安全的批量修复功能。

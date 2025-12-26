@@ -6,33 +6,43 @@
 """
 
 # 条件导入处理，确保系统稳定性
+from types import ModuleType
+
+_refresh_module: ModuleType | None
 try:
-    # 统一刷新管理器（从统一性能引擎获取）
-    from zinfra.web_performance.smart_refresh_engine.unified_refresh_manager import (
-        get_unified_refresh_manager as get_refresh_manager,
-    )
+    # 尽量使用真实的统一刷新管理器（契约优先）
+    from zinfra.web_performance.smart_refresh_engine import unified_refresh_manager as _refresh_module  # type: ignore[import-not-found]
 except ImportError:
-    # 提供Mock实现作为备选方案，确保系统完美融合
-    class MockUnifiedRefreshManager:
-        """Mock统一刷新管理器，保持接口一致性"""
+    _refresh_module = None
 
-        def __init__(self):
-            self.status = "mock_active"
-            self.refresh_count = 0
 
-        def refresh(self):
-            """模拟刷新操作"""
-            self.refresh_count += 1
-            return {"status": "refreshed", "count": self.refresh_count}
+class MockUnifiedRefreshManager:
+    """Mock统一刷新管理器，保持接口一致性"""
 
-        def get_status(self):
-            """获取刷新状态"""
-            return self.status
+    def __init__(self):
+        self.status = "mock_active"
+        self.refresh_count = 0
 
-        def set_refresh_interval(self, interval: int):
-            """设置刷新间隔"""
-            pass  # Mock实现，保持接口兼容
+    def refresh(self):
+        """模拟刷新操作"""
+        self.refresh_count += 1
+        return {"status": "refreshed", "count": self.refresh_count}
 
+    def get_status(self):
+        """获取刷新状态"""
+        return self.status
+
+    def set_refresh_interval(self, interval: int):
+        """设置刷新间隔"""
+        # 兼容真实实现的接口
+        return None
+
+
+if _refresh_module and hasattr(_refresh_module, "get_unified_refresh_manager"):
+    get_refresh_manager = _refresh_module.get_unified_refresh_manager  # type: ignore[assignment]
+elif _refresh_module and hasattr(_refresh_module, "get_refresh_manager"):
+    get_refresh_manager = _refresh_module.get_refresh_manager  # type: ignore[assignment]
+else:
     def get_refresh_manager():
         """获取Mock刷新管理器实例"""
         return MockUnifiedRefreshManager()

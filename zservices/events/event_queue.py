@@ -23,7 +23,7 @@ class EventQueue:
         Args:
             maxsize: Maximum queue size. 0 means unlimited.
         """
-        self._queue = queue.Queue(maxsize=maxsize)
+        self._queue: queue.Queue[Event] = queue.Queue(maxsize=maxsize)
 
     def put(self, event: Event, block: bool = True, timeout: float | None = None) -> None:
         """

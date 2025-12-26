@@ -57,14 +57,16 @@ class EnhancedEvolutionaryOptimizer:
         # 自适应变异策略
         self.use_adaptive_mutation = use_adaptive_mutation
         if use_adaptive_mutation:
-            self.adaptive_mutation = AdaptiveMutationStrategy(**(adaptive_mutation_config or {}))
+            self.adaptive_mutation: AdaptiveMutationStrategy | None = AdaptiveMutationStrategy(
+                **(adaptive_mutation_config or {})
+            )
         else:
             self.adaptive_mutation = None
 
         # 约束处理器
         self.use_constraint_handler = use_constraint_handler
         if use_constraint_handler:
-            self.constraint_handler = ConstraintHandler(
+            self.constraint_handler: ConstraintHandler | None = ConstraintHandler(
                 constraints=constraints,
                 use_repair=True,
                 violation_penalty=0.5,
@@ -104,8 +106,8 @@ class EnhancedEvolutionaryOptimizer:
         # 1. 初始化种群
         population = self._initialize_population(population_size)
         best_fitness_history = []
-        best_individual = None
-        best_fitness = float("-inf")
+        best_individual: dict[str, Any] | None = None
+        best_fitness: float = float("-inf")
 
         # 2. 进化循环
         for generation in range(max_generations):
@@ -297,7 +299,7 @@ class EnhancedEvolutionaryOptimizer:
         fitness_variance = np.var(recent_fitness)
         fitness_improvement = abs(recent_fitness[-1] - recent_fitness[0])
 
-        return fitness_variance < threshold and fitness_improvement < threshold
+        return bool(fitness_variance < threshold and fitness_improvement < threshold)
 
     def _selection(
         self,
@@ -321,7 +323,7 @@ class EnhancedEvolutionaryOptimizer:
         self, parents: list[dict[str, Any]], offspring_size: int
     ) -> list[dict[str, Any]]:
         """交叉操作."""
-        offspring = []
+        offspring: list[dict[str, Any]] = []
         while len(offspring) < offspring_size:
             # 随机选择两个父代
             parent1 = parents[np.random.randint(0, len(parents))]

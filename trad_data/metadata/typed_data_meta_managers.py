@@ -311,7 +311,7 @@ class StockDataMetaManager(UnifiedDataMetaManager):
             return Path(directories[0])
         # 返回默认目录
         data_config = get_data_config()
-        return Path(data_config.get("stock_data_root", "/app/data/stock"))
+        return Path(data_config.get("stock_data_root", "/app/trad_data/unified/raw/stock"))
 
     def scan_data_files(self) -> list[Path]:
         """扫描数据文件（实现抽象方法）
@@ -398,7 +398,7 @@ class FundDataMetaManager(UnifiedDataMetaManager):
         if self.data_dir:
             return Path(self.data_dir)
         data_config = get_data_config()
-        return Path(data_config.get("fund_data_root", "/app/data/fund"))
+        return Path(data_config.get("fund_data_root", "/app/trad_data/unified/raw/fund"))
 
     def get_data_directories(self) -> list[str]:
         """获取基金数据目录列表"""
@@ -523,7 +523,7 @@ class IndexDataMetaManager(UnifiedDataMetaManager):
         if self.data_dir:
             return Path(self.data_dir)
         data_config = get_data_config()
-        return Path(data_config.get("index_data_root", "/app/data/index"))
+        return Path(data_config.get("index_data_root", "/app/trad_data/unified/raw/index"))
 
     def get_data_directories(self) -> list[str]:
         """获取指数数据目录列表"""

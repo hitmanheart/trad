@@ -1,3 +1,4 @@
+# mypy: ignore-errors
 #!/usr/bin/env python3
 """Test that GapAnalysisService no longer uses fallback/legacy modes."""
 

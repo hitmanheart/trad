@@ -37,7 +37,7 @@ class INewsDataService(ABC):
     @abstractmethod
     def download_news_interface(
         self,
-        news_types: list[NewsType] = None,
+        news_types: list[NewsType] | None = None,
         dry_run: bool = False,
         trace_id: str | None = None,
     ) -> dict[str, Any]:
@@ -53,8 +53,10 @@ class INewsDataService(ABC):
 
         """
 
+        raise NotImplementedError
+
     @abstractmethod
-    def dry_run_analysis_interface(self, news_types: list[NewsType] = None) -> dict[str, Any]:
+    def dry_run_analysis_interface(self, news_types: list[NewsType] | None = None) -> dict[str, Any]:
         """干运行分析
 
         Args:
@@ -64,6 +66,8 @@ class INewsDataService(ABC):
             分析结果字典
 
         """
+
+        raise NotImplementedError
 
     @abstractmethod
     def get_download_status_interface(self) -> dict[str, Any]:
@@ -81,6 +85,8 @@ class INewsDataService(ABC):
 
         """
 
+        raise NotImplementedError
+
     @abstractmethod
     def cancel_download_interface(self) -> bool:
         """取消下载
@@ -90,6 +96,8 @@ class INewsDataService(ABC):
 
         """
 
+        raise NotImplementedError
+
     @abstractmethod
     def get_available_news_types_interface(self) -> list[NewsType]:
         """获取可用的新闻类型
@@ -98,3 +106,5 @@ class INewsDataService(ABC):
             可用新闻类型列表
 
         """
+
+        raise NotImplementedError

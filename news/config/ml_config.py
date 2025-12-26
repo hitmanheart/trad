@@ -172,22 +172,26 @@ def get_path_config(path_type: str, sub_type: str | None = None) -> str:
 
 def get_runtime_config(config_type: str) -> dict[str, Any]:
     """获取运行时配置"""
-    return RUNTIME_CONFIGS.get(config_type, {})
+    cfg = RUNTIME_CONFIGS.get(config_type, {})
+    return cfg if isinstance(cfg, dict) else {}
 
 
 def get_threshold_config(threshold_type: str) -> dict[str, Any]:
     """获取阈值配置"""
-    return THRESHOLD_CONFIGS.get(threshold_type, {})
+    cfg = THRESHOLD_CONFIGS.get(threshold_type, {})
+    return cfg if isinstance(cfg, dict) else {}
 
 
 def get_feature_weights(weight_type: str) -> dict[str, float]:
     """获取特征权重"""
-    return FEATURE_WEIGHTS.get(weight_type, {})
+    cfg = FEATURE_WEIGHTS.get(weight_type, {})
+    return cfg if isinstance(cfg, dict) else {}
 
 
 def get_cache_config(cache_type: str) -> dict[str, Any]:
     """获取缓存配置"""
-    return CACHE_CONFIGS.get(cache_type, {})
+    cfg = CACHE_CONFIGS.get(cache_type, {})
+    return cfg if isinstance(cfg, dict) else {}
 
 
 # 验证配置

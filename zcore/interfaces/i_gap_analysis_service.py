@@ -41,7 +41,7 @@ class GapInfo:
     end_date: str  # YYYY-MM-DD格式
     gap_days: int  # 缺口天数
     priority: str = "normal"  # normal, high, critical
-    metadata: dict[str, Any] = None  # 额外的元数据信息
+    metadata: dict[str, Any] | None = None  # 额外的元数据信息
 
 
 @dataclass

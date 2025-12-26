@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
+
 logger = logging.getLogger(__name__)
 
 
@@ -118,7 +120,7 @@ class PathConfig:
         # Docker环境路径配置
         mappings[Environment.DOCKER] = {
             PathType.DATA: PathMapping(
-                base_path="/app/trad_data",
+                base_path=resolve_data_dir(default=DEFAULT_DATA_DIR),
                 sub_paths={
                     "unified": "unified",
                     "raw": "unified/raw",
@@ -148,7 +150,7 @@ class PathConfig:
                 sub_paths={"data": "data", "model": "model"},
             ),
             PathType.TEMP: PathMapping(
-                base_path=tempfile.mkdtemp(prefix="trad_"),
+                base_path="/app/temp",
                 sub_paths={"processing": "processing", "download": "download"},
             ),
         }
@@ -157,7 +159,7 @@ class PathConfig:
         dev_base = str(self._project_root)
         mappings[Environment.DEVELOPMENT] = {
             PathType.DATA: PathMapping(
-                base_path=f"{dev_base}/data",
+                base_path=resolve_data_dir(default=f"{dev_base}/trad_data"),
                 sub_paths={
                     "unified": "unified",
                     "raw": "unified/raw",

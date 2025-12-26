@@ -30,10 +30,10 @@ def sharpe_ratio(returns, risk_free_rate=0.0, periods=252):
 
 
 # Fallback for stable_baselines3 evaluate_policy
+_sb3_evaluate_policy: Callable[..., tuple[float, float]] | None = None
 try:
-    from stable_baselines3.common.evaluation import evaluate_policy as _sb3_evaluate_policy
+    from stable_baselines3.common.evaluation import evaluate_policy as _sb3_evaluate_policy  # type: ignore[assignment]
 except ImportError:
-    _sb3_evaluate_policy = None
     logger.warning(
         "stable_baselines3 not found. Using a lightweight fallback for policy evaluation.",
     )
@@ -45,7 +45,7 @@ def evaluate_policy(model, env, n_eval_episodes=10):
     - Otherwise, uses a lightweight fallback.
     Returns (mean_reward, std_reward).
     """
-    if _sb3_evaluate_policy:
+    if _sb3_evaluate_policy is not None:
         return _sb3_evaluate_policy(model, env, n_eval_episodes=n_eval_episodes)
     # Lightweight fallback implementation
     totals = []
@@ -293,7 +293,7 @@ class ParameterOptimizer:
         mutation_rate: float,
     ) -> list[dict]:
         """Performs crossover and mutation."""
-        offspring = []
+        offspring: list[dict] = []
         while len(offspring) < population_size:
             parent1, parent2 = random.sample(parents, 2)
             child = self._uniform_crossover(parent1, parent2)

@@ -24,7 +24,7 @@ services:
       - .:/app
       - ./tests:/app/tests
       - ./reports:/app/reports
-      - ./data:/app/data
+      - ./temp:/app/temp
     working_dir: /app
     depends_on:
       - mongo-test

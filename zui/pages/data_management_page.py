@@ -95,7 +95,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         try:
             from zservices.monitoring.data_status_checker import DataStatusChecker
 
-            self.data_status_checker = DataStatusChecker()
+            self.data_status_checker: DataStatusChecker | None = DataStatusChecker()
         except Exception as e:
             _module_logger.warning(f"初始化状态检查器失败: {e}")
             self.data_status_checker = None
@@ -237,7 +237,7 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _is_download_task_running(self) -> bool:
         return self._is_any_download_running()
 
-    def _refresh_download_caches(self) -> dict[str, Any]:
+    def _refresh_download_caches(self) -> dict[str, Any]:  # type: ignore[override]
         results = DownloadMixin._refresh_download_caches(self)
         success_count = sum(1 for x in results if x)
         error_count = sum(1 for x in results if not x)

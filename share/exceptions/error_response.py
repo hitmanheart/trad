@@ -34,29 +34,29 @@ class ErrorCode:
         self.message = message
 
     # 系统错误 (5xx)
-    SYSTEM_INTERNAL_ERROR = None  # 将在类定义后初始化
-    SYS_CONFIG_001 = None
-    SYS_DB_001 = None
-    SYS_CACHE_001 = None
-    SYS_API_001 = None
+    SYSTEM_INTERNAL_ERROR: "ErrorCode"
+    SYS_CONFIG_001: "ErrorCode"
+    SYS_DB_001: "ErrorCode"
+    SYS_CACHE_001: "ErrorCode"
+    SYS_API_001: "ErrorCode"
 
     # 业务错误 (4xx)
-    BIZ_DATA_001 = None
-    BIZ_DATA_002 = None
-    BIZ_STRATEGY_001 = None
-    BIZ_TRADER_001 = None
-    BIZ_FUNDS_001 = None
+    BIZ_DATA_001: "ErrorCode"
+    BIZ_DATA_002: "ErrorCode"
+    BIZ_STRATEGY_001: "ErrorCode"
+    BIZ_TRADER_001: "ErrorCode"
+    BIZ_FUNDS_001: "ErrorCode"
 
     # 验证错误 (400)
-    VALIDATION_INVALID_PARAM = None
-    VAL_FORMAT_001 = None
-    VAL_RANGE_001 = None
+    VALIDATION_INVALID_PARAM: "ErrorCode"
+    VAL_FORMAT_001: "ErrorCode"
+    VAL_RANGE_001: "ErrorCode"
 
     # 数据相关错误
-    DATA_FETCH_FAILED = None
-    DATA_NOT_FOUND = None
-    DATA_INVALID_FORMAT = None
-    DATA_PROCESSING_FAILED = None
+    DATA_FETCH_FAILED: "ErrorCode"
+    DATA_NOT_FOUND: "ErrorCode"
+    DATA_INVALID_FORMAT: "ErrorCode"
+    DATA_PROCESSING_FAILED: "ErrorCode"
 
 
 # 初始化错误码实例
@@ -132,7 +132,7 @@ class ErrorResponseBuilder:
 
     @staticmethod
     def system_error(
-        error_code: str = None,
+        error_code: str | None = None,
         message: str = "系统内部错误",
         details: dict[str, Any] | None = None,
         trace_id: str | None = None,
@@ -148,14 +148,14 @@ class ErrorResponseBuilder:
 
     @staticmethod
     def business_error(
-        error_code: str,
-        message: str,
+        error_code: str | None = None,
+        message: str = "业务错误",
         details: dict[str, Any] | None = None,
         trace_id: str | None = None,
     ) -> ErrorResponse:
         """构建业务错误响应"""
         return ErrorResponse(
-            error_code=error_code,
+            error_code=error_code or ErrorCode.BIZ_DATA_001.code,
             message=message,
             category=ErrorCategory.BUSINESS,
             details=details,
@@ -164,7 +164,7 @@ class ErrorResponseBuilder:
 
     @staticmethod
     def validation_error(
-        error_code: str = None,
+        error_code: str | None = None,
         message: str = "参数验证失败",
         details: dict[str, Any] | None = None,
         trace_id: str | None = None,

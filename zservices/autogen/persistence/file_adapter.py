@@ -27,7 +27,7 @@ class FileSystemAdapter(BaseAdapter):
     使用JSON格式存储并按日期类型组织目录结构
     """
 
-    def __init__(self, base_path: str = "data/autogen_persistence"):
+    def __init__(self, base_path: str = "temp/autogen_persistence"):
         """
         初始化文件系统适配器
         Args:

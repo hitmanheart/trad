@@ -45,7 +45,7 @@ class StrategyFields(BaseEntity):
     """策略字段"""
 
     name: str = field(default="")
-    strategy_type: StrategyType = field(default=None)
+    strategy_type: StrategyType | None = field(default=None)
     status: StrategyStatus = StrategyStatus.INACTIVE
     parameters: dict[str, Any] = field(default_factory=dict)
     performance_metrics: MetricsFields = field(default_factory=MetricsFields)

@@ -34,7 +34,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
         self._name = name
         self._config = config or {}
         self._logger = logger or logging.getLogger(name)
-        self._plugins = {}
+        self._plugins: dict[str, Any] = {}
         self._initialized = False
         self._started = False
         self._stopped = False
@@ -401,8 +401,8 @@ class UnifiedManager(BaseManager):
         )
 
         super().__init__(name, effective_config, class_logger)
-        self._sub_managers = {}
-        self._dependencies = {}
+        self._sub_managers: dict[str, Any] = {}
+        self._dependencies: dict[str, Any] = {}
 
         # 兼容：部分旧调用方使用 config_manager 属性名。
         self.config_manager = config_manager if config_manager is not None else self._config

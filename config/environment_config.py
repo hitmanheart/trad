@@ -112,7 +112,7 @@ class EnvironmentConfig:
                 ),
                 "TRAD_TEMP_ROOT": ConfigItem(
                     key="TRAD_TEMP_ROOT",
-                    value=tempfile.mkdtemp(prefix="trad_"),
+                    value="/app/temp",
                     source=ConfigSource.DEFAULT,
                     description="临时目录",
                 ),

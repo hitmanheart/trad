@@ -360,7 +360,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
 
         """
         with self._lock:
-            service_types = {}
+            service_types: dict[str, int] = {}
             for registration in self._services.values():
                 service_type = registration.metadata.service_type.value
                 service_types[service_type] = service_types.get(service_type, 0) + 1

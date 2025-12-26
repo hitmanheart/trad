@@ -20,7 +20,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from strategies.ai_traders.role_training_engines import RoleSpecificConfig
+from strategies.ai_traders.role_training_engines import RoleSpecificConfig, RoleType
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +344,7 @@ class ConfigManager:
             if role_type not in moe_config["role_configs"]:
                 # 创建默认的RoleSpecificConfig
                 default_config = RoleSpecificConfig(
-                    role_type=role_type,
+                    role_type=RoleType(role_type) if isinstance(role_type, str) else role_type,
                     risk_tolerance=0.5,
                     holding_period_preference=30,
                 )
@@ -352,7 +352,7 @@ class ConfigManager:
                 moe_config["role_configs"][role_type] = {
                     "role_type": default_config.role_type,
                     "risk_tolerance": default_config.risk_tolerance,
-                    "holding_period_preference": default_config.holding_period_preference,
+                    "holding_period_preference": str(default_config.holding_period_preference),
                     "feature_importance_weights": default_config.feature_importance_weights,
                     "evaluation_metrics_weights": default_config.evaluation_metrics_weights,
                     "model_complexity_preference": default_config.model_complexity_preference,

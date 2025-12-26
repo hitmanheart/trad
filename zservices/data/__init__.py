@@ -22,24 +22,29 @@ __all__ = [
 def __getattr__(name: str) -> Any:  # PEP 562 lazy attribute access
     if name == "UnifiedDataDownloadService":
         from .data_download_service_impl import UnifiedDataDownloadService as _C
+
         return _C
     if name == "DataOperationService":
         from .data_operation_service import DataOperationService as _C
+
         return _C
     raise AttributeError(name)
 
 
 def get_unified_download_service(config: dict[str, Any] | None = None) -> Any:
     from .data_download_service_impl import get_unified_download_service as _f
+
     return _f(config=config)
 
 
 def get_data_operation_service(config: dict[str, Any] | None = None) -> Any:
     from .data_operation_service import get_data_operation_service as _f
+
     return _f(config=config)
 
 
 def get_unified_downloader(config: dict[str, Any] | None = None) -> Any:
     from .unified_data_downloader_factory import get_unified_downloader as _f
+
     _ = config  # reserved for backward-compatible call sites
     return _f()

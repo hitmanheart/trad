@@ -61,7 +61,7 @@ class SmartSyntaxChecker:
                 "max_files_for_incremental": 10,
             },
             "skip_conditions": {
-                "skip_directories": ["docs/", "tests/fixtures/", "data/", "logs/", "backups/"],
+                "skip_directories": ["docs/", "tests/fixtures/", "temp/", "logs/", "backups/"],
                 "skip_file_types": ["*.md", "*.json"],
             },
             "performance": {

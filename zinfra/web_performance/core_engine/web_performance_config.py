@@ -174,34 +174,39 @@ class WebPerformanceConfig:
     def update_from_env(self) -> None:
         """从环境变量更新配置"""
         # 刷新配置
-        if os.getenv("WEB_PERF_REFRESH_ENABLED"):
-            self.refresh.enabled = os.getenv("WEB_PERF_REFRESH_ENABLED").lower() == "true"
+        refresh_enabled = os.getenv("WEB_PERF_REFRESH_ENABLED")
+        if refresh_enabled is not None:
+            self.refresh.enabled = refresh_enabled.lower() == "true"
         if os.getenv("WEB_PERF_REFRESH_MIN_INTERVAL"):
-            self.refresh.min_interval = float(os.getenv("WEB_PERF_REFRESH_MIN_INTERVAL"))
+            self.refresh.min_interval = float(os.getenv("WEB_PERF_REFRESH_MIN_INTERVAL", "0"))
 
         # 缓存配置
-        if os.getenv("WEB_PERF_CACHE_ENABLED"):
-            self.cache.enabled = os.getenv("WEB_PERF_CACHE_ENABLED").lower() == "true"
+        cache_enabled = os.getenv("WEB_PERF_CACHE_ENABLED")
+        if cache_enabled is not None:
+            self.cache.enabled = cache_enabled.lower() == "true"
         if os.getenv("WEB_PERF_CACHE_SIZE"):
-            self.cache.memory_cache_size = int(os.getenv("WEB_PERF_CACHE_SIZE"))
+            self.cache.memory_cache_size = int(os.getenv("WEB_PERF_CACHE_SIZE", "0"))
 
         # 优化配置
         if os.getenv("WEB_PERF_OPTIMIZATION_LEVEL"):
-            level_str = os.getenv("WEB_PERF_OPTIMIZATION_LEVEL").upper()
+            level_str = os.getenv("WEB_PERF_OPTIMIZATION_LEVEL", "").upper()
             try:
                 self.optimization.level = OptimizationLevel(level_str.lower())
             except ValueError:
                 pass
 
         # 监控配置
-        if os.getenv("WEB_PERF_MONITORING_ENABLED"):
-            self.monitoring.enabled = os.getenv("WEB_PERF_MONITORING_ENABLED").lower() == "true"
+        monitoring_enabled = os.getenv("WEB_PERF_MONITORING_ENABLED")
+        if monitoring_enabled is not None:
+            self.monitoring.enabled = monitoring_enabled.lower() == "true"
 
         # 全局配置
-        if os.getenv("WEB_PERF_DEBUG_MODE"):
-            self.debug_mode = os.getenv("WEB_PERF_DEBUG_MODE").lower() == "true"
-        if os.getenv("WEB_PERF_LOG_LEVEL"):
-            self.log_level = os.getenv("WEB_PERF_LOG_LEVEL").upper()
+        debug_mode = os.getenv("WEB_PERF_DEBUG_MODE")
+        if debug_mode is not None:
+            self.debug_mode = debug_mode.lower() == "true"
+        log_level = os.getenv("WEB_PERF_LOG_LEVEL")
+        if log_level is not None:
+            self.log_level = log_level.upper()
 
     def validate(self) -> bool:
         """验证配置有效性"""

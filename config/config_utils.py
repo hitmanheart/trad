@@ -93,7 +93,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
         # 定义默认结构
         default_config = {
             "global": {
-                "data_path": env_config.get("DATA_CACHE_PATH", "data/"),
+                "data_path": env_config.get("DATA_CACHE_PATH", "data_cache/"),
                 "log_level": env_config.get("LOG_LEVEL", "INFO"),
             },
             "api_keys": {

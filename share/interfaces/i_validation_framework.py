@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # 导入系统唯一权威的验证结果类型
 
@@ -127,7 +127,7 @@ class IValidationFramework(ABC):
         """
 
     @abstractmethod
-    def register_validator(self, data_type: str, validator_func: callable) -> bool:
+    def register_validator(self, data_type: str, validator_func: Callable[..., bool]) -> bool:
         """注册自定义验证器
 
         Args:

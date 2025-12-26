@@ -31,8 +31,8 @@ class BaseFactory(ABC, Generic[T]):
         self._name = name
         self._config = config or {}
         self._logger = logger or logging.getLogger(name)
-        self._registry = {}
-        self._instances = {}
+        self._registry: dict[str, dict[str, Any]] = {}
+        self._instances: dict[str, T] = {}
 
     @property
     def name(self) -> str:
@@ -295,8 +295,8 @@ class FactoryRegistry:
     提供全局的工厂注册和管理功能。
     """
 
-    _instance = None
-    _factories = {}
+    _instance: "FactoryRegistry | None" = None
+    _factories: dict[str, BaseFactory[Any]] = {}
 
     def __new__(cls):
         """单例模式"""

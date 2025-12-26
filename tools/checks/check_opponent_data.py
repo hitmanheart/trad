@@ -35,7 +35,7 @@ try:
             print(f"  {i}. {symbol} | {date} | {pattern} | 置信度{confidence:.1%}")
 
         # 统计分模式数据
-        patterns = {}
+        patterns: dict[str, int] = {}
         for record in collection.find(query):
             intent = record.get("opponent_intent", {})
             pattern = intent.get("pattern", "unknown")

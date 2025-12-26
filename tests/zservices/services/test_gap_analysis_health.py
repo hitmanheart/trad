@@ -1,3 +1,4 @@
+# mypy: ignore-errors
 #!/usr/bin/env python3
 """Targeted health checks for GapAnalysisService dependencies."""
 

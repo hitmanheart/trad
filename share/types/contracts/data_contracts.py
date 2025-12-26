@@ -15,7 +15,7 @@ from .field_contracts import EntityContract
 class DataContract(EntityContract):
     """数据契约定义"""
 
-    data_type: DataType = field(default=None)
+    data_type: DataType | None = field(default=None)
     version: str = "1.0"
     schema_version: str = "1.0"
     validation_level: ValidationLevel = ValidationLevel.NORMAL

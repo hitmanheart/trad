@@ -133,29 +133,30 @@ class ServiceContainer:
 
     def validate_service_registration(self) -> dict[str, Any]:
         """Validate all service registrations."""
-        validation_result = {
-            "total_services": len(self._service_factories),
-            "singleton_services": 0,
-            "transient_services": 0,
-            "scoped_services": 0,
-            "instantiated_services": len(self._service_instances),
-            "validation_errors": [],
-        }
+        singleton_services = 0
+        transient_services = 0
+        scoped_services = 0
+        validation_errors: list[str] = []
 
         for service_name, scope in self._service_scopes.items():
             if scope == LifecycleScope.SINGLETON:
-                validation_result["singleton_services"] += 1
+                singleton_services += 1
                 # 验证单例服务是否已实例化
                 if service_name not in self._service_instances:
-                    validation_result["validation_errors"].append(
-                        f"Singleton service '{service_name}' not instantiated"
-                    )
+                    validation_errors.append(f"Singleton service '{service_name}' not instantiated")
             elif scope == LifecycleScope.TRANSIENT:
-                validation_result["transient_services"] += 1
+                transient_services += 1
             elif scope == LifecycleScope.SCOPED:
-                validation_result["scoped_services"] += 1
+                scoped_services += 1
 
-        return validation_result
+        return {
+            "total_services": len(self._service_factories),
+            "singleton_services": singleton_services,
+            "transient_services": transient_services,
+            "scoped_services": scoped_services,
+            "instantiated_services": len(self._service_instances),
+            "validation_errors": validation_errors,
+        }
 
     def create_child_container(self) -> ServiceContainer:
         """Create a child container with shared registrations but separate instances."""

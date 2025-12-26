@@ -150,8 +150,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""
         return {
-            "base_path": "data",
-            "cache_dir": "cache/data",
+            "base_path": "temp/unified_data_manager",
+            "cache_dir": "temp/cache/unified_data_manager",
             "cache_enabled": True,
             "cache_expiry_days": 7,
             "cache_max_size_mb": 1000,
@@ -221,8 +221,11 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             **kwargs: 其他初始化参数
 
         """
-        self.base_path = base_path or self.get_config_value("base_path", "data")
-        self.cache_dir = cache_dir or self.get_config_value("cache_dir", "cache/data")
+        self.base_path = base_path or self.get_config_value("base_path", "temp/unified_data_manager")
+        self.cache_dir = cache_dir or self.get_config_value(
+            "cache_dir",
+            "temp/cache/unified_data_manager",
+        )
 
         # 初始化数据加载器（回测功能）
         if data_loader is None:
@@ -308,11 +311,11 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
     def _validate_config_impl(self) -> None:
         """配置验证的具体实现"""
         # 验证基础路径
-        if not self.get_config_value("base_path", "data"):
+        if not self.get_config_value("base_path", "temp/unified_data_manager"):
             raise ValueError("base_path 配置不能为空")
 
         # 验证缓存目录
-        if not self.get_config_value("cache_dir", "cache/data"):
+        if not self.get_config_value("cache_dir", "temp/cache/unified_data_manager"):
             raise ValueError("cache_dir 配置不能为空")
 
         # 验证缓存大小限制
@@ -1493,21 +1496,33 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             return 1024  # 默认1KB
 
     def _load_cache_metadata(self) -> None:
-        """加载缓存元数据"""
+        """加载缓存元数据（损坏时自愈为默认空字典）"""
         metadata_file = os.path.join(self.cache_dir, "cache_metadata.json")
+        if not os.path.exists(metadata_file):
+            return
+
         try:
-            if os.path.exists(metadata_file):
+            import json
+
+            with open(metadata_file, encoding="utf-8") as f:
+                loaded = json.load(f)
+
+            if isinstance(loaded, dict):
+                self.cache_metadata.clear()
+                self.cache_metadata.update(loaded)
+            else:
+                raise ValueError("缓存元数据格式错误")
+        except Exception as e:
+            # 自愈：损坏时重置为空，避免重复 WARN 噪声
+            self.logger.warning(f"加载缓存元数据失败 {metadata_file}: {e}，将重置为空")
+            self.cache_metadata.clear()
+            try:
                 import json
 
-                with open(metadata_file, encoding="utf-8") as f:
-                    loaded = json.load(f)
-
-                if isinstance(loaded, dict):
-                    self.cache_metadata.clear()
-                    self.cache_metadata.update(loaded)
-        except Exception as e:
-            self.logger.warning(f"加载缓存元数据失败 {e}")
-            self.cache_metadata.clear()
+                with open(metadata_file, "w", encoding="utf-8") as f:
+                    json.dump({}, f, ensure_ascii=False, indent=2)
+            except Exception as reset_err:
+                self.logger.warning(f"重置缓存元数据失败 {metadata_file}: {reset_err}")
 
     def _save_cache_metadata(self) -> None:
         """保存缓存元数据"""

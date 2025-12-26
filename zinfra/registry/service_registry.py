@@ -17,7 +17,7 @@ class CircularDependencyError(Exception):
 class ServiceContract:
     """简化的服务契约"""
 
-    def __init__(self, name: str, dependencies: list[str] = None):
+    def __init__(self, name: str, dependencies: list[str] | None = None):
         self.name = name
         self.dependencies = dependencies or []
 
@@ -33,8 +33,9 @@ class ServiceRegistry:
 
     def __init__(self):
         self.logger = logging.getLogger(__name__)
-        self._container = {}  # 简化的服务容器
+        self._container: dict[str | type, Any] = {}  # 简化的服务容器
         self._contracts: dict[str, ServiceContract] = {}
+        self._share: Any | None = None
 
     def register(self, service_type: type, implementation: Any, name: str | None = None):
         """注册服务"""
@@ -61,8 +62,10 @@ class ServiceRegistry:
         errors = []
 
         # 使用容器的依赖验证
-        container_errors = self._container.validate_dependencies()
-        errors.extend(container_errors)
+        container_errors: list[str] = []
+        if hasattr(self._container, "validate_dependencies"):
+            container_errors = self._container.validate_dependencies()  # type: ignore[attr-defined]
+            errors.extend(container_errors)
 
         # 检查循环依赖
         try:
@@ -83,7 +86,11 @@ class ServiceRegistry:
         """
         # 获取所有已注册的服务类型
         if service_types is None:
-            service_types = list(self._container._registrations.keys())
+            registrations = getattr(self._container, "_registrations", None)
+            if registrations is not None:
+                service_types = list(registrations.keys())  # type: ignore[arg-type]
+            else:
+                service_types = [k for k in self._container.keys() if isinstance(k, type)]
 
         for service_type in service_types:
             try:
@@ -142,18 +149,16 @@ class ServiceRegistry:
 
     def validate_contracts(self) -> list[str]:
         """验证服务契约"""
-        errors = []
+        if not self._share or not getattr(self._share, "contracts", None):
+            return []
 
+        errors: list[str] = []
         for service_key, contract in self._share.contracts.items():
-            # 验证契约的完整性
             if not contract.name:
                 errors.append(f"服务契约名称缺失: {service_key}")
-
-            # 验证依赖是否满足
             for dep in contract.dependencies:
                 if not self._check_dependency_satisfied(dep):
                     errors.append(f"服务契约依赖不满足: {service_key} -> {dep}")
-
         return errors
 
     def _check_dependency_satisfied(self, dependency: str) -> bool:

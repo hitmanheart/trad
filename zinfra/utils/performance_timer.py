@@ -118,7 +118,12 @@ class PerformanceMonitor:
         Returns:
             所有操作的统计信息字典
         """
-        return {op: self.get_stats(op) for op in self.metrics if self.get_stats(op)}
+        result: dict[str, dict[str, Any]] = {}
+        for op in self.metrics:
+            stats = self.get_stats(op)
+            if stats is not None:
+                result[op] = stats
+        return result
 
     def print_summary(self):
         """打印性能摘要"""
