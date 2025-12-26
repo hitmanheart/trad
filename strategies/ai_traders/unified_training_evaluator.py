@@ -116,7 +116,8 @@ class UnifiedTrainingEvaluator:
             metrics_payload = payload
         metrics = self._performance_metrics_from_dict(metrics_payload)
         success = bool(payload.get("success", True))
-        error_message = payload.get("error_message")
+        raw_error = payload.get("error_message")
+        error_message = str(raw_error) if raw_error is not None else ""
 
         timestamp = payload.get("timestamp")
         if timestamp is None and hasattr(request, "timestamp"):
@@ -195,6 +196,10 @@ class UnifiedTrainingEvaluator:
             returns = pd.Series(returns, dtype=float)
         else:
             returns = returns.astype(float, copy=False)
+
+        # 强制数值化，过滤非数值条目
+        returns = pd.to_numeric(returns, errors="coerce")
+        returns = returns.dropna()
 
         if len(returns) == 0:
             return {
@@ -415,7 +420,9 @@ class UnifiedTrainingEvaluator:
         rows = []
         for name, res in results.items():
             metrics = (
-                res.performance_metrics.to_dict() if hasattr(res, "performance_metrics") else {}
+                res.performance_metrics.to_dict()
+                if hasattr(res, "performance_metrics") and getattr(res, "performance_metrics") is not None
+                else {}
             )
             rows.append({"model": name, **metrics})
         return pd.DataFrame(rows)

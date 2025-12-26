@@ -564,17 +564,17 @@ class TechnicalIndicators:
                 return result.get(key, result.get("roc", pd.Series(dtype=float, index=data.index)))
             # 多周期ROC
             df = pd.DataFrame({"close": data})
-            result: dict[str, pd.Series] = {}
+            roc_dict: dict[str, pd.Series] = {}
 
             for p in periods:
                 roc_indicator = ROC(period=p)
                 roc_result = roc_indicator.calculate(df)
                 key = f"roc_{p}"
-                result[key] = roc_result.get(
+                roc_dict[key] = roc_result.get(
                     key, roc_result.get("roc", pd.Series(dtype=float, index=data.index))
                 )
 
-            return result
+            return roc_dict
         except Exception as e:
             logger.error(f"计算ROC失败: {e}")
             if periods is None:
