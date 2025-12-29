@@ -79,7 +79,8 @@ def get_catalog_ui_service():
     """Return a shared CatalogUIDataService instance."""
     from zui.services.catalog_ui_data_service import CatalogUIDataService
 
-    return CatalogUIDataService(get_catalog_service(), get_gap_analysis_service())
+    # UI 层 Catalog 展示不依赖缺口分析服务；避免引入较重依赖链路与隐式回退。
+    return CatalogUIDataService(get_catalog_service())
 
 
 @cache_resource(show_spinner=False)

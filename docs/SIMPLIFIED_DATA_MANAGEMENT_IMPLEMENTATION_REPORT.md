@@ -338,7 +338,7 @@ except Exception as e:
 
 ---
 
-### Phase 4: Dashboard集成 (✅ 已完成)
+### Phase 4: Web UI 集成（Streamlit） (✅ 已完成)
 
 **文件**: `dashboard.py`
 
@@ -359,7 +359,7 @@ def _start_services_async():
 ```
 
 **集成点**:
-- Dashboard启动时自动启动调度器
+- Web UI（Streamlit）启动时自动启动调度器
 - 后台线程运行,不阻塞UI
 - 错误日志记录
 
@@ -439,7 +439,7 @@ find . -type d -name "__pycache__" -delete
 
 ```
 ┌─────────────────────────────────────────┐
-│          Dashboard (Streamlit)          │
+│          Web UI 入口（Streamlit）          │
 │                                         │
 │  ┌─────────────────────────────────┐   │
 │  │   Simplified Download Tab       │   │
@@ -665,7 +665,7 @@ mkdir -p trad_data/unified/raw
 mkdir -p data
 mkdir -p config/cache
 
-# 4. 启动Dashboard
+# 4. 启动 Web UI（Streamlit）
 streamlit run dashboard.py
 ```
 
@@ -915,7 +915,7 @@ stock/basic/stock_basic_20240202.csv
 | 2025-01-20 10:00 | Phase 2 | 核心功能完成 |
 | 2025-01-20 12:00 | Phase 2/3 | WEB界面完成 |
 | 2025-01-20 14:00 | Phase 3 | 告警机制完成 |
-| 2025-01-20 15:00 | Phase 4 | Dashboard集成完成 |
+| 2025-01-20 15:00 | Phase 4 | Web UI 集成（Streamlit）完成 |
 | 2025-01-20 16:00 | Phase 5 | 清理优化完成 |
 | 2025-01-20 17:00 | 交付 | **全部完成** ✅ |
 

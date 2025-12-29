@@ -518,34 +518,9 @@ def show_strategy_comparison(strategies: list[dict[str, Any]]) -> None:
     viz.render_strategy_comparison(strategies)
 
 
-# 生成示例数据的辅助函数
-def generate_sample_evolution_data(num_points: int = 50) -> list[dict[str, Any]]:
-    """生成示例进化数据"""
-    data = []
-    base_performance = 0.1
-    base_fitness = 0.5
-
-    for i in range(num_points):
-        # 模拟进化过程中的改进
-        performance = base_performance + 0.05 * np.sin(i * 0.1) + random.uniform(-0.02, 0.02)
-        fitness = base_fitness + 0.3 * (1 - np.exp(-i * 0.05)) + random.uniform(-0.05, 0.05)
-
-        data.append(
-            {
-                "timestamp": datetime.now() - timedelta(days=num_points - i),
-                "performance": performance,
-                "fitness": fitness,
-                "generation": i,
-            }
-        )
-
-    return data
-
-
 # 导出所有公共类和函数
 __all__ = [
     "EvolutionVisualization",
-    "generate_sample_evolution_data",
     "get_evolution_visualization",
     "show_convergence_analysis",
     "show_evolution_timeline",

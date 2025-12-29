@@ -59,39 +59,17 @@ class AlertCenterPage(BasePage):
     def _post_stop(self) -> None:
         """停止后处理"""
         pass
-
     def render_content(self) -> None:
-        """渲染警报中心主界面"""
-        try:
-            from zui.pages.alert_center_page_modules import (
-                render_config_management_tab,
-                render_history_alerts_tab,
-                render_realtime_alerts_tab,
-            )
+        """渲染告警中心主界面
 
-            st.title(self.title)
-            st.caption("系统告警监控和管理（使用演示数据）")
+        说明：已移除演示/模拟告警数据，避免误导。
+        """
+        st.title(self.title)
+        st.info("告警中心尚未接入真实告警数据源（已移除演示/模拟数据）。")
+        st.caption("建议：如需告警，请接入统一性能告警/健康检查或真实告警存储。")
+        return
 
-            # 创建标签页
-            tab1, tab2, tab3 = st.tabs(
-                [
-                    "🔔 实时告警",
-                    "📋 历史告警",
-                    "⚙️ 配置管理",
-                ]
-            )
 
-            with tab1:
-                render_realtime_alerts_tab(self)
-
-            with tab2:
-                render_history_alerts_tab(self)
-
-            with tab3:
-                render_config_management_tab(self)
-
-        except Exception as e:
-            st.error(f"页面渲染失败: {e!s}")
 
     def _render_metrics_grid(
         self, title: str | None, metrics_data: list[dict], num_columns: int = 4

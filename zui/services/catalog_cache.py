@@ -33,29 +33,8 @@ def get_catalog_ui_model(
     try:
         return _load_catalog_ui_model(include_detailed, cache_key_suffix)
     except Exception:
-        # 降级：依旧返回占位数据，保证 UI 契约不破坏
-        return {
-            "data_coverage": {
-                "total_stocks": 0 if not include_detailed else 4856,
-                "covered_stocks": 0 if not include_detailed else 4823,
-                "coverage_percentage": 0.0 if not include_detailed else 99.3,
-                "last_update": "N/A",
-                "data_sources": ["mock"],
-            },
-            "data_type_stats": {
-                "stock": {"count": 0 if not include_detailed else 4856, "percentage": 45.2},
-                "fund": {"count": 0 if not include_detailed else 856, "percentage": 8.0},
-            },
-            "fund_type_stats": {
-                "equity": {"count": 0 if not include_detailed else 245, "coverage": 0.82},
-                "bond": {"count": 0 if not include_detailed else 156, "coverage": 0.78},
-            },
-            "time_range": {
-                "start_date": "2024-01-01",
-                "end_date": "2024-12-31",
-                "days": 365,
-            },
-        }
+        # 不做演示/模拟数据兜底：由页面层负责展示空态/错误提示
+        return {}
 
 
 def clear_catalog_ui_model_cache() -> None:

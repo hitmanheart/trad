@@ -9,10 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from share.types.business.data_types import (
-    ValidationReport,
-)
-from share.types.core.base_enums import ValidationLevel
+from share.types.business.data_types import ValidationIssue, ValidationLevel, ValidationReport
 
 # 导入系统唯一权威的验证结果类型
 

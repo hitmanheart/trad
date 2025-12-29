@@ -4,11 +4,9 @@
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 """
 
-from __future__ import annotations
 
 """数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
 
-from __future__ import annotations
 
 import datetime
 import json
@@ -69,13 +67,13 @@ class DataUpdateSchedulerIOMixin:
             return str(value).replace("\\", "/")
         if hasattr(value, "value"):
             try:
-                return DataUpdateScheduler._json_safe(value.value)
+                return DataUpdateSchedulerIOMixin._json_safe(value.value)
             except Exception:
                 return str(value)
         if isinstance(value, dict):
-            return {str(k): DataUpdateScheduler._json_safe(v) for k, v in value.items()}
+            return {str(k): DataUpdateSchedulerIOMixin._json_safe(v) for k, v in value.items()}
         if isinstance(value, (list, tuple, set)):
-            return [DataUpdateScheduler._json_safe(v) for v in value]
+            return [DataUpdateSchedulerIOMixin._json_safe(v) for v in value]
         return str(value)
 
     @staticmethod

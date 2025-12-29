@@ -48,34 +48,7 @@ from .scheduler_handlers_mixin import DataUpdateSchedulerHandlersMixin
 from .scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from .scheduler_selection_mixin import DataUpdateSchedulerSelectionMixin
 from .scheduler_io_mixin import DataUpdateSchedulerIOMixin
-
-class DataUpdateSchedulerConfig:
-    """数据更新调度器配置"""
-
-    def __init__(
-        self,
-        max_concurrent_tasks: int = DEFAULT_MAX_CONCURRENT_TASKS,
-        history_dir: str = DEFAULT_HISTORY_DIR,
-        schedule_config: dict[str, str] | None = None,
-        queue_check_interval: int = DEFAULT_QUEUE_CHECK_INTERVAL,
-        task_timeout: int = DEFAULT_TASK_TIMEOUT,
-        enable_retry: bool = True,
-        retry_delay: int = DEFAULT_RETRY_DELAY,
-        history_retention_days: int = DEFAULT_HISTORY_RETENTION_DAYS,
-    ) -> None:
-        self.max_concurrent_tasks = max_concurrent_tasks
-        self.history_dir = history_dir
-        self.schedule_config = (
-            dict(schedule_config) if schedule_config else dict(DEFAULT_SCHEDULE_CONFIG)
-        )
-        self.queue_check_interval = queue_check_interval
-        self.task_timeout = task_timeout
-        self.enable_retry = enable_retry
-        self.retry_delay = retry_delay
-        self.history_retention_days = history_retention_days
-
-
-
+from .scheduler_config import DataUpdateSchedulerConfig
 
 class DataUpdateScheduler(
     DataUpdateSchedulerCoreMixin,

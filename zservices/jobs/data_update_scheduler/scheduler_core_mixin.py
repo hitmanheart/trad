@@ -4,11 +4,9 @@
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 """
 
-from __future__ import annotations
 
 """数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
 
-from __future__ import annotations
 
 import datetime
 import json
@@ -19,7 +17,9 @@ import threading
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING, cast
+
+from .scheduler_config import DataUpdateSchedulerConfig
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -93,8 +93,8 @@ class DataUpdateSchedulerCoreMixin:
         self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
 
         self.executor = self._init_executor(self.config.max_concurrent_tasks)
-        BaseTaskScheduler.__init__(  # type: ignore[misc]
-            self,
+        BaseTaskScheduler.__init__(
+            cast(Any, self),
             max_workers=self.config.max_concurrent_tasks,
             logger=logger,
             executor=self.executor,
@@ -113,6 +113,27 @@ class DataUpdateSchedulerCoreMixin:
             "on_emergency_event": [],
         }
         logger.info(f"数据更新调度器初始化完成, 最大并发任务数: {self.config.max_concurrent_tasks}")
+
+    if TYPE_CHECKING:
+        def _handle_stock_price_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _handle_share_capital_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _handle_news_data_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _handle_index_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _handle_financial_data_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _handle_trading_calendar_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _handle_daily_basic_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+
+        def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_opponent_analysis(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_moe_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_moe_canary_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
     def _init_executor(self, max_workers: int):
         from concurrent.futures import ThreadPoolExecutor

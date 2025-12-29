@@ -156,7 +156,6 @@ class MetricsConfigManager:
             "background_service": {"overview": cls.SERVICE_OVERVIEW_METRICS},
             "evolution_monitoring": {
                 "overview": cls.EVOLUTION_OVERVIEW_METRICS,
-                "mock_overview": cls.EVOLUTION_OVERVIEW_METRICS,
             },
         }
 

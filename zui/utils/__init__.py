@@ -18,36 +18,16 @@ except ImportError:
     _refresh_module = None
 
 
-class MockUnifiedRefreshManager:
-    """Mock统一刷新管理器，保持接口一致性"""
-
-    def __init__(self):
-        self.status = "mock_active"
-        self.refresh_count = 0
-
-    def refresh(self):
-        """模拟刷新操作"""
-        self.refresh_count += 1
-        return {"status": "refreshed", "count": self.refresh_count}
-
-    def get_status(self):
-        """获取刷新状态"""
-        return self.status
-
-    def set_refresh_interval(self, interval: int):
-        """设置刷新间隔"""
-        # 兼容真实实现的接口
-        return None
-
-
 if _refresh_module and hasattr(_refresh_module, "get_unified_refresh_manager"):
     get_refresh_manager = _refresh_module.get_unified_refresh_manager  # type: ignore[assignment]
 elif _refresh_module and hasattr(_refresh_module, "get_refresh_manager"):
     get_refresh_manager = _refresh_module.get_refresh_manager  # type: ignore[assignment]
 else:
     def get_refresh_manager():
-        """获取Mock刷新管理器实例"""
-        return MockUnifiedRefreshManager()
+        raise RuntimeError(
+            "Unified refresh manager is unavailable; install/enable "
+            "zinfra.web_performance.smart_refresh_engine or remove the caller."
+        )
 
 
 # 路由管理器

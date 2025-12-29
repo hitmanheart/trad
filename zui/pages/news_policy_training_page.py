@@ -303,88 +303,15 @@ class NewsPolicyTrainingPage(ZBasePage):
                 st.text(log)
         else:
             st.info("暂无训练日志")
-
     def _render_training_history(self) -> None:
-        """渲染训练历史标签页"""
+        """渲染训练历史标签页
+
+        说明：已移除演示/模拟训练历史，避免误导。
+        """
         st.subheader("📚 训练历史")
+        st.info("暂无真实训练历史记录（已移除演示/模拟数据）。")
 
-        # 模拟训练历史数据
-        history_data = [
-            {
-                "时间": "2024-01-15 10:30:00",
-                "模型": "情感分析模型",
-                "数据集": "最新新闻数据",
-                "状态": "完成",
-                "准确率": 0.85,
-                "耗时": "2小时15分钟",
-            },
-            {
-                "时间": "2024-01-14 14:20:00",
-                "模型": "政策影响模型",
-                "数据集": "历史政策数据",
-                "状态": "完成",
-                "准确率": 0.78,
-                "耗时": "4小时30分钟",
-            },
-            {
-                "时间": "2024-01-13 09:15:00",
-                "模型": "新闻分类模型",
-                "数据集": "混合数据集",
-                "状态": "失败",
-                "准确率": 0.0,
-                "耗时": "1小时10分钟",
-            },
-        ]
 
-        # 转换为DataFrame
-        df = pd.DataFrame(history_data)
-
-        # 添加状态格式化
-        def format_status(status):
-            if status == "完成":
-                return "✅ 完成"
-            if status == "运行中":
-                return "🟡 运行中"
-            if status == "失败":
-                return "❌ 失败"
-            return status
-
-        df["状态"] = df["状态"].apply(format_status)
-
-        # 显示历史记录表格
-        st.dataframe(df, use_container_width=True)
-
-        # 训练统计
-        st.subheader("📊 训练统计")
-
-        # 计算训练统计指标
-        total_trainings = len(df)
-        successful_trainings = len(df[df["状态"] == "✅ 完成"])
-        success_rate = successful_trainings / total_trainings if total_trainings > 0 else 0
-
-        # 计算平均准确率（仅针对成功训练）
-        successful_data = df[df["状态"] == "✅ 完成"]
-        avg_accuracy = successful_data["准确率"].mean() if len(successful_data) > 0 else 0
-
-        # 训练统计指标配置
-        training_stats_data: list[dict[str, Any]] = [
-            {"label": "总训练次数", "value": total_trainings, "help": "历史总训练任务数量"},
-            {"label": "成功率", "value": f"{success_rate:.1%}", "help": "训练成功率比例"},
-            {"label": "平均准确率", "value": f"{avg_accuracy:.2%}", "help": "成功训练的平均准确率"},
-        ]
-
-        # 渲染训练统计指标
-        cols = st.columns(3)
-        for i, metric in enumerate(training_stats_data):
-            with cols[i]:
-                st.metric(metric["label"], metric["value"], help=metric.get("help"))
-
-        # 训练趋势图
-        if len(df) > 0:
-            st.subheader("📈 准确率趋势")
-            accuracy_data = df[df["准确率"] > 0]
-            if len(accuracy_data) > 0:
-                st.line_chart(accuracy_data.set_index("时间")["准确率"])
 
     def _render_config_management(self) -> None:
         """渲染配置管理标签页"""

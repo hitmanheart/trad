@@ -192,29 +192,3 @@ class MetricsCalculator:
             "资金利用效率": "0.00%",
             "训练效果提升": "0.00%",
         }
-
-    def generate_mock_portfolio_history(self, performance_factor: float = 1.0) -> pd.DataFrame:
-        """Generate mock portfolio history for demonstration"""
-        dates = pd.date_range(start="2024-01-01", end="2024-03-31", freq="D")
-        np.random.seed(42)
-
-        daily_returns = np.random.normal(0.001 * performance_factor, 0.02, len(dates))
-        portfolio_values = [100000]
-
-        for daily_return in daily_returns[1:]:
-            new_value = portfolio_values[-1] * (1 + daily_return)
-            portfolio_values.append(new_value)
-
-        df = pd.DataFrame(
-            {
-                "date": dates,
-                "total_value": portfolio_values,
-                "cash": [pv * 0.1 for pv in portfolio_values],
-                "holdings_value": [pv * 0.9 for pv in portfolio_values],
-            }
-        )
-
-        # Add daily_return column
-        df["daily_return"] = df["total_value"].pct_change().fillna(0)
-
-        return df

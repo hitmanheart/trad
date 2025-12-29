@@ -111,41 +111,16 @@ class BacktestTrainingPage(UnifiedBaseManager):
 
         with tab4:
             st.info("详细报告将在此显示")
-
     def _render_performance_metrics(self) -> None:
-        """Render performance metrics"""
-        st.write("💰 核心盈利指标")
+        """Render performance metrics
 
-        # Generate mock data for demonstration
-        portfolio_history = self.metrics_calculator.generate_mock_portfolio_history()
-        trade_history = []
+        注意：已移除演示/模拟回测数据。只有在接入真实回测结果后才展示指标。
+        """
+        st.info("暂无真实回测结果可展示。请先运行回测并接入结果存储/加载链路。")
+        return
 
-        # Calculate metrics
-        if not portfolio_history.empty:
-            metrics = self.metrics_calculator.calculate_real_metrics(
-                portfolio_history, trade_history, "当前模型"
-            )
-        else:
-            metrics = self.metrics_calculator._get_zero_metrics()
 
-        # Display metrics in grid
-        col1, col2, col3, col4 = st.columns(4)
 
-        with col1:
-            st.metric("总收益率", metrics.get("总收益率", "0.00%"))
-            st.metric("夏普比率", metrics.get("夏普比率", "0.00"))
-
-        with col2:
-            st.metric("年化收益率", metrics.get("年化收益率", "0.00%"))
-            st.metric("胜率", metrics.get("胜率", "0.00%"))
-
-        with col3:
-            st.metric("最大回撤", metrics.get("最大回撤", "0.00%"))
-            st.metric("盈亏比", metrics.get("盈亏比", "0.00"))
-
-        with col4:
-            st.metric("交易次数", metrics.get("交易次数", 0))
-            st.metric("月度收益率", metrics.get("月度收益率", "0.00%"))
 
     # Action handlers
     def _save_strategy_config(self, config: dict) -> None:

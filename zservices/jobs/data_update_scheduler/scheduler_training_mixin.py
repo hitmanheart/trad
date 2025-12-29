@@ -4,11 +4,9 @@
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 """
 
-from __future__ import annotations
 
 """数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
 
-from __future__ import annotations
 
 import datetime
 import json
@@ -19,7 +17,7 @@ import threading
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -49,10 +47,15 @@ from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskTy
 
 logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    from .scheduler_config import DataUpdateSchedulerConfig
+
 
 
 
 class DataUpdateSchedulerTrainingMixin:
+    config: "DataUpdateSchedulerConfig"
+
     def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行股票池更新任务。
 

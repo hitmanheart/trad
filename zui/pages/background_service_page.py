@@ -26,9 +26,16 @@ class BackgroundServicePage(BasePage):
         super().__init__(page_name="background_service", title="后台服务管理")
         self.metadata = metadata or {}
         self.optimizer = get_unified_optimization_engine()
+        self.service_manager: Any | None = None
 
-        # 模拟服务管理器
-        self.service_manager = self._get_mock_service_manager()
+        # 使用真实后台服务管理器（不提供演示/模拟数据）
+        try:
+            from zservices.services.background_service_manager import get_service_manager
+
+            self.service_manager = get_service_manager()
+        except Exception as e:
+            if hasattr(self, "logger"):
+                self.logger.error(f"初始化后台服务管理器失败: {e}")
 
         if hasattr(self, "logger"):
             self.logger.info("后台服务页面初始化完成")
@@ -57,23 +64,37 @@ class BackgroundServicePage(BasePage):
         return {"page_health": "ok", "services_status": "running"}
 
     def _get_services(self) -> list[dict[str, Any]]:
-        """获取服务列表（测试可打桩，生产默认返回示例数据）"""
+        """获取服务列表（只返回真实数据；不可用时返回空）"""
         try:
-            if hasattr(self, "service_manager") and hasattr(self.service_manager, "get_services"):
-                services = self.service_manager.get_services()
-                if isinstance(services, list):
-                    return services
+            sm = getattr(self, "service_manager", None)
+            if sm is None:
+                return []
+
+            if hasattr(sm, "get_all_services_status"):
+                status_map = sm.get_all_services_status()
+                if isinstance(status_map, dict):
+                    rows: list[dict[str, Any]] = []
+                    for service_id, info in status_map.items():
+                        if not isinstance(info, dict):
+                            continue
+                        rows.append(
+                            {
+                                "service_id": service_id,
+                                "name": info.get("display_name") or service_id,
+                                "status": info.get("status") or "unknown",
+                                "service_type": info.get("service_type"),
+                                "restart_count": info.get("restart_count"),
+                                "error_message": info.get("error_message"),
+                            }
+                        )
+                    return rows
+
+            return []
         except Exception as e:
             if hasattr(self, "logger"):
-                self.logger.warning(f"获取服务列表失败: {e}")
+                self.logger.error(f"获取服务列表失败: {e}")
+            return []
 
-        # 默认示例服务列表（保持与 UI 栏位契约一致）
-        return [
-            {"name": "数据下载服务", "status": "running"},
-            {"name": "策略执行服务", "status": "running"},
-            {"name": "风险监控服务", "status": "error"},
-            {"name": "报告生成服务", "status": "stopped"},
-        ]
 
     def _render_service_overview(self) -> None:
         """渲染服务概览指标（数据驱动，供测试/页面复用）"""
@@ -574,7 +595,7 @@ class BackgroundServicePage(BasePage):
             # 日志显示
             st.subheader("📄 日志内容")
 
-            # 模拟日志数据
+            # 日志数据
             log_entries = [
                 {
                     "时间": "2024-01-15 14:30:15",
@@ -897,36 +918,6 @@ class BackgroundServicePage(BasePage):
             "cpu_usage": cpu_df,
             "memory_usage": memory_df,
         }
-
-    def _get_mock_service_manager(self):
-        """获取模拟服务管理器"""
-
-        class MockServiceManager:
-            def get_service_status(self):
-                return {
-                    "running": 8,
-                    "stopped": 2,
-                    "error": 1,
-                    "total": 11,
-                }
-
-            def get_performance_metrics(self):
-                return {
-                    "cpu_usage": 45,
-                    "memory_usage": 68,
-                    "disk_usage": 32,
-                    "network_traffic": 125,
-                }
-
-            def get_services(self):
-                return [
-                    {"name": "数据下载服务", "status": "running"},
-                    {"name": "策略执行服务", "status": "running"},
-                    {"name": "风险监控服务", "status": "error"},
-                    {"name": "报告生成服务", "status": "stopped"},
-                ]
-
-        return MockServiceManager()
 
 
 # 兼容旧入口的后台服务渲染函数

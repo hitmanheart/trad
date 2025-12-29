@@ -13,59 +13,14 @@ from typing import Any
 
 import streamlit as st
 
-# 条件导入处理，确保系统稳定性
-try:
-    from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-except ImportError:
-    # 提供Mock实现作为备选方案
-    class UnifiedBaseManager:
-        """Mock统一基础管理器，保持接口一致性"""
-
-        def __init__(self, name: str, config_manager=None):
-            self.name = name
-            self.config_manager = config_manager
-            self.status = "mock_active"
-            self._config = {}
-            self._initialized = False
-            self._started = False
-
-        def get_status(self):
-            """获取管理器状态"""
-            return self.status
-
-        def initialize(self):
-            """初始化管理器"""
-            self._initialized = True
-
-        def cleanup(self):
-            """清理资源"""
-            pass
-
-        def start(self):
-            """启动管理器"""
-            self._started = True
-
-        def stop(self):
-            """停止管理器"""
-            self._started = False
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 try:
     from zinfra.web_performance import get_web_performance_manager
-except ImportError:
-    # 提供Mock实现
-    class MockWebPerformanceManager:
-        """Mock Web性能管理器"""
-
-        def get_refresh_manager(self):
-            """获取刷新管理器"""
-            from zui.utils import get_refresh_manager
-
-            return get_refresh_manager()
-
+except ImportError as e:
     def get_web_performance_manager():
-        """获取Mock Web性能管理器实例"""
-        return MockWebPerformanceManager()
+        raise RuntimeError("zinfra.web_performance 不可用，无法启用刷新管理") from e
 
 
 from zui.utils.router import get_router

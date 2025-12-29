@@ -484,15 +484,8 @@ class TradingPlanPage(ZBasePage):
 
             except Exception as e:
                 logger.warning(f"MarketEnvJudge调用失败: {e}", exc_info=True)
-
-        # 返回模拟数据（降级方案）
-        return {
-            "environment": "震荡市",
-            "volatility": "中等",
-            "trend": "横盘整理",
-            "suggested_action": "谨慎操作",
-            "confidence": 0.50,  # 降级数据置信度较低
-        }
+        logger.warning("无法获取真实市场环境数据，返回空环境信息")
+        return {}
 
     def _get_suggested_action(self, market_env) -> str:
         """根据市场环境给出操作建议
@@ -521,7 +514,7 @@ class TradingPlanPage(ZBasePage):
         """生成交易信号
 
         优先使用DoubleLayerArbitrator生成真实信号，
-        如果不可用则使用降级方案生成模拟信号。
+        如果不可用则返回空信号并提示原因。
 
         Args:
             plan_date: 计划日期
@@ -551,7 +544,7 @@ class TradingPlanPage(ZBasePage):
 
                 if market_data is None or market_data.empty:
                     logger.warning("无法获取市场数据，使用降级方案")
-                    return self._generate_demo_signals()
+                    return {}
 
                 # 生成trace_id用于审计
                 trace_id = str(uuid.uuid4())
@@ -570,42 +563,14 @@ class TradingPlanPage(ZBasePage):
                     return signals
                 else:
                     logger.warning("DoubleLayerArbitrator未生成有效信号，使用降级方案")
-                    return self._generate_demo_signals()
+                    return {}
 
             except Exception as e:
                 logger.error(f"DoubleLayerArbitrator调用失败: {e}", exc_info=True)
-                return self._generate_demo_signals()
+                return {}
         else:
             logger.info("DoubleLayerArbitrator服务不可用，使用降级方案")
-            return self._generate_demo_signals()
-
-    def _generate_demo_signals(self) -> dict[str, Any]:
-        """生成模拟信号(演示版本)
-
-        注意: 实际应用中应调用 DoubleLayerArbitrator.generate_trading_signals()
-
-        Returns:
-            模拟信号字典
-        """
-        # 模拟3只股票的信号
-        return {
-            "000001.SZ": {
-                "target_position": 0.20,  # 目标仓位20%
-                "confidence": 0.85,
-                "combined_signal": 0.75,
-            },
-            "600000.SH": {
-                "target_position": 0.10,  # 目标仓位10%
-                "confidence": 0.70,
-                "combined_signal": 0.60,
-            },
-            "000002.SZ": {
-                "target_position": 0.0,  # 目标仓位0%(清仓)
-                "confidence": 0.90,
-                "combined_signal": -0.80,
-            },
-        }
-
+            return {}
     def _generate_trading_plan(
         self, signals: dict[str, Any], portfolio: dict[str, Any]
     ) -> dict[str, Any]:

@@ -8,4 +8,8 @@ class InsufficientPositionError(Exception):
     """持仓不足异常（迁移期兼容）。"""
 
 
-__all__ = ["InsufficientPositionError"]
+class KernelConfigurationError(Exception):
+    """内核/启动配置异常（迁移期兼容）。"""
+
+
+__all__ = ["InsufficientPositionError", "KernelConfigurationError"]

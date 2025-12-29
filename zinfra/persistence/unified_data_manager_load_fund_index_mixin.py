@@ -1,0 +1,538 @@
+"""
+文件路径：zinfra/persistence/unified_data_manager_load_mixin.py
+文件名：unified_data_manager_load_mixin.py
+主要职责：UnifiedDataManager 的拆分实现（从 unified_data_manager.py 超大文件拆分，保持语义不变）。
+"""
+
+
+"""统一数据管理器
+整合UnifiedDataManager和BacktestDataManager的功能, 提供:
+1. 统一的数据加载和保存接口
+2. 智能缓存管理
+3. 技术指标集
+4. 数据预处理和验证
+"""
+
+import os
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any, TYPE_CHECKING
+
+import pandas as pd
+
+# 移除对zcore的直接导入，改为延迟加载
+# from zcore.indicators.technical_indicators import get_technical_indicators
+# 移除对旧数据管理器的依赖
+from share.interfaces.i_unified_data_manager import IUnifiedDataManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.config.path_settings import resolve_data_dir
+
+# 全局实例变量（单例模式）
+_unified_data_manager_instance = None
+
+if TYPE_CHECKING:
+    from .unified_data_manager import UnifiedDataManager
+
+
+def _normalize_date_arg(value: str | datetime | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d")
+    return value
+
+
+class StockDataLoader:
+    """兼容性加载器（测试 patch 点）：统一股票数据加载入口。
+
+    约束：薄封装，仅做委托，禁止引入新业务规则。
+    """
+
+    def __init__(self, data_loader):
+        self._data_loader = data_loader
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        return self._data_loader.load_stock_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
+
+
+class IndexDataLoader:
+    """兼容性加载器（测试 patch 点）：统一指数数据加载入口。"""
+
+    def __init__(self, data_loader):
+        self._data_loader = data_loader
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        return self._data_loader.load_index_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
+
+
+class FundDataLoader:
+    """兼容性加载器（测试 patch 点）：向后兼容的资金数据 DataFrame 入口。
+
+    说明：系统内部更推荐通过 `get_fund_data()` 获取分类型字典；该类仅用于
+    支撑 legacy 测试/调用方期望的 “load_data -> DataFrame” 模式。
+    """
+
+    def __init__(self, manager: "UnifiedDataManager"):
+        self._manager = manager
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        fund_data = self._manager.get_fund_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
+        if not fund_data:
+            return pd.DataFrame()
+
+        for value in fund_data.values():
+            if isinstance(value, pd.DataFrame) and not value.empty:
+                return value
+
+        return pd.DataFrame()
+
+
+
+
+class UnifiedDataManagerLoadFundIndexMixin:
+    if TYPE_CHECKING:
+        base_path: str
+        data_loader: Any
+        logger: Any
+        technical_indicators: Any
+
+        def _load_from_source(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _get_cache(self, key: str) -> Any: ...
+        def _set_cache(self, key: str, data: Any) -> None: ...
+        def _create_tushare_loader(self) -> Any: ...
+        def _preprocess_data(self, data: Any) -> Any: ...
+
+    def load_fund_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame | None:
+        """加载资金数据（向后兼容：返回 DataFrame）
+        Args:
+            symbol: 股票代码
+            start_date: 开始日期
+            end_date: 结束日期
+
+        Returns:
+            资金数据 DataFrame，失败时返回 None
+
+        """
+        try:
+            data = self._load_from_source(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                data_type="fund",
+            )
+            if data is None or data.empty:
+                # 兼容旧逻辑：当 _load_from_source 不可用/不可返回 DataFrame 时回退
+                loader = FundDataLoader(self)
+                data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            if data is None or data.empty:
+                return None
+            return data
+
+        except Exception as e:
+            self.logger.error(f"加载资金数据失败 {symbol}: {e}")
+            return None
+
+    def get_fund_data(
+        self,
+        symbol: str,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        source: str | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        **kwargs,
+    ) -> dict[str, Any] | None:
+        """获取资金数据（融资融券、大宗交易、大单净流入、北向资金等）
+        Args:
+            symbol: 股票代码
+            start_date: 开始日期, 默认为当前日期往前推3年
+            end_date: 结束日期, 默认为当前日期
+            source: 数据, 默认使用配置的源
+            use_cache: 是否使用缓存
+            force_refresh: 是否强制刷新缓存
+            **kwargs: 其他参数
+
+        Returns:
+            资金数据字典, 包含各类型资金数据, 失败时返回None
+
+        """
+        try:
+            # 导入datetime模块和时间窗口配置
+            from datetime import datetime, timedelta
+
+            from config.time_window_config import (
+                DataTypeCategory,
+                TimeWindowType,
+                calculate_date_range,
+                get_lookback_years,
+            )
+
+            # 处理默认日期
+            end_date_str = _normalize_date_arg(end_date) or datetime.now().strftime("%Y-%m-%d")
+            start_date_str = _normalize_date_arg(start_date)
+            if start_date_str is None:
+                # 使用统一时间窗口配置计算开始日期
+                try:
+                    start_date_str, _ = calculate_date_range(
+                        window_type=TimeWindowType.DATA_DOWNLOAD,
+                        data_type=DataTypeCategory.FUND_DATA,
+                        end_date=end_date_str,
+                    )
+                    self.logger.debug(f"使用配置化时间窗口 {start_date_str} - {end_date_str}")
+                except Exception as e:
+                    # 向后兼容: 如果配置加载失败, 使用默认
+                    self.logger.warning(f"时间窗口配置加载失败, 使用默认 {e}")
+                    end_dt = datetime.strptime(end_date_str, "%Y-%m-%d")
+                    years = get_lookback_years("fund_behavior")
+                    start_dt = end_dt - timedelta(days=years * 365)
+                    start_date_str = start_dt.strftime("%Y-%m-%d")
+
+            # 生成缓存键
+            cache_key = f"fund_data_{symbol}_{start_date_str}_{end_date_str}_{source or 'default'}"
+
+            # 检查缓存
+            if use_cache and not force_refresh:
+                cached_data = self._get_cache(cache_key)
+                if cached_data is not None:
+                    self.logger.debug(f"从缓存获取资金数据 {symbol}")
+                    return cached_data
+
+            # 直接使用Tushare加载器获取资金数据
+            try:
+                # 使用统一的配置访问方法
+                tushare_loader = self._create_tushare_loader()
+                if not tushare_loader:
+                    self.logger.error("无法创建 Tushare 加载器")
+                    return None
+
+                # 调用Tushare加载器获取资金数据
+                fund_data = tushare_loader.get_fund_data(
+                    start_date=start_date_str.replace("-", ""),  # Tushare需要YYYYMMDD格式
+                    end_date=end_date_str.replace("-", ""),
+                    **kwargs,
+                )
+            except Exception as loader_error:
+                self.logger.error(f"创建Tushare加载器失败 {loader_error}")
+                return None
+
+            # 注意: Tushare的资金数据API主要提供市场整体数据, 不是特定股票的数据
+            # 如果需要特定股票的资金数据, 可以在这里进行过滤
+            if fund_data is None:
+                self.logger.warning(f"未能获取资金数据: {symbol}")
+                return None
+
+            # 数据质量检查
+            if isinstance(fund_data, dict):
+                # 检查是否包含预期的数据类型（使用TushareLoader实际返回的键名）
+                expected_keys = ["margin", "block_trade", "moneyflow", "hsgt_flow"]
+                available_keys = [
+                    key
+                    for key in expected_keys
+                    if key in fund_data and fund_data[key] is not None and not fund_data[key].empty
+                ]
+
+                if not available_keys:
+                    self.logger.warning(f"资金数据为空或格式不正确: {symbol}")
+                    return None
+
+                self.logger.info(f"成功获取资金数据: {symbol}, 包含数据类型: {available_keys}")
+
+                # 打印数据摘要信息用于调试
+                for key in available_keys:
+                    df = fund_data[key]
+                    if isinstance(df, pd.DataFrame) and not df.empty:
+                        self.logger.info(f"{key}数据: {len(df)}行 {len(df.columns)}列")
+                    else:
+                        self.logger.info(f"{key}数据: 空数据框")
+
+            # 缓存数据
+            if use_cache:
+                self._set_cache(cache_key, fund_data)
+
+            return fund_data
+
+        except Exception as e:
+            self.logger.error(f"获取资金数据失败 {symbol}: {e}")
+            return None
+
+    def get_fund_data_batch(
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
+        source: str | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        **kwargs,
+    ) -> dict[str, dict[str, Any] | None]:
+        """批量获取资金数据
+
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日期, 默认为当前日期往前推3年
+            end_date: 结束日期, 默认为当前日期
+            source: 数据, 默认使用配置的源
+            use_cache: 是否使用缓存
+            force_refresh: 是否强制刷新缓存
+            **kwargs: 其他参数
+
+        Returns:
+            资金数据字典, 键为股票代码, 值为对应的资金数据
+
+        """
+        results = {}
+
+        for symbol in symbols:
+            try:
+                fund_data = self.get_fund_data(
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    source=source,
+                    use_cache=use_cache,
+                    force_refresh=force_refresh,
+                    **kwargs,
+                )
+                results[symbol] = fund_data
+
+            except Exception as e:
+                self.logger.error(f"批量获取资金数据失败 {symbol}: {e}")
+                results[symbol] = None
+
+        return results
+
+    def load_fund_pool_data(
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
+        data_types: list[str] | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        max_workers: int = 4,
+        **kwargs,
+    ) -> dict[str, dict[str, pd.DataFrame] | None]:
+        """批量加载资金池数据（统一接口风格）
+        Args:
+            symbols: 股票代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            data_types: 要加载的数据类型列表
+            use_cache: 是否使用缓存
+            force_refresh: 是否强制刷新
+            max_workers: 最大并行工作线程数
+            **kwargs: 其他参数
+
+        Returns:
+            资金数据字典, 键为股票代码, 值为对应的资金数据字典
+
+        """
+        results = {}
+
+        # 目前使用串行处理, 未来可以考虑并行处理
+        for symbol in symbols:
+            try:
+                fund_data = self.get_fund_data(
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    use_cache=use_cache,
+                    force_refresh=force_refresh,
+                    **kwargs,
+                )
+
+                if fund_data is not None and data_types is not None:
+                    filtered = {k: v for k, v in fund_data.items() if k in data_types}
+                    fund_data = filtered or None
+                results[symbol] = fund_data
+
+            except Exception as e:
+                self.logger.error(f"批量加载资金数据失败 {symbol}: {e}")
+                results[symbol] = None
+
+        return results
+
+    def load_index_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        with_indicators: bool = False,
+        indicator_configs: list[dict[str, Any]] | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+    ) -> pd.DataFrame | None:
+        """加载指数数据
+
+        Args:
+            symbol: 指数代码
+            start_date: 开始日期
+            end_date: 结束日期
+            with_indicators: 是否包含技术指标
+            indicator_configs: 指标配置列表
+            use_cache: 是否使用缓存
+            force_refresh: 是否强制刷新
+
+        Returns:
+            指数数据DataFrame，若无数据则返回None
+
+        """
+        try:
+            data = None
+
+            try:
+                loader = (
+                    IndexDataLoader(self.data_loader)
+                    if self.data_loader is not None
+                    else IndexDataLoader(None)
+                )
+                data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
+            except Exception:
+                data = None
+
+            if data is None or getattr(data, "empty", False):
+                data = self._load_from_source(
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    data_type="index",
+                )
+
+            if data is None or data.empty:
+                self.logger.warning(f"指数数据为空, 跳过保存: {symbol}")
+                return None
+
+            # 数据预处理
+            data = self._preprocess_data(data)
+
+            # 添加技术指标
+            if with_indicators:
+                if indicator_configs:
+                    # 使用指定的指标配置
+                    data = self.technical_indicators.calculate_indicators(
+                        data,
+                        indicator_configs,
+                        symbol,
+                        use_cache and not force_refresh,
+                    )
+                else:
+                    # 添加基础指标
+                    data = self.technical_indicators.add_basic_indicators(data)
+
+            return data
+
+        except Exception as e:
+            self.logger.error(f"加载指数数据失败 {symbol}: {e}")
+            return None
+
+    def load_index_pool_data(
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
+        with_indicators: bool = False,
+        indicator_configs: list[dict[str, Any]] | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        max_workers: int = 4,
+    ) -> dict[str, pd.DataFrame]:
+        """批量加载指数池数据
+        Args:
+            symbols: 指数代码列表
+            start_date: 开始日期
+            end_date: 结束日期
+            with_indicators: 是否包含技术指标
+            indicator_configs: 指标配置列表
+            use_cache: 是否使用缓存
+            force_refresh: 是否强制刷新
+            max_workers: 最大并行工作线程数
+
+        Returns:
+            {symbol: DataFrame} 字典
+
+        """
+        results = {}
+        for symbol in symbols:
+            data = self.load_index_data(
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+                with_indicators=with_indicators,
+                indicator_configs=indicator_configs,
+                use_cache=use_cache,
+                force_refresh=force_refresh,
+            )
+            if data is not None:
+                results[symbol] = data
+        return results
+
+    def save_data(
+        self,
+        data: pd.DataFrame,
+        symbol: str,
+        data_type: str = "stock",
+        format: str = "parquet",
+        **kwargs,
+    ) -> bool:
+        """保存数据到文件
+        Args:
+            data: 要保存的数据
+            symbol: 股票代码
+            data_type: 数据类型
+            format: 保存格式
+            **kwargs: 其他参数
+
+        Returns:
+            是否保存成功
+
+        """
+        try:
+            # 构建保存路径
+            save_dir = os.path.join(self.base_path, data_type)
+            os.makedirs(save_dir, exist_ok=True)
+
+            if format == "parquet":
+                file_path = os.path.join(save_dir, f"{symbol}.parquet")
+                data.to_parquet(file_path, **kwargs)
+            elif format == "csv":
+                file_path = os.path.join(save_dir, f"{symbol}.csv")
+                data.to_csv(file_path, **kwargs)
+            else:
+                raise ValueError(f"不支持的保存格式: {format}")
+
+            self.logger.info(f"数据保存成功: {file_path}")
+            return True
+
+        except Exception as e:
+            self.logger.error(f"保存数据失败 {symbol}: {e}")
+            return False
+
+    def export_to_csv(self, data: pd.DataFrame, file_path: str, **kwargs) -> bool:
+        """导出数据到 CSV（兼容测试口径）"""
+        try:
+            os.makedirs(os.path.dirname(file_path), exist_ok=True)
+            data.to_csv(file_path, index=False, **kwargs)
+            return True
+        except Exception as e:
+            self.logger.error(f"导出 CSV 失败 {file_path}: {e}")
+            return False
+
+    def import_from_csv(self, file_path: str, **kwargs) -> pd.DataFrame:
+        """从 CSV 导入数据（兼容测试口径）"""
+        try:
+            return pd.read_csv(file_path, **kwargs)
+        except Exception as e:
+            self.logger.error(f"导入 CSV 失败 {file_path}: {e}")
+            return pd.DataFrame()

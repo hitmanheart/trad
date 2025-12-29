@@ -31,6 +31,11 @@ class AppBootstrap:
         self._config_manager = UnifiedConfigManagerV2()
         self._initialized = False
 
+    def _get_service_registry(self) -> ServiceRegistry:
+        if self._service_registry is None:
+            raise KernelConfigurationError("服务注册器未初始化")
+        return self._service_registry
+
     def initialize(self, config: dict[str, Any] | None = None) -> None:
         """
         初始化应用
@@ -65,7 +70,7 @@ class AppBootstrap:
         if config:
             for key, value in config.items():
                 self._config_manager.set(key, value)
-        self._service_registry.register_service(IConfigManager, instance=self._config_manager)
+        self._get_service_registry().register_service(IConfigManager, instance=self._config_manager)
         logger.debug("已注册配置管理器")
 
     def _register_core_services(self) -> None:
@@ -83,7 +88,7 @@ class AppBootstrap:
         # 获取默认缓存管理器实例
         cache_manager = cache_strategy_manager.get_cache_manager("default")
         # 注册缓存管理器到服务注册器
-        self._service_registry.register_service(ICacheManager, instance=cache_manager)
+        self._get_service_registry().register_service(ICacheManager, instance=cache_manager)
         logger.debug("已注册统一缓存管理器")
 
     def _register_business_services(self) -> None:
@@ -99,7 +104,7 @@ class AppBootstrap:
             from zinfra.persistence import EnhancedDataManagerImpl
 
             # 注册数据管理器
-            self._service_registry.register_service(IDataManager, EnhancedDataManagerImpl)
+            self._get_service_registry().register_service(IDataManager, EnhancedDataManagerImpl)
             # 注册技术指标计算器
             indicators_config = self._config_manager.get_config("indicators", {})
             use_cache = indicators_config.get("use_cache", True)
@@ -110,17 +115,17 @@ class AppBootstrap:
                     cache_manager = registry.resolve_service(ICacheManager)
                     return CachedIndicatorCalculator(base_calculator, cache_manager)
 
-                self._service_registry.register_service(
+                self._get_service_registry().register_service(
                     IIndicatorCalculator,
                     factory=create_cached_calculator,
                 )
             else:
-                self._service_registry.register_service(
+                self._get_service_registry().register_service(
                     IIndicatorCalculator,
                     TechnicalIndicatorCalculator,
                 )
             # 注册策略生成服务
-            self._service_registry.register_service(IStrategyService, StrategyGenerationService)
+            self._get_service_registry().register_service(IStrategyService, StrategyGenerationService)
             logger.debug("业务服务注册完成")
         except Exception as e:
             logger.error(f"业务服务注册失败: {e}")
@@ -128,7 +133,7 @@ class AppBootstrap:
 
     def _validate_dependencies(self) -> None:
         """验证依赖关系"""
-        errors = self._service_registry.validate_dependencies()
+        errors = self._get_service_registry().validate_dependencies()
         if errors:
             error_msg = "\n".join(errors)
             logger.error(f"依赖验证失败:\n{error_msg}")
@@ -140,7 +145,7 @@ class AppBootstrap:
             # 初始化关键服务
             critical_services = [ICacheManager, IConfigManager]
             for service_type in critical_services:
-                self._service_registry.resolve_service(service_type)
+                self._get_service_registry().resolve_service(service_type)
                 logger.debug(f"已初始化关键服务: {service_type.__name__}")
         except Exception as e:
             logger.error(f"关键服务初始化失败: {e}")
@@ -159,7 +164,7 @@ class AppBootstrap:
         """
         if not self._initialized:
             raise KernelConfigurationError("应用未初始化")
-        return self._service_registry.resolve_service(service_type, name)
+        return self._get_service_registry().resolve_service(service_type, name)
 
     def get_config(self, key: str, default: Any = None) -> Any:
         """

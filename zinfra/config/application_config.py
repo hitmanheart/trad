@@ -3,6 +3,7 @@
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,12 +39,16 @@ from zinfra.persistence.cache_strategy_manager import (
     UnifiedCacheManager,
 )
 
+_get_cache_strategy_manager: Callable[[], CacheStrategyManager] | None
+
 try:
     from zinfra.persistence.cache_strategy_manager import (
-        get_cache_strategy_manager as _get_cache_strategy_manager,
+        get_cache_strategy_manager as _imported_get_cache_strategy_manager,
     )
 except ImportError:
     _get_cache_strategy_manager = None
+else:
+    _get_cache_strategy_manager = _imported_get_cache_strategy_manager
 
 
 def get_cache_strategy_manager() -> CacheStrategyManager | None:

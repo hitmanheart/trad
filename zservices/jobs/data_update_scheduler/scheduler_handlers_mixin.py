@@ -4,11 +4,9 @@
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 """
 
-from __future__ import annotations
 
 """数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
 
-from __future__ import annotations
 
 import datetime
 import json

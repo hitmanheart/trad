@@ -425,7 +425,7 @@ def _scan_csv_metadata(self, csv_path: Path) -> dict:
 
 **验证步骤**:
 ```bash
-# 1. 启动Dashboard
+# 1. 启动 Web UI（Streamlit）
 streamlit run dashboard.py
 
 # 2. 进入"数据管理"页面
@@ -635,7 +635,7 @@ if __name__ == "__main__":
 
 **P1 (近期执行)**:
 1. 实现Type B数据初始下载脚本（`scripts/download_3year_initial_data.py`）
-2. 在Dashboard中添加"近3年数据下载"按钮
+2. 在Web UI（Streamlit）中添加"近3年数据下载"按钮
 
 **P2 (1-2周内)**:
 1. 创建每周全量刷新Job（`zservices/jobs/weekly_full_refresh_job.py`）

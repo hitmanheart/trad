@@ -192,51 +192,24 @@ class DataOperationsComponent(BaseUIComponent):
                     batch_size,
                     skip_errors,
                 )
-
     def _execute_data_import(
-        self,
-        file,
-        import_type: str,
-        overwrite: bool,
-        validate: bool,
-        batch_size: int,
-        skip_errors: bool,
-    ):
-        """执行数据导入"""
-        try:
-            # 显示进度条
-            progress_bar = st.progress(0)
-            status_text = st.empty()
+            self,
+            file,
+            import_type: str,
+            overwrite: bool,
+            validate: bool,
+            batch_size: int,
+            skip_errors: bool,
+        ):
+            """执行数据导入（已移除演示/模拟实现）"""
+            _ = (file, overwrite, validate, batch_size, skip_errors)
+            st.error(
+                f"数据导入未接入真实实现（已移除演示/模拟数据）。类型={import_type}。"
+            )
+            st.info("建议：通过 CLI/服务层实现真实导入后再启用此按钮。")
+            return
 
-            status_text.text("正在准备导入...")
-            progress_bar.progress(0.1)
 
-            # 这里应该调用实际的数据导入服务
-            # data_manager = self.get_service("data_manager")
-            # result = data_manager.import_data(...)
-
-            # 模拟导入过程
-            import time
-
-            for i in range(10):
-                time.sleep(0.1)
-                progress_bar.progress((i + 1) / 10)
-                status_text.text(f"正在导入数据... {(i + 1) * 10}%")
-
-            status_text.text("导入完成!")
-            st.success(f"成功导入 {import_type} 数据")
-
-            # 显示导入结果
-            col1, col2, col3 = st.columns(3)
-            with col1:
-                st.metric("导入记录数", "1,234")
-            with col2:
-                st.metric("成功记录", "1,200")
-            with col3:
-                st.metric("错误记录", "34")
-
-        except Exception as e:
-            st.error(f"数据导入失败: {e}")
 
     def _render_data_export(self):
         """渲染数据导出功能"""
@@ -279,50 +252,24 @@ class DataOperationsComponent(BaseUIComponent):
                 include_metadata,
                 compress_output,
             )
-
     def _execute_data_export(
-        self,
-        export_type: str,
-        start_date,
-        end_date,
-        format_type: str,
-        include_metadata: bool,
-        compress: bool,
-    ):
-        """执行数据导出"""
-        try:
-            # 显示进度条
-            progress_bar = st.progress(0)
-            status_text = st.empty()
-
-            status_text.text("正在准备导出...")
-            progress_bar.progress(0.1)
-
-            # 这里应该调用实际的数据导出服务
-            # data_manager = self.get_service("data_manager")
-            # result = data_manager.export_data(...)
-
-            # 模拟导出过程
-            import time
-
-            for i in range(10):
-                time.sleep(0.1)
-                progress_bar.progress((i + 1) / 10)
-                status_text.text(f"正在导出数据... {(i + 1) * 10}%")
-
-            status_text.text("导出完成!")
-            st.success(f"成功导出 {export_type} 数据")
-
-            # 提供下载链接
-            st.download_button(
-                label="下载导出文件",
-                data="示例数据内容",  # 这里应该是实际的文件内容
-                file_name=f"export_{export_type}_{start_date}_{end_date}.{format_type.lower()}",
-                mime="application/octet-stream",
+            self,
+            export_type: str,
+            start_date,
+            end_date,
+            format_type: str,
+            include_metadata: bool,
+            compress: bool,
+        ):
+            """执行数据导出（已移除演示/模拟实现）"""
+            _ = (start_date, end_date, format_type, include_metadata, compress)
+            st.error(
+                f"数据导出未接入真实实现（已移除演示/模拟数据）。类型={export_type}。"
             )
+            st.info("建议：通过服务层导出接口/任务队列实现真实导出后再启用。")
+            return
 
-        except Exception as e:
-            st.error(f"数据导出失败: {e}")
+
 
     def _render_data_cleanup(self):
         """渲染数据清理功能"""
@@ -370,51 +317,23 @@ class DataOperationsComponent(BaseUIComponent):
         # 清理按钮
         if st.button("开始清理", type="primary"):
             self._execute_data_cleanup(cleanup_options, data_types, preview_mode)
-
     def _execute_data_cleanup(
-        self, cleanup_options: list[str], data_types: list[str], preview_mode: bool
-    ):
-        """执行数据清理"""
-        try:
-            # 显示进度条
-            progress_bar = st.progress(0)
-            status_text = st.empty()
+            self,
+            cleanup_type: str,
+            clean_temp_files: bool,
+            reset_cache: bool,
+            cleanup_logs: bool,
+            archive_old_data: bool,
+        ):
+            """执行数据清理（已移除演示/模拟实现）"""
+            _ = (clean_temp_files, reset_cache, cleanup_logs, archive_old_data)
+            st.error(
+                f"数据清理未接入真实实现（已移除演示/模拟数据）。类型={cleanup_type}。"
+            )
+            st.info("建议：通过后台任务/服务层实现真实清理后再启用。")
+            return
 
-            status_text.text("正在分析数据...")
-            progress_bar.progress(0.2)
 
-            # 这里应该调用实际的数据清理服务
-            # data_manager = self.get_service("data_manager")
-            # result = data_manager.cleanup_data(...)
-
-            # 模拟清理过程
-            import time
-
-            for i in range(5):
-                time.sleep(0.2)
-                progress_bar.progress(0.2 + (i + 1) * 0.16)
-                status_text.text(f"正在执行清理操作: {cleanup_options[i % len(cleanup_options)]}")
-
-            status_text.text("清理完成!")
-
-            if preview_mode:
-                st.info("预览模式：以下是将要执行的清理操作")
-            else:
-                st.success("数据清理完成")
-
-            # 显示清理结果
-            st.subheader("清理结果")
-
-            col1, col2, col3 = self._safe_columns(3)
-            with col1:
-                st.metric("处理记录数", "10,000")
-            with col2:
-                st.metric("清理记录数", "1,500")
-            with col3:
-                st.metric("节省空间", "2.3 MB")
-
-        except Exception as e:
-            st.error(f"数据清理失败: {e}")
 
     def _render_batch_operations(self):
         """渲染批量操作功能"""
@@ -463,48 +382,16 @@ class DataOperationsComponent(BaseUIComponent):
         # 执行按钮
         if st.button("执行批量操作", type="primary", disabled=not confirm_operation):
             self._execute_batch_operation(operation_type, symbols if "symbols" in locals() else [])
-
     def _execute_batch_operation(self, operation_type: str, symbols: list[str]):
-        """执行批量操作"""
-        try:
-            # 显示进度条
-            progress_bar = st.progress(0)
-            status_text = st.empty()
+            """执行批量操作（已移除演示/模拟实现）"""
+            _ = symbols
+            st.error(
+                f"批量操作未接入真实实现（已移除演示/模拟数据）。操作={operation_type}。"
+            )
+            st.info("建议：通过统一下载/更新队列触发真实任务后再启用。")
+            return
 
-            status_text.text(f"正在执行 {operation_type}...")
-            progress_bar.progress(0.1)
 
-            # 这里应该调用实际的批量操作服务
-            # batch_manager = self.get_service("batch_manager")
-            # result = batch_manager.execute_batch_operation(...)
-
-            # 模拟批量操作过程
-            import time
-
-            total_items = len(symbols) if symbols else 100
-
-            for i in range(total_items):
-                time.sleep(0.01)  # 模拟处理时间
-                progress_bar.progress((i + 1) / total_items)
-                if symbols:
-                    status_text.text(f"正在处理: {symbols[i % len(symbols)]}")
-                else:
-                    status_text.text(f"正在处理项目 {i + 1}/{total_items}")
-
-            status_text.text("批量操作完成!")
-            st.success(f"{operation_type} 执行完成")
-
-            # 显示操作结果
-            col1, col2, col3 = self._safe_columns(3)
-            with col1:
-                st.metric("处理项目数", total_items)
-            with col2:
-                st.metric("成功项目", total_items - 5)
-            with col3:
-                st.metric("失败项目", 5)
-
-        except Exception as e:
-            st.error(f"批量操作失败: {e}")
 
     def _query_single_stock(self, symbol: str) -> None:
         """查询单只股票的基础信息（用于 E2E/统一契约）"""

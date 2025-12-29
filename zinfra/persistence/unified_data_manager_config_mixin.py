@@ -1,0 +1,508 @@
+"""
+文件路径：zinfra/persistence/unified_data_manager_config_mixin.py
+文件名：unified_data_manager_config_mixin.py
+主要职责：UnifiedDataManager 的拆分实现（从 unified_data_manager.py 超大文件拆分，保持语义不变）。
+"""
+
+
+"""统一数据管理器
+整合UnifiedDataManager和BacktestDataManager的功能, 提供:
+1. 统一的数据加载和保存接口
+2. 智能缓存管理
+3. 技术指标集
+4. 数据预处理和验证
+"""
+
+import os
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any, TYPE_CHECKING, cast
+
+import pandas as pd
+
+# 移除对zcore的直接导入，改为延迟加载
+# from zcore.indicators.technical_indicators import get_technical_indicators
+# 移除对旧数据管理器的依赖
+from share.interfaces.i_unified_data_manager import IUnifiedDataManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.config.path_settings import resolve_data_dir
+
+# 全局实例变量（单例模式）
+_unified_data_manager_instance = None
+
+if TYPE_CHECKING:
+    from .unified_data_manager import UnifiedDataManager
+
+
+def _normalize_date_arg(value: str | datetime | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d")
+    return value
+
+
+class StockDataLoader:
+    """兼容性加载器（测试 patch 点）：统一股票数据加载入口。
+
+    约束：薄封装，仅做委托，禁止引入新业务规则。
+    """
+
+    def __init__(self, data_loader):
+        self._data_loader = data_loader
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        return self._data_loader.load_stock_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
+
+
+class IndexDataLoader:
+    """兼容性加载器（测试 patch 点）：统一指数数据加载入口。"""
+
+    def __init__(self, data_loader):
+        self._data_loader = data_loader
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        return self._data_loader.load_index_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
+
+
+class FundDataLoader:
+    """兼容性加载器（测试 patch 点）：向后兼容的资金数据 DataFrame 入口。
+
+    说明：系统内部更推荐通过 `get_fund_data()` 获取分类型字典；该类仅用于
+    支撑 legacy 测试/调用方期望的 “load_data -> DataFrame” 模式。
+    """
+
+    def __init__(self, manager: "UnifiedDataManager"):
+        self._manager = manager
+
+    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+        fund_data = self._manager.get_fund_data(
+            symbol=symbol, start_date=start_date, end_date=end_date
+        )
+        if not fund_data:
+            return pd.DataFrame()
+
+        for value in fund_data.values():
+            if isinstance(value, pd.DataFrame) and not value.empty:
+                return value
+
+        return pd.DataFrame()
+
+
+
+
+class UnifiedDataManagerConfigMixin:
+    def __init__(
+        self,
+        base_path: str | None = None,
+        cache_dir: str | None = None,
+        data_loader=None,
+        config: dict[str, Any] | None = None,
+        config_manager=None,
+        logger=None,
+        **kwargs,
+    ):
+        """初始化统一数据管理器
+
+        Args:
+            base_path: 数据存储基础路径
+            cache_dir: 缓存目录路径
+            data_loader: 数据加载器实例（用于回测功能）
+            config: 直接提供的配置字典
+            config_manager: 配置管理器实例
+            logger: 自定义日志记录器
+            **kwargs: 其他初始化参数
+
+        """
+        # 调用父类构造函数
+        cast(Any, super()).__init__(
+            name="unified_data_manager",
+            config=config,
+            logger=logger,
+        )
+
+        # 存储config_manager引用以满足契约要求
+        self.config_manager = config_manager
+
+        # 执行子类特定的初始化
+        self._initialize(
+            base_path=base_path,
+            cache_dir=cache_dir,
+            data_loader=data_loader,
+            **kwargs,
+        )
+
+    if TYPE_CHECKING:
+        _config: dict[str, Any]
+        logger: Any
+
+        def _load_cache_metadata(self) -> None: ...
+
+    def get_config_value(self, key: str, default: Any = None) -> Any:
+        """获取配置值
+
+        Args:
+            key: 配置键
+            default: 默认值
+
+        Returns:
+            配置值或默认值
+        """
+        return self._config.get(key, default)
+
+    @property
+    def config(self) -> dict[str, Any]:
+        """获取配置（重写父类方法以确保线程安全契约）
+
+        Returns:
+            配置字典（同一个对象引用）
+        """
+        return self._config
+
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取默认配置"""
+        return {
+            "base_path": "temp/unified_data_manager",
+            "cache_dir": "temp/cache/unified_data_manager",
+            "cache_enabled": True,
+            "cache_expiry_days": 7,
+            "cache_max_size_mb": 1000,
+            "data_quality_check": True,
+            "parallel_processing": True,
+            "max_workers": 4,
+            "retry_attempts": 3,
+            "retry_delay": 1.0,
+            "enable_cache": True,
+            "max_cache_size_mb": 1000,
+            "enable_indicators": True,
+            "default_indicators": ["sma_20", "rsi_14", "macd"],
+        }
+
+    def _get_data_sources_config(self) -> dict[str, Any]:
+        """统一数据源配置访问
+        中央ized management of data_sources configuration access using unified_config_v2
+
+        Returns:
+            数据源配置字典
+        """
+        try:
+            from config.unified_config_v2 import get_data_source_config
+
+            data_source_config = get_data_source_config()
+            return {
+                "source_priority": data_source_config.source_priority,
+                "tushare": data_source_config.tushare,
+                "akshare": data_source_config.akshare,
+                "baostock": data_source_config.baostock,
+            }
+        except Exception as e:
+            self.logger.error(f"获取数据源配置失败 {e}")
+            return {}
+
+    def _create_tushare_loader(self):
+        """Create Tushare loader instance
+        Create TushareLoader using unified configuration access method
+
+        Returns:
+            TushareLoader instance or None
+        """
+        try:
+            from trad_data.sources.tushare.tushare_config import TushareConfig
+            from trad_data.sources.tushare.tushare_loader import TushareLoader
+
+            data_sources_config = self._get_data_sources_config()
+            tushare_config = TushareConfig.from_unified_config(data_sources_config)
+            return TushareLoader(tushare_config)
+        except Exception as e:
+            self.logger.error(f"创建 Tushare 加载器失败 {e}")
+            return None
+
+    def _initialize(
+        self,
+        base_path: str | None = None,
+        cache_dir: str | None = None,
+        data_loader=None,
+        **kwargs,
+    ) -> None:
+        """初始化增强数据管理器
+
+        Args:
+            base_path: 数据存储基础路径
+            cache_dir: 缓存目录路径
+            data_loader: 数据加载器实例（用于回测功能）
+            **kwargs: 其他初始化参数
+
+        """
+        self.base_path = base_path or self.get_config_value("base_path", "temp/unified_data_manager")
+        self.cache_dir = cache_dir or self.get_config_value(
+            "cache_dir",
+            "temp/cache/unified_data_manager",
+        )
+
+        # 初始化数据加载器（回测功能）
+        if data_loader is None:
+            # 添加递归防护机制
+            if hasattr(self, "_initializing_loader"):
+                self.logger.warning("检测到数据加载器初始化递归，使用默认配置")
+                self.data_loader = None
+                return
+
+            self._initializing_loader = True
+            try:
+                # 延迟导入以避免循环导入
+                from zinfra.config.data_source_helper import get_preferred_data_source
+                from zinfra.persistence.data_loader_factory import get_data_loader_factory
+
+                # 从配置中获取首选数据源，避免硬编码
+                preferred_source = get_preferred_data_source("stock_basic")
+                self.logger.info(f"UnifiedDataManager使用数据源 {preferred_source}")
+
+                # 使用DataLoaderFactory创建数据加载器实例，避免循环依赖
+                try:
+                    factory = get_data_loader_factory()
+                    # 尝试使用首选数据源创建加载器
+                    self.data_loader = factory.get_loader(preferred_source)
+
+                    # 如果首选数据源不可用，尝试其他可用的加载器
+                    if self.data_loader is None:
+                        available_loaders = factory.get_available_loaders()
+                        if available_loaders:
+                            fallback_source = available_loaders[0]
+                            self.logger.info(f"首选数据源不可用，使用备用数据源 {fallback_source}")
+                            self.data_loader = factory.get_loader(fallback_source)
+
+                    if self.data_loader is not None:
+                        loader_name = type(self.data_loader).__name__
+                        self.logger.info(f"成功通过DataLoaderFactory创建数据加载器 {loader_name}")
+                    else:
+                        self.logger.warning("DataLoaderFactory无法创建任何数据加载器")
+
+                except Exception as e:
+                    self.logger.warning(f"通过DataLoaderFactory创建数据加载器失败 {e}，将使用None")
+                    self.data_loader = None
+
+            finally:
+                # 确保清理递归防护标志
+                if hasattr(self, "_initializing_loader"):
+                    delattr(self, "_initializing_loader")
+        else:
+            self.data_loader = data_loader
+
+        # 初始化技术指标管理器（延迟加载）
+        self._technical_indicators = None
+        self._indicators = None
+
+        # 缓存管理
+        from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
+        from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+
+        cache_strategy_manager = get_cache_strategy_manager()
+
+        # 为缓存统一契约测试提供兼容性适配器
+        cache_manager = cache_strategy_manager.get_cache_manager("data")
+        metadata_cache_manager = cache_strategy_manager.get_cache_manager("metadata")
+
+        self.cache = CacheCompatibilityAdapter(cache_manager)
+        self.cache_metadata = CacheCompatibilityAdapter(metadata_cache_manager)
+        # 兼容 tests 对 _cache 的直接访问（使用简单 dict 记录条目数）
+        self._cache: dict[str, Any] = {}
+
+        # 回测相关目录
+        self.data_cache_dir = os.path.join(self.cache_dir, "backtest")
+
+        # 确保目录存在
+        os.makedirs(self.cache_dir, exist_ok=True)
+        os.makedirs(self.data_cache_dir, exist_ok=True)
+
+        # 加载缓存元数据
+        self._load_cache_metadata()
+
+        # 自定义指标注册表
+        self._custom_indicators: dict[str, Callable[..., pd.Series]] = {}
+
+    def _validate_config_impl(self) -> None:
+        """配置验证的具体实现"""
+        # 验证基础路径
+        if not self.get_config_value("base_path", "temp/unified_data_manager"):
+            raise ValueError("base_path 配置不能为空")
+
+        # 验证缓存目录
+        if not self.get_config_value("cache_dir", "temp/cache/unified_data_manager"):
+            raise ValueError("cache_dir 配置不能为空")
+
+        # 验证缓存大小限制
+        max_cache_size = self.get_config_value("max_cache_size_mb", 1000)
+        if not isinstance(max_cache_size, (int, float)) or max_cache_size <= 0:
+            raise ValueError("max_cache_size_mb 必须是正数")
+
+    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+        """配置更新回调"""
+        # 如果基础路径或缓存目录发生变化，重新初始化相关组件
+        if "base_path" in config_updates:
+            self.base_path = config_updates["base_path"]
+            self.logger.info(f"基础路径已更改 {self.base_path}")
+
+        if "cache_dir" in config_updates:
+            self.cache_dir = config_updates["cache_dir"]
+            self.data_cache_dir = os.path.join(self.cache_dir, "backtest")
+            os.makedirs(self.cache_dir, exist_ok=True)
+            os.makedirs(self.data_cache_dir, exist_ok=True)
+            self.logger.info(f"缓存目录已更改 {self.cache_dir}")
+
+        # 如果技术指标配置发生变化，重新初始化技术指标
+        if "enable_indicators" in config_updates or "default_indicators" in config_updates:
+            # 重置技术指标，下次访问时会重新初始化
+            self._technical_indicators = None
+            self._indicators = None
+            self.logger.info("技术指标配置已更新，将在下次使用时重新加载")
+
+    def _perform_health_check(self) -> dict[str, Any]:
+        """执行子类特定的健康检查"""
+        health_info = {"subclass_health": "ok"}
+
+        try:
+            # 检查数据加载器状态
+            if hasattr(self, "data_loader") and self.data_loader:
+                health_info["data_loader"] = "available"
+            else:
+                health_info["data_loader"] = "unavailable"
+                health_info["subclass_health"] = "warning"
+
+            # 检查技术指标状态
+            if self._technical_indicators is not None and self.technical_indicators:
+                health_info["technical_indicators"] = "available"
+            else:
+                health_info["technical_indicators"] = "unavailable"
+                health_info["subclass_health"] = "warning"
+
+            # 检查缓存目录
+            if os.path.exists(self.cache_dir):
+                health_info["cache_dir"] = "exists"
+            else:
+                health_info["cache_dir"] = "missing"
+                health_info["subclass_health"] = "error"
+
+            # 检查数据目录
+            if os.path.exists(self.base_path):
+                health_info["base_path"] = "exists"
+            else:
+                health_info["base_path"] = "missing"
+                health_info["subclass_health"] = "warning"
+
+        except Exception as e:
+            health_info["health_check_error"] = str(e)
+            health_info["subclass_health"] = "error"
+
+        return health_info
+
+    def _init_technical_indicators(self):
+        """延迟初始化技术指标管理器"""
+        try:
+            # 分层强约束：zinfra 禁止通过动态导入/字符串导入绕过 Import Linter。
+            # 指标能力应由上层通过 share.di 的 technical_indicators_service 提供。
+            try:
+                from share.di import get_global_registry
+
+                registry = get_global_registry()
+                indicators_service = registry.get_service("technical_indicators_service")
+            except Exception:
+                indicators_service = None
+
+            class _TechnicalIndicatorsAdapter:
+                def __init__(self, service):
+                    self._service = service
+
+                def calculate_indicators(self, data, configs, symbol=None, use_cache=True):
+                    _ = symbol
+                    _ = use_cache
+                    if not self._service or not hasattr(self._service, "get_technical_indicators"):
+                        return data
+                    return self._service.get_technical_indicators(data, configs)
+
+                def add_basic_indicators(self, data):
+                    default_configs = {
+                        "ma": {"periods": [5, 10, 20, 60]},
+                        "rsi": {"period": 14},
+                        "macd": {"fast": 12, "slow": 26, "signal": 9},
+                    }
+                    return self.calculate_indicators(data, default_configs)
+
+                def calculate_batch_indicators(self, **kwargs):
+                    data = kwargs.get("data")
+                    configs = kwargs.get("configs") or {}
+                    if data is None:
+                        return {}
+                    result = self.calculate_indicators(data, configs)
+                    return {"data": result}
+
+            if indicators_service is None:
+                self.logger.warning("technical_indicators_service 未注册，使用 DummyIndicators")
+
+            self._technical_indicators = _TechnicalIndicatorsAdapter(indicators_service)
+            self._indicators = self._technical_indicators
+
+        except Exception as e:
+            self.logger.warning(f"技术指标初始化失败，使用 DummyIndicators: {e}")
+
+            class DummyIndicators:
+                def calculate_indicators(self, data, configs, symbol=None, use_cache=True):
+                    _ = configs
+                    _ = symbol
+                    _ = use_cache
+                    return data
+
+                def add_basic_indicators(self, data):
+                    return data
+
+                def calculate_batch_indicators(self, **kwargs):
+                    return {}
+
+            self._technical_indicators = DummyIndicators()
+            self._indicators = self._technical_indicators
+
+    @property
+    def technical_indicators(self):
+        """技术指标管理器属性- 延迟加载"""
+        if self._technical_indicators is None:
+            self._init_technical_indicators()
+        return self._technical_indicators
+
+    @property
+    def indicators(self):
+        """指标管理器属性- 延迟加载（兼容别名）"""
+        if self._indicators is None:
+            self._init_technical_indicators()
+        return self._indicators
+
+    def set_data_loader(self, data_loader):
+        """设置数据加载器（向后兼容性方法）"""
+        self.data_loader = data_loader
+
+    def get_source_priority(self):
+        """获取数据优先级（向后兼容性方法）"""
+        return ["unified_source"]
+
+    def get_loader(self, source=None):
+        """获取数据加载器（向后兼容性方法）"""
+        return self.data_loader
+
+    def _initialize_impl(self) -> None:
+        """具体初始化实现"""
+        pass
+
+    def _start_impl(self) -> None:
+        """具体启动实现"""
+        pass
+
+    def _stop_impl(self) -> None:
+        """具体停止实现"""
+        pass
+
+    def _post_stop(self) -> None:
+        """停止后处理"""
+        pass
