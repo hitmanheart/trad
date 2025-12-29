@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import threading
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from share.interfaces.i_ui_component import IUIComponent
 from share.types.ui_types import ComponentMetadata
@@ -25,13 +25,13 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
     _singleton_instance: ComponentFactory | None = None
     _singleton_lock = threading.RLock()
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(name=self.__class__.__name__)
         self._component_registry: dict[str, type[IUIComponent]] = {}
         self._default_metadata: dict[str, ComponentMetadata] = {}
 
     @classmethod
-    def get_instance(cls) -> ComponentFactory:
+    def get_instance(cls) -> ComponentFactory:  # type: ignore[override]
         """Global singleton (contract: no args)."""
         if cls._singleton_instance is not None:
             return cls._singleton_instance
@@ -55,7 +55,7 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
         self,
         component_name: str,
         metadata: ComponentMetadata | None = None,
-        **kwargs,
+        **kwargs: Any,
     ) -> IUIComponent:
         """Create a component instance by name."""
         if component_name not in self._component_registry:

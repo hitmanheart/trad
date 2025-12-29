@@ -11,8 +11,9 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from zinfra.logging import get_logger
 
@@ -44,7 +45,7 @@ class CatalogUIDataService:
         if not force_refresh and self.enable_cache:
             cached = self._get_from_cache(cache_key)
             if cached is not None:
-                return cached
+                return cast(dict[str, Any], cached)
 
         try:
             model = self._build_catalog_model(force_refresh=force_refresh)
@@ -96,17 +97,13 @@ class CatalogUIDataService:
 
         summary = snapshot.get_summary() if hasattr(snapshot, "get_summary") else {}
 
-        mtimes = [getattr(entry, "mtime", None) for entry in getattr(snapshot, "entries", [])]
-        mtimes = [m for m in mtimes if m is not None]
+        mtimes_raw = [getattr(entry, 'mtime', None) for entry in getattr(snapshot, 'entries', [])]
+        mtimes: list[datetime] = [m for m in mtimes_raw if isinstance(m, datetime)]
         mtimes.sort()
 
         time_range: dict[str, Any] = {}
         if mtimes:
-            time_range = {
-                "earliest_mtime": mtimes[0].isoformat(),
-                "latest_mtime": mtimes[-1].isoformat(),
-            }
-
+            time_range = {'earliest_mtime': mtimes[0].isoformat(), 'latest_mtime': mtimes[-1].isoformat()}
         return {
             "catalog": {
                 "status": "active",

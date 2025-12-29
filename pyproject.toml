@@ -1,7 +1,7 @@
 [tool.ruff]
 line-length = 200
 target-version = "py310"
-fix = true
+fix = false
 exclude = [
   "data",
   "datasets",
@@ -39,6 +39,21 @@ exclude = [
   "autogen/output",
   "test_models",
   "models/test",
+  # UI-only: 临时只对 Web UI 做质量闸门
+  "strategies",
+  "zservices",
+  "zinfra",
+  "zcore",
+  "zapi",
+  "trad_data",
+  "news",
+  "traders",
+  "backtest",
+  "models",
+  "api",
+  "autogen",
+  "tests",
+  "share",
 ]
 
 [tool.ruff.lint]

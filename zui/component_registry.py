@@ -29,7 +29,7 @@ class ComponentRegistry(UnifiedBaseManager):
         self._instances: dict[str, Any] = {}
         self._dependencies: dict[str, list[str]] = {}
 
-    def register_component(self, name: str, component_class: type, dependencies: list[str] = None):
+    def register_component(self, name: str, component_class: type[Any], dependencies: list[str] | None = None) -> None:
         """注册组件
 
         Args:
@@ -46,7 +46,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
         self.logger.info(f"组件已注册: {name}")
 
-    def unregister_component(self, name: str):
+    def unregister_component(self, name: str) -> None:
         """注销组件
 
         Args:
@@ -67,7 +67,7 @@ class ComponentRegistry(UnifiedBaseManager):
         else:
             self.logger.warning(f"尝试注销不存在的组件: {name}")
 
-    def get_component(self, name: str, **kwargs) -> Any | None:
+    def get_component(self, name: str, **kwargs: Any) -> Any | None:
         """获取组件实例
 
         Args:
@@ -119,7 +119,7 @@ class ComponentRegistry(UnifiedBaseManager):
             依赖实例字典
 
         """
-        dependencies = {}
+        dependencies: dict[str, Any] = {}
         dep_names = self._dependencies.get(name, [])
 
         for dep_name in dep_names:
@@ -152,12 +152,12 @@ class ComponentRegistry(UnifiedBaseManager):
         """
         return name in self._components
 
-    def clear_instances(self):
+    def clear_instances(self) -> None:
         """清理所有组件实例"""
         self._instances.clear()
         self.logger.info("所有组件实例已清理")
 
-    def clear_all(self):
+    def clear_all(self) -> None:
         """清理所有注册信息和实例"""
         self._components.clear()
         self._instances.clear()
@@ -218,7 +218,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
 
 # 全局组件注册表实例
-_component_registry = None
+_component_registry: ComponentRegistry | None = None
 
 
 def get_component_registry() -> ComponentRegistry:
@@ -234,7 +234,7 @@ def get_component_registry() -> ComponentRegistry:
     return _component_registry
 
 
-def register_component(name: str, component_class: type, dependencies: list[str] = None):
+def register_component(name: str, component_class: type[Any], dependencies: list[str] | None = None) -> None:
     """注册组件的便捷函数
 
     Args:
@@ -247,7 +247,7 @@ def register_component(name: str, component_class: type, dependencies: list[str]
     registry.register_component(name, component_class, dependencies)
 
 
-def get_component(name: str, **kwargs) -> Any | None:
+def get_component(name: str, **kwargs: Any) -> Any | None:
     """获取组件实例的便捷函数
 
     Args:

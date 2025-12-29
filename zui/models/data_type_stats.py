@@ -14,7 +14,7 @@ class DataTypeStats:
     count: int = 0  # 数据数量
     percentage: float = 0.0  # 占比百分比
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """初始化后处理"""
         if self.percentage < 0:
             self.percentage = 0.0
@@ -30,7 +30,7 @@ class FundTypeStats:
     count: int = 0  # 数量
     percentage: float = 0.0  # 占比百分比
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """初始化后处理"""
         if self.percentage < 0:
             self.percentage = 0.0
