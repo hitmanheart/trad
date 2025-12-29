@@ -50,8 +50,8 @@ class EnvironmentThresholdMapper:
         self.scaler = StandardScaler()
 
         # 存储缩放系数历史，用于平滑
-        self.history_var_scalers = []
-        self.history_single_name_scalers = []
+        self.history_var_scalers: list[float] = []
+        self.history_single_name_scalers: list[float] = []
 
         # 开关状态
         self.enabled = True
@@ -92,8 +92,8 @@ class EnvironmentThresholdMapper:
             行业特征字典
 
         """
-        sector_features = {}
-        sector_data = {}  # Placeholder for where sector data would be fetched
+        sector_features: dict[str, dict[str, float]] = {}
+        sector_data: dict[str, dict[str, float]] = {}  # Placeholder for where sector data would be fetched
         for sector, data in sector_data.items():
             sector_features[sector] = {
                 "relative_strength": data.get("relative_strength", 0.0),
@@ -148,8 +148,8 @@ class EnvironmentThresholdMapper:
         if len(self.history_single_name_scalers) > self.smoothing_window:
             self.history_single_name_scalers.pop(0)
 
-        smoothed_var_scaler = np.mean(self.history_var_scalers)
-        smoothed_single_name_scaler = np.mean(self.history_single_name_scalers)
+        smoothed_var_scaler = float(np.mean(self.history_var_scalers))
+        smoothed_single_name_scaler = float(np.mean(self.history_single_name_scalers))
 
         self.logger.info(
             f"Generated scaling factors: VaR={smoothed_var_scaler:.2f}, "

@@ -163,7 +163,7 @@ class StockDataHandler:
                 symbols=symbols, data_type=GapDataType.STOCK
             )
             # Convert to standard format
-            gaps = {}
+            gaps: dict[str, list[tuple[str, str]]] = {}
             for gap in gap_result.gaps:
                 symbol = gap.symbol
                 if symbol not in gaps:
@@ -193,7 +193,7 @@ class StockDataHandler:
         """
         try:
             self.logger.info(f"Starting stock data coverage status retrieval: {len(symbols)} stocks")
-            coverage_status = {}
+            coverage_status: dict[str, dict[str, Any]] = {}
             for symbol in symbols:
                 try:
                     # Use GapAnalysisService to get coverage status
@@ -201,7 +201,7 @@ class StockDataHandler:
                         symbols=[symbol], data_type=GapDataType.STOCK
                     )
                     # Get gap list from gap analysis result to determine coverage status
-                    symbol_gaps = [gap for gap in gap_result.gaps if gap["symbol"] == symbol]
+                    symbol_gaps = [gap for gap in gap_result.gaps if gap.symbol == symbol]
                     gaps_count = len(symbol_gaps)
                     # Logic: Cannot judge actual data integrity based solely on gap count
                     # Need to judge based on actual date range
@@ -226,7 +226,7 @@ class StockDataHandler:
                         "coverage_rate": symbol_coverage.get("coverage_rate", 0.0),
                         "first_date": symbol_coverage.get("first_date"),
                         "last_date": symbol_coverage.get("last_date"),
-                        "gaps_count": len(symbol_coverage.get("gaps", [])),
+                        "gaps_count": gaps_count,
                     }
                 except Exception as e:
                     self.logger.warning(f"Failed to get coverage status for stock {symbol}: {e}")

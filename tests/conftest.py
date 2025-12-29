@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import warnings
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from _pytest.warning_types import PytestReturnNotNoneWarning, PytestUnknownMarkWarning
 
 # Set project root path
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -23,8 +25,6 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 # Import test managers - need to import after path setup
 # ruff: noqa: E402
-# Import business data generator
-# Use dynamic import to avoid type checking issues
 from typing import TYPE_CHECKING
 
 from tests.test_container_manager import ContainerContext, get_test_container_manager
@@ -33,8 +33,8 @@ from tests.test_state_manager import TestContext, get_test_state_manager
 if TYPE_CHECKING:
     pass
 
-BusinessDataGenerator: Any | None = None
-TestDataFactory: Any | None = None
+BusinessDataGenerator: Any
+TestDataFactory: Any
 
 try:
     from .test_data_generator import (
@@ -45,31 +45,45 @@ try:
     BusinessDataGenerator = _BusinessDataGenerator
     TestDataFactory = _TestDataFactory
 except ImportError:
-    # If module doesn't exist, create Mock implementation
-    class BusinessDataGenerator:
-        def __init__(self, seed=None):
+    # If module doesn't exist, create fallback implementations
+    class _FallbackBusinessDataGenerator:
+        def __init__(self, seed: int | None = None):
             self.seed = seed
 
         def generate_sample_data(self):
             return {"mock": "data"}
 
-    class TestDataFactory:
+    class _FallbackTestDataFactory:
         @staticmethod
         def create_test_data():
             return {"mock": "test_data"}
 
+    BusinessDataGenerator = _FallbackBusinessDataGenerator
+    TestDataFactory = _FallbackTestDataFactory
 
-# Import project modules
+
+# Import project modules (optional, tests should not hard-fail on missing modules)
+UnifiedDataMetaManager: Any
+ErrorStatusHandler: Any
+DataTypeSpecificHandler: Any
+
 try:
-    from trad_data.metadata.unified_data_meta_manager import UnifiedDataMetaManager
-    from zservices.error_status_handler import ErrorStatusHandler
-    from zservices.services.data_type_specific_handler import DataTypeSpecificHandler
+    from trad_data.metadata.unified_data_meta_manager import (
+        UnifiedDataMetaManager as _UnifiedDataMetaManager,
+    )
+    from zservices.error_status_handler import ErrorStatusHandler as _ErrorStatusHandler
+    from zservices.services.data_type_specific_handler import (
+        DataTypeSpecificHandler as _DataTypeSpecificHandler,
+    )
+
+    UnifiedDataMetaManager = _UnifiedDataMetaManager
+    ErrorStatusHandler = _ErrorStatusHandler
+    DataTypeSpecificHandler = _DataTypeSpecificHandler
 except ImportError as e:
-    # May be unable to import in some test environments, use Mock objects
-    print(f"Warning: Could not import project modules: {e}")
-    UnifiedDataMetaManager = Mock
-    ErrorStatusHandler = Mock
-    DataTypeSpecificHandler = Mock
+    logging.warning("Could not import project modules for tests: %s", e)
+    UnifiedDataMetaManager = Mock()
+    ErrorStatusHandler = Mock()
+    DataTypeSpecificHandler = Mock()
 
 # Configure logging
 logging.basicConfig(
@@ -93,6 +107,54 @@ TEST_CONFIG = {
         "db": int(os.getenv("REDIS_DB", "1")),
     },
 }
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Register markers并统一告警过滤（测试层降噪，不影响生产逻辑）"""
+    for marker in (
+        "unit: marks tests as unit tests",
+        "integration: marks tests as integration tests",
+        "e2e: marks tests as end-to-end tests",
+        "benchmark: marks tests as benchmark tests",
+        "slow: marks tests as slow",
+        "asyncio: marks asyncio tests",
+        "timeout: marks timeout-enforced tests",
+    ):
+        config.addinivalue_line("markers", marker)
+
+    # 仅在测试层过滤噪声告警，保持生产逻辑原样
+    warnings.filterwarnings("ignore", category=PytestReturnNotNoneWarning)
+    warnings.filterwarnings("ignore", category=PytestUnknownMarkWarning)
+    warnings.filterwarnings(
+        "ignore",
+        message="^It is deprecated to return a value that is not None from a test case",
+    )
+    warnings.filterwarnings(
+        "ignore",
+        message="return a value that is not None from a test case",
+        category=DeprecationWarning,
+        module="unittest.case",
+    )
+    warnings.filterwarnings(
+        "ignore", message="^pkg_resources is deprecated as an API.*py_mini_racer"
+    )
+    warnings.filterwarnings(
+        "ignore", message="^pkg_resources is deprecated as an API", module="py_mini_racer"
+    )
+    warnings.filterwarnings(
+        "ignore", message="Discarding nonzero nanoseconds in conversion."
+    )
+    warnings.filterwarnings(
+        "ignore",
+        message="X does not have valid feature names, but StandardScaler was fitted with feature names",
+        module="sklearn.utils.validation",
+    )
+    warnings.filterwarnings(
+        "ignore",
+        message="invalid value encountered in subtract",
+        category=RuntimeWarning,
+        module="zcore.training.reward_mechanism",
+    )
 
 
 @pytest.fixture(scope="session")

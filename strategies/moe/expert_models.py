@@ -312,10 +312,10 @@ class StableExpert(BaseExpert):
             return self._create_conservative_prediction(trace_id, market_suitability)
 
         # 使用底层交易员进行预测（如果可用）
-        if self.stable_trader and hasattr(self.stable_trader, "predict"):
+        if self.stable_trader and hasattr(self.stable_trader, "predict_action"):
             # 准备观察数据
             obs = self._prepare_observation(market_data, stock_features)
-            action = self.stable_trader.predict(obs)
+            action = self.stable_trader.predict_action(obs)
 
             # 转换为专家预测格式
             prediction = self._convert_trader_action(
@@ -637,6 +637,7 @@ class TrendExpert(BaseExpert):
                 # 转换为专家预测格式
                 prediction = self._convert_trader_action(
                     action,
+                    trend_analysis,
                     market_env,
                     stock_features,
                     trace_id,
@@ -662,6 +663,90 @@ class TrendExpert(BaseExpert):
             )
 
         return prediction
+
+    def _prepare_observation(
+        self,
+        market_data: pd.DataFrame,
+        stock_features: dict[str, Any],
+    ) -> np.ndarray:
+        """准备 TrendTrader 所需的 observation（简化版，保持与 StableExpert 一致的输入形状）。"""
+        features: list[float] = []
+
+        if not market_data.empty:
+            latest = market_data.iloc[-1]
+            features.extend(
+                [
+                    float(latest.get("close", 0) or 0),
+                    float(latest.get("volume", 0) or 0),
+                    float(latest.get("rsi14", 50) or 50),
+                    float(latest.get("macd", 0) or 0),
+                    float(latest.get("ma20", 0) or 0),
+                ],
+            )
+
+        features.extend(
+            [
+                float(stock_features.get("pe_ratio", 15) or 15),
+                float(stock_features.get("pb_ratio", 2) or 2),
+                float(stock_features.get("volatility", 0.2) or 0.2),
+            ],
+        )
+
+        while len(features) < 20:
+            features.append(0.0)
+
+        return np.asarray(features[:20], dtype=np.float32)
+
+    def _convert_trader_action(
+        self,
+        action: np.ndarray,
+        trend_analysis: dict[str, Any],
+        market_env: dict[str, Any],
+        stock_features: dict[str, Any],
+        trace_id: str,
+        market_suitability: float,
+    ) -> ExpertPrediction:
+        """将 TrendTrader 输出动作转换为 ExpertPrediction（对齐 TrendExpert 语义）。"""
+        action_int = int(action[0]) if isinstance(action, np.ndarray) else int(action)
+        action_map = {0: ActionType.HOLD, 1: ActionType.BUY, 2: ActionType.SELL}
+        mapped_action = action_map.get(action_int, ActionType.HOLD)
+
+        trend_strength = float(trend_analysis.get("trend_strength", 0.0) or 0.0)
+        momentum = float(trend_analysis.get("momentum", 0.0) or 0.0)
+        volatility = float(market_env.get("volatility", 0.5) or 0.5)
+
+        base_confidence = market_suitability * 0.7 + 0.3
+        confidence = min(0.95, base_confidence * (1.0 - volatility * 0.3))
+
+        expected_return = self._calculate_trend_expected_return(
+            mapped_action,
+            trend_strength,
+            momentum,
+        )
+        risk_score = self._calculate_trend_risk_score(
+            stock_features,
+            market_env,
+            volatility,
+        )
+
+        return ExpertPrediction(
+            action=mapped_action,
+            confidence=confidence,
+            expected_return=expected_return,
+            risk_score=risk_score,
+            reasoning=f"TrendTrader动作映射: {mapped_action.value}",
+            expert_id=self.expert_name,
+            expert_type=ExpertType.TREND,
+            prediction_timestamp=datetime.now(),
+            model_version=self.model_version,
+            feature_importance={
+                "trend_strength": trend_strength,
+                "momentum": momentum,
+                "volatility": volatility,
+            },
+            trace_id=trace_id,
+            selected_stocks=[],
+        )
 
     def _analyze_trend(
         self,
@@ -832,7 +917,7 @@ class TrendExpert(BaseExpert):
         market_risk = market_env.get("market_volatility", 0.3) * 0.4
         return min(1.0, base_risk + market_risk)
 
-    def _analyze_trend(
+    def _analyze_trend_numeric(
         self,
         market_data: pd.DataFrame,
         stock_features: dict[str, Any],

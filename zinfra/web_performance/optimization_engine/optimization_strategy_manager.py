@@ -18,6 +18,7 @@ class OptimizationLevel(Enum):
     MINIMAL = "minimal"  # 最小优化，保持稳定
     BALANCED = "balanced"  # 平衡性能和稳定
     AGGRESSIVE = "aggressive"  # 激进优化，最大性能
+    ADAPTIVE = "adaptive"  # 自适应优化（由引擎/调度器动态选择策略强度）
     CUSTOM = "custom"  # 自定义优化
 
 

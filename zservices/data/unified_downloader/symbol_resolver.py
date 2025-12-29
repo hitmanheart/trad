@@ -59,12 +59,9 @@ class SymbolResolver:
             # 如果指定了符号，直接返回
             if symbols:
                 audit_logger.info(
-                    "使用指定符号列表",
-                    extra={
-                        "stage": "symbol_resolution",
-                        "symbol_count": len(symbols),
-                        "data_type": data_type,
-                    }
+                    "symbol_resolution",
+                    "use_specified_symbols",
+                    data={"symbol_count": len(symbols), "data_type": data_type},
                 )
                 return symbols
 
@@ -79,14 +76,13 @@ class SymbolResolver:
                 raise ValueError(f"不支持的数据类型: {data_type}")
         except Exception as e:
             audit_logger.log_exception(
-                "符号解析失败",
                 e,
-                extra={
+                context={
                     "stage": "symbol_resolution",
+                    "event": "resolve_symbols_failed",
                     "data_type": data_type,
                     "use_full_market": use_full_market,
-                    "error": str(e),
-                }
+                },
             )
             raise e
 
@@ -104,12 +100,9 @@ class SymbolResolver:
                 universe_resolver = self._get_universe_resolver()
                 symbols = universe_resolver.get_symbols_by_type(AssetType.STOCK)
                 audit_logger.info(
-                    "获取全市场股票",
-                    extra={
-                        "stage": "symbol_resolution",
-                        "symbol_count": len(symbols),
-                        "source": "universe_resolver",
-                    }
+                    "symbol_resolution",
+                    "resolve_full_market_stock",
+                    data={"symbol_count": len(symbols), "source": "universe_resolver"},
                 )
                 return symbols
             else:
@@ -118,32 +111,26 @@ class SymbolResolver:
                 stock_pool = spm.get_stock_pool(lightweight=True)
                 if stock_pool.empty:
                     audit_logger.warning(
-                        "股票池为空",
-                        extra={
-                            "stage": "symbol_resolution",
-                            "source": "stock_pool_manager",
-                        }
+                        "symbol_resolution",
+                        "stock_pool_empty",
+                        data={"source": "stock_pool_manager"},
                     )
                     return []
                 symbols = stock_pool['symbol'].tolist()
                 audit_logger.info(
-                    "获取股票池成功",
-                    extra={
-                        "stage": "symbol_resolution",
-                        "symbol_count": len(symbols),
-                        "source": "stock_pool_manager",
-                    }
+                    "symbol_resolution",
+                    "resolve_stock_pool_symbols",
+                    data={"symbol_count": len(symbols), "source": "stock_pool_manager"},
                 )
                 return symbols
         except Exception as e:
             audit_logger.log_exception(
-                "股票符号解析失败",
                 e,
-                extra={
+                context={
                     "stage": "symbol_resolution",
+                    "event": "resolve_stock_symbols_failed",
                     "use_full_market": use_full_market,
-                    "error": str(e),
-                }
+                },
             )
             raise e
 
@@ -159,32 +146,26 @@ class SymbolResolver:
             stock_pool = spm.get_stock_pool(lightweight=True)
             if stock_pool.empty:
                 audit_logger.warning(
-                    "股票池为空，无法获取资金符号",
-                    extra={
-                        "stage": "symbol_resolution",
-                        "data_type": "fund",
-                    }
+                    "symbol_resolution",
+                    "fund_symbols_stock_pool_empty",
+                    data={"data_type": "fund"},
                 )
                 return []
             symbols = stock_pool['symbol'].tolist()
             audit_logger.info(
-                "获取资金代码(基于股票)",
-                extra={
-                    "stage": "symbol_resolution",
-                    "symbol_count": len(symbols),
-                    "data_type": "fund",
-                }
+                "symbol_resolution",
+                "resolve_fund_symbols",
+                data={"symbol_count": len(symbols), "data_type": "fund"},
             )
             return symbols
         except Exception as e:
             audit_logger.log_exception(
-                "资金符号解析失败",
                 e,
-                extra={
+                context={
                     "stage": "symbol_resolution",
+                    "event": "resolve_fund_symbols_failed",
                     "data_type": "fund",
-                    "error": str(e),
-                }
+                },
             )
             raise e
 
@@ -199,23 +180,19 @@ class SymbolResolver:
             universe_resolver = self._get_universe_resolver()
             symbols = universe_resolver.get_symbols_by_type(AssetType.INDEX)
             audit_logger.info(
-                "获取指数符号",
-                extra={
-                    "stage": "symbol_resolution",
-                    "symbol_count": len(symbols),
-                    "data_type": "index",
-                }
+                "symbol_resolution",
+                "resolve_index_symbols",
+                data={"symbol_count": len(symbols), "data_type": "index"},
             )
             return symbols
         except Exception as e:
             audit_logger.log_exception(
-                "指数符号解析失败",
                 e,
-                extra={
+                context={
                     "stage": "symbol_resolution",
+                    "event": "resolve_index_symbols_failed",
                     "data_type": "index",
-                    "error": str(e),
-                }
+                },
             )
             raise e
 
@@ -229,20 +206,17 @@ class SymbolResolver:
             spm = self._get_stock_pool_manager()
             stock_pool = spm.get_stock_pool(lightweight=False)  # 获取完整股票池信息
             audit_logger.info(
-                "获取股票池成功",
-                extra={
-                    "stage": "symbol_resolution",
-                    "stock_count": len(stock_pool) if not stock_pool.empty else 0,
-                }
+                "symbol_resolution",
+                "get_stock_pool_overview",
+                data={"stock_count": len(stock_pool) if not stock_pool.empty else 0},
             )
             return stock_pool
         except Exception as e:
             audit_logger.log_exception(
-                "获取股票池失败",
                 e,
-                extra={
+                context={
                     "stage": "symbol_resolution",
-                    "error": str(e),
-                }
+                    "event": "get_stock_pool_overview_failed",
+                },
             )
             raise e

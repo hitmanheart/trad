@@ -70,6 +70,15 @@ class LegacyTrainingParams(TypedDict):
     training_rounds: int
 
 
+class LegacyTrainingSubmissionResult(TypedDict):
+    """向后兼容：stage_one/stage_two 提交结果"""
+
+    status: str
+    task_id: str
+    task_type: str
+    parameters: dict[str, Any]
+
+
 class TrainingOrchestratorInterface:
     """训练编排器接口定义"""
 
@@ -97,11 +106,11 @@ class TrainingOrchestratorInterface:
         raise NotImplementedError
 
     # 向后兼容接口
-    def stage_one_training(self, start_date: str, end_date: str) -> None:
+    def stage_one_training(self, start_date: str, end_date: str) -> LegacyTrainingSubmissionResult:
         """向后兼容的第一阶段训练接口"""
         raise NotImplementedError
 
-    def stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> None:
+    def stage_two_training(self, recent_days: int = 5, training_rounds: int = 3) -> LegacyTrainingSubmissionResult:
         """向后兼容的第二阶段训练接口"""
         raise NotImplementedError
 

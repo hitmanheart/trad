@@ -332,7 +332,12 @@ class BackgroundServiceManager:
 
             # Simulate service work - in real implementation, this would
             # call the actual service logic
-            while not service_info._stop_event.wait(1.0):
+            stop_event = service_info._stop_event
+            if stop_event is None:
+                logger.warning(f"Service {service_id} has no stop event; exiting thread")
+                return
+
+            while not stop_event.wait(1.0):
                 # Service main loop
                 pass
 

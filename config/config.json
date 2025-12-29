@@ -625,7 +625,7 @@
     "role_configs": {
       "stable": {
         "role_type": "stable",
-        "risk_tolerance": 1.5,
+        "risk_tolerance": 0.2,
         "holding_period_preference": 90,
         "feature_importance_weights": {
           "technical": 0.2,
@@ -641,7 +641,7 @@
       },
       "trend": {
         "role_type": "trend",
-        "risk_tolerance": -0.1,
+        "risk_tolerance": 0.7,
         "holding_period_preference": 20,
         "feature_importance_weights": {
           "technical": 0.6,
@@ -670,24 +670,6 @@
           "sharpe": 0.2
         },
         "model_complexity_preference": "high"
-      },
-      "invalid_role": {
-        "role_type": "invalid_role",
-        "risk_tolerance": 0.5,
-        "holding_period_preference": 30,
-        "feature_importance_weights": {
-          "rsi": 0.15,
-          "macd": 0.15,
-          "ma_trend": 0.1,
-          "pe_ratio": 0.12,
-          "pb_ratio": 0.08,
-          "roe": 0.1,
-          "volatility": 0.12,
-          "volume_trend": 0.08,
-          "market_sentiment": 0.1
-        },
-        "evaluation_metrics_weights": {},
-        "model_complexity_preference": "moderate"
       }
     },
     "gating_network_params": {

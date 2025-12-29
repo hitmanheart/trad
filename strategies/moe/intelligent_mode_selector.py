@@ -25,7 +25,7 @@ class IntelligentModeSelector:
     基于市场环境评估和专家共识度分析，智能选择最优的MoE运行模式
     """
 
-    def __init__(self, config: dict[str, Any] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """初始化智能模式选择器
 
         Args:
@@ -55,7 +55,7 @@ class IntelligentModeSelector:
         self,
         market_env: dict[str, Any],
         expert_consensus: float,
-        expert_predictions: list[dict[str, Any]] = None,
+        expert_predictions: list[dict[str, Any]] | None = None,
     ) -> MoEMode:
         """智能选择MoE运行模式
 
@@ -114,7 +114,7 @@ class IntelligentModeSelector:
         volume_ratio: float,
         expert_consensus: float,
         market_regime: str,
-        expert_predictions: list[dict[str, Any]] = None,
+        expert_predictions: list[dict[str, Any]] | None = None,
         data_quality: float | None = None,
     ) -> MoEMode:
         """应用模式选择规则
@@ -343,18 +343,19 @@ class IntelligentModeSelector:
             统计信息字典
 
         """
-        stats = {
+        mode_performance_summary: dict[str, dict[str, float | int]] = {}
+        stats: dict[str, Any] = {
             "current_mode": self.current_mode.value if self.current_mode else None,
             "last_switch_time": (
                 self.last_switch_time.isoformat() if self.last_switch_time else None
             ),
-            "mode_performance_summary": {},
+            "mode_performance_summary": mode_performance_summary,
         }
 
         # 计算各模式性能统计
         for mode, performances in self.mode_performance_history.items():
             if performances:
-                stats["mode_performance_summary"][mode.value] = {
+                mode_performance_summary[mode.value] = {
                     "count": len(performances),
                     "mean": float(np.mean(performances)),
                     "std": float(np.std(performances)),

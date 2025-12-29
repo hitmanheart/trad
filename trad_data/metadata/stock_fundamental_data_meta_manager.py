@@ -10,6 +10,7 @@
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -23,9 +24,9 @@ class StockFundamentalDataMetaManager(DataMetaManager):
     专门处理股票基本面数据的元信息管理功能。
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self) -> None:
         """初始化股票基本面数据元信息管理器"""
-        super()._initialize(data_type="stock_fundamental", **kwargs)
+        self._initialize_common(data_type="stock_fundamental")
 
         # 获取股票基本面数据配置
         config = DATA_TYPE_CONFIGS.get("stock_fundamental", {})
@@ -99,7 +100,7 @@ class StockFundamentalDataMetaManager(DataMetaManager):
             股票基本面数据文件路径列表
 
         """
-        data_files = []
+        data_files: list[Path] = []
 
         if not self.data_root.exists():
             self.logger.warning(f"股票基本面数据目录不存在: {self.data_root}")
@@ -117,7 +118,7 @@ class StockFundamentalDataMetaManager(DataMetaManager):
         self.logger.info(f"扫描到{len(data_files)}个股票基本面数据文件")
         return data_files
 
-    def _extract_date_from_content(
+    def _extract_date_from_content_legacy(
         self,
         file_path: Path,
     ) -> tuple[datetime | None, datetime | None]:
@@ -164,7 +165,7 @@ class StockFundamentalDataMetaManager(DataMetaManager):
             self.logger.error(f"从文件 {file_path} 提取日期时出错: {e!s}")
             return None, None
 
-    def _validate_stock_data_quality(self, file_path: Path) -> dict:
+    def _validate_stock_data_quality(self, file_path: Path) -> dict[str, Any]:
         """验证股票基本面数据质量
 
         Args:
@@ -174,7 +175,12 @@ class StockFundamentalDataMetaManager(DataMetaManager):
             质量检查结果字典
 
         """
-        quality_result = {"quality_score": 0.0, "issues": [], "warnings": [], "info": []}
+        quality_result: dict[str, Any] = {
+            "quality_score": 0.0,
+            "issues": [],
+            "warnings": [],
+            "info": [],
+        }
 
         try:
             # 读取数据文件
@@ -185,7 +191,7 @@ class StockFundamentalDataMetaManager(DataMetaManager):
                 return quality_result
 
             # 检查必要的列是否存在
-            missing_columns = []
+            missing_columns: list[str] = []
             for col in self.key_columns:
                 if col not in df.columns:
                     missing_columns.append(col)

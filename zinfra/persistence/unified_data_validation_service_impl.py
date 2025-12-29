@@ -10,20 +10,20 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 
 # 直接导入接口，现在已移动到share.interfaces
 from share.interfaces import IUnifiedDataValidationService
 from share.interfaces.i_unified_data_validation_service import ValidationContext, ValidationRule
-from zinfra.persistence.data_validation_framework import (
-    DataValidationFramework,
+from share.types import (
     ValidationIssue,
     ValidationLevel,
     ValidationReport,
-    ValidationResult,
+    ValidationSeverity,
 )
+from zinfra.persistence.data_validation_framework import DataValidationFramework
 
 
 class ValidationRuleRegistry:
@@ -40,8 +40,8 @@ class ValidationCache:
     def __init__(self, max_size: int = 1000, ttl_seconds: int = 3600):
         self.max_size = max_size
         self.ttl_seconds = ttl_seconds
-        self.cache = {}
-        self.access_times = {}
+        self.cache: dict[str, dict[str, Any]] = {}
+        self.access_times: dict[str, float] = {}
         self.lock = threading.RLock()
 
     def _generate_cache_key(self, data_hash: str, context: ValidationContext) -> str:
@@ -64,7 +64,7 @@ class ValidationCache:
                 cached_item = self.cache[cache_key]
                 if time.time() - cached_item["timestamp"] < self.ttl_seconds:
                     self.access_times[cache_key] = time.time()
-                    return cached_item["report"]
+                    return cast(ValidationReport, cached_item["report"])
                 # 缓存过期，删除
                 del self.cache[cache_key]
                 del self.access_times[cache_key]
@@ -108,16 +108,15 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
         self._performance_monitor = performance_monitor
 
         # 初始化缓存
-        if enable_cache:
-            self.cache = ValidationCache(cache_max_size, cache_ttl_seconds)
-        else:
-            self.cache = None
+        self.cache: ValidationCache | None = (
+            ValidationCache(cache_max_size, cache_ttl_seconds) if enable_cache else None
+        )
 
         # 初始化规则注册表
         self.rule_registry = ValidationRuleRegistry()
 
         # 性能统计
-        self.performance_stats = defaultdict(list)
+        self.performance_stats: defaultdict[str, list[float]] = defaultdict(list)
         self.stats_lock = threading.RLock()
 
         self.logger = logging.getLogger(__name__)
@@ -149,13 +148,13 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
         context: ValidationContext,
     ) -> list[ValidationIssue]:
         """应用自定义验证规则"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         # 示例：检查数据是否为空
         if data.empty:
             issues.append(
                 ValidationIssue(
-                    level=ValidationResult.ERROR,
+                    severity=ValidationSeverity.ERROR,
                     message="数据为空",
                     details={"data_type": context.data_type},
                 ),
@@ -195,10 +194,9 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
                     return cached_report
 
             # 执行验证
-            validation_result = self.validation_framework.validate_dataframe(
+            validation_result = self.validation_framework.validate_dataframe_report(
                 data,
-                context.data_type,
-                self.validation_level,
+                validation_level=self.validation_level,
             )
 
             # 应用自定义规则
@@ -210,14 +208,17 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
             # 创建验证报告
             # 计算错误和警告数量
             error_count = len(
-                [issue for issue in all_issues if issue.level == ValidationResult.ERROR]
+                [issue for issue in all_issues if issue.level == ValidationSeverity.ERROR]
             )
             warning_count = len(
-                [issue for issue in all_issues if issue.level == ValidationResult.WARNING]
+                [issue for issue in all_issues if issue.level == ValidationSeverity.WARNING]
             )
 
             report = ValidationReport(
-                is_valid=error_count == 0,
+                total_files=1,
+                passed_files=0 if error_count > 0 else 1,
+                warning_files=1 if (error_count == 0 and warning_count > 0) else 0,
+                error_files=1 if error_count > 0 else 0,
                 issues=all_issues,
                 summary={
                     "total_issues": len(all_issues),
@@ -265,10 +266,13 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
 
             # 返回错误报告
             return ValidationReport(
-                is_valid=False,
+                total_files=1,
+                passed_files=0,
+                warning_files=0,
+                error_files=1,
                 issues=[
                     ValidationIssue(
-                        level=ValidationResult.ERROR,
+                        severity=ValidationSeverity.ERROR,
                         message=f"验证过程中发生错误 {e!s}",
                         details={"exception_type": type(e).__name__},
                     ),

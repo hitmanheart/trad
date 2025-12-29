@@ -73,8 +73,8 @@ class FundDownloadWorkflow(GapDownloadMixin):
     def download_specific_fund_data(
         self,
         symbols: list[str],
-        start_date: str = None,
-        end_date: str = None
+        start_date: str | None = None,
+        end_date: str | None = None,
     ) -> bool:
         """下载基金数据
         Args:

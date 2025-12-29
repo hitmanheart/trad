@@ -5,11 +5,11 @@
 
 import logging
 
-from zinfra.di.container import Container
+from zinfra.di.container import Container, LifecycleScope
 
 # 全局缓存，用于确保服务只初始化一次
-_container_cache = {}
-_global_container = None
+_container_cache: dict[str, Container] = {}
+_global_container: Container | None = None
 
 
 def bootstrap_container() -> Container:
@@ -53,12 +53,12 @@ def reset_container() -> None:
     _container_cache.clear()
 
 
-def register_data_catalog_services():
+def register_data_catalog_services() -> None:
     """注册数据目录服务（占位实现）"""
     # 占位实现，暂时不做任何操作
 
 
-def initialize_services():
+def initialize_services() -> Container:
     """初始化服务
     该函数负责注册所有必要的服务组件。
     Returns:
@@ -81,7 +81,7 @@ def initialize_services():
         from zinfra.adapters.logger_adapter import LoggerAdapter
 
         # 注册日志服务
-        container.register(ILogger, LoggerAdapter, scope="singleton")
+        container.register(ILogger, LoggerAdapter, scope=LifecycleScope.SINGLETON)
 
         logger.info("服务容器注册完成")
 
@@ -94,7 +94,7 @@ def initialize_services():
         raise
 
 
-def get_initialized_container():
+def get_initialized_container() -> Container:
     """获取已初始化的服务容器
     Returns:
         已初始化的服务容器

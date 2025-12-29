@@ -10,10 +10,12 @@
 - 错误处理
 - 性能决策（缓存）增强数据状态检查、Dry-run 模式
 """
+
 import logging
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager
 from zinfra.interfaces.i_data_operation_service import (
@@ -31,9 +33,11 @@ from zinfra.persistence.unified_data_manager import (
     get_unified_data_manager,
 )
 from zservices.utils.data_status_checker import DataStatusChecker
+from zservices.jobs.task_queue_manager import TaskQueueManager
 
 if TYPE_CHECKING:
     from trad_data.loader.base_loader import BaseLoader as DataLoader
+
     ServiceOrchestrator = Any
 else:
     DataLoader = Any  # 运行时使用Any类型
@@ -56,7 +60,12 @@ class DataOperationService(UnifiedManager, IDataOperationService):
     继承BaseManager以统一配置管理和初始化模式
     """
 
-    def __init__(self, config: dict[str, Any] | None = None, manager_name: str = "DataOperationService", **kwargs):
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        manager_name: str = "DataOperationService",
+        **kwargs,
+    ):
         """初始化数据操作服务"""
         # UnifiedManager需要name参数
         super().__init__(name=manager_name, config=config or {})
@@ -64,6 +73,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         # 任务管理
         self._running_tasks: dict[str, dict[str, Any]] = {}
         self._task_counter = 0
+        self.task_manager: TaskQueueManager | None = None
 
         # 服务编排器（延迟初始化）
         self._service_orchestrator: ServiceOrchestrator | None = None
@@ -82,13 +92,15 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         self.data_status_checker = DataStatusChecker(data_dir, self.config_manager)
 
         # 组件延迟实例缓存
-        self._dsm: UnifiedDataManager | None = None
+        self._dsm: IUnifiedDataManager | None = None
         self._spm: StockPoolManager | None = None
         self._data_loader: DataLoader | None = None
 
         self.logger.info("数据操作服务初始化完成")
 
-    def _initialize_components(self) -> tuple[UnifiedDataManager, StockPoolManager, DataLoader]:
+    def _initialize_components(
+        self,
+    ) -> tuple[IUnifiedDataManager, StockPoolManager, DataLoader | None]:
         """初始化核心组件（延迟初始化模式）
 
         Returns:
@@ -104,10 +116,14 @@ class DataOperationService(UnifiedManager, IDataOperationService):
 
             # 向后兼容：使用统一数据管理器的内部数据加载器
             # self._dsm.set_data_loader(self._data_loader)
-            self._spm.set_data_loader(self._dsm.data_loader)
+            self._data_loader = getattr(self._dsm, "data_loader", None)
+            if self._data_loader is not None:
+                self._spm.set_data_loader(self._data_loader)
 
             logger.debug("核心组件初始化完成")
 
+        assert self._dsm is not None
+        assert self._spm is not None
         return self._dsm, self._spm, self._data_loader
 
     def _get_default_config(self) -> dict[str, Any]:
@@ -136,6 +152,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         if not self.service_orchestrator:
             # 延迟导入避免循环依赖
             import importlib
+
             orchestrator_mod = importlib.import_module("zservices.governance.service_orchestrator")
             ServiceOrchestrator = getattr(orchestrator_mod, "ServiceOrchestrator")
             self.service_orchestrator = ServiceOrchestrator()
@@ -143,23 +160,25 @@ class DataOperationService(UnifiedManager, IDataOperationService):
 
         return self.service_orchestrator
 
-    def check_data_status(self) -> dict[str, Any]:
-        """检查当前数据状态
+    def _ensure_task_manager(self) -> TaskQueueManager:
+        """确保任务队列管理器已初始化（任务落盘 SSOT）。"""
+        if self.task_manager is None:
+            self.task_manager = TaskQueueManager()
+        return self.task_manager
 
-        Returns:
-            Dict[str, Any]: 数据状态信息
-        """
+    def check_data_status(self) -> dict[str, Any]:
+        """检查当前数据状态。"""
         try:
             status = self.data_status_checker.check()
             logger.info(f"数据状态检查完成 {status.get('message', '未知状态')}")
             return status
-        except Exception as e:
-            logger.error(f"数据状态检查失败 {e}")
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"数据状态检查失败 {exc}")
             return {
                 "has_data": False,
-                "message": f"状态检查失败 {str(e)}",
+                "message": f"状态检查失败 {str(exc)}",
                 "latest_date": None,
-                "error": str(e),
+                "error": str(exc),
             }
 
     def download_data(self, dry_run: bool = False, trace_id: str | None = None) -> dict[str, Any]:
@@ -169,30 +188,25 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         """
         return self.trigger_unified_download(dry_run=dry_run, trace_id=trace_id)
 
-    def get_stock_symbols(self) -> list[str]:
-        """获取股票代码列表
-
-        Returns:
-            List[str]: 股票代码列表
-        """
+    def get_stock_symbols(self, use_full_market: bool = True) -> list[str]:
+        """获取股票代码列表。"""
         try:
-            # 使用统一符号服务获取股票列表
             from share.contracts.symbol_service_contracts import SymbolServiceConfig
             from zservices.data.unified_symbol_service import UnifiedSymbolService
 
+            _ = use_full_market  # reserved for backward-compatible call sites
             config = SymbolServiceConfig(
-                use_lightweight_mode=True,
-                include_st_stocks=False,
-                config_manager=self.config_manager
+                lightweight_mode=True,
+                filter_st_stocks=True,
+                config_manager=self.config_manager,
             )
             symbol_service = UnifiedSymbolService()
             result = symbol_service.get_stock_symbols(config)
 
             logger.info(f"获取股票代码列表成功: {result.total_count}只股票")
             return result.symbols
-
-        except Exception as e:
-            logger.error(f"获取股票代码列表失败: {e}")
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"获取股票代码列表失败: {exc}")
             return []
 
     def trigger_full_load_async(self, years: int = 3) -> bool:
@@ -381,9 +395,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                             else 0
                         ),
                         "fund_gaps": (
-                            fund_result.get("total_gaps", 0)
-                            if isinstance(fund_result, dict)
-                            else 0
+                            fund_result.get("total_gaps", 0) if isinstance(fund_result, dict) else 0
                         ),
                         "index_gaps": (
                             index_result.get("total_gaps", 0)
@@ -453,20 +465,31 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                 "trace_id": trace_id,
             }
 
-    def check_task_status(self) -> dict[str, Any]:
+    def check_task_status(self, task_id: str | None = None) -> dict[str, Any]:
         """检查当前任务状态
 
         Returns:
             Dict[str, Any]: 任务状态信息
         """
         try:
-            orchestrator = self._ensure_service_orchestrator()
-            orchestration_status = orchestrator.get_orchestration_status()
+            task_manager = self._ensure_task_manager()
+            counts = task_manager.get_task_counts()
 
-            # 检查是否有数据相关的运行任务
-            running_tasks = orchestration_status.get("running_tasks", 0)
-            pending_tasks = orchestration_status.get("pending_tasks", 0)
+            if task_id:
+                task = task_manager.get_task(task_id)
+                if not task:
+                    return {"has_task": False, "message": "未找到指定任务", "task_id": task_id}
+                return {
+                    "has_task": True,
+                    "task_id": task_id,
+                    "status": task.get("status", "unknown"),
+                    "progress": task.get("progress", 0),
+                    "current_task": task.get("current_step", ""),
+                    "task": task,
+                }
 
+            running_tasks = counts.get("running", 0)
+            pending_tasks = counts.get("pending", 0)
             if running_tasks == 0 and pending_tasks == 0:
                 return {"has_task": False, "message": "当前无运行中的数据加载任务"}
 
@@ -475,7 +498,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                 "status": "running" if running_tasks > 0 else "pending",
                 "running_tasks": running_tasks,
                 "pending_tasks": pending_tasks,
-                "orchestrator_status": orchestration_status,
+                "counts": counts,
             }
 
         except Exception as e:
@@ -504,7 +527,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         enable_integrity_check: bool = True,
         use_cache: bool = False,
         start_date: str | None = None,  # ✅ 添加开始日期参数
-        end_date: str | None = None,    # ✅ 添加结束日期参数
+        end_date: str | None = None,  # ✅ 添加结束日期参数
     ) -> dict[str, Any]:
         """多数据类型统一下载编排（扩展到10种数据类型）
 
@@ -570,6 +593,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
 
             # ✅ 修复：使用工厂函数确保服务已正确初始化
             from zservices.data.gap_analysis_service import get_gap_analysis_service
+
             gap_service = get_gap_analysis_service()
 
             # 🔍 临时调试日志 - 检查服务初始化状态
@@ -577,12 +601,12 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             logger.info(f"   - is_initialized: {gap_service.is_initialized}")
             logger.info(f"   - is_started: {gap_service.is_started}")
             logger.info(f"   - has meta_factory: {hasattr(gap_service, 'meta_factory')}")
-            if hasattr(gap_service, 'meta_factory'):
+            if hasattr(gap_service, "meta_factory"):
                 logger.info(f"   - meta_factory is None: {gap_service.meta_factory is None}")
                 logger.info(f"   - meta_factory type: {type(gap_service.meta_factory).__name__}")
 
             # 结果汇总
-            analysis_results = {}
+            analysis_results: dict[str, Any] = {}
             total_gaps = 0
             total_estimated_time = 0.0
             total_estimated_volume = 0
@@ -602,24 +626,24 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                     logger.info(f"正在分析 {data_type_str} 的数据缺口...")
 
                     # 调用 GapAnalysisService（100%复用现有逻辑，✅ 传递日期范围）
-                    result = gap_service.analyze_gaps(
+                    gap_result = gap_service.analyze_gaps(
                         symbols=symbols,
                         data_type=data_type,
                         use_full_market=True,
                         force_refresh=not use_cache,
                         start_date=start_date,  # ✅ 传递开始日期
-                        end_date=end_date,      # ✅ 传递结束日期
+                        end_date=end_date,  # ✅ 传递结束日期
                     )
 
-                    analysis_results[data_type_str] = result
+                    analysis_results[data_type_str] = gap_result
 
                     # 汇总统计
-                    total_gaps += result.total_gaps
-                    total_estimated_time += result.estimated_time_minutes
-                    total_estimated_volume += result.estimated_volume_mb
+                    total_gaps += gap_result.total_gaps
+                    total_estimated_time += gap_result.estimated_time_minutes
+                    total_estimated_volume += gap_result.estimated_volume_mb
 
                     # Gate统计
-                    gate_decision = result.gate_decision.value
+                    gate_decision = gap_result.gate_decision.value
                     if gate_decision == "pass":
                         gate_counts["pass"] += 1
                     elif gate_decision == "warn":
@@ -629,17 +653,17 @@ class DataOperationService(UnifiedManager, IDataOperationService):
 
                     logger.info(
                         f"缺口分析完成 - {data_type_str}: "
-                        f"缺口数={result.total_gaps}, "
-                        f"预估时间={result.estimated_time_minutes:.1f}分钟, "
+                        f"缺口数={gap_result.total_gaps}, "
+                        f"预估时间={gap_result.estimated_time_minutes:.1f}分钟, "
                         f"Gate={gate_decision}"
                     )
 
                     # 🔍 临时调试日志 - 展示前3个缺口的详情
-                    if result.total_gaps > 0 and len(result.gaps) > 0:
+                    if gap_result.total_gaps > 0 and len(gap_result.gaps) > 0:
                         logger.info(f"🔍 [DEBUG-GAPS] {data_type_str} 前3个缺口示例:")
-                        for i, gap in enumerate(result.gaps[:3]):
+                        for i, gap in enumerate(gap_result.gaps[:3]):
                             logger.info(
-                                f"   [{i+1}] {gap.symbol}: {gap.start_date}~{gap.end_date} "
+                                f"   [{i + 1}] {gap.symbol}: {gap.start_date}~{gap.end_date} "
                                 f"({gap.gap_days}天), status={gap.metadata.get('status', 'N/A')}"
                             )
 
@@ -675,7 +699,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                     total_gaps=total_gaps,
                     total_estimated_time=total_estimated_time,
                     total_estimated_volume=total_estimated_volume,
-                    gate_counts=gate_counts
+                    gate_counts=gate_counts,
                 ),
                 "timestamp": datetime.now().isoformat(),
             }
@@ -708,7 +732,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         total_gaps: int,
         total_estimated_time: float,
         total_estimated_volume: int,
-        gate_counts: dict[str, int]
+        gate_counts: dict[str, int],
     ) -> list[str]:
         """生成智能建议（Phase 2.2）
 
@@ -736,8 +760,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             if isinstance(result, GapAnalysisResult):
                 # 统计"元数据未知"的缺口数
                 unknown_gaps = sum(
-                    1 for gap in result.gaps
-                    if gap.metadata.get("status") == "metadata_unavailable"
+                    1 for gap in result.gaps if gap.metadata.get("status") == "metadata_unavailable"
                 )
                 if unknown_gaps > 0:
                     unknown_count += 1
@@ -757,8 +780,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             )
         elif total_estimated_volume > 10 * 1024:  # 超过10GB
             recommendations.append(
-                f"💡 预估数据量约 {total_estimated_volume / 1024:.1f} GB，"
-                "建议确保磁盘空间充足"
+                f"💡 预估数据量约 {total_estimated_volume / 1024:.1f} GB，建议确保磁盘空间充足"
             )
 
         # 3. 检查时间
@@ -769,8 +791,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             )
         elif total_estimated_time > 2 * 60:  # 超过2小时
             recommendations.append(
-                f"⏱️ 预估时间约 {total_estimated_time / 60:.1f} 小时，"
-                "建议在非高峰时段执行"
+                f"⏱️ 预估时间约 {total_estimated_time / 60:.1f} 小时，建议在非高峰时段执行"
             )
 
         # 4. 检查Gate阻塞
@@ -783,8 +804,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         # 5. 检查Gate警告
         if gate_counts["warn"] > 0:
             recommendations.append(
-                f"⚠️ 有 {gate_counts['warn']} 种数据类型触发Gate警告，"
-                "建议分批下载以降低风险"
+                f"⚠️ 有 {gate_counts['warn']} 种数据类型触发Gate警告，建议分批下载以降低风险"
             )
 
         # 6. 检查缺口分布
@@ -798,16 +818,14 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             high_gap_types.sort(key=lambda x: x[1], reverse=True)
             top_3 = high_gap_types[:3]
             recommendations.append(
-                f"📊 以下数据类型缺口较多：" +
-                ", ".join(f"{dt}({count}个)" for dt, count in top_3) +
-                "，建议优先下载或使用抽样分析"
+                f"📊 以下数据类型缺口较多："
+                + ", ".join(f"{dt}({count}个)" for dt, count in top_3)
+                + "，建议优先下载或使用抽样分析"
             )
 
         # 7. 提供抽样建议
         if total_gaps > 2000:
-            recommendations.append(
-                "💡 缺口数量较多，建议使用抽样分析功能以获得更准确的预估"
-            )
+            recommendations.append("💡 缺口数量较多，建议使用抽样分析功能以获得更准确的预估")
 
         # 8. 无缺口时的建议
         if total_gaps == 0:
@@ -817,16 +835,11 @@ class DataOperationService(UnifiedManager, IDataOperationService):
                     "建议先运行元数据扫描以确认真实状态"
                 )
             else:
-                recommendations.append(
-                    "🎉 所有数据都已完整，无需下载！"
-                )
+                recommendations.append("🎉 所有数据都已完整，无需下载！")
 
         # 9. 默认建议（没有其他建议时）
         if not recommendations and total_gaps > 0:
-            recommendations.append(
-                f"✅ 缺口分析完成，共发现 {total_gaps} 个缺口，"
-                "可以开始下载"
-            )
+            recommendations.append(f"✅ 缺口分析完成，共发现 {total_gaps} 个缺口，可以开始下载")
 
         return recommendations
 
@@ -853,7 +866,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         try:
             from share.types import DataType
             from zinfra.config.unified_data_type_manager import unified_data_type_manager
-            from zservices.data.unified_data_status_service import unified_data_status_service
+            from zservices.data.unified_data_status_service import get_unified_data_status_service
 
             logger.info(
                 f"开始统一数据编排 - 股票:{len(stock_symbols)}个, 指数:{len(index_symbols)}个"
@@ -861,6 +874,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
 
             # 使用统一类型管理器实例
             unified_type_manager = unified_data_type_manager
+            unified_data_status_service = get_unified_data_status_service()
 
             # 获取对应的数据类型字符串
             stock_type = unified_type_manager.get_storage_key(DataType.STOCK)
@@ -1001,7 +1015,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
         try:
             # 停止所有运行中的任务
             for task_id in list(self._running_tasks.keys()):
-                self._running_tasks[task_id]['status'] = 'stopped'
+                self._running_tasks[task_id]["status"] = "stopped"
 
             # 清空任务列表
             self._running_tasks.clear()
@@ -1014,7 +1028,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
     def orchestrate_data_analysis_interface(
         self,
         stock_symbols: list[str],
-        index_symbols: list[str] = None,
+        index_symbols: list[str] | None = None,
         enable_integrity_check: bool = True,
         use_cache: bool = False,
     ) -> dict[str, Any]:
@@ -1041,12 +1055,12 @@ class DataOperationService(UnifiedManager, IDataOperationService):
 
     def get_operation_history(
         self,
-        operation_type: str = None,
-        start_date: str = None,
-        end_date: str = None,
+        operation_type: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """获取操作历史记录
 
         Args:
@@ -1067,12 +1081,12 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             mongo_uri = mongo_uri_from_env() or DEFAULT_MONGO_URI
             db_name = mongo_db_name_from_env() or "trad_test"
 
-            client = MongoClient(mongo_uri)
+            client: MongoClient = MongoClient(mongo_uri)
             db = client[db_name]
             collection = db["audit_logs"]
 
             # 构建查询
-            query = {}
+            query: dict[str, Any] = {}
 
             # 操作类型过滤
             if operation_type:
@@ -1080,7 +1094,7 @@ class DataOperationService(UnifiedManager, IDataOperationService):
 
             # 日期范围过滤
             if start_date or end_date:
-                date_filter = {}
+                date_filter: dict[str, Any] = {}
                 if start_date:
                     date_filter["$gte"] = datetime.fromisoformat(start_date)
                 if end_date:
@@ -1131,9 +1145,21 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             是否成功停止
         """
         try:
-            # 如果有任务管理器，停止它
-            if self.task_manager:
-                self.task_manager.stop()
+            task_manager = self._ensure_task_manager()
+            if task_id:
+                updated = task_manager.update_task_status(
+                    task_id=task_id, status="failed", error="stopped"
+                )
+                task_manager.stop()
+                return bool(updated)
+
+            for running_task in task_manager.get_running_tasks():
+                running_id = str(running_task.get("_id", ""))
+                if running_id:
+                    task_manager.update_task_status(
+                        task_id=running_id, status="failed", error="stopped"
+                    )
+            task_manager.stop()
             return True
         except Exception as e:
             logger.error(f"停止任务失败: {e}")
@@ -1196,8 +1222,12 @@ class DataOperationService(UnifiedManager, IDataOperationService):
             健康检查结果字典
         """
         health_info = {
-            "data_status_checker": "ok" if hasattr(self, 'data_status_checker') and self.data_status_checker else "error",
-            "service_orchestrator": "ok" if hasattr(self, 'service_orchestrator') else "not_initialized",
+            "data_status_checker": "ok"
+            if hasattr(self, "data_status_checker") and self.data_status_checker
+            else "error",
+            "service_orchestrator": "ok"
+            if hasattr(self, "service_orchestrator")
+            else "not_initialized",
         }
 
         return health_info
@@ -1205,21 +1235,23 @@ class DataOperationService(UnifiedManager, IDataOperationService):
     def __del__(self):
         """析构函数，确保资源清理"""
         try:
-            if hasattr(self, 'stop_task_manager_interface'):
+            if hasattr(self, "stop_task_manager_interface"):
                 self.stop_task_manager_interface()
         except Exception:
             # 忽略析构时的异常，避免影响程序退出
             pass
 
 
-# 工厂函数
-def get_data_operation_service(config: dict[str, Any] | None = None, config_manager=None) -> DataOperationService:
-    """获取DataOperationService的单例实例"""
-    from zinfra.base.factory_base import SingletonFactory
+_DATA_OPERATION_SERVICE: "DataOperationService | None" = None
 
-    class DataOperationServiceFactory(SingletonFactory[DataOperationService]):
-        def _create_instance(self, **kwargs) -> DataOperationService:
-            return DataOperationService(config_manager=config_manager if config_manager is not None else config, **kwargs)
 
-    factory = DataOperationServiceFactory.get_instance()
-    return factory.get_instance()
+def get_data_operation_service(
+    config: dict[str, Any] | None = None,
+    config_manager=None,
+) -> DataOperationService:
+    """获取 DataOperationService 的单例实例。"""
+    global _DATA_OPERATION_SERVICE
+    _ = config_manager  # reserved for backward-compatible call sites
+    if _DATA_OPERATION_SERVICE is None:
+        _DATA_OPERATION_SERVICE = DataOperationService(config=config)
+    return _DATA_OPERATION_SERVICE

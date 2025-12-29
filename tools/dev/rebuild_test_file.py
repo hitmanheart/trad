@@ -81,7 +81,7 @@ def test_download_unified_data():
 
             # 创建模拟状态信息
             mock_status_info = DataStatusInfo(
-                status_level=DataStatusLevel.GOOD,
+                status_level=DataStatusLevel.COMPLETE,
                 message="数据状态良好",
                 gaps=[],
                 total_symbols=1,
@@ -175,7 +175,7 @@ def test_run_incremental_update_task():
 
             # 创建模拟数据
             mock_status_info = DataStatusInfo(
-                status_level=DataStatusLevel.WARNING,
+                status_level=DataStatusLevel.PARTIAL,
                 message="存在数据缺口",
                 gaps=[],
                 total_symbols=10,

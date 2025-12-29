@@ -10,6 +10,7 @@
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 
@@ -23,32 +24,49 @@ class StockDailyDataMetaManager(DataMetaManager):
     专门处理股票日线数据的元信息管理功能。
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self) -> None:
         """初始化股票日线数据元信息管理器"""
-        super()._initialize(data_type="stock", **kwargs)
+        self._initialize_common(data_type="stock")
 
         # 获取股票日线数据配置
-        config = DATA_TYPE_CONFIGS.get("stock", {})
+        config = cast(dict[str, Any], DATA_TYPE_CONFIGS.get("stock", {}))
 
         # 股票日线数据特定配置
-        self.data_root = Path(
-            config.get("data_directory", "/app/trad_data/unified/raw/stock/daily"),
-        )
+        data_directory = config.get("data_directory")
+        if not isinstance(data_directory, str) or not data_directory:
+            data_directory = "/app/trad_data/unified/raw/stock/daily"
+        self.data_root = Path(data_directory)
 
         # 支持的文件模式
-        self.file_patterns = config.get("file_patterns", ["*daily*.csv", "*_daily.csv", "*.csv"])
+        file_patterns = config.get("file_patterns")
+        if (
+            isinstance(file_patterns, list)
+            and all(isinstance(item, str) for item in file_patterns)
+            and file_patterns
+        ):
+            self.file_patterns: list[str] = file_patterns
+        else:
+            self.file_patterns = ["*daily*.csv", "*_daily.csv", "*.csv"]
 
         # 日期列名候选
-        self.date_columns = config.get(
+        date_columns = config.get(
             "date_columns",
             ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
         )
+        if isinstance(date_columns, list) and all(isinstance(item, str) for item in date_columns):
+            self.date_columns: list[str] = date_columns
+        else:
+            self.date_columns = ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"]
 
         # 关键数据列
-        self.key_columns = config.get(
+        key_columns = config.get(
             "key_columns",
             ["open", "high", "low", "close", "volume", "amount"],
         )
+        if isinstance(key_columns, list) and all(isinstance(item, str) for item in key_columns):
+            self.key_columns: list[str] = key_columns
+        else:
+            self.key_columns = ["open", "high", "low", "close", "volume", "amount"]
 
         self.logger.info("股票日线数据元信息管理器初始化完成")
 
@@ -68,7 +86,7 @@ class StockDailyDataMetaManager(DataMetaManager):
             股票日线数据文件路径列表
 
         """
-        data_files = []
+        data_files: list[Path] = []
 
         if not self.data_root.exists():
             self.logger.warning(f"股票日线数据目录不存在: {self.data_root}")
@@ -86,7 +104,7 @@ class StockDailyDataMetaManager(DataMetaManager):
         self.logger.info(f"扫描到{len(data_files)}个股票日线数据文件")
         return data_files
 
-    def _extract_date_from_content(
+    def _extract_date_from_content_legacy(
         self,
         file_path: Path,
     ) -> tuple[datetime | None, datetime | None]:
@@ -133,7 +151,7 @@ class StockDailyDataMetaManager(DataMetaManager):
             self.logger.error(f"从文件 {file_path} 提取日期时出错: {e!s}")
             return None, None
 
-    def _validate_stock_data_quality(self, file_path: Path) -> dict:
+    def _validate_stock_data_quality(self, file_path: Path) -> dict[str, Any]:
         """验证股票日线数据质量
 
         Args:
@@ -143,14 +161,22 @@ class StockDailyDataMetaManager(DataMetaManager):
             质量检查结果字典
 
         """
-        quality_result = {"quality_score": 0.0, "issues": [], "warnings": [], "info": []}
+        issues: list[str] = []
+        warnings: list[str] = []
+        info: list[str] = []
+        quality_result: dict[str, Any] = {
+            "quality_score": 0.0,
+            "issues": issues,
+            "warnings": warnings,
+            "info": info,
+        }
 
         try:
             # 读取数据文件
             df = pd.read_csv(file_path)
 
             if df.empty:
-                quality_result["issues"].append("数据文件为空")
+                issues.append("数据文件为空")
                 return quality_result
 
             # 检查必要的列是否存在
@@ -160,7 +186,7 @@ class StockDailyDataMetaManager(DataMetaManager):
                     missing_columns.append(col)
 
             if missing_columns:
-                quality_result["warnings"].append(f"缺少关键列: {', '.join(missing_columns)}")
+                warnings.append(f"缺少关键列: {', '.join(missing_columns)}")
 
             # 检查价格数据的合理性
             price_columns = ["open", "high", "low", "close"]
@@ -169,18 +195,18 @@ class StockDailyDataMetaManager(DataMetaManager):
             if existing_price_cols:
                 for col in existing_price_cols:
                     if (df[col] <= 0).any():
-                        quality_result["issues"].append(f"{col}列存在非正数价格")
+                        issues.append(f"{col}列存在非正数价格")
 
                     if df[col].isnull().sum() > 0:
-                        quality_result["warnings"].append(f"{col}列存在空值")
+                        warnings.append(f"{col}列存在空值")
 
             # 检查成交量数据
             if "volume" in df.columns:
                 if (df["volume"] < 0).any():
-                    quality_result["issues"].append("成交量存在负数")
+                    issues.append("成交量存在负数")
 
                 if df["volume"].isnull().sum() > 0:
-                    quality_result["warnings"].append("成交量列存在空值")
+                    warnings.append("成交量列存在空值")
 
             # 检查日期列
             date_column = None
@@ -192,23 +218,23 @@ class StockDailyDataMetaManager(DataMetaManager):
             if date_column:
                 try:
                     pd.to_datetime(df[date_column])
-                    quality_result["info"].append("日期格式正确")
+                    info.append("日期格式正确")
                 except Exception:
-                    quality_result["issues"].append("日期格式不正确")
+                    issues.append("日期格式不正确")
             else:
-                quality_result["warnings"].append("未找到日期列")
+                warnings.append("未找到日期列")
 
             # 计算质量评分
             # total_checks = 6  # 总检查项数
-            issues_count = len(quality_result["issues"])
-            warnings_count = len(quality_result["warnings"])
+            issues_count = len(issues)
+            warnings_count = len(warnings)
 
             # 评分逻辑：严重问题扣分更多
             score = 1.0 - (issues_count * 0.3 + warnings_count * 0.1)
             quality_result["quality_score"] = max(0.0, min(1.0, score))
 
         except Exception as e:
-            quality_result["issues"].append(f"质量检查时出错: {e!s}")
+            issues.append(f"质量检查时出错: {e!s}")
             quality_result["quality_score"] = 0.0
 
         return quality_result

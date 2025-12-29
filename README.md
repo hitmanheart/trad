@@ -221,7 +221,7 @@ def _trigger_dependent_tasks(self, completed_task):
 - **上层入口（统一为 1 个）**：`config/path_manager.py:get_path_manager()`（业务代码统一从这里取路径；其它路径模块仅允许作为薄委托/兼容导入面）
 - **唯一定义源**：`zinfra/config/path_settings.py`（路径 SSOT；禁止绕过 SSOT 直接读取 `DATA_DIR/TRAD_DATA_DIR/TEST_DATA_DIR`）
 - **临时/可丢弃数据**：统一落到项目根 `temp/`（已在 `.gitignore` 中排除），禁止重新引入根 `data/` 或 `/app/data`
-- **UI 可选输入/产物（统一）**：默认读取 temp/ui/（仪表盘指标、股票池概览、近期交易等）
+- **UI 可选输入/产物（统一）**：默认读取 temp/ui/（Web UI 指标、股票池概览、近期交易等）
 - **缓存目录约定（统一）**：
   - `UnifiedDataManager` 默认缓存：`temp/cache/unified_data_manager/`
   - 其它已有缓存目录（如 `cache/`、`data_cache/`、`runtime_data/`）保持目录语义不变，但禁止再引入 `data/` 作为根
@@ -1113,7 +1113,7 @@ ui/
 ├── page_factory.py      # 页面工厂，统一管理页面注册和渲染
 ├── pages/               # 所有页面实现的统一目录
 │   ├── __init__.py
-│   ├── dashboard_page.py            # 仪表盘页面
+│   ├── dashboard_page.py            # Web UI 页面
 │   ├── data_management_page.py      # 数据管理页面
 │   ├── stock_pool_stats_page.py     # 股票池统计页面
 │   ├── news_policy_training_page.py # 新闻策略训练页面
@@ -1169,22 +1169,17 @@ ui/
 
 ### 可用页面
 
-#### 1. 仪表盘 (Dashboard)
-- 显示关键指标和统计数据
-- 提供股票池概览
-- 展示最近交易记录
-
-#### 2. 数据管理中心
+#### 1. 数据管理中心
 - 数据概览：显示股票、新闻、政策数据的统计信息和索引详情
 - 数据操作：统一的数据管理界面，支持股票数据下载、批量更新、单只股票查询和近3年数据获取
 - 数据统计：实时展示数据覆盖范围、更新状态和系统健康度指标
 
-#### 3. 股票池统计
+#### 2. 股票池统计
 - 显示股票池基本信息
 - 提供数据时间范围统计
 - 支持股票列表查看
 
-#### 4. 新闻策略训练
+#### 3. 新闻策略训练
 - 训练概览：显示训练数据和关键指标
 
 ### 页面重构指南
@@ -1228,7 +1223,7 @@ ui/
 - 策略配置：调整新闻权重、技术指标权重等参数
 - 结果分析：查看策略结果并支持数据导出
 
-#### 5. 告警中心
+#### 4. 告警中心
 - 实时告警：显示当前活跃告警
 - 历史告警：查看和过滤历史告警记录
 - 配置管理：调整告警阈值和通知设置
@@ -2918,7 +2913,7 @@ ________________________________________
 1.  ✅ 基于 HPO 历史生成参数敏感性报告（热图、依赖图、收敛曲线）。
 2.  ✅ 生成最优参数组合建议表，供研究员和策略员直接导入。
 ________________________________________
-5.2 Risk Dashboard [📝 计划中]
+5.2 风险 Web UI [📝 计划中]
 工作项：
 1.  核心 KPI（回撤、胜率、成交偏差、风险触线次数）监控。
 2.  指标曲线展示（Sharpe、回撤曲线、胜率变化趋势）。
@@ -4261,7 +4256,7 @@ print(f"应用状态: {health_status['status']}")
    - 探索分布式处理架构，提高处理能力
 
 4. **用户界面增强**：
-   - 开发新闻政策分析专用仪表盘
+   - 开发新闻政策分析专用 Web UI 页面
    - 提供更直观的可视化展示
    - 支持交互式查询和分析
 
@@ -4579,7 +4574,7 @@ python app.py --cli --mode auto
 # 查看所有命令行选项
 python app.py --help
 
-# 旧方式（仍然兼容）
+# 旧方式（仍然兼容的 Web UI 入口）
 python dashboard.py
 ```
 
@@ -4587,11 +4582,15 @@ python dashboard.py
 - 一键入口脚本：`tools/architecture/governance_runner.py`
 - 推荐命令（完整模式，生成单文件治理报告；退出码跟随 `lint-imports`）：
 ```bash
-make governance
+python tools/architecture/governance_runner.py
 ```
-- 等价命令（容器内）：
+- 容器内（推荐；部分镜像不自带 `make`）：
 ```bash
 docker compose exec app sh -lc "cd /app && python tools/architecture/governance_runner.py"
+```
+- 开发期快速模式（不替代完整评估）：
+```bash
+docker compose exec app sh -lc "cd /app && python tools/architecture/governance_runner.py --quick"
 ```
 - 产物位置（分钟级时间戳）：
   - 目录：`reports/governance/`
@@ -4627,7 +4626,7 @@ docker compose exec app sh -lc "cd /app && python tools/architecture/governance_
 ### 1. 主入口与核心功能
 - app.py: 项目统一入口，支持Web/CLI双模式启动，默认启动Web界面
 - scripts/cli/quant_cli.py: 功能完整的CLI工具（24.5KB），提供策略评估、回测、训练等命令行操作
-- dashboard.py: Streamlit Web界面实现文件（由app.py启动）
+- dashboard.py: Web UI 入口（Streamlit；由 app.py 启动）
 - zservices/governance/health_monitor.py: 系统状态管理，跟踪数据加载、回测、交易和模型训练状态
 
 ### 2. 数据处理模块
@@ -5448,7 +5447,7 @@ def test_your_new_type_manager():
 - **项目描述**: 完成数据变更事件系统的全面集成，建立了完整的事件驱动数据处理架构
 - **核心成果**:
   1. **事件系统业务集成**: 将事件系统集成到UnifiedDataManager的数据保存流程中，实现数据变更的自动事件触发
-  2. **应用启动集成**: 在dashboard.py中集成事件处理器的自动启动机制，确保系统启动时事件系统正常运行
+  2. **应用启动集成**: 在 Web UI 入口（dashboard.py）中集成事件处理器的自动启动机制，确保系统启动时事件系统正常运行
   3. **WAL崩溃恢复机制**: 完善了写前日志(WAL)的崩溃恢复逻辑，将WAL条目转换为实际的处理任务，确保系统崩溃后的数据一致性
   4. **原子写入防护机制**: 实现了统一的原子写入防护机制，通过AtomicFileWriter确保文件写入的原子性，防止数据损坏
   5. **单例模式修复**: 修复了UnifiedQueueProcessor的单例模式实现，添加了get_instance和set_instance方法，确保事件处理器的全局唯一性
@@ -5461,7 +5460,7 @@ def test_your_new_type_manager():
 - **相关文件**:
   - zservices/events/ (事件系统核心模块)
   - zservices/data/unified_download_service.py (集成事件触发)
-  - dashboard.py (应用启动集成)
+  - dashboard.py (Web UI 入口集成)
   - zinfra/utils/atomic_file_writer.py (原子写入工具)
 - **测试覆盖**:
   1. **指纹管理器测试**: 验证文件指纹生成、缓存和去重功能

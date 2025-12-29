@@ -149,17 +149,23 @@ class TestMoESystemIntegration:
 
         # 验证特征集合格式
         assert hasattr(feature_set, "features")
-        assert isinstance(feature_set.features, torch.Tensor)
-        assert feature_set.features.shape[0] == 3  # 3只股票
+        # 兼容 FeatureSet.features 为 dict 或 Tensor 的两种返回形式
+        features_tensor = (
+            feature_set.features["tensor"]
+            if isinstance(feature_set.features, dict)
+            else feature_set.features
+        )
+        assert isinstance(features_tensor, torch.Tensor)
+        assert features_tensor.shape[0] == 3  # 3只股票
 
         # 测试门控网络接受特征输入
         gating_network = GatingNetwork(
-            input_dim=feature_set.features.shape[1],
+            input_dim=features_tensor.shape[1],
             num_experts=4,
             config_manager=mock_config_manager,
         )
 
-        expert_weights = gating_network(feature_set.features)
+        expert_weights = gating_network(features_tensor)
 
         # 验证门控网络输出
         assert expert_weights.shape == (3, 4)  # 3只股票，4个专家

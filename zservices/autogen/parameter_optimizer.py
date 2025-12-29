@@ -49,7 +49,7 @@ class RewardMechanism:
     支持动态权重调整和市场条件适应
     """
 
-    def __init__(self, config: dict[str, Any] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         """初始化奖励机制
         Args:
             config: 奖励机制配置
@@ -189,10 +189,10 @@ class RewardMechanism:
             if len(scores) < 2:
                 return 0.0
 
-            std_dev = np.std(scores)
+            std_dev = float(np.std(scores))
             # 将标准差转换为奖励（标准差越小，奖励越高）
             stability_reward = max(0.0, 1.0 - std_dev)
-            return stability_reward
+            return float(stability_reward)
 
         except Exception as e:
             self.logger.warning(f"稳定性奖励计算失败: {e}")
@@ -225,7 +225,9 @@ class ParameterOptimizer:
     """
 
     def __init__(
-        self, ai_framework: AIEvolutionaryFramework = None, config: OptimizationConfig = None
+        self,
+        ai_framework: AIEvolutionaryFramework | None = None,
+        config: OptimizationConfig | None = None,
     ):
         """初始化参数优化器
 
@@ -243,16 +245,16 @@ class ParameterOptimizer:
 
         # 优化状态
         self._current_generation = 0
-        self._best_individual = None
+        self._best_individual: dict[str, Any] | None = None
         self._best_fitness = float("-inf")
-        self._fitness_history = []
-        self._diversity_history = []
+        self._fitness_history: list[dict[str, Any]] = []
+        self._diversity_history: list[float] = []
         self._convergence_counter = 0
         # 记录离散参数取值集合，用于变异时保持在合法集合内
         self._param_choices: dict[str, list[Any]] = {}
 
         # 统计信息
-        self._stats = {
+        self._stats: dict[str, Any] = {
             "total_evaluations": 0,
             "successful_evaluations": 0,
             "failed_evaluations": 0,
@@ -274,10 +276,10 @@ class ParameterOptimizer:
             初始化的种群
         """
         try:
-            population = []
+            population: list[dict[str, Any]] = []
 
             for i in range(population_size):
-                individual = {}
+                individual: dict[str, Any] = {}
 
                 for param_name, param_config in param_space.items():
                     if isinstance(param_config, (list, tuple)):
@@ -334,7 +336,7 @@ class ParameterOptimizer:
 
     def _initialize_nested_params(self, param_config: dict[str, Any]) -> dict[str, Any]:
         """初始化嵌套参数"""
-        nested_params = {}
+        nested_params: dict[str, Any] = {}
         for key, value in param_config.items():
             if isinstance(value, (list, tuple)) and len(value) == 2:
                 min_val, max_val = value
@@ -375,19 +377,21 @@ class ParameterOptimizer:
             适应度分数列表
         """
         try:
-            fitness_scores = []
+            fitness_scores: list[float] = []
 
             # 创建RL评估配置
             rl_config = RLEvaluationConfig(**self.config.evaluation_config)
 
             for i, individual in enumerate(population):
                 try:
-                    self._stats["total_evaluations"] += 1
+                    self._stats["total_evaluations"] = (
+                        int(self._stats.get("total_evaluations", 0)) + 1
+                    )
 
                     # 使用AI框架评估个体
                     if self.ai_framework:
-                        base_fitness = self.ai_framework._evaluate_individual_with_rl(
-                            individual, rl_config
+                        base_fitness = float(
+                            self.ai_framework._evaluate_individual_with_rl(individual, rl_config)
                         )
                     else:
                         # 模拟评估（用于测试）
@@ -401,12 +405,14 @@ class ParameterOptimizer:
                         "individual_index": i,
                     }
 
-                    composite_reward = self.reward_mechanism.calculate_composite_reward(
-                        individual, eval_context
+                    composite_reward = float(
+                        self.reward_mechanism.calculate_composite_reward(individual, eval_context)
                     )
 
                     fitness_scores.append(composite_reward)
-                    self._stats["successful_evaluations"] += 1
+                    self._stats["successful_evaluations"] = (
+                        int(self._stats.get("successful_evaluations", 0)) + 1
+                    )
 
                     self.logger.debug(
                         f"个体 {individual.get('id', i)} 评估完成: "
@@ -416,7 +422,9 @@ class ParameterOptimizer:
                 except Exception as e:
                     self.logger.warning(f"个体 {i} 评估失败: {e}")
                     fitness_scores.append(0.0)
-                    self._stats["failed_evaluations"] += 1
+                    self._stats["failed_evaluations"] = (
+                        int(self._stats.get("failed_evaluations", 0)) + 1
+                    )
 
             self.logger.info(
                 f"种群评估完成，平均适应度: {np.mean(fitness_scores):.4f}, "
@@ -449,7 +457,7 @@ class ParameterOptimizer:
                 range(len(fitness_scores)), key=lambda i: fitness_scores[i], reverse=True
             )
 
-            selected = []
+            selected: list[dict[str, Any]] = []
 
             # 保留精英
             for i in range(elite_size):
@@ -656,7 +664,7 @@ class ParameterOptimizer:
                 mutation_rate = self._get_adaptive_mutation_rate(generation)
 
                 # 生成下一代
-                new_population = []
+                new_population: list[dict[str, Any]] = []
 
                 # 选择
                 selected = self.selection(population, fitness_scores)
@@ -727,6 +735,12 @@ class ParameterOptimizer:
                 "error": str(e),
                 "statistics": self._stats,
             }
+
+    def optimize_parameters(
+        self, param_space: dict[str, Any], context: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """对外统一优化入口，便于性能测试和上层调用."""
+        return self.run_optimization(param_space, context or {})
 
     def _should_early_stop(self) -> bool:
         """检查是否应该早停"""

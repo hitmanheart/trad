@@ -15,7 +15,8 @@
 \> Checkpoint 提交（强制）：
 \- `Backup Checkpoint`（备份优先）：不要求执行 `pytest`；允许 `mypy` / `ruff` 不全绿，但必须满足最低质量闸门。
 \- `Quality Checkpoint`（质量里程碑）：必须全量质量闸门全绿。
-\- 所有质量闸门命令必须在容器内执行：`docker compose exec app sh -lc "<cmd>"`。
+\\- 所有质量闸门命令必须在容器内执行：`docker compose exec -T app sh -lc "<cmd>"`（推荐统一使用 `-T`）。
+\\- 用户预授权：以上述形式执行“只读调研/格式化/静态检查/测试”等非破坏性命令，可直接执行；若涉及破坏性操作/外网访问/权限弹窗，仍需显式二次确认。
 
 \> 质量闸门（强制）：
 \- 提交阶段禁止使用 `python -m compileall .`（会生成 `__pycache__/*.pyc`）。

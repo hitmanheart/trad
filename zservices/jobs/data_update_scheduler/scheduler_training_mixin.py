@@ -1,0 +1,765 @@
+"""
+文件路径：zservices/jobs/data_update_scheduler/scheduler_execution_mixin.py
+文件名：scheduler_execution_mixin.py
+主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
+"""
+
+from __future__ import annotations
+
+"""数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import logging
+import math
+import os
+import threading
+import uuid
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from config.path_manager import get_path_manager
+from share.tasks.task_scheduler import BaseTaskScheduler
+from share.types import TaskStatus
+from zservices.governance.service_orchestrator import ServiceOrchestrator
+
+from .context_utils import dedup_keep_order, find_completed_task_metadata
+from .defaults import (
+    DEFAULT_HISTORY_DIR,
+    DEFAULT_HISTORY_RETENTION_DAYS,
+    DEFAULT_MAX_CONCURRENT_TASKS,
+    DEFAULT_MAX_FUNDAMENTAL_SYMBOLS,
+    DEFAULT_QUEUE_CHECK_INTERVAL,
+    DEFAULT_RETRY_DELAY,
+    DEFAULT_SCHEDULE_CONFIG,
+    DEFAULT_SIGNAL_OUTPUT_DIR,
+    DEFAULT_TASK_TIMEOUT,
+    DEFAULT_TOP_N_SELECTIONS,
+)
+from .runner import enqueue_task, get_runnable_tasks, start_task_execution
+from .scheduler_settings_service import is_daily_scheduler_enabled
+from .state_store import DataUpdateTask
+from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
+
+logger = logging.getLogger(__name__)
+
+
+
+
+class DataUpdateSchedulerTrainingMixin:
+    def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行股票池更新任务。
+
+        Args:
+            task: 任务对象
+            trace_id: 追踪ID
+
+        Returns:
+            bool: 是否成功
+        """
+        try:
+            from trad_data.stock_pool_factory import StockPoolManagerFactory
+
+            logger.info(f"[{trace_id}] 开始股票池更新...")
+
+            factory = StockPoolManagerFactory.get_instance()
+            spm = factory.get_stock_pool_manager(config_manager=None)
+
+            # 确保初始化
+            if not spm.is_initialized:
+                spm.initialize()
+
+            # 获取股票池：统一使用核心 Universe（V1 单一策略）
+            stock_pool = spm.get_stock_pool()
+
+            if stock_pool is None or stock_pool.empty:
+                task.error_message = "股票池为空"
+                logger.error(f"[{trace_id}] 股票池更新失败: 股票池为空")
+                return False
+
+            # 检查最小股票数
+            min_count = task.metadata.get("min_stock_count", 2000)
+            if len(stock_pool) < min_count:
+                logger.warning(f"[{trace_id}] 股票池数量({len(stock_pool)})低于预期({min_count})")
+
+            logger.info(f"[{trace_id}] 股票池更新成功: {len(stock_pool)}只股票")
+            return True
+
+        except Exception as e:  # pragma: no cover - 原始实现保持
+            logger.error(f"[{trace_id}] 股票池更新失败: {e}", exc_info=True)
+            task.error_message = str(e)
+            return False
+
+    def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行 Trader 级 RL 训练任务。
+
+        当前版本:
+        - 通过 zservices.ai.rl_training_scheduler.run_scheduled_training_task
+          触发 TrainingService.start_training;
+        - 训练执行历史由 TrainingService 统一写入 runtime_data/training_history.json,
+          供 TrainingScheduleStatusService / System Overview 消费。
+
+        元数据约定 (task.metadata):
+        - trader_type: Trader 类型字符串, 如 \"StableTrader\" (必填, 无则默认 StableTrader);
+        - window_days: 可选, 训练窗口天数, 若缺失则尝试从 training_schedule.json 中读取,
+          再缺失时退回默认 90;
+        - 其他字段: 透传到 TrainingRequest.metadata 中, 如 workflow_id / trace_id 等。
+        """
+        try:
+            from zservices.ai.rl_training_scheduler import run_scheduled_training_task
+            from zservices.training.training_schedule_status_service import (
+                load_training_schedule,
+            )
+
+            trader_type = task.metadata.get("trader_type") or "StableTrader"
+            window_days = task.metadata.get("window_days")
+
+            # 若未显式指定 window_days, 尝试从 training_schedule.json 中读取
+            if window_days is None:
+                try:
+                    schedule_cfg = load_training_schedule()
+                    cfg = schedule_cfg.get(trader_type, {})
+                    if isinstance(cfg, dict) and "window_days" in cfg:
+                        window_days = cfg.get("window_days")
+                except Exception:  # pragma: no cover - 防御性兜底
+                    window_days = None
+
+            # 组装额外 metadata, 将 trace_id/任务 ID 等透传给训练服务
+            extra_meta: dict[str, Any] = dict(task.metadata or {})
+            extra_meta.setdefault("trace_id", trace_id)
+            extra_meta.setdefault("workflow_id", task.metadata.get("workflow_id"))
+            extra_meta.setdefault("data_update_task_id", task.task_id)
+
+            ok = run_scheduled_training_task(
+                trader_type=trader_type,
+                window_days=window_days,
+                trigger_source="data_update_scheduler.rl_training_task",
+                extra_metadata=extra_meta,
+            )
+            if not ok:
+                msg = f"RL 训练任务触发失败 [trader_type={trader_type}]"
+                logger.error(f"[{trace_id}] {msg}")
+                task.error_message = msg
+            else:
+                logger.info(
+                    "[%s] RL 训练任务已触发 [trader_type=%s, window_days=%s]",
+                    trace_id,
+                    trader_type,
+                    window_days,
+                )
+            return ok
+
+        except Exception as e:  # pragma: no cover - 防御性兜底
+            logger.error(f"[{trace_id}] RL 训练任务执行失败: {e}", exc_info=True)
+            task.error_message = str(e)
+            return False
+
+    def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行 MarketEnv 环境模型训练任务。
+
+        当前版本：
+        - 通过 zservices.market_env.training_runtime.run_scheduled_market_env_training_job
+          触发一次离线训练 + 简单验证评估；
+        - 训练/评估元数据写入 models/registry 下的 JSON 文件，供内省/监控消费。
+
+        元数据约定 (task.metadata)：
+        - window_days: 训练窗口天数，缺失时使用默认 365；
+        - index_universe: 指数代码列表，如 ["000001.SH", "399001.SZ"]；
+        - sampling_strategy: 可选采样策略标签，仅记录在元数据中；
+        - as_of_date: 业务日期 (YYYY-MM-DD)，缺失时使用当前日期。
+        """
+        try:
+            from zservices.market_env.training_runtime import (
+                run_scheduled_market_env_training_job,
+            )
+
+            meta: dict[str, Any] = dict(task.metadata or {})
+            window_days = int(meta.get("window_days", 365))
+            index_universe = meta.get("index_universe") or []
+            if not isinstance(index_universe, list):
+                # 容忍逗号分隔字符串等简单形式
+                if isinstance(index_universe, str):
+                    index_universe = [s.strip() for s in index_universe.split(",") if s.strip()]
+                else:
+                    index_universe = list(index_universe)
+
+            sampling_strategy = meta.get("sampling_strategy")
+            as_of_date = meta.get("as_of_date")
+
+            extra_meta: dict[str, Any] = dict(meta)
+            extra_meta.setdefault("trace_id", trace_id)
+            extra_meta.setdefault("workflow_id", meta.get("workflow_id"))
+            extra_meta.setdefault("data_update_task_id", task.task_id)
+
+            result = run_scheduled_market_env_training_job(
+                window_days=window_days,
+                index_universe=index_universe or None,
+                as_of_date=as_of_date,
+                sampling_strategy=sampling_strategy,
+                trigger_source="data_update_scheduler.market_env_training_task",
+                extra_metadata=extra_meta,
+            )
+
+            ok = bool(result.get("success"))
+            task.metadata["market_env_training"] = result
+
+            if not ok:
+                msg = result.get("error", "MarketEnv 训练任务失败")
+                logger.error(f"[{trace_id}] {msg}")
+                task.error_message = msg
+            else:
+                logger.info(
+                    "[%s] MarketEnv 训练任务已完成 [version_id=%s, job_id=%s]",
+                    trace_id,
+                    result.get("version_id"),
+                    result.get("job_id"),
+                )
+
+            return ok
+
+        except Exception as e:  # pragma: no cover - 防御性兜底
+            logger.error(f"[{trace_id}] MarketEnv 训练任务执行失败: {e}", exc_info=True)
+            task.error_message = str(e)
+            return False
+
+    def _execute_moe_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行 MoE 选股器训练任务。
+
+        当前版本：
+        - 通过 zservices.training.moe_training_runtime.run_scheduled_moe_training_job
+          回放 StockSelector 选股历史 + 生成 MoE 训练样本 + 执行一次联合训练；
+        - 训练历史由 moe_training_runtime 写入 runtime_data/moe_training_history.json，
+          供 TrainingScheduleStatusService / System Overview / 治理模块消费。
+
+        元数据约定 (task.metadata)：
+        - window_days: 可选，训练窗口天数，缺失时使用默认 90；
+        - 其他字段: 透传到 MoE 训练任务元数据中（如 workflow_id / trace_id 等）。
+        """
+        try:
+            from zservices.training.moe_training_runtime import run_scheduled_moe_training_job
+
+            meta: dict[str, Any] = dict(task.metadata or {})
+            window_days = meta.get("window_days")
+            try:
+                window_days_int: int | None = int(window_days) if window_days is not None else None
+            except (TypeError, ValueError):
+                window_days_int = None
+
+            extra_meta: dict[str, Any] = dict(meta)
+            extra_meta.setdefault("trace_id", trace_id)
+            extra_meta.setdefault("workflow_id", meta.get("workflow_id"))
+            extra_meta.setdefault("data_update_task_id", task.task_id)
+
+            result = run_scheduled_moe_training_job(
+                window_days=window_days_int,
+                trigger_source="data_update_scheduler.moe_training_task",
+                extra_metadata=extra_meta,
+            )
+
+            ok = bool(result.get("success"))
+            task.metadata["moe_training"] = result
+
+            if not ok:
+                msg = result.get("error", "MoE 训练任务失败")
+                logger.error(f"[{trace_id}] {msg}")
+                task.error_message = msg
+            else:
+                logger.info(
+                    "[%s] MoE 训练任务已完成 [window_days=%s, selection_records=%s, samples=%s]",
+                    trace_id,
+                    result.get("window_days"),
+                    result.get("selection_record_count"),
+                    result.get("sample_count"),
+                )
+
+            return ok
+
+        except Exception as e:  # pragma: no cover - 防御性兜底
+            logger.error(f"[{trace_id}] MoE 训练任务执行失败: {e}", exc_info=True)
+            task.error_message = str(e)
+            return False
+
+    def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """每周 CandidateGeneration shadow 治理评估任务。
+
+        目标：
+        - 评估 current vs challenger 的 shadow 选股收益表现；
+        - 通过最小门槛后自动晋升 challenger（swap current/challenger）；
+        - 全过程不影响生产选股/信号/计划，只影响下一周 candidate_generation 的候选集合。
+        """
+        try:
+            import datetime as _dt
+
+            from zservices.trading.candidate_generation_config_registry import (
+                get_candidate_generation_config_registry,
+            )
+            from zservices.trading.candidate_generation_governance_service import (
+                evaluate_and_maybe_promote_candidate_generation,
+            )
+
+            as_of_date = task.metadata.get("as_of_date") or _dt.date.today().isoformat()
+            env_tag = str(task.metadata.get("env_tag") or "global")
+
+            horizon_days = int(task.metadata.get("horizon_days", 5) or 5)
+            lookback_calendar_days = int(task.metadata.get("lookback_calendar_days", 45) or 45)
+            min_samples = int(task.metadata.get("min_samples", 15) or 15)
+
+            # 默认不自动晋升（避免在未建立收益评估口径前引入不可控行为变更），
+            # 但保留 dry_run 以便应急排查
+            dry_run = bool(task.metadata.get("dry_run", False))
+
+            # 确保注册表已 bootstrap（无文件时也能生成 baseline/challenger）
+            reg = get_candidate_generation_config_registry(bootstrap=True)
+            reg.ensure_bootstrap_defaults(env_tag=env_tag)
+
+            decision = evaluate_and_maybe_promote_candidate_generation(
+                as_of_date=str(as_of_date),
+                env_tag=env_tag,
+                horizon_days=horizon_days,
+                lookback_calendar_days=lookback_calendar_days,
+                min_samples=min_samples,
+                dry_run=dry_run,
+            )
+
+            task.metadata["candidate_generation_governance"] = {
+                "as_of_date": as_of_date,
+                "env_tag": env_tag,
+                "dry_run": dry_run,
+                "decision": decision.to_dict(),
+            }
+
+            # 快照落盘：便于不看日志也能快速确认“上次治理结论与原因”
+            try:
+                runtime_dir = os.path.join(self.config.history_dir, "..", "..", "runtime_data")
+                os.makedirs(runtime_dir, exist_ok=True)
+                snapshot = {
+                    "as_of_date": as_of_date,
+                    "env_tag": env_tag,
+                    "dry_run": dry_run,
+                    "generated_at": _dt.datetime.now().isoformat(),
+                    "trace_id": trace_id,
+                    "decision": decision.to_dict(),
+                }
+                last_path = os.path.join(runtime_dir, "candidate_generation_governance_last.json")
+                with open(last_path, "w", encoding="utf-8") as f:
+                    json.dump(snapshot, f, ensure_ascii=False, indent=2)
+
+                hist_dir = os.path.join(runtime_dir, "candidate_generation_governance_history")
+                os.makedirs(hist_dir, exist_ok=True)
+                dated_path = os.path.join(
+                    hist_dir, f"{as_of_date}_candidate_generation_governance.json"
+                )
+                with open(dated_path, "w", encoding="utf-8") as f:
+                    json.dump(snapshot, f, ensure_ascii=False, indent=2)
+            except Exception as exc:  # pragma: no cover - 观测增强兜底
+                task.metadata["candidate_generation_governance"]["snapshot_written"] = False
+                task.metadata["candidate_generation_governance"]["snapshot_write_error"] = str(exc)
+                logger.warning(
+                    "[%s] 写入 CandidateGeneration 治理快照失败: %s",
+                    trace_id,
+                    exc,
+                    exc_info=True,
+                )
+            else:
+                task.metadata["candidate_generation_governance"]["snapshot_written"] = True
+
+            logger.info(
+                "[%s] CandidateGeneration 治理评估完成: action=%s, reason=%s,",
+                trace_id,
+                decision.action,
+                decision.reason,
+            )
+            logger.debug(
+                "[%s] CandidateGeneration 详细: current=%s, challenger=%s",
+                trace_id,
+                decision.current_version_id,
+                decision.challenger_version_id,
+            )
+            return True
+
+        except Exception as exc:  # pragma: no cover
+            logger.error(
+                "[%s] CandidateGeneration 治理评估任务失败: %s",
+                trace_id,
+                exc,
+                exc_info=True,
+            )
+            task.error_message = str(exc)
+            return False
+
+    def _execute_moe_canary_governance(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """周期性执行 MoE Canary 门禁评估（必要时自动回滚 champion）。
+
+        说明：
+        - 本任务是“守护型治理”，不依赖人工脚本；
+        - 评估口径由 `config/feature_flags.json` 的 `moe_selector.canary_config` 控制；
+        - 无足够指标数据时，视为“可解释的不可评估”，不触发失败重试风暴。
+        """
+        try:
+            from zservices.governance.moe_canary_release_service import (
+                run_moe_canary_evaluation_and_maybe_rollback,
+            )
+
+            result = run_moe_canary_evaluation_and_maybe_rollback(
+                trainer_type=str(task.metadata.get("trainer_type") or "MoESelector"),
+                hours=int(task.metadata.get("hours", 24) or 24),
+            )
+            task.metadata["moe_canary"] = result
+
+            # 低噪治理：即使 insufficient_metrics / 可解释失败，也写快照与 streak，便于排障与统计
+            rollback_applied = (
+                bool(result.get("applied", False))
+                and str(result.get("decision", "")).upper() == "ROLLBACK"
+            )
+            streaks: dict[str, object] = {}
+
+            # 快照落盘：便于 System Introspection / 运维快速查看最近一次结果（含 streak）
+            try:
+                runtime_dir = os.path.join(self.config.history_dir, "..", "..", "runtime_data")
+                os.makedirs(runtime_dir, exist_ok=True)
+
+                last_path = os.path.join(runtime_dir, "moe_canary_last.json")
+                prev: dict[str, object] = {}
+                try:
+                    if os.path.exists(last_path):
+                        with open(last_path, encoding="utf-8") as f:
+                            prev_any = json.load(f)
+                            prev = prev_any if isinstance(prev_any, dict) else {}
+                except Exception:
+                    prev = {}
+
+                prev_streaks = prev.get("streaks") if isinstance(prev.get("streaks"), dict) else {}
+                prev_streaks = prev_streaks if isinstance(prev_streaks, dict) else {}
+
+                def _inc(key: str, cond: bool) -> int:
+                    try:
+                        prev_v = int(prev_streaks.get(key, 0) or 0)
+                    except Exception:
+                        prev_v = 0
+                    return (prev_v + 1) if cond else 0
+
+                success = bool(result.get("success", False))
+                err = str(result.get("error") or "")
+                insufficient = (not success) and (err == "insufficient_metrics")
+                eval_failed = (not success) and (not insufficient)
+                offline_fallback = bool(result.get("offline_fallback", False))
+
+                streaks = {
+                    "insufficient_metrics_streak": _inc(
+                        "insufficient_metrics_streak", insufficient
+                    ),
+                    "eval_failure_streak": _inc("eval_failure_streak", eval_failed),
+                    "offline_fallback_streak": _inc("offline_fallback_streak", offline_fallback),
+                }
+                task.metadata["moe_canary_streaks"] = streaks
+
+                snapshot = {
+                    "generated_at": datetime.datetime.now().isoformat(),
+                    "trace_id": trace_id,
+                    "task_id": task.task_id,
+                    "result": result,
+                    "streaks": streaks,
+                }
+                with open(last_path, "w", encoding="utf-8") as f:
+                    json.dump(snapshot, f, ensure_ascii=False, indent=2)
+            except Exception as exc:  # pragma: no cover - 观测增强兜底
+                logger.warning(
+                    "[%s] 写入 MoE Canary 快照失败: %s",
+                    trace_id,
+                    exc,
+                    exc_info=True,
+                )
+
+            # 告警中心指标写入（best-effort，不影响主线）
+            try:
+                from zservices.governance.moe_governance_alerting import (
+                    record_moe_canary_governance_metrics,
+                )
+                from zservices.monitoring.performance_monitor_runtime import get_performance_monitor
+
+                monitor = get_performance_monitor()
+                record_moe_canary_governance_metrics(
+                    monitor,
+                    rollback_applied=rollback_applied,
+                    streaks=streaks,
+                    tags={
+                        "trainer_type": str(task.metadata.get("trainer_type") or "MoESelector"),
+                        "task_id": str(task.task_id),
+                    },
+                )
+            except Exception as exc:  # pragma: no cover - 防御性兜底
+                logger.debug("[%s] MoE Canary 告警指标写入失败（忽略）: %s", trace_id, exc)
+
+            # 守护任务：insufficient_metrics 不视为失败（避免无意义重试风暴）
+            if (
+                not bool(result.get("success", False))
+                and str(result.get("error")) == "insufficient_metrics"
+            ):
+                logger.info("[%s] MoE Canary: 指标不足，跳过本轮评估（非失败）", trace_id)
+                return True
+
+            # 其他可解释失败：也不抛异常，保留一次记录让 UI/日志可见
+            if not bool(result.get("success", False)):
+                logger.warning(
+                    "[%s] MoE Canary 执行失败（非致命）：%s",
+                    trace_id,
+                    result.get("error"),
+                )
+                return True
+
+            logger.info(
+                "[%s] MoE Canary 完成: source=%s decision=%s applied=%s rollback_to=%s",
+                trace_id,
+                result.get("evaluation_source"),
+                result.get("decision"),
+                result.get("applied"),
+                result.get("rollback_to"),
+            )
+            return True
+        except Exception as exc:  # pragma: no cover - 防御性兜底
+            logger.error("[%s] MoE Canary 治理任务失败: %s", trace_id, exc, exc_info=True)
+            task.error_message = str(exc)
+            return False
+
+    def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行基本面分析任务。
+
+        当前版本：
+        - 通过 StockPoolManager 获取股票池；
+        - 使用 FundamentalAnalyzer 对部分股票进行综合基本面评分；
+        - 将评分摘要写入 task.metadata['fundamental_summary']。
+        """
+        try:
+            from share.contracts.candidate_generation_contracts import (
+                CandidateGenerationRequest,
+            )
+            from strategies.fundamental_analyzer import FundamentalAnalyzer
+            from trad_data.stock_pool_factory import StockPoolManagerFactory
+            from zservices.trading.candidate_generation_service import (
+                generate_candidates_by_trader,
+            )
+
+            logger.info(f"[{trace_id}] 开始基本面分析任务...")
+
+            # 获取股票池（与股票池更新步骤使用相同的 SSOT）
+            factory = StockPoolManagerFactory.get_instance()
+            spm = factory.get_stock_pool_manager(config_manager=None)
+
+            if not spm.is_initialized:
+                spm.initialize()
+
+            # 股票池：统一使用核心 Universe（V1 单一策略）
+            stock_pool = spm.get_stock_pool()
+
+            if stock_pool is None or stock_pool.empty:
+                msg = "股票池为空，无法执行基本面分析"
+                task.error_message = msg
+                logger.error(f"[{trace_id}] {msg}")
+                return False
+
+            # 控制单次分析的股票数量，避免过长运行时间
+            max_symbols = int(
+                task.metadata.get("max_fundamental_symbols", DEFAULT_MAX_FUNDAMENTAL_SYMBOLS)
+            )
+            top_n = int(task.metadata.get("top_n", DEFAULT_TOP_N_SELECTIONS))
+
+            # 提取股票代码列表（列名 symbol 为主，回退到索引）。
+            #
+            # 业务语义（关键）：
+            # - fundamental_analysis 是“高成本步骤”，因此需要先做候选预收敛
+            #   （从 4000+ 缩到 200 左右）；
+            # - 若直接取 symbols[:max_symbols]，会退化为“按 CSV/字母序随缘挑前 200”，不具业务意义；
+            # - 这里使用本地可得、覆盖最稳定的 V1 指标（成交额/流通市值）构造一个
+            #   确定性的候选排序，让进入基本面分析的 200 只更接近“可交易且更有代表性”的集合。
+            symbols: list[str]
+            candidate_score_by_symbol: dict[str, float | None] = {}
+            try:
+                pool_symbols = (
+                    stock_pool["symbol"].astype(str).tolist()
+                    if "symbol" in stock_pool.columns
+                    else [str(s) for s in list(stock_pool.index)]
+                )
+                cg_req = CandidateGenerationRequest(
+                    as_of_date=datetime.date.today().isoformat(),
+                    universe_symbols=pool_symbols,
+                    trader_types=["stable"],
+                    max_candidates_by_trader={"stable": int(max_symbols)},
+                    market_env=None,
+                    trace_id=trace_id,
+                )
+                cg_res = generate_candidates_by_trader(cg_req, stock_pool=stock_pool)
+                symbols = cg_res.candidate_symbols_by_trader.get("stable") or pool_symbols
+                stable_scores = cg_res.candidate_scores_by_trader.get("stable") or []
+                for item in stable_scores:
+                    sym = item.get("symbol")
+                    score = item.get("score")
+                    if sym and score is not None:
+                        try:
+                            candidate_score_by_symbol[str(sym)] = float(score)
+                        except Exception:
+                            candidate_score_by_symbol[str(sym)] = None
+            except Exception as exc:  # pragma: no cover - 防御性兜底
+                logger.warning(
+                    "[%s] CandidateGeneration 失败，将回退为 symbol 排序: %s",
+                    trace_id,
+                    exc,
+                )
+                if "symbol" in stock_pool.columns:
+                    symbols = stock_pool["symbol"].astype(str).sort_values().tolist()
+                else:
+                    symbols = [str(s) for s in list(stock_pool.index)]
+
+            if not symbols:
+                msg = "股票池中无可用股票代码，无法执行基本面分析"
+                task.error_message = msg
+                logger.error(f"[{trace_id}] {msg}")
+                return False
+
+            analyzer = FundamentalAnalyzer()
+
+            summary: dict[str, dict[str, object]] = {}
+            analyzed = 0
+
+            selected_for_analysis = symbols[:max_symbols]
+            for symbol in selected_for_analysis:
+                candidate_score = candidate_score_by_symbol.get(str(symbol))
+                try:
+                    result = analyzer.comprehensive_analysis(symbol)
+                except Exception as e:  # pragma: no cover - 保留兜底
+                    logger.warning(
+                        f"[{trace_id}] 基本面分析失败: {symbol}, 错误: {e}",
+                        exc_info=True,
+                    )
+                    summary[str(symbol)] = {
+                        "score": None,
+                        "rating": None,
+                        "candidate_score": candidate_score,
+                        "error": str(e),
+                    }
+                    continue
+
+                if not isinstance(result, dict) or result.get("error"):
+                    summary[str(symbol)] = {
+                        "score": None,
+                        "rating": None,
+                        "candidate_score": candidate_score,
+                        "error": result.get("error")
+                        if isinstance(result, dict)
+                        else "invalid_result",
+                    }
+                    continue
+
+                score = result.get("comprehensive_score")
+                rating = result.get("rating")
+                summary[str(symbol)] = {
+                    "score": score,
+                    "rating": rating,
+                    "candidate_score": candidate_score,
+                }
+                analyzed += 1
+
+            # 基于基本面综合评分排序，供后续任务复用（候选预收敛）
+            ranked_items = sorted(
+                summary.items(),
+                key=lambda kv: (
+                    1 if kv[1].get("score") is not None else 0,
+                    (kv[1].get("score") or 0),
+                    (kv[1].get("candidate_score") or 0),
+                ),
+                reverse=True,
+            )
+            # Top-N 概要：保持原行为，避免在 metadata 中存放过大结构
+            top_items = ranked_items[:top_n]
+
+            task.metadata["fundamental_summary"] = {
+                "workflow_id": task.metadata.get("workflow_id"),
+                "universe_size": len(symbols),
+                "candidate_selection": {
+                    "method": "candidate_generation_service",
+                    "max_fundamental_symbols": max_symbols,
+                    "selected_universe_size": len(selected_for_analysis),
+                    "score_formula": (
+                        "cg_v1: stable = log1p(avg_amount_wanyuan)*0.7 + log1p(float_mv_yi)*0.3"
+                    ),
+                },
+                "analyzed_count": analyzed,
+                "top_symbols": [
+                    {
+                        "symbol": sym,
+                        "score": info.get("score"),
+                        "rating": info.get("rating"),
+                    }
+                    for sym, info in top_items
+                ],
+                # ranked_symbols：提供给后续 stock_selection / 计划等步骤做候选预收敛，
+                # 默认规模受 max_fundamental_symbols 限制（defaults.py: 200）。
+                "ranked_symbols": [
+                    {
+                        "symbol": sym,
+                        "score": info.get("score"),
+                        "rating": info.get("rating"),
+                        "candidate_score": info.get("candidate_score"),
+                        "error": info.get("error"),
+                        "rank": idx,
+                    }
+                    for idx, (sym, info) in enumerate(ranked_items, start=1)
+                ],
+            }
+
+            logger.info(
+                f"[{trace_id}] 基本面分析完成: 总股票数={len(symbols)}, 已分析={analyzed}, "
+                f"Top{top_n} 已写入 metadata"
+            )
+            return True
+
+        except Exception as e:  # pragma: no cover
+            logger.error(f"[{trace_id}] 基本面分析任务执行失败: {e}", exc_info=True)
+            task.error_message = str(e)
+            return False
+
+    def _execute_opponent_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行对手盘分析任务。
+
+        当前版本：
+        - 通过 OpponentValidatorService 执行一次“周度验证”，
+          生成准确率等统计信息；
+        - 结果写入 task.metadata['opponent_validation']。
+        """
+        try:
+            from zservices.jobs.opponent_validator_service import get_validator_service
+
+            logger.info(f"[{trace_id}] 开始对手盘分析/验证任务...")
+
+            service = get_validator_service(
+                validation_window=int(task.metadata.get("validation_window", 3))
+            )
+            summary = service.run_weekly_validation(trace_id=trace_id)
+
+            task.metadata["opponent_validation"] = summary
+
+            if summary.get("status") == "success":
+                logger.info(
+                    f"[{trace_id}] 对手盘验证完成: "
+                    f"total={summary.get('total_predictions')}, "
+                    f"accuracy={summary.get('overall_accuracy')}"
+                )
+                return True
+
+            error_msg = summary.get("error", "OpponentAnalyzer 验证失败")
+
+            task.error_message = error_msg
+            logger.error(f"[{trace_id}] 对手盘验证返回错误状态: {error_msg}")
+            return False
+
+        except Exception as e:  # pragma: no cover
+            error_msg = str(e)
+            logger.error(f"[{trace_id}] 对手盘分析任务执行失败: {error_msg}", exc_info=True)
+
+            task.error_message = error_msg
+            return False

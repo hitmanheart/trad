@@ -218,6 +218,7 @@ class FeatureBuilder:
 
         # 初始化情绪特征缓存相关组件
         self._sentiment_cache: dict[str, dict] = {}
+        self._news_analyzer: Any | None = None
         self._cache_lock = threading.RLock()
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="sentiment")
 
@@ -348,8 +349,13 @@ class FeatureBuilder:
 
         try:
             # 构建特征
-            features = {}
-            metadata = {}
+            if not isinstance(market_data, pd.DataFrame) or not isinstance(stock_code, str):
+                raise ValueError(
+                    "build_features expects market_data: DataFrame and stock_code: str in single-stock mode"
+                )
+
+            features: dict[str, Any] = {}
+            metadata: dict[str, FeatureMetadata] = {}
 
             # 技术指标特征
             if self.enable_technical:
@@ -371,7 +377,9 @@ class FeatureBuilder:
 
             # 市场环境特征
             if self.enable_market_env:
-                env_features, env_metadata = self._build_market_env_features(market_env, stock_code)
+                env_features, env_metadata = self._build_market_env_features(
+                    market_env or {}, stock_code
+                )
                 features.update(env_features)
                 metadata.update(env_metadata)
 
@@ -430,14 +438,27 @@ class FeatureBuilder:
             logger.error(f"特征构建失败 [trace_id={trace_id}]: {e}")
             return self._create_empty_feature_set(trace_id, cache_key, str(e))
 
+    def get_feature_importance_ranking(self, feature_set: FeatureSet) -> list[tuple[str, float]]:
+        """给出简单的特征重要性排序（默认按绝对值降序，供调试/可视化使用）。"""
+        ranking: list[tuple[str, float]] = []
+        for name, value in feature_set.features.items():
+            if name == "tensor":
+                continue
+            try:
+                ranking.append((name, abs(float(value))))
+            except Exception:
+                continue
+        ranking.sort(key=lambda x: x[1], reverse=True)
+        return ranking
+
     def _build_technical_features(
         self,
         market_data: pd.DataFrame,
         stock_code: str,
     ) -> tuple[dict[str, Any], dict[str, FeatureMetadata]]:
         """构建技术指标特征"""
-        features = {}
-        metadata = {}
+        features: dict[str, Any] = {}
+        metadata: dict[str, FeatureMetadata] = {}
 
         try:
             if market_data.empty:
@@ -448,10 +469,22 @@ class FeatureBuilder:
                 market_data = market_data.sort_values("timestamp")
 
             # 基础价格数据
-            close_prices = market_data["close"].values if "close" in market_data.columns else None
-            high_prices = market_data["high"].values if "high" in market_data.columns else None
-            low_prices = market_data["low"].values if "low" in market_data.columns else None
-            volumes = market_data["volume"].values if "volume" in market_data.columns else None
+            close_prices = (
+                market_data["close"].to_numpy(dtype=float)
+                if "close" in market_data.columns
+                else None
+            )
+            high_prices = (
+                market_data["high"].to_numpy(dtype=float) if "high" in market_data.columns else None
+            )
+            low_prices = (
+                market_data["low"].to_numpy(dtype=float) if "low" in market_data.columns else None
+            )
+            volumes = (
+                market_data["volume"].to_numpy(dtype=float)
+                if "volume" in market_data.columns
+                else None
+            )
 
             if close_prices is None or len(close_prices) < 2:
                 return features, metadata
@@ -460,7 +493,9 @@ class FeatureBuilder:
             if len(close_prices) >= 14:
                 rsi = self._calculate_rsi(close_prices, 14)
                 features["rsi_14"] = rsi
-                metadata["rsi_14"] = self.feature_registry.get("rsi_14")
+                rsi_meta = self.feature_registry.get("rsi_14")
+                if rsi_meta is not None:
+                    metadata["rsi_14"] = rsi_meta
 
             # 移动平均线比率
             if len(close_prices) >= 20:
@@ -468,19 +503,25 @@ class FeatureBuilder:
                 current_price = close_prices[-1]
                 sma_ratio = current_price / sma_20 if sma_20 > 0 else 1.0
                 features["sma_ratio_20"] = sma_ratio
-                metadata["sma_ratio_20"] = self.feature_registry.get("sma_ratio_20")
+                sma_meta = self.feature_registry.get("sma_ratio_20")
+                if sma_meta is not None:
+                    metadata["sma_ratio_20"] = sma_meta
 
             # MACD信号
             if len(close_prices) >= 26:
                 macd_signal = self._calculate_macd_signal(close_prices)
                 features["macd_signal"] = macd_signal
-                metadata["macd_signal"] = self.feature_registry.get("macd_signal")
+                macd_meta = self.feature_registry.get("macd_signal")
+                if macd_meta is not None:
+                    metadata["macd_signal"] = macd_meta
 
             # 布林带位置
             if len(close_prices) >= 20:
                 bb_position = self._calculate_bollinger_position(close_prices, 20)
                 features["bb_position"] = bb_position
-                metadata["bb_position"] = self.feature_registry.get("bb_position")
+                bb_meta = self.feature_registry.get("bb_position")
+                if bb_meta is not None:
+                    metadata["bb_position"] = bb_meta
 
             # 成交量比率
             if volumes is not None and len(volumes) >= 20:
@@ -488,7 +529,9 @@ class FeatureBuilder:
                 current_volume = volumes[-1]
                 volume_ratio = current_volume / avg_volume if avg_volume > 0 else 1.0
                 features["volume_ratio"] = volume_ratio
-                metadata["volume_ratio"] = self.feature_registry.get("volume_ratio")
+                vol_meta = self.feature_registry.get("volume_ratio")
+                if vol_meta is not None:
+                    metadata["volume_ratio"] = vol_meta
 
             # 标准化ATR
             if high_prices is not None and low_prices is not None and len(close_prices) >= 14:
@@ -496,7 +539,9 @@ class FeatureBuilder:
                 current_price = close_prices[-1]
                 atr_normalized = atr / current_price if current_price > 0 else 0.0
                 features["atr_normalized"] = atr_normalized
-                metadata["atr_normalized"] = self.feature_registry.get("atr_normalized")
+                atr_meta = self.feature_registry.get("atr_normalized")
+                if atr_meta is not None:
+                    metadata["atr_normalized"] = atr_meta
 
         except Exception as e:
             logger.warning(f"技术指标特征计算失败 [{stock_code}]: {e}")
@@ -510,7 +555,7 @@ class FeatureBuilder:
         market_env: dict[str, Any] | None,
     ) -> str:
         """生成缓存键，尽量使用输入信息构建稳定签名。"""
-        data_sig = None
+        data_sig: object | None = None
         try:
             if isinstance(market_data, pd.DataFrame):
                 data_sig = (tuple(market_data.columns), market_data.shape)
@@ -536,6 +581,157 @@ class FeatureBuilder:
                 if oldest_key is not None:
                     self.feature_cache.pop(oldest_key, None)
             self.feature_cache[cache_key] = feature_set
+
+    def _create_empty_feature_set(
+        self,
+        trace_id: str,
+        cache_key: str,
+        error_message: str | None = None,
+    ) -> FeatureSet:
+        """构建空特征集（失败兜底，保持调用方契约稳定）。"""
+        return FeatureSet(
+            features={},
+            metadata={},
+            timestamp=datetime.now(),
+            trace_id=trace_id,
+            completeness_score=0.0,
+            quality_score=0.0,
+            cache_key=cache_key,
+            cache_hit=False,
+            debug_info={"error": error_message or "unknown"},
+        )
+
+    def _calculate_completeness_score(
+        self,
+        features: dict[str, Any],
+        metadata: dict[str, FeatureMetadata],
+    ) -> float:
+        """完整性评分：在已启用的特征池中，实际产出的覆盖率。"""
+        enabled_types: set[FeatureType] = set()
+        if self.enable_technical:
+            enabled_types.add(FeatureType.TECHNICAL)
+        if self.enable_fundamental:
+            enabled_types.add(FeatureType.FUNDAMENTAL)
+        if self.enable_market_env:
+            enabled_types.add(FeatureType.MARKET_ENV)
+        if self.enable_sentiment:
+            enabled_types.add(FeatureType.SENTIMENT)
+
+        expected = [
+            k
+            for k, m in self.feature_registry.items()
+            if m is not None and m.feature_type in enabled_types
+        ]
+        expected_total = max(1, len(expected))
+        produced = len([k for k in expected if k in features])
+        score = produced / expected_total
+        return float(max(0.0, min(1.0, score)))
+
+    def _calculate_quality_score(
+        self,
+        features: dict[str, Any],
+        metadata: dict[str, FeatureMetadata],
+    ) -> float:
+        """质量评分：对可校验的数值特征做范围/NaN 检查。"""
+        checked = 0
+        valid = 0
+        for name, meta in metadata.items():
+            if meta is None:
+                continue
+            if name not in features:
+                continue
+            value = features[name]
+            try:
+                value_f = float(value)
+            except Exception:
+                continue
+            if not np.isfinite(value_f):
+                checked += 1
+                continue
+            checked += 1
+            if meta.is_valid_value(value_f):
+                valid += 1
+        if checked == 0:
+            return 1.0
+        return float(max(0.0, min(1.0, valid / checked)))
+
+    @staticmethod
+    def _ema(values: np.ndarray, period: int) -> np.ndarray:
+        """指数移动平均（最小实现，供技术指标计算使用）。"""
+        if period <= 1 or len(values) == 0:
+            return values
+        alpha = 2.0 / (period + 1.0)
+        ema = np.zeros_like(values, dtype=float)
+        ema[0] = float(values[0])
+        for i in range(1, len(values)):
+            ema[i] = alpha * float(values[i]) + (1.0 - alpha) * ema[i - 1]
+        return ema
+
+    def _calculate_rsi(self, close_prices: np.ndarray, period: int) -> float:
+        """计算 RSI（返回最后一个值）。"""
+        if len(close_prices) < period + 1:
+            return 50.0
+        deltas = np.diff(close_prices.astype(float))
+        gains = np.where(deltas > 0, deltas, 0.0)
+        losses = np.where(deltas < 0, -deltas, 0.0)
+        avg_gain = float(np.mean(gains[-period:]))
+        avg_loss = float(np.mean(losses[-period:]))
+        if avg_loss <= 0.0:
+            return 100.0
+        rs = avg_gain / avg_loss
+        rsi = 100.0 - (100.0 / (1.0 + rs))
+        return float(max(0.0, min(100.0, rsi)))
+
+    def _calculate_macd_signal(self, close_prices: np.ndarray) -> float:
+        """计算 MACD 信号（macd - signal 的最后值）。"""
+        values: np.ndarray = close_prices.astype(float)
+        if len(values) < 26:
+            return 0.0
+        ema12 = self._ema(values, 12)
+        ema26 = self._ema(values, 26)
+        macd = ema12 - ema26
+        signal = self._ema(macd, 9)
+        return float(macd[-1] - signal[-1])
+
+    def _calculate_bollinger_position(
+        self,
+        close_prices: np.ndarray,
+        window: int,
+        num_std: float = 2.0,
+    ) -> float:
+        """计算布林带位置（0~1）。"""
+        values: np.ndarray = close_prices.astype(float)
+        if len(values) < window:
+            return 0.5
+        window_values = values[-window:]
+        mean = float(np.mean(window_values))
+        std = float(np.std(window_values))
+        upper = mean + num_std * std
+        lower = mean - num_std * std
+        if upper <= lower:
+            return 0.5
+        pos = (float(values[-1]) - lower) / (upper - lower)
+        return float(max(0.0, min(1.0, pos)))
+
+    def _calculate_atr(
+        self,
+        high_prices: np.ndarray,
+        low_prices: np.ndarray,
+        close_prices: np.ndarray,
+        period: int,
+    ) -> float:
+        """计算 ATR（返回最后一个值）。"""
+        n = min(len(high_prices), len(low_prices), len(close_prices))
+        if n < period + 1:
+            return 0.0
+        high: np.ndarray = high_prices.astype(float)[-n:]
+        low: np.ndarray = low_prices.astype(float)[-n:]
+        close: np.ndarray = close_prices.astype(float)[-n:]
+        prev_close = np.roll(close, 1)
+        prev_close[0] = close[0]
+        tr = np.maximum(high - low, np.maximum(np.abs(high - prev_close), np.abs(low - prev_close)))
+        atr = np.mean(tr[-period:])
+        return float(atr)
 
     def _build_batch_tensor_features(
         self,
@@ -593,7 +789,7 @@ class FeatureBuilder:
 
         features_tensor = torch.tensor(feature_vectors, dtype=torch.float32)
         return FeatureSet(
-            features=features_tensor,
+            features={"tensor": features_tensor, "stock_codes": dedup_codes},
             metadata={},
             timestamp=datetime.now(),
             trace_id=trace_id,
@@ -722,7 +918,7 @@ class FeatureBuilder:
     ) -> tuple[dict[str, Any], dict[str, FeatureMetadata]]:
         """构建市场环境特征"""
         features = {}
-        metadata = {}
+        metadata: dict[str, FeatureMetadata] = {}
 
         try:
             # 从市场环境中提取特征
@@ -730,27 +926,37 @@ class FeatureBuilder:
             # 市场波动率
             if "market_volatility" in market_env:
                 features["market_volatility"] = market_env["market_volatility"]
-                metadata["market_volatility"] = self.feature_registry.get("market_volatility")
+                meta = self.feature_registry.get("market_volatility")
+                if meta is not None:
+                    metadata["market_volatility"] = meta
 
             # 市场趋势
             if "market_trend" in market_env:
                 features["market_trend"] = market_env["market_trend"]
-                metadata["market_trend"] = self.feature_registry.get("market_trend")
+                meta = self.feature_registry.get("market_trend")
+                if meta is not None:
+                    metadata["market_trend"] = meta
 
             # 行业动量
             if "sector_momentum" in market_env:
                 features["sector_momentum"] = market_env["sector_momentum"]
-                metadata["sector_momentum"] = self.feature_registry.get("sector_momentum")
+                meta = self.feature_registry.get("sector_momentum")
+                if meta is not None:
+                    metadata["sector_momentum"] = meta
 
             # 市场情绪
             if "market_sentiment" in market_env:
                 features["market_sentiment"] = market_env["market_sentiment"]
-                metadata["market_sentiment"] = self.feature_registry.get("market_sentiment")
+                meta = self.feature_registry.get("market_sentiment")
+                if meta is not None:
+                    metadata["market_sentiment"] = meta
 
             # 流动性评分
             if "liquidity_score" in market_env:
                 features["liquidity_score"] = market_env["liquidity_score"]
-                metadata["liquidity_score"] = self.feature_registry.get("liquidity_score")
+                meta = self.feature_registry.get("liquidity_score")
+                if meta is not None:
+                    metadata["liquidity_score"] = meta
 
             # 如果市场环境中没有这些特征，使用默认值
             default_env_features = {
@@ -783,11 +989,10 @@ class FeatureBuilder:
         try:
             # 获取目标日期
             if not market_data.empty:
-                target_date = (
-                    market_data.index[-1]
-                    if hasattr(market_data.index[-1], "date")
-                    else pd.to_datetime(market_data.index[-1])
-                )
+                # pandas stubs 对 Index.__getitem__ 的返回类型较保守，取最后一个值时显式转为 numpy 标量，
+                # 保持运行时语义不变，同时让 mypy 可推断。
+                idx_last: Any = market_data.index.to_numpy()[-1]
+                target_date = pd.Timestamp(idx_last)
             else:
                 target_date = pd.Timestamp.now()
 
@@ -1046,19 +1251,25 @@ def create_feature_builder(config: dict[str, Any] | None = None) -> FeatureBuild
 
 
 def build_stock_features(
+    market_data: pd.DataFrame,
     stock_code: str,
-    target_date: pd.Timestamp,
+    market_env: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """构建股票特征的便捷函数"""
+) -> FeatureSet:
+    """构建股票特征的便捷函数（单标的模式）。"""
     builder = create_feature_builder(config)
-    return builder.build_features(stock_code, target_date)
+    return builder.build_features(
+        market_data=market_data,
+        stock_code=stock_code,
+        market_env=market_env,
+        use_cache=True,
+    )
 
 
 def get_feature_importance_ranking(
-    feature_set: dict[str, Any],
+    feature_set: FeatureSet,
     config: dict[str, Any] | None = None,
 ) -> list[tuple[str, float]]:
-    """获取特征重要性排名"""
+    """获取特征重要性排名。"""
     builder = create_feature_builder(config)
     return builder.get_feature_importance_ranking(feature_set)

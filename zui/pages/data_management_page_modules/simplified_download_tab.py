@@ -37,7 +37,7 @@ def render_simplified_download_tab() -> None:
 
             with col1:
                 status = today_status.get("status", "pending")
-                status_text = {
+                today_status_text = {
                     "pending": "待更新",
                     "running": "更新中",
                     "completed": "已完成",
@@ -51,7 +51,7 @@ def render_simplified_download_tab() -> None:
                     "failed": "❌",
                 }.get(status, "❓")
 
-                st.metric("今日状态", f"{status_color} {status_text}")
+                st.metric("今日状态", f"{status_color} {today_status_text}")
 
             with col2:
                 if status == "completed":
@@ -169,13 +169,13 @@ def render_simplified_download_tab() -> None:
             ):
                 # 显示进度条占位
                 progress_bar = st.progress(0)
-                status_text = st.empty()
+                status_placeholder = st.empty()
 
                 def progress_callback(current, total, message):
                     """进度回调"""
                     progress = current / total if total > 0 else 0
                     progress_bar.progress(progress)
-                    status_text.text(f"{message} ({current}/{total})")
+                    status_placeholder.text(f"{message} ({current}/{total})")
 
                 with st.spinner("正在下载数据..."):
                     result = web_service.download_initial_data(
@@ -253,13 +253,13 @@ def render_simplified_download_tab() -> None:
                     ):
                         # 显示进度
                         progress_bar = st.progress(0)
-                        status_text = st.empty()
+                        status_placeholder = st.empty()
 
                         def progress_callback(current, total, message):
                             """进度回调"""
                             progress = current / total if total > 0 else 0
                             progress_bar.progress(progress)
-                            status_text.text(f"{message} ({current}/{total})")
+                            status_placeholder.text(f"{message} ({current}/{total})")
 
                         with st.spinner("正在补充缺失数据..."):
                             # 使用新的接口：fill_missing_data(missing_dates)

@@ -4,6 +4,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pandas as pd
@@ -31,6 +32,7 @@ _GLOBAL_RATE_LOCK = threading.Lock()
 _GLOBAL_CALL_COUNT = 0
 _LAST_CALL_TIME = time.time()
 _GLOBAL_CALL_INTERVAL = 60 / 480  # 480 calls per minute
+_OFFLINE_NOTICE_SENT = False
 
 
 class UnifiedMapper:
@@ -110,7 +112,13 @@ class TushareLoader(BaseDataLoader):
             raise ValueError("Tushare token is not configured.")
 
         if self.offline_mode:
-            logger.warning("Tushare token not set; running in offline/mock mode for tests.")
+            global _OFFLINE_NOTICE_SENT
+            if not _OFFLINE_NOTICE_SENT:
+                if self.token:
+                    logger.info("Tushare offline/mock mode enabled (tests)，已有 token，跳过网络请求。")
+                else:
+                    logger.warning("Tushare token not set; running in offline/mock mode for tests.")
+                _OFFLINE_NOTICE_SENT = True
             self.pro = Mock(name="tushare_mock_api")
         else:
             self.pro = ts.pro_api(self.token)
@@ -129,7 +137,7 @@ class TushareLoader(BaseDataLoader):
             f"(base={self.base_retry_delay}s, max={self.max_retry_delay}s)",
         )
 
-    def _load_data(self, source: str, **kwargs) -> pd.DataFrame:
+    def _load_data(self, source: str | Path, **kwargs: Any) -> pd.DataFrame:
         """加载数据的抽象方法实现（BaseDataLoader要求）
 
         Args:
@@ -139,20 +147,24 @@ class TushareLoader(BaseDataLoader):
         Returns:
             加载的数据DataFrame
         """
+        symbol = str(source)
+        start_date = self._normalize_yyyymmdd(kwargs.get("start_date"))
+        end_date = self._normalize_yyyymmdd(kwargs.get("end_date"))
+
         # 使用_load_from_source实现
         return self._load_from_source(
-            symbol=source,
-            start_date=kwargs.get("start_date"),
-            end_date=kwargs.get("end_date"),
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
             **kwargs,
         )
 
     def _load_from_source(
         self,
         symbol: str,
-        start_date: str = None,
-        end_date: str = None,
-        **kwargs,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
     ) -> pd.DataFrame:
         """从Tushare数据源加载数据的抽象方法实现
 
@@ -169,11 +181,13 @@ class TushareLoader(BaseDataLoader):
         data_type = kwargs.get("data_type", "daily")
 
         if data_type == "daily":
-            return self.load_stock_daily(symbol, start_date, end_date)
+            df = self.load_stock_daily(symbol, start_date, end_date)
+            return df if df is not None else pd.DataFrame()
         if data_type == "basic":
             return self.load_stock_basic()
         if data_type == "index_daily":
-            return self.load_index_daily(symbol, start_date, end_date)
+            df = self.load_index_daily(symbol, start_date, end_date)
+            return df if df is not None else pd.DataFrame()
         logger.warning(f"Unsupported data type: {data_type}")
         return pd.DataFrame()
 
@@ -250,11 +264,21 @@ class TushareLoader(BaseDataLoader):
             return f"{symbol}.SH"
         return symbol
 
+    @staticmethod
+    def _normalize_yyyymmdd(value: Any) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value.strftime("%Y%m%d")
+        if isinstance(value, str):
+            return value.replace("-", "")
+        return None
+
     def load_stock_daily(
         self,
         symbol: str,
-        start_date: str,
-        end_date: str,
+        start_date: str | None,
+        end_date: str | None,
         adjust: str = "qfq",
         **kwargs,
     ) -> pd.DataFrame | None:
@@ -282,6 +306,13 @@ class TushareLoader(BaseDataLoader):
         # 主脚本模式：调用子模块实现
         from .tushare_loader_stock import load_stock_daily_impl
 
+        if start_date is None or end_date is None:
+            end_date = end_date or datetime.now().strftime("%Y%m%d")
+            start_date = start_date or (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
+
+        start_date = self._normalize_yyyymmdd(start_date) or start_date
+        end_date = self._normalize_yyyymmdd(end_date) or end_date
+
         return load_stock_daily_impl(
             symbol=symbol,
             start_date=start_date,
@@ -299,8 +330,8 @@ class TushareLoader(BaseDataLoader):
     def load_stock_data(
         self,
         symbol: str,
-        start_date: str,
-        end_date: str,
+        start_date: str | None,
+        end_date: str | None,
         **kwargs,
     ) -> pd.DataFrame | None:
         """获取股票数据（别名方法，用于保持接口兼容）
@@ -329,11 +360,11 @@ class TushareLoader(BaseDataLoader):
         约束：薄别名，仅做参数归一化与委托，不引入新业务规则。
         """
 
-        def _norm_date(d):
+        def _norm_date(d: str | datetime | None) -> str | None:
             if d is None:
                 return None
             if isinstance(d, datetime):
-                return d.strftime("%Y-%m-%d")
+                return d.strftime("%Y%m%d")
             return d
 
         start_date = _norm_date(start_date)
@@ -350,8 +381,8 @@ class TushareLoader(BaseDataLoader):
     def load_stock_minute(
         self,
         symbol: str,
-        start_date: str,
-        end_date: str,
+        start_date: str | None,
+        end_date: str | None,
         freq: str = "1min",
         **kwargs,
     ) -> pd.DataFrame | None:
@@ -360,8 +391,12 @@ class TushareLoader(BaseDataLoader):
         max_attempts = self.rate_limit_retry_count
 
         # 转换日期格式 YYYY-MM-DD -> YYYYMMDD
-        formatted_start_date = start_date.replace("-", "") if start_date else start_date
-        formatted_end_date = end_date.replace("-", "") if end_date else end_date
+        if start_date is None or end_date is None:
+            end_date = end_date or datetime.now().strftime("%Y%m%d")
+            start_date = start_date or (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
+
+        formatted_start_date = str(start_date).replace("-", "") if start_date else None
+        formatted_end_date = str(end_date).replace("-", "") if end_date else None
 
         for attempt in range(max_attempts):
             try:
@@ -409,8 +444,8 @@ class TushareLoader(BaseDataLoader):
     def load_index_daily(
         self,
         symbol: str,
-        start_date: str,
-        end_date: str,
+        start_date: str | None,
+        end_date: str | None,
         **kwargs,
     ) -> pd.DataFrame | None:
         """加载指数日线数据
@@ -429,8 +464,8 @@ class TushareLoader(BaseDataLoader):
     def load_index_data(
         self,
         symbol: str,
-        start_date: str,
-        end_date: str,
+        start_date: str | None,
+        end_date: str | None,
         frequency: str = "daily",
         **kwargs,
     ) -> pd.DataFrame | None:
@@ -449,11 +484,11 @@ class TushareLoader(BaseDataLoader):
     ) -> pd.DataFrame | None:
         """向后兼容：旧接口期望 `get_index_data`。"""
 
-        def _norm_date(d):
+        def _norm_date(d: str | datetime | None) -> str | None:
             if d is None:
                 return None
             if isinstance(d, datetime):
-                return d.strftime("%Y-%m-%d")
+                return d.strftime("%Y%m%d")
             return d
 
         start_date = _norm_date(start_date)
@@ -463,8 +498,8 @@ class TushareLoader(BaseDataLoader):
     def _load_index_data_impl(
         self,
         symbol: str,
-        start_date: str,
-        end_date: str,
+        start_date: str | None,
+        end_date: str | None,
         **kwargs,
     ) -> pd.DataFrame | None:
         """从Tushare获取指数日线行情数据"""
@@ -472,8 +507,12 @@ class TushareLoader(BaseDataLoader):
         max_attempts = self.rate_limit_retry_count
 
         # 转换日期格式 YYYY-MM-DD -> YYYYMMDD
-        formatted_start_date = start_date.replace("-", "") if start_date else start_date
-        formatted_end_date = end_date.replace("-", "") if end_date else end_date
+        if start_date is None or end_date is None:
+            end_date = end_date or datetime.now().strftime("%Y%m%d")
+            start_date = start_date or (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
+
+        formatted_start_date = str(start_date).replace("-", "") if start_date else None
+        formatted_end_date = str(end_date).replace("-", "") if end_date else None
 
         for attempt in range(max_attempts):
             try:
@@ -580,9 +619,9 @@ class TushareLoader(BaseDataLoader):
         self,
         start_date: str,
         end_date: str,
-        data_types: list = None,
-        **kwargs,
-    ) -> dict:
+        data_types: list[str] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, pd.DataFrame]:
         """从Tushare获取资金数据，包括融资融券、大宗交易、北向资金等
         重构后使用处理器模式，降低复杂度并提高可维护性
 
@@ -645,10 +684,10 @@ class TushareLoader(BaseDataLoader):
 
     def get_share_capital_data(
         self,
-        symbols: list = None,
-        start_date: str = None,
-        end_date: str = None,
-        data_types: list = None,
+        symbols: list[str] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        data_types: list[str] | None = None,
         save_to_file: bool = True,
     ) -> dict[str, pd.DataFrame]:
         """获取股本数据，包含总股本、流通股本、限售股解禁等信息
@@ -813,9 +852,9 @@ class TushareLoader(BaseDataLoader):
     def _save_share_capital_data(
         self,
         data_dict: dict[str, pd.DataFrame],
-        symbols: list = None,
-        start_date: str = None,
-        end_date: str = None,
+        symbols: list[str] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
     ) -> None:
         """保存股本数据到统一存储路径
 

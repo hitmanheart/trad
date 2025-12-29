@@ -2,8 +2,9 @@ import logging
 import os
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from threading import Lock
-from typing import Any, Callable, ClassVar, ContextManager, DefaultDict, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, ClassVar, ContextManager
 
 import psutil
 
@@ -158,7 +159,7 @@ class DataCache:
             self.mongo_cache = None
 
         # 缓存统计信息
-        self.cache_stats: DefaultDict[str, int] = defaultdict(int)
+        self.cache_stats: defaultdict[str, int] = defaultdict(int)
         self._kv_dict: dict[str, Any] = {}
         self._mongo_lock = Lock()
 

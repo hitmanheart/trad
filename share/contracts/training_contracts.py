@@ -183,7 +183,7 @@ class TrainingResult(BaseModel):
     model_path: str | None = Field(default=None, description="模型保存路径")
 
     # 训练指标
-    metrics: dict[str, float] = Field(default_factory=dict, description="训练指标")
+    metrics: dict[str, float | int | bool | str] = Field(default_factory=dict, description="训练指标")
 
     # 评估结果
     evaluation: EvaluationMetrics | None = Field(default=None, description="评估结果")

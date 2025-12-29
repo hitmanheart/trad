@@ -487,12 +487,12 @@ class WebPerformanceManager(IWebPerformanceManager):
                         if result.success:
                             optimization_results.append(
                                 f"{opt_type.value}优化完成，改进 "
-                                f"{result.improvement_percentage:.2%}"
+                                f"{result.performance_improvement:.2%}"
                             )
                         else:
                             self.logger.warning(
                                 f"{opt_type.value}优化失败: "
-                                f"{getattr(result, 'message', '未知错误')}"
+                                f"{getattr(result, 'error_message', None) or '未知错误'}"
                             )
                     except Exception as e:
                         self.logger.error(f"{opt_type.value}优化异常: {e}")

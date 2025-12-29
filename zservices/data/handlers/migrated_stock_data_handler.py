@@ -133,7 +133,7 @@ class MigratedStockDataHandler:
         try:
             self.logger.info(f"Starting stock data gap analysis: {len(symbols)} stocks")
             # Return empty gap list
-            gaps = {symbol: [] for symbol in symbols}
+            gaps: dict[str, list[tuple[datetime, datetime]]] = {symbol: [] for symbol in symbols}
             total_gaps = sum(len(symbol_gaps) for symbol_gaps in gaps.values())
             self.logger.info(f"Stock data gap analysis completed: found {total_gaps} gaps")
             return gaps

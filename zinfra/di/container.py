@@ -10,8 +10,6 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any, TypeVar
 
-from zinfra.di.audit_container import AuditServiceContainer
-
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
@@ -170,7 +168,7 @@ class Container:
 
     def register_instance(
         self,
-        interface: type,
+        interface: type | str,
         instance: Any,
         name: str | None = None,
         allow_override: bool = False,
@@ -186,7 +184,7 @@ class Container:
 
     def register_factory(
         self,
-        interface: type,
+        interface: type | str,
         factory: Callable[["Container"], Any],
         scope: LifecycleScope = LifecycleScope.TRANSIENT,
         name: str | None = None,

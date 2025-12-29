@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -46,6 +47,7 @@ _DEFAULT_SCAN_EXCLUDE_DIRS = {
     "scripts",
     "docs",
     "backups",
+    "autogen",
     "news",
     ".benchmarks",
     ".claude",
@@ -55,6 +57,9 @@ _DEFAULT_SCAN_EXCLUDE_DIRS = {
     ".vscode",
     ".stash_patches",
     ".stash_restore_backup",
+    "talib",
+    "temp",
+    "trad_data",
 }
 
 
@@ -130,11 +135,23 @@ def _parse_json_payload(step: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _iter_python_files(project_root: Path) -> list[Path]:
+    """Iterate python files efficiently while pruning excluded directories.
+
+    NOTE:
+    - This is intentionally implemented via `os.walk` rather than `Path.rglob`.
+      In large repos, `rglob` can be significantly slower and harder to interrupt safely.
+    - Excludes are applied by directory-name match on any path segment.
+    """
+
     python_files: list[Path] = []
-    for path in project_root.rglob("*.py"):
-        if _DEFAULT_SCAN_EXCLUDE_DIRS.intersection(path.parts):
-            continue
-        python_files.append(path)
+    root = project_root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+        # Prune excluded directories in-place to prevent descending.
+        dirnames[:] = [d for d in dirnames if d not in _DEFAULT_SCAN_EXCLUDE_DIRS]
+        for name in filenames:
+            if not name.endswith(".py"):
+                continue
+            python_files.append(Path(dirpath) / name)
     return python_files
 
 
@@ -198,6 +215,10 @@ def _scan_ssot_env_drift(project_root: Path) -> dict[str, Any]:
         try:
             text = file_path.read_text(encoding="utf-8")
         except Exception:
+            continue
+
+        # Fast path: skip files that clearly cannot contain relevant checks.
+        if "os.getenv(" not in text and "os.environ.get(" not in text:
             continue
 
         for lineno, line in enumerate(text.splitlines(), start=1):

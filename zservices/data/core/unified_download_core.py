@@ -425,8 +425,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             DataType.STOCK: "stock/daily",
             DataType.INDEX_DAILY: "index/daily",
             DataType.FUND_DATA: "fund/flow",
-            DataType.HSGT_FLOW: "fund/hsgt_flow",  # 沪深港通资金流
-            DataType.MONEYFLOW: "fund/moneyflow",  # 个股资金流
+            DataType.ENHANCED_MONEY_FLOW: "fund/moneyflow",  # 个股资金流（统一到 SSOT 枚举名）
             DataType.STOCK_TECHNICAL: "stock/technical",
             DataType.DRAGON_TIGER_LIST: "dragon_tiger",  # 修复：实际存储在顶级目录
             DataType.INSTITUTIONAL_FLOW: "fund/institutional_flow",  # 修复：实际目录名
@@ -443,8 +442,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             DataType.STOCK: "daily",
             DataType.INDEX_DAILY: "daily",
             DataType.FUND_DATA: "flow",
-            DataType.HSGT_FLOW: "hsgt_flow",  # 沪深港通资金流文件后缀
-            DataType.MONEYFLOW: "moneyflow",  # 个股资金流文件后缀
+            DataType.ENHANCED_MONEY_FLOW: "moneyflow",  # 个股资金流文件后缀（统一到 SSOT 枚举名）
             DataType.STOCK_TECHNICAL: "technical",
             DataType.DRAGON_TIGER_LIST: "dragon_tiger",
             DataType.INSTITUTIONAL_FLOW: "institutional_flow",  # 修复：实际文件后缀
@@ -472,18 +470,35 @@ class UnifiedDataDownloadCore(UnifiedManager):
             ValidationReport: 验证报告
         """
         try:
-            # 使用数据验证框架
-            result = self.validation_framework.validate(
-                data_type=data_type.value,
-                level=validation_level
-            )
+            # 使用数据验证框架（目录级验证）并转换为核心层 ValidationReport
+            data_dir = self.data_root / self._get_subdir(data_type)
+            framework_report = self.validation_framework.validate_stock_data_directory(data_dir)
 
+            validation_errors: list[dict[str, Any]] = []
+            for issue in framework_report.issues:
+                validation_errors.append(
+                    {
+                        "severity": getattr(getattr(issue, "severity", None), "value", str(getattr(issue, "severity", ""))),
+                        "message": getattr(issue, "message", ""),
+                        "file_path": getattr(issue, "file_path", None),
+                        "details": getattr(issue, "details", None),
+                        "category": getattr(issue, "category", "validation"),
+                    }
+                )
+
+            is_valid = framework_report.error_files == 0
             return ValidationReport(
                 data_type=data_type.value,
-                is_valid=result.get("is_valid", False),
-                total_records=result.get("total_records", 0),
-                invalid_records=result.get("invalid_records", 0),
-                validation_errors=result.get("errors", [])
+                is_valid=is_valid,
+                total_records=framework_report.total_files,
+                invalid_records=framework_report.error_files,
+                validation_errors=validation_errors,
+                metadata={
+                    "passed_files": framework_report.passed_files,
+                    "warning_files": framework_report.warning_files,
+                    "data_dir": str(data_dir),
+                    "validation_level": getattr(validation_level, "value", str(validation_level)),
+                },
             )
 
         except Exception as e:

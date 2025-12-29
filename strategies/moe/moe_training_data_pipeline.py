@@ -384,8 +384,8 @@ class TrainingSampleGenerator:
             )
 
             # 转换为字典格式
-            for feature in feature_set.features:
-                features[feature.metadata.name] = feature.value
+            for name, value in feature_set.features.items():
+                features[name] = value
 
             # 添加上下文特征
             features.update(
@@ -410,7 +410,7 @@ class TrainingSampleGenerator:
 
     def _generate_labels(self, stock_code: str, record: SelectionRecord) -> dict[str, Any]:
         """生成标签"""
-        labels = {}
+        labels: dict[str, Any] = {}
 
         # 收益率标签
         if LabelType.RETURN in self.label_types:
@@ -551,19 +551,26 @@ class MoEDataPipeline:
         trace_id: str,
     ) -> dict[str, Any]:
         """生成统计信息"""
-        stats = {
+        records_by_method: dict[str, int] = {}
+        records_by_trader_type: dict[str, int] = {}
+        records_by_quality: dict[str, int] = {}
+        samples_by_stock: dict[str, int] = {}
+        feature_count_stats: dict[str, Any] = {}
+        label_count_stats: dict[str, Any] = {}
+
+        stats: dict[str, Any] = {
             "trace_id": trace_id,
             "timestamp": datetime.utcnow().isoformat(),
             # 记录统计
             "total_records": len(records),
-            "records_by_method": {},
-            "records_by_trader_type": {},
-            "records_by_quality": {},
+            "records_by_method": records_by_method,
+            "records_by_trader_type": records_by_trader_type,
+            "records_by_quality": records_by_quality,
             # 样本统计
             "total_samples": len(samples),
-            "samples_by_stock": {},
-            "feature_count_stats": {},
-            "label_count_stats": {},
+            "samples_by_stock": samples_by_stock,
+            "feature_count_stats": feature_count_stats,
+            "label_count_stats": label_count_stats,
             # 时间范围
             "date_range": {
                 "start": min(r.timestamp for r in records).isoformat() if records else None,
@@ -575,22 +582,20 @@ class MoEDataPipeline:
         for record in records:
             # 按方法统计
             method = record.selection_method
-            stats["records_by_method"][method] = stats["records_by_method"].get(method, 0) + 1
+            records_by_method[method] = records_by_method.get(method, 0) + 1
 
             # 按交易员类型统计
             trader_type = record.trader_type
-            stats["records_by_trader_type"][trader_type] = (
-                stats["records_by_trader_type"].get(trader_type, 0) + 1
-            )
+            records_by_trader_type[trader_type] = records_by_trader_type.get(trader_type, 0) + 1
 
             # 按质量统计
             quality = record.data_quality.value
-            stats["records_by_quality"][quality] = stats["records_by_quality"].get(quality, 0) + 1
+            records_by_quality[quality] = records_by_quality.get(quality, 0) + 1
 
         # 样本统计
         for sample in samples:
             stock_code = sample.metadata.get("stock_code", "unknown")
-            stats["samples_by_stock"][stock_code] = stats["samples_by_stock"].get(stock_code, 0) + 1
+            samples_by_stock[stock_code] = samples_by_stock.get(stock_code, 0) + 1
 
         return stats
 

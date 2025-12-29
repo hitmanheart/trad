@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from threading import Event, Lock, Thread
-from typing import Any
+from typing import Any, Protocol, TypedDict
 
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import audit_logger, generate_trace_id
@@ -24,10 +24,10 @@ logger = get_logger(__name__)
 # 使用动态导入避免架构违规
 try:
     service_base_module = importlib.import_module("zservices.governance.service_base")
-    ServiceHealthStatus = service_base_module.ServiceHealthStatus
+    _ImportedServiceHealthStatus: Any = service_base_module.ServiceHealthStatus
 except ImportError:
     # 降级处理：提供占位符类
-    class ServiceHealthStatus:
+    class _ServiceHealthStatus:
         HEALTHY = "healthy"
         UNHEALTHY = "unhealthy"
         DEGRADED = "degraded"
@@ -35,13 +35,39 @@ except ImportError:
 
 
 try:
+    ServiceHealthStatus = _ImportedServiceHealthStatus
+except NameError:
+    ServiceHealthStatus = _ServiceHealthStatus
+
+
+try:
     service_factory_module = importlib.import_module("zservices.governance.service_factory")
-    ServiceGovernanceFactory = service_factory_module.ServiceGovernanceFactory
+    _ImportedServiceGovernanceFactory: Any = service_factory_module.ServiceGovernanceFactory
 except ImportError:
     # 降级处理：提供占位符类
-    class ServiceGovernanceFactory:
+    class _ServiceGovernanceFactory:
         def __init__(self, *args, **kwargs):
             pass
+
+
+try:
+    ServiceGovernanceFactory = _ImportedServiceGovernanceFactory
+except NameError:
+    ServiceGovernanceFactory = _ServiceGovernanceFactory
+
+
+class _ServiceFactory(Protocol):
+    def get_service(self, service_name: str) -> Any | None: ...
+
+
+class _MonitorMetrics(TypedDict):
+    total_checks: int
+    healthy_checks: int
+    unhealthy_checks: int
+    recovery_attempts: int
+    successful_recoveries: int
+    failed_recoveries: int
+    last_check_time: str | None
 
 
 # 注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
@@ -83,7 +109,7 @@ class ServiceHealthMonitor:
 
     def __init__(
         self,
-        service_factory: ServiceGovernanceFactory,
+        service_factory: _ServiceFactory,
         config: HealthMonitorConfig | None = None,
         config_manager=None,
     ):
@@ -116,7 +142,7 @@ class ServiceHealthMonitor:
         self._custom_recovery_actions: dict[str, Callable[[str], bool]] = {}
 
         # 监控指标
-        self._monitor_metrics = {
+        self._monitor_metrics: _MonitorMetrics = {
             "total_checks": 0,
             "healthy_checks": 0,
             "unhealthy_checks": 0,

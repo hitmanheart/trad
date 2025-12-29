@@ -1,0 +1,335 @@
+"""
+文件路径：zservices/data/gap_analysis/mixins/init_config_mixin.py
+文件名：init_config_mixin.py
+主要职责：GapAnalysisService 的 GapAnalysisInitConfigMixin（从原超大文件拆分）。
+"""
+
+from __future__ import annotations
+
+# 为保持迁移最小风险，这里复用与原文件一致的导入集合（后续可再收敛）。
+import logging
+import functools
+import hashlib
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
+from enum import Enum
+from pathlib import Path
+from typing import Any, TYPE_CHECKING, TypedDict, cast
+
+from zservices.trading.universe_resolver import AssetType, UniverseResolver
+from zservices.trading.calendar_service import CalendarSource, get_calendar_service
+
+from share.types import DataType as GapDataType
+from trad_data.metadata.manager_factory import MetaManagerFactory
+from share.exceptions import (
+    GapAnalysisException,
+    ValidationError as KernelValidationError,  # noqa: F401
+)
+from zinfra.exceptions import BusinessLogicError
+from zinfra.base.audit import generate_trace_id
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
+from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+
+from zservices.data.data_baseline_service import (
+    DataBaseline,
+    DataType as BaselineDataType,
+    get_data_baseline_service,
+)
+from zservices.data.gap_analysis.audit import audit_logger
+from zservices.data.gap_analysis.defaults import (
+    _EstimationParams,
+    _clone_default_estimation_params,
+    _clone_default_gate_thresholds,
+)
+from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
+
+_module_logger = logging.getLogger(__name__)
+
+
+class GapAnalysisInitConfigMixin:
+    def __init__(self, name: str = "GapAnalysisService", config: dict[str, Any] | None = None, **kwargs):
+        """初始化缺口分析服务"""
+        cast(Any, super()).__init__(name=name, config=config)
+
+        # 设置缺口门控与资源评估的基础默认值, 防止未初始化时调用
+        self.gate_thresholds = _clone_default_gate_thresholds()
+        self.estimation_params = _clone_default_estimation_params()
+
+        # ✅ 延迟初始化 - 在start()时自动初始化
+        # self.initialize() 不在这里调用，避免config_manager等未就绪
+
+    @property
+    def logger(self):
+        """兼容测试：允许替换 logger（BaseManager.logger 默认只读）。"""
+        return self._logger
+
+    @logger.setter
+    def logger(self, value) -> None:
+        self._logger = value
+
+    if TYPE_CHECKING:
+        config_manager: Any
+
+        def get_config_value(self, key: str, default: Any = None) -> Any: ...
+
+    def _initialize_impl(self, **kwargs) -> None:
+        """初始化GapAnalysisService"""
+        try:
+            # 导入PathManager路径管理器
+            from config.path_manager import get_path_manager
+
+            # PathManager路径管理器初始化
+            try:
+                path_manager = get_path_manager()
+                self.data_root = path_manager.get_data_dir("raw")
+                self.logger.info(f"✅ PathManager初始化成功: {self.data_root}")
+            except Exception as e:
+                self.data_root = Path(self.get_config_value("data_directory", "/app/trad_data/unified/raw"))
+                self.logger.warning(f"PathManager初始化失败，使用默认路径: {self.data_root}, 错误: {e}")
+
+            # 元数据管理器
+            self.meta_factory = MetaManagerFactory()
+            self.logger.info("✅ MetaManagerFactory初始化成功")
+
+            # StockPoolManager, DataBaselineService初始化
+            try:
+                self.universe_resolver = UniverseResolver(self.config_manager)
+                self.logger.info("✅ UniverseResolver初始化成功")
+            except Exception as e:
+                self.logger.warning(f"UniverseResolver初始化失败: {e}，将使用降级方案")
+                self.universe_resolver = None
+
+            # 数据基线服务
+            try:
+                self.data_baseline_service = get_data_baseline_service()
+                self.logger.info("✅ DataBaselineService初始化成功")
+            except Exception as e:
+                self.logger.warning(f"DataBaselineService初始化失败: {e}")
+                self.data_baseline_service = None
+
+            # 数据一致性管理器
+            try:
+                self.data_consistency_manager = get_data_consistency_manager()
+                self.logger.info("✅ DataConsistencyManager初始化成功")
+            except Exception as e:
+                self.logger.warning(f"DataConsistencyManager初始化失败: {e}")
+                self.data_consistency_manager = None
+
+            # 缓存管理器
+            try:
+                cache_strategy_manager = get_cache_strategy_manager()
+                self.cache_manager = cache_strategy_manager.get_cache_manager("data")
+                self.logger.info("✅ CacheManager初始化成功")
+            except Exception as e:
+                self.logger.warning(f"CacheManager初始化失败: {e}，缓存功能将不可用")
+                self.cache_manager = None
+
+            # 标准化合约加载
+            self._load_standardized_contract()
+            # Gate配置
+            self._load_gate_config()
+            # 估算参数
+            self._load_estimation_params()
+
+            # ✅ Phase 1.1: 元数据预热（确保缺口分析的准确性）
+            # 暂时禁用预热，避免启动时间过长
+            # if self.get_config_value("preload_metadata", True):
+            #     self._preload_metadata()
+
+            self.logger.info("✅ GapAnalysisService初始化完成")
+
+        except Exception as e:
+            self.logger.error(f"❌ GapAnalysisService初始化失败: {e}")
+            import traceback
+            self.logger.error(f"初始化异常堆栈:\n{traceback.format_exc()}")
+            raise
+
+    def _load_standardized_contract(self) -> None:
+        """加载标准化合约配置"""
+        try:
+            # 从配置中加载标准化合约
+            contract_config = self.get_config_value("standardized_contract", {})
+            self.standardized_contract = contract_config
+        except Exception as e:
+            self.logger.warning(f"Failed to load standardized contract: {e}")
+            self.standardized_contract = {}
+
+    def _load_gate_config(self) -> None:
+        """加载Gate配置"""
+        gate_config = self.get_config_value("gate_thresholds", {})
+        base_thresholds = _clone_default_gate_thresholds()
+        base_thresholds.update(gate_config)
+        self.gate_thresholds = base_thresholds
+
+    def _load_estimation_params(self) -> None:
+        """加载估算参数"""
+        estimation_config = self.get_config_value("estimation_params", {})
+        base_params = _clone_default_estimation_params()
+        for category, overrides in estimation_config.items():
+            if isinstance(overrides, dict):
+                existing = base_params.get(category, cast(_EstimationParams, {}))
+                merged_dict = {**existing, **overrides}
+                base_params[category] = cast(_EstimationParams, merged_dict)
+            else:
+                self.logger.warning(
+                    "estimation_params[%s] 不是 dict，忽略覆盖（保持默认值）: %r",
+                    category,
+                    overrides,
+                )
+        self.estimation_params = base_params
+
+    def _ensure_dependency_health(self, trace_id: str, force_refresh: bool = False) -> None:
+        """依赖健康检查（fail-fast）。
+
+        - 依赖不可用时抛出 BusinessLogicError，避免缺口分析静默降级；
+        - 失败时写入审计日志（测试会 monkeypatch audit_logger.log）。
+        """
+        now = datetime.now()
+        last_check = getattr(self, "_last_dependency_health_check", None)
+        interval = getattr(self, "_dependency_health_interval", timedelta(minutes=5))
+
+        if not force_refresh and last_check and (now - last_check) < interval:
+            return
+
+        try:
+            baseline = getattr(self, "data_baseline_service", None)
+            if baseline is None or not hasattr(baseline, "check_health"):
+                raise RuntimeError("DataBaselineService not available")
+            baseline.check_health()
+
+            calendar_service = get_calendar_service()
+            if hasattr(calendar_service, "check_health"):
+                calendar_service.check_health()
+
+            self._last_dependency_health_check = now
+        except Exception as e:
+            audit_logger.log(
+                "dependency_health_check_failed",
+                trace_id=trace_id,
+                error=str(e),
+            )
+            raise BusinessLogicError(f"dependency health check failed: {e}") from e
+
+    def _get_trading_days(self, start_date: str, end_date: str):  # noqa: ANN001
+        """获取交易日并检测降级来源。
+
+        若检测到 WORKDAY_FALLBACK，直接抛出 BusinessLogicError（缺口分析需要精确日历）。
+        """
+        calendar_service = get_calendar_service()
+        if hasattr(calendar_service, "get_trading_days"):
+            result = calendar_service.get_trading_days(
+                start_date=start_date,
+                end_date=end_date,
+            )
+            if getattr(result, "source", None) == CalendarSource.WORKDAY_FALLBACK:
+                audit_logger.log(
+                    "calendar_fallback_detected",
+                    start_date=start_date,
+                    end_date=end_date,
+                    source=str(getattr(result, "source", None)),
+                )
+                raise BusinessLogicError("calendar fallback detected: workday_fallback")
+            return result
+
+        trading_dates = calendar_service.get_trading_dates(
+            start_date=start_date,
+            end_date=end_date,
+            source=CalendarSource.TUSHARE,
+        )
+        return {
+            "trading_days": trading_dates,
+            "source": CalendarSource.TUSHARE,
+            "cache_hit": False,
+            "error_message": None,
+        }
+
+    def _preload_metadata(self) -> None:
+        """预加载常用数据类型的元数据
+
+        在初始化时强制刷新元数据，确保：
+        1. symbol_index 已构建完成
+        2. date_range 统计可用
+        3. 避免缺口分析时出现"元数据未知"的虚假缺口
+        """
+        # 需要预加载的核心数据类型（按使用频率排序）
+        preload_types = [
+            GapDataType.STOCK,              # 股票日线（最常用）
+            GapDataType.INDEX_DAILY,        # 指数日线
+            GapDataType.FUND_DATA,          # 基金数据
+            GapDataType.STOCK_TECHNICAL,    # 技术指标
+            GapDataType.DRAGON_TIGER_LIST,  # 龙虎榜
+            GapDataType.INSTITUTIONAL_FLOW, # 机构资金流
+        ]
+
+        self.logger.info("开始预加载元数据...")
+        success_count = 0
+        failed_types = []
+
+        for data_type in preload_types:
+            try:
+                meta_manager = self.meta_factory.get_meta_manager(data_type.value)
+                if meta_manager:
+                    # 强制刷新元数据，确保 symbol_index 已构建
+                    metadata = meta_manager.get_metadata(force_refresh=True)
+
+                    if metadata:
+                        symbol_count = len(metadata.get("symbol_index", {}))
+                        file_count = len(metadata.get("files", []))
+                        self.logger.info(
+                            f"✅ 预加载 {data_type.value} 元数据成功: "
+                            f"{symbol_count} 个标的, {file_count} 个文件"
+                        )
+                        success_count += 1
+                    else:
+                        self.logger.warning(f"⚠️ {data_type.value} 元数据为空")
+                        failed_types.append(data_type.value)
+                else:
+                    self.logger.warning(f"⚠️ 未找到 {data_type.value} 的 MetaManager")
+                    failed_types.append(data_type.value)
+
+            except Exception as e:
+                self.logger.warning(f"⚠️ 预加载 {data_type.value} 元数据失败: {e}")
+                failed_types.append(data_type.value)
+
+        self.logger.info(
+            f"元数据预加载完成: 成功 {success_count}/{len(preload_types)} 个类型"
+        )
+
+        if failed_types:
+            self.logger.warning(
+                f"以下数据类型的元数据预加载失败: {', '.join(failed_types)}"
+            )
+
+    def _get_default_config(self) -> dict[str, Any]:
+        """获取默认配置"""
+        return {
+            "cache_ttl_seconds": 3600,  # 缓存1小时
+            "gate_thresholds": {
+                "max_gaps_warn": 1000,
+                "max_gaps_block": 5000,
+                "max_time_warn_minutes": 60,
+                "max_time_block_minutes": 180,
+                "max_volume_warn_mb": 1024,
+                "max_volume_block_mb": 5120,
+                "max_symbol_gap_days_warn": 365,
+                "max_symbol_gap_days_block": 1095,
+            },
+            "estimation_params": {
+                "base_time_per_symbol_seconds": 0.5,
+                "base_volume_per_symbol_kb": 10,
+                "complexity_multiplier": 1.2,
+            },
+            "diagnosis": {
+                "enable_detailed_analysis": True,
+                "max_sample_gaps": 100,
+            }
+        }
+
+    # UnifiedBaseManager抽象方法实现
+    def _post_stop(self) -> None:
+        """停止后处理"""
+        pass
+
+
+# 工厂函数

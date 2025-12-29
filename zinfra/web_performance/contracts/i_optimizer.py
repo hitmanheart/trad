@@ -6,34 +6,12 @@ performance_optimizer, ContainerOptimizer, and related capabilities.
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
-from enum import Enum
 from typing import Any
 
-
-class OptimizationType(Enum):
-    """Supported optimization categories."""
-
-    UI_RENDERING = "ui_rendering"  # Optimize UI rendering
-    DATA_LOADING = "data_loading"  # Optimize data loading
-    MEMORY_USAGE = "memory_usage"  # Optimize memory usage
-    CPU_USAGE = "cpu_usage"  # Optimize CPU usage
-    NETWORK_IO = "network_io"  # Optimize network IO
-    DATABASE_IO = "database_io"  # Optimize database IO
-    CONTAINER = "container"  # Optimize container-related workloads
-
-
-@dataclass
-class OptimizationResult:
-    """Result of a single optimization run."""
-
-    optimization_type: OptimizationType
-    success: bool
-    improvement_percentage: float
-    before_metrics: dict[str, Any]
-    after_metrics: dict[str, Any]
-    execution_time: float
-    message: str
+from zinfra.web_performance.optimization_engine.optimization_strategy_manager import (
+    OptimizationResult,
+    OptimizationType,
+)
 
 
 class IOptimizer(ABC):

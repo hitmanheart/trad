@@ -36,8 +36,20 @@ class ServiceBootstrap:
         self._register_visualization_services()
         # 新增：注册市场环境服务
         self._register_market_env_services()
-        # 新增：注册分区进化执行器
-        self._register_zoned_evolution_services()
+        # 跨层装配（组合根）：zinfra 不直接依赖 zservices/zcore
+        try:
+            from bootstrap_app_services import (
+                register_technical_indicators_service,
+                register_zoned_evolution_runner,
+                register_zservices_adapters,
+            )
+
+            register_zservices_adapters(self.container)
+            register_zoned_evolution_runner(self.container)
+            register_technical_indicators_service()
+        except Exception:
+            # 启动期保持兼容：跨层服务不可用时不在此处中断
+            pass
 
     def _register_config_services(self) -> None:
         """Register configuration related services."""
@@ -325,7 +337,9 @@ class ServiceBootstrap:
         """注册进化可视化相关服务"""
         # 进化可视化服务通过接口抽象注册，避免直接依赖zservices
         try:
-            from share.interfaces import IEvolutionVisualizationService  # type: ignore[attr-defined]
+            from share.interfaces import (
+                IEvolutionVisualizationService,  # type: ignore[attr-defined]
+            )
 
             # 注册进化可视化服务接口（占位符，由zservices层提供实现）
             self.container.register(
@@ -381,23 +395,11 @@ class ServiceBootstrap:
 
     def _register_zoned_evolution_services(self) -> None:
         """注册分区进化运行器，供演示/E2E 流程使用"""
-        try:
-            from zservices.autogen.zoned_evolution_runner import ZonedEvolutionRunner
-        except ImportError:
-            ZonedEvolutionRunner = None  # type: ignore[misc,assignment]
-
-        def create_runner():
-            if ZonedEvolutionRunner is None:
-                return None
-            try:
-                return ZonedEvolutionRunner()
-            except Exception:
-                # 保持 fail-fast：实例化失败时返回 None，交由调用方感知
-                return None
-
+        # 该注册已迁移到仓库根部组合根模块：bootstrap_app_services.register_zoned_evolution_runner
+        # 这里仅保留占位符，避免 zinfra 层直接 import zservices 造成分层违规。
         self.container.register(
             "zoned_evolution_runner",
-            create_runner,
+            lambda: None,
             scope=LifecycleScope.SINGLETON,
             allow_override=True,
         )

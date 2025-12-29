@@ -5,8 +5,10 @@
 
 from .data_catalog_service import IDataCatalogService
 from .i_cache_manager import ICacheManager
+from .i_data_manager import IDataManager
 
 __all__ = [
     "IDataCatalogService",
     "ICacheManager",
+    "IDataManager",
 ]

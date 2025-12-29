@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias, cast
 
 import numpy as np
 import torch
@@ -24,6 +24,8 @@ from share.types.market_environment_types import (
 )
 
 logger = logging.getLogger(__name__)
+
+Scaler: TypeAlias = StandardScaler | RobustScaler
 
 
 @dataclass
@@ -236,15 +238,16 @@ class KMeansTransformerModel(IMarketEnvModel):
         self.config = config or ModelConfig()
 
         # 模型组件
-        self.kmeans = None
-        self.transformer = None
-        self.scaler = None
+        self.kmeans: KMeans | None = None
+        self.transformer: TransformerClassifier | None = None
+        self.scaler: Scaler | None = None
 
         # 训练状态
         self.is_trained = False
-        self.feature_names = []
-        self.label_mapping = {}
-        self.metrics = None
+        self.feature_names: list[str] = []
+        self.label_mapping: dict[int, MarketEnvironment] = {}
+        self.metrics: ModelMetrics | None = None
+        self.input_dim: int | None = None
 
         # 设备
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -307,7 +310,10 @@ class KMeansTransformerModel(IMarketEnvModel):
             self.scaler = RobustScaler()
 
         # 标准化
-        processed_features = self.scaler.fit_transform(features)
+        scaler = self.scaler
+        if scaler is None:
+            raise RuntimeError("Scaler is not initialized")
+        processed_features = scaler.fit_transform(features)
 
         # 处理异常值
         processed_features = np.clip(processed_features, -5, 5)
@@ -323,7 +329,10 @@ class KMeansTransformerModel(IMarketEnvModel):
             n_init=10,
         )
 
-        labels = self.kmeans.fit_predict(features)
+        kmeans = self.kmeans
+        if kmeans is None:
+            raise RuntimeError("KMeans is not initialized")
+        labels = kmeans.fit_predict(features)
 
         # 创建标签映射
         unique_labels = np.unique(labels)
@@ -380,8 +389,11 @@ class KMeansTransformerModel(IMarketEnvModel):
         ).to(self.device)
 
         # 优化器和损失函数
+        transformer = self.transformer
+        if transformer is None:
+            raise RuntimeError("Transformer model is not initialized")
         optimizer = optim.Adam(
-            self.transformer.parameters(),
+            transformer.parameters(),
             lr=self.config.learning_rate,
         )
 
@@ -433,7 +445,10 @@ class KMeansTransformerModel(IMarketEnvModel):
         criterion: nn.Module,
     ) -> float:
         """训练一个epoch"""
-        self.transformer.train()
+        transformer = self.transformer
+        if transformer is None:
+            raise RuntimeError("Transformer model is not initialized")
+        transformer.train()
         total_loss = 0
 
         for batch_features, batch_labels in train_loader:
@@ -442,7 +457,7 @@ class KMeansTransformerModel(IMarketEnvModel):
 
             optimizer.zero_grad()
 
-            outputs = self.transformer(batch_features)
+            outputs = transformer(batch_features)
             loss = criterion(outputs, batch_labels)
 
             loss.backward()
@@ -458,7 +473,10 @@ class KMeansTransformerModel(IMarketEnvModel):
         criterion: nn.Module,
     ) -> tuple[float, float]:
         """验证一个epoch"""
-        self.transformer.eval()
+        transformer = self.transformer
+        if transformer is None:
+            raise RuntimeError("Transformer model is not initialized")
+        transformer.eval()
         total_loss = 0
         correct = 0
         total = 0
@@ -468,7 +486,7 @@ class KMeansTransformerModel(IMarketEnvModel):
                 batch_features = batch_features.to(self.device)
                 batch_labels = batch_labels.to(self.device)  # 移除squeeze()，因为已在dataset中处理
 
-                outputs = self.transformer(batch_features)
+                outputs = transformer(batch_features)
                 loss = criterion(outputs, batch_labels)
 
                 total_loss += loss.item()
@@ -493,7 +511,10 @@ class KMeansTransformerModel(IMarketEnvModel):
         # KMeans指标
         silhouette = silhouette_score(features, labels)
         calinski_harabasz = calinski_harabasz_score(features, labels)
-        inertia = self.kmeans.inertia_
+        kmeans = self.kmeans
+        if kmeans is None:
+            raise RuntimeError("KMeans is not initialized")
+        inertia = kmeans.inertia_
 
         return ModelMetrics(
             silhouette_score=silhouette,
@@ -512,11 +533,17 @@ class KMeansTransformerModel(IMarketEnvModel):
 
         try:
             # 预处理特征
-            processed_features = self.scaler.transform(features)
+            scaler = self.scaler
+            if scaler is None:
+                raise RuntimeError("Scaler is not initialized")
+            processed_features = scaler.transform(features)
             processed_features = np.clip(processed_features, -5, 5)
 
             # KMeans预测
-            kmeans_labels = self.kmeans.predict(processed_features)
+            kmeans = self.kmeans
+            if kmeans is None:
+                raise RuntimeError("KMeans is not initialized")
+            kmeans_labels = kmeans.predict(processed_features)
 
             # Transformer预测
             if len(processed_features) >= self.config.sequence_length:
@@ -533,7 +560,10 @@ class KMeansTransformerModel(IMarketEnvModel):
 
     def _predict_transformer(self, features: np.ndarray) -> np.ndarray:
         """Transformer预测"""
-        self.transformer.eval()
+        transformer = self.transformer
+        if transformer is None:
+            raise RuntimeError("Transformer model is not initialized")
+        transformer.eval()
 
         # 创建数据集（无标签）
         dataset = MarketDataset(features, None, self.config.sequence_length)
@@ -544,7 +574,7 @@ class KMeansTransformerModel(IMarketEnvModel):
         with torch.no_grad():
             for batch_features in dataloader:
                 batch_features = batch_features.to(self.device)
-                outputs = self.transformer(batch_features)
+                outputs = transformer(batch_features)
                 probs = torch.softmax(outputs, dim=1)
                 predictions.append(probs.cpu().numpy())
 
@@ -613,16 +643,19 @@ class KMeansTransformerModel(IMarketEnvModel):
                     # 向后兼容：如果没有保存input_dim，尝试从feature_names推导
                     input_dim = len(self.feature_names) if self.feature_names else 64
 
-                self.input_dim = input_dim  # 保存到实例变量
+                self.input_dim = cast(int, input_dim)  # 保存到实例变量
                 num_classes = self.config.n_clusters
 
                 self.transformer = TransformerClassifier(
-                    input_dim,
+                    cast(int, input_dim),
                     num_classes,
                     self.config,
                 ).to(self.device)
 
-                self.transformer.load_state_dict(model_state["transformer_state_dict"])
+                transformer = self.transformer
+                if transformer is None:
+                    raise RuntimeError("Transformer model is not initialized")
+                transformer.load_state_dict(model_state["transformer_state_dict"])
 
             logger.info(f"模型已从 {filepath} 加载")
 
@@ -648,7 +681,7 @@ class KMeansTransformerModel(IMarketEnvModel):
             info["num_features"] = len(self.feature_names)
             info["feature_count"] = len(self.feature_names)  # 添加feature_count字段
 
-        if hasattr(self, "input_dim"):
+        if self.input_dim is not None:
             info["input_dim"] = self.input_dim
             if not self.feature_names:
                 info["feature_count"] = self.input_dim  # 如果没有feature_names，使用input_dim

@@ -145,7 +145,7 @@ class MigratedFundDataHandler:
         try:
             self.logger.info(f"开始获取基金数据覆盖状态 {len(symbols)} 只股票")
             # 返回空缺口列表
-            gaps = {symbol: [] for symbol in symbols}
+            gaps: dict[str, list[tuple[datetime, datetime]]] = {symbol: [] for symbol in symbols}
             total_gaps = sum(len(symbol_gaps) for symbol_gaps in gaps.values())
             self.logger.info(f"基金数据缺口分析完成: 发现 {total_gaps} 个缺口")
             return gaps

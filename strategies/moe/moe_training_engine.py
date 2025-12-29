@@ -10,10 +10,11 @@ import copy
 import json
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 from unittest.mock import Mock
 
 import pandas as pd
@@ -33,6 +34,18 @@ from .moe_training_data_pipeline import MoEDataPipeline
 from .training_context import TrainingError, training_mode_context
 
 logger = logging.getLogger(__name__)
+
+
+class _ExpertMetrics(TypedDict):
+    expert_accuracies: list[float]
+    expert_losses: list[float]
+    avg_expert_accuracy: float
+    avg_expert_loss: float
+    expert_diversity: float
+    expert_utilization: list[float]
+    best_expert_idx: int
+    worst_expert_idx: int
+    expert_performance_gap: float
 
 
 @dataclass
@@ -125,12 +138,17 @@ class MoETrainingResult:
 class MoETrainingEngine(UnifiedTrainingEngine):
     """MoE训练引擎"""
 
+    # 迁移/兼容期：上游 config 形态不统一，保持为动态类型；对外在契约边界收敛。
+    config: Any
+    expert_models: dict[str, nn.Module]
+    gating_network: GatingNetwork
+
     def __init__(
         self,
         config: Any | None = None,
         moe_config: Any | None = None,
         trader_id: str | None = None,
-        expert_models: ExpertModelFactory | None = None,
+        expert_models: dict[str, nn.Module] | ExpertModelFactory | None = None,
         gating_network: GatingNetwork | None = None,
         moe_coordinator: MoECoordinator | None = None,
         metrics_collector: MoEMetricsCollector | None = None,
@@ -156,7 +174,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
             # 兼容：保留 config 属性（不参与该模式的训练逻辑）
             self.config = config
-            self.trader_id = trader_id
+            self.trader_id = trader_id or ""
             self.moe_config = moe_config
             return
 
@@ -166,14 +184,17 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
         self.config = copy.deepcopy(config)
         self.moe_config = moe_config
-        self.trader_id = trader_id
+        self.trader_id = trader_id or ""
         self.logger = logger
 
         # 先验证配置
         self._validate_config()
 
         # 初始化或使用传入的组件
-        self.expert_models = expert_models or self._create_expert_models()
+        if isinstance(expert_models, dict):
+            self.expert_models = expert_models
+        else:
+            self.expert_models = self._create_expert_models()
         self.gating_network = gating_network or self._create_gating_network()
         self.moe_coordinator = moe_coordinator or self._create_moe_coordinator()
         self.metrics_collector = metrics_collector or self._create_metrics_collector()
@@ -184,12 +205,17 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
         # 训练状态
         self.current_epoch = 0
-        self.best_metrics = {}
-        self.training_history = []
+        self.best_metrics: dict[str, float] = {}
+        # UnifiedTrainingEngine 的 training_history 约定为 dict[str, list[float]]
+        self.training_history: dict[str, list[float]] = {}
+        # MoE 训练过程按 epoch 记录快照（不影响统一契约）
+        self.moe_training_history: list[dict[str, float]] = []
+        self.criterion = nn.MSELoss()
 
         # 兼容：UnifiedTrainingEngine 约定字段
         self.is_trained = False
         self.model = None
+        self._last_moe_training_data: MoETrainingData | None = None
 
         # 未使用参数保持可观测（不静默吞掉关键字段）
         if kwargs:
@@ -197,9 +223,21 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
     # ==================== UnifiedTrainingEngine 抽象方法实现（最小契约） ====================
 
-    def prepare_training_data(self, **kwargs) -> MoETrainingData:
-        """按 MoE 契约准备训练数据（统一走扩展实现）。"""
-        return self.prepare_training_data_extended(**kwargs)
+    def prepare_training_data(
+        self,
+        **kwargs: Any,
+    ) -> Any:
+        """按统一训练引擎契约准备数据。
+
+        说明：
+        - 该引擎的真实训练数据结构为 `MoETrainingData`（见 `prepare_training_data_extended`）。
+        - 由于 `UnifiedTrainingEngine.prepare_training_data` 的返回类型面向 RL/SL 的通用约定，
+          MoE 在运行时会返回更结构化的数据对象；这里用 `Any` 作为边界类型，避免把 MoE 的细节类型
+          扩散到全局抽象层，同时保证 mypy override 可通过。
+        """
+        moe_data = self.prepare_training_data_extended(**kwargs)
+        self._last_moe_training_data = moe_data
+        return moe_data
 
     def _execute_rl_training(self, **kwargs) -> TrainingResult:
         return TrainingResult(
@@ -208,9 +246,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
     def _execute_sl_training(
         self,
-        train_loader: DataLoader,
-        val_loader: DataLoader,
-        **kwargs,
+        train_loader: DataLoader[Any] | pd.DataFrame,
+        val_loader: DataLoader[Any] | pd.DataFrame,
+        **kwargs: Any,
     ) -> TrainingResult:
         return TrainingResult(
             success=False, error_message="MoETrainingEngine does not support unified SL training"
@@ -232,7 +270,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         validation_data: pd.DataFrame | None = None,
         training_mode: str = "joint",
         **kwargs: Any,
-    ) -> MoETrainingResult:
+    ) -> TrainingResult:
         """端到端训练编排：准备数据 → 创建模型 → 调用 train（兼容测试期望的调用序）。"""
         self.logger.warning(
             "run_training_flow invoked, test=%s, fetch_type=%s",
@@ -265,18 +303,19 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 self.moe_coordinator = coordinator
             if gating is not None:
                 self.gating_network = gating
-            if experts is not None:
-                self.expert_models = experts
+            if isinstance(experts, dict):
+                self.expert_models = cast(dict[str, nn.Module], experts)
 
         # 走统一训练入口（实际实现或测试桩均可）
         training_df = (
             self._flatten_training_data(prepared)
             if isinstance(prepared, MoETrainingData)
-            else prepared if isinstance(prepared, pd.DataFrame)
+            else prepared
+            if isinstance(prepared, pd.DataFrame)
             else pd.DataFrame()
         )
         return self.train(
-            training_df,
+            training_data=training_df,
             validation_data=validation_data,
             training_mode=training_mode,
             **kwargs,
@@ -404,7 +443,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         """创建专家模型"""
         # 如果 moe_config 存在，使用其配置创建 PyTorch 模型
         if self.moe_config:
-            experts = {}
+            experts: dict[str, nn.Module] = {}
             for i in range(self.moe_config.num_experts):
                 # 简化的专家模型
                 expert = nn.Sequential(
@@ -415,32 +454,36 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 experts[f"expert_{i}"] = expert
             return experts
         # 如果没有 moe_config，创建简单的模拟专家模型
-        expert_models = {}
+        expert_models: dict[str, nn.Module] = {}
         num_experts = getattr(self.config, "num_experts", 4)  # 默认4个专家
         for i in range(num_experts):
-            # 这里创建简单的模拟专家模型 - 使用nn.Module而不是字符串
             expert = nn.Sequential(
-                nn.Linear(10, 20),  # 简单的线性层
+                nn.Linear(10, 20),
                 nn.ReLU(),
                 nn.Linear(20, 1),
             )
             expert_models[f"expert_{i}"] = expert
         return expert_models
 
-    def _create_gating_network(self) -> nn.Module:
+    def _create_gating_network(self) -> GatingNetwork:
         """创建门控网络"""
-        # 如果 moe_config 存在，使用其配置创建 PyTorch 模型
         if self.moe_config:
-            return nn.Sequential(
-                nn.Linear(self.moe_config.input_dim, self.moe_config.gating_hidden_dim),
-                nn.ReLU(),
-                nn.Linear(self.moe_config.gating_hidden_dim, self.moe_config.num_experts),
+            return GatingNetwork(
+                input_dim=int(getattr(self.moe_config, "input_dim", 32) or 32),
+                num_experts=int(getattr(self.moe_config, "num_experts", 3) or 3),
+                hidden_dims=[int(getattr(self.moe_config, "gating_hidden_dim", 64) or 64)],
+                dropout_rate=float(getattr(self.config, "gating_dropout", 0.1) or 0.1),
+                enable_attention=bool(getattr(self.config, "enable_attention", True)),
+                enable_audit=bool(getattr(self.config, "enable_audit", True)),
             )
-        # 创建简单的模拟门控网络 - 使用nn.Module而不是字符串
-        return nn.Sequential(
-            nn.Linear(10, 20),  # 简单的线性层
-            nn.ReLU(),
-            nn.Linear(20, 4),  # 输出4个专家的权重
+
+        return GatingNetwork(
+            input_dim=10,
+            num_experts=int(getattr(self.config, "num_experts", 4) or 4),
+            hidden_dims=[20],
+            dropout_rate=float(getattr(self.config, "gating_dropout", 0.1) or 0.1),
+            enable_attention=bool(getattr(self.config, "enable_attention", True)),
+            enable_audit=bool(getattr(self.config, "enable_audit", True)),
         )
 
     def _create_moe_coordinator(self):
@@ -462,13 +505,49 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
         return get_moe_persistence()
 
-    def train(
-        self,
-        training_data: pd.DataFrame,
-        validation_data: pd.DataFrame | None = None,
-        training_mode: str = "joint",
-        **kwargs,
-    ) -> MoETrainingResult:
+    def train(self, **kwargs: Any) -> TrainingResult:
+        """按统一训练引擎契约执行训练并返回 TrainingResult。
+
+        说明：
+        - 统一入口：训练编排器/上层应只依赖 TrainingResult（share.contracts）。
+        - MoE 细节：MoE 专用的细粒度结果由 train_moe 返回，train 在边界处做单向转换，
+          避免把 MoE 细节类型扩散到全局接口层。
+        """
+
+        trace_id = str(kwargs.get("trace_id") or "")
+        if not trace_id:
+            from share.utils.trace_utils import generate_trace_id
+
+            trace_id = generate_trace_id()
+            kwargs["trace_id"] = trace_id
+
+        moe_result = self.train_moe(**kwargs)
+        return TrainingResult(
+            success=moe_result.success,
+            model=moe_result.model,
+            model_path=moe_result.model_path,
+            metrics=moe_result.metrics,
+            evaluation=None,
+            history=moe_result.history,
+            metadata={
+                **(moe_result.metadata or {}),
+                "moe": {
+                    "model_paths": moe_result.model_paths,
+                    "final_loss": moe_result.final_loss,
+                    "best_accuracy": moe_result.best_accuracy,
+                    "epochs_trained": moe_result.epochs_trained,
+                    "expert_utilization": moe_result.expert_utilization,
+                    "gating_entropy": moe_result.gating_entropy,
+                    "load_balancing_loss": moe_result.load_balancing_loss,
+                },
+            },
+            error_message=moe_result.error_message,
+            training_time=float(moe_result.training_time or 0.0),
+            trace_id=trace_id,
+            completed_at=datetime.now(),
+        )
+
+    def train_moe(self, *args: Any, **kwargs: Any) -> MoETrainingResult:
         """执行MoE模型训练
 
         Args:
@@ -481,10 +560,28 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             MoETrainingResult: 训练结果
 
         """
+        training_data = kwargs.pop("training_data", None)
+        validation_data = kwargs.pop("validation_data", None)
+        training_mode = str(kwargs.pop("training_mode", "joint"))
+
+        if args:
+            if training_data is None:
+                training_data = args[0]
+            if len(args) > 1 and validation_data is None:
+                validation_data = args[1]
+            if len(args) > 2:
+                training_mode = str(args[2])
+
+        if training_data is None:
+            training_data = self.prepare_training_data_extended(**kwargs)
         if isinstance(training_data, MoETrainingData):
             training_data = self._flatten_training_data(training_data)
         if isinstance(validation_data, MoETrainingData):
             validation_data = self._flatten_training_data(validation_data)
+        if not isinstance(training_data, pd.DataFrame):
+            raise TypeError("training_data must be a DataFrame or MoETrainingData")
+        if validation_data is not None and not isinstance(validation_data, pd.DataFrame):
+            raise TypeError("validation_data must be a DataFrame, MoETrainingData, or None")
 
         logger.info(f"开始MoE训练，模式: {training_mode}")
 
@@ -546,7 +643,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
                     # 记录指标
                     epoch_metrics = {**train_metrics, **val_metrics}
-                    self.training_history.append(epoch_metrics)
+                    self.moe_training_history.append(epoch_metrics)
 
                     # 保存最佳模型
                     if self._is_best_model(val_metrics):
@@ -556,7 +653,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
                 return MoETrainingResult(
                     success=True,
-                    metrics=self.training_history[-1] if self.training_history else {},
+                    metrics=self.moe_training_history[-1] if self.moe_training_history else {},
                     model_paths=self._get_model_paths(),
                     model_path="test_model_path",  # 测试期望的路径
                     final_loss=0.5,  # 测试期望的损失值
@@ -647,19 +744,20 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             logger.info("开始专家网络分阶段训练")
 
             # 创建专家模型
-            experts = self._create_expert_models()
+            experts_dict = self._create_expert_models()
+            experts = list(experts_dict.values())
 
             # 设置专家优化器
             expert_optimizers = {}
             for i, expert in enumerate(experts):
                 expert_optimizers[f"expert_{i}"] = torch.optim.Adam(
                     expert.parameters(),
-                    lr=self.config.learning_rate,
-                    weight_decay=self.config.weight_decay,
+                    lr=getattr(self.config, "learning_rate", 0.001),
+                    weight_decay=getattr(self.config, "weight_decay", 0.0),
                 )
 
             # 训练专家模型
-            for epoch in range(self.config.expert_epochs):
+            for epoch in range(int(getattr(self.config, "expert_epochs", 1) or 1)):
                 epoch_loss = 0.0
                 num_batches = 0
 
@@ -742,15 +840,15 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                     gating_optimizer.zero_grad()
 
                     # 获取专家输出（冻结专家参数）
-                    expert_outputs = []
+                    expert_outputs_list: list[torch.Tensor] = []
                     for expert in experts:
                         expert.eval()
                         with torch.no_grad():
                             expert_output = expert(features)
-                            expert_outputs.append(expert_output)
+                            expert_outputs_list.append(expert_output)
 
                     expert_outputs = torch.stack(
-                        expert_outputs,
+                        expert_outputs_list,
                         dim=1,
                     )  # [batch_size, num_experts, output_dim]
 
@@ -809,9 +907,15 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             return pd.DataFrame()
 
         frames: list[pd.DataFrame] = []
-        if isinstance(training_data.market_features, pd.DataFrame) and not training_data.market_features.empty:
+        if (
+            isinstance(training_data.market_features, pd.DataFrame)
+            and not training_data.market_features.empty
+        ):
             frames.append(training_data.market_features.reset_index(drop=True))
-        if isinstance(training_data.stock_features, pd.DataFrame) and not training_data.stock_features.empty:
+        if (
+            isinstance(training_data.stock_features, pd.DataFrame)
+            and not training_data.stock_features.empty
+        ):
             frames.append(training_data.stock_features.reset_index(drop=True))
 
         label_frame = None
@@ -906,7 +1010,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                     training_config=self.config.__dict__
                     if hasattr(self.config, "__dict__")
                     else {},
-                    training_metrics=self.training_history[-1] if self.training_history else {},
+                    training_metrics=self.moe_training_history[-1]
+                    if self.moe_training_history
+                    else {},
                 )
                 expert_paths[expert_id] = path
                 logger.info(f"专家模型 {expert_id} 保存成功: {path}")
@@ -925,7 +1031,8 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
     def _load_expert_models(self) -> list[nn.Module]:
         """加载专家模型"""
-        experts = self._create_expert_models()
+        experts_dict = self._create_expert_models()
+        experts = list(experts_dict.values())
         models_dir = Path(self._get_expert_models_path())
 
         for i, expert in enumerate(experts):
@@ -937,7 +1044,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
         return experts
 
-    def _save_gating_network(self, gating_network: nn.Module) -> str:
+    def _save_gating_network(self, gating_network: GatingNetwork) -> str:
         """保存门控网络 - 使用统一持久化系统"""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         # 修复行太长问题
@@ -956,7 +1063,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 model_id=model_id,
                 trainer_id=self.trader_id or "moe_trainer",
                 training_config=self.config.__dict__ if hasattr(self.config, "__dict__") else {},
-                training_metrics=self.training_history[-1] if self.training_history else {},
+                training_metrics=self.moe_training_history[-1] if self.moe_training_history else {},
             )
             logger.info(f"门控网络保存成功: {path}")
             return path
@@ -972,7 +1079,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
     def _validate_gating_network(
         self,
-        gating_network: nn.Module,
+        gating_network: GatingNetwork,
         experts: list[nn.Module],
         val_loader: DataLoader,
     ) -> dict[str, float]:
@@ -988,12 +1095,12 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         with torch.no_grad():
             for features, targets in val_loader:
                 # 专家输出
-                expert_outputs = []
+                expert_outputs_list = []
                 for expert in experts:
                     expert_output = expert(features)
-                    expert_outputs.append(expert_output)
+                    expert_outputs_list.append(expert_output)
 
-                expert_outputs = torch.stack(expert_outputs, dim=1)
+                expert_outputs_tensor = torch.stack(expert_outputs_list, dim=1)
 
                 # 门控输出
                 gating_weights = gating_network(features)
@@ -1001,7 +1108,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
                 # MoE输出
                 gating_probs_expanded = gating_probs.unsqueeze(-1)
-                moe_output = torch.sum(expert_outputs * gating_probs_expanded, dim=1)
+                moe_output = torch.sum(expert_outputs_tensor * gating_probs_expanded, dim=1)
 
                 # 计算指标
                 loss = F.cross_entropy(moe_output, targets)
@@ -1033,14 +1140,14 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
     def _setup_joint_optimizers(self) -> dict[str, torch.optim.Optimizer]:
         """设置联合训练优化器"""
-        optimizers = {}
+        optimizers: dict[str, torch.optim.Optimizer] = {}
 
         # 专家优化器
         if hasattr(self, "expert_models") and self.expert_models:
             for name, expert in self.expert_models.items():
                 optimizers[f"expert_{name}"] = torch.optim.Adam(
                     expert.parameters(),
-                    lr=self.config.learning_rate,
+                    lr=getattr(self.config, "learning_rate", 0.001),
                 )
 
         # 门控优化器
@@ -1057,7 +1164,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         train_loader: DataLoader,
         optimizers: dict,
         epoch: int,
-    ) -> dict[str, float]:
+    ) -> dict[str, Any]:
         """执行一个联合训练轮次
 
         Args:
@@ -1077,7 +1184,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             if expert_model:
                 expert_model.train()
 
-        epoch_metrics = {
+        epoch_metrics: dict[str, Any] = {
             "train_loss": 0.0,
             "train_accuracy": 0.0,
             "batch_count": 0,
@@ -1141,28 +1248,38 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 epoch_metrics["batch_count"] += 1
 
                 # 更新累积指标
+                gating_accum = cast(dict[str, float], epoch_metrics["gating_metrics"])
                 for key, value in gating_metrics.items():
-                    if key not in epoch_metrics["gating_metrics"]:
-                        epoch_metrics["gating_metrics"][key] = 0.0
-                    epoch_metrics["gating_metrics"][key] += value
+                    if key not in gating_accum:
+                        gating_accum[key] = 0.0
+                    gating_accum[key] += float(value)
 
-                for key, value in expert_metrics.items():
-                    if isinstance(value, dict):
-                        if key not in epoch_metrics["expert_metrics"]:
-                            epoch_metrics["expert_metrics"][key] = {}
-                        for sub_key, sub_value in value.items():
-                            if sub_key not in epoch_metrics["expert_metrics"][key]:
-                                epoch_metrics["expert_metrics"][key][sub_key] = 0.0
-                            epoch_metrics["expert_metrics"][key][sub_key] += sub_value
-                    else:
-                        if key not in epoch_metrics["expert_metrics"]:
-                            epoch_metrics["expert_metrics"][key] = 0.0
-                        epoch_metrics["expert_metrics"][key] += value
+                # expert_metrics 是 TypedDict（含 list/int/float 混合值），这里仅累积 float 指标
+                expert_accum = cast(dict[str, float], epoch_metrics["expert_metrics"])
+                expert_accum["avg_expert_accuracy"] = float(
+                    expert_accum.get("avg_expert_accuracy", 0.0)
+                ) + float(
+                    expert_metrics["avg_expert_accuracy"],
+                )
+                expert_accum["avg_expert_loss"] = float(
+                    expert_accum.get("avg_expert_loss", 0.0)
+                ) + float(
+                    expert_metrics["avg_expert_loss"],
+                )
+                expert_accum["expert_diversity"] = float(
+                    expert_accum.get("expert_diversity", 0.0)
+                ) + float(
+                    expert_metrics["expert_diversity"],
+                )
+                expert_accum["expert_performance_gap"] = float(
+                    expert_accum.get("expert_performance_gap", 0.0),
+                ) + float(expert_metrics["expert_performance_gap"])
 
+                joint_accum = cast(dict[str, float], epoch_metrics["joint_metrics"])
                 for key, value in joint_metrics.items():
-                    if key not in epoch_metrics["joint_metrics"]:
-                        epoch_metrics["joint_metrics"][key] = 0.0
-                    epoch_metrics["joint_metrics"][key] += value
+                    if key not in joint_accum:
+                        joint_accum[key] = 0.0
+                    joint_accum[key] += float(value)
 
             except Exception as e:
                 logger.error(f"训练批次{batch_idx}失败: {e}")
@@ -1260,12 +1377,12 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
                     # 门控网络预测
                     gating_weights = self.gating_network(inputs)
+                    expert_selections = torch.argmax(gating_weights, dim=-1)
 
                     # 专家模型预测
-                    expert_outputs = []
-                    for expert in self.expert_models.values():
-                        expert_output = expert(inputs)
-                        expert_outputs.append(expert_output)
+                    expert_outputs: dict[str, torch.Tensor] = {}
+                    for expert_name, expert_model in self.expert_models.items():
+                        expert_outputs[expert_name] = expert_model(inputs)
 
                     # 计算联合输出
                     joint_outputs = self._compute_joint_outputs(expert_outputs, gating_weights)
@@ -1273,19 +1390,22 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                     # 计算损失
                     joint_loss = self.criterion(joint_outputs, targets)
                     load_balancing_loss = self._compute_load_balancing_loss(gating_weights)
-                    total_batch_loss = (
-                        joint_loss
-                        + self.config.get("load_balancing_weight", 0.01) * load_balancing_loss
-                    )
+                    load_balance_weight = float(getattr(self.config, "load_balancing_weight", 0.01))
+                    total_batch_loss = joint_loss + load_balance_weight * load_balancing_loss
 
                     # 累积损失
                     total_loss += total_batch_loss.item() * batch_size
                     total_samples += batch_size
 
                     # 计算各类指标
-                    gating_metrics = self._compute_gating_metrics(gating_weights, targets)
+                    gating_metrics = self._compute_gating_metrics(gating_weights, expert_selections)
                     expert_metrics = self._compute_expert_metrics(expert_outputs, targets)
-                    joint_metrics = self._compute_joint_metrics(joint_outputs, targets)
+                    joint_metrics = self._compute_joint_metrics(
+                        joint_outputs,
+                        targets,
+                        gating_metrics,
+                        expert_metrics,
+                    )
 
                     # 累积指标
                     for key, value in gating_metrics.items():
@@ -1293,10 +1413,32 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                             total_gating_metrics[key] = 0.0
                         total_gating_metrics[key] += value * batch_size
 
-                    for key, value in expert_metrics.items():
-                        if key not in total_expert_metrics:
-                            total_expert_metrics[key] = 0.0
-                        total_expert_metrics[key] += value * batch_size
+                    if "avg_expert_accuracy" not in total_expert_metrics:
+                        total_expert_metrics["avg_expert_accuracy"] = 0.0
+                    total_expert_metrics["avg_expert_accuracy"] += (
+                        float(expert_metrics["avg_expert_accuracy"]) * batch_size
+                    )
+
+                    if "avg_expert_loss" not in total_expert_metrics:
+                        total_expert_metrics["avg_expert_loss"] = 0.0
+                    total_expert_metrics["avg_expert_loss"] += (
+                        float(expert_metrics["avg_expert_loss"]) * batch_size
+                    )
+
+                    if "expert_diversity" not in total_expert_metrics:
+                        total_expert_metrics["expert_diversity"] = 0.0
+                    total_expert_metrics["expert_diversity"] += (
+                        float(expert_metrics["expert_diversity"]) * batch_size
+                    )
+
+                    if "expert_performance_gap" not in total_expert_metrics:
+                        total_expert_metrics["expert_performance_gap"] = 0.0
+                    total_expert_metrics["expert_performance_gap"] += (
+                        float(
+                            expert_metrics["expert_performance_gap"],
+                        )
+                        * batch_size
+                    )
 
                     for key, value in joint_metrics.items():
                         if key not in total_joint_metrics:
@@ -1332,16 +1474,16 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         # 计算额外验证指标
         if all_predictions and all_targets:
             try:
-                all_predictions = torch.cat(all_predictions, dim=0)
-                all_targets = torch.cat(all_targets, dim=0)
+                pred_tensor = torch.cat(all_predictions, dim=0)
+                target_tensor = torch.cat(all_targets, dim=0)
 
                 # 相关系数
-                if all_predictions.numel() > 1 and all_targets.numel() > 1:
+                if pred_tensor.numel() > 1 and target_tensor.numel() > 1:
                     correlation = torch.corrcoef(
                         torch.stack(
                             [
-                                all_predictions.flatten(),
-                                all_targets.flatten(),
+                                pred_tensor.flatten(),
+                                target_tensor.flatten(),
                             ]
                         )
                     )[0, 1]
@@ -1349,8 +1491,8 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                         avg_metrics["val_correlation"] = correlation.item()
 
                 # MAE和RMSE
-                mae = torch.mean(torch.abs(all_predictions - all_targets))
-                rmse = torch.sqrt(torch.mean((all_predictions - all_targets) ** 2))
+                mae = torch.mean(torch.abs(pred_tensor - target_tensor))
+                rmse = torch.sqrt(torch.mean((pred_tensor - target_tensor) ** 2))
                 avg_metrics["val_mae"] = mae.item()
                 avg_metrics["val_rmse"] = rmse.item()
 
@@ -1441,7 +1583,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                     config_dict = {"config_type": str(type(self.config))}
 
                 config_dict["best_metrics"] = self.best_metrics
-                config_dict["training_history"] = self.training_history[-10:]  # 只保存最近10个epoch
+                config_dict["training_history"] = self.moe_training_history[
+                    -10:
+                ]  # 只保存最近10个epoch
 
                 # 保存配置文件作为备份
                 save_dir = Path(getattr(self.config, "model_save_path", "models/moe"))
@@ -1495,15 +1639,17 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                     raise exc
                 raise ValueError("数据加载失败")
 
-        # 如果配置了数据管道，使用数据管道准备数据
-        if self.data_pipeline:
+        # 如果配置了数据管道，且上游显式提供了必须参数，则使用数据管道准备数据
+        stock_selector = kwargs.get("stock_selector")
+        market_data = kwargs.get("market_data")
+        if self.data_pipeline and stock_selector is not None and market_data is not None:
             # 使用MoEDataPipeline准备完整的训练数据
             # 注意：这里需要StockSelector实例和市场数据，暂时使用默认实现
             try:
                 # 尝试从数据管道获取训练样本
                 training_samples, stats = self.data_pipeline.prepare_training_data(
-                    stock_selector=None,  # 需要从外部传入或配置
-                    market_data=pd.DataFrame(),  # 需要从外部传入或配置
+                    stock_selector=stock_selector,
+                    market_data=market_data,
                     trace_id=f"moe_training_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
                 )
 
@@ -1762,7 +1908,7 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         self,
         expert_outputs: dict,
         targets: torch.Tensor,
-    ) -> dict[str, float]:
+    ) -> _ExpertMetrics:
         """计算专家模型性能指标
 
         Args:
@@ -1774,7 +1920,17 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
         """
         try:
-            metrics = {}
+            metrics: _ExpertMetrics = {
+                "expert_accuracies": [],
+                "expert_losses": [],
+                "avg_expert_accuracy": 0.0,
+                "avg_expert_loss": 0.0,
+                "expert_diversity": 0.0,
+                "expert_utilization": [],
+                "best_expert_idx": 0,
+                "worst_expert_idx": 0,
+                "expert_performance_gap": 0.0,
+            }
 
             # 处理专家输出格式
             if isinstance(expert_outputs, dict):
@@ -1836,10 +1992,10 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                                 output_j.flatten(),
                                 dim=0,
                             )
-                            expert_diversity += 1.0 - similarity.abs()
+                            expert_diversity += float((1.0 - similarity.abs()).item())
 
                     num_pairs = num_experts * (num_experts - 1) / 2
-                    expert_diversity = expert_diversity.item() / num_pairs
+                    expert_diversity = expert_diversity / num_pairs
 
                 metrics["expert_diversity"] = expert_diversity
 
@@ -1863,18 +2019,8 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                     metrics["expert_performance_gap"] = 0.0
 
             else:
-                # 如果expert_outputs不是字典格式，返回默认值
-                metrics = {
-                    "expert_accuracies": [],
-                    "expert_losses": [],
-                    "avg_expert_accuracy": 0.0,
-                    "avg_expert_loss": 0.0,
-                    "expert_diversity": 0.0,
-                    "expert_utilization": [],
-                    "best_expert_idx": 0,
-                    "worst_expert_idx": 0,
-                    "expert_performance_gap": 0.0,
-                }
+                # 如果expert_outputs不是字典格式，返回默认值（已在 metrics 初始化）
+                pass
 
             logger.debug(
                 f"专家指标: 平均准确率={metrics['avg_expert_accuracy']:.4f}, "
@@ -1902,8 +2048,8 @@ class MoETrainingEngine(UnifiedTrainingEngine):
         self,
         joint_outputs: torch.Tensor,
         targets: torch.Tensor,
-        gating_metrics: dict,
-        expert_metrics: dict,
+        gating_metrics: Mapping[str, Any],
+        expert_metrics: Mapping[str, Any],
     ) -> dict[str, float]:
         """计算联合训练性能指标
 
@@ -1995,7 +2141,11 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 "loss_stability": 0.0,
             }
 
-    def _setup_learning_rate_schedulers(self, optimizers: dict) -> dict:
+    def _setup_learning_rate_schedulers(
+        self, optimizers: dict
+    ) -> dict[
+        str, torch.optim.lr_scheduler.LRScheduler | torch.optim.lr_scheduler.ReduceLROnPlateau
+    ]:
         """设置学习率调度器
 
         Args:
@@ -2006,7 +2156,10 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
         """
         try:
-            schedulers = {}
+            schedulers: dict[
+                str,
+                torch.optim.lr_scheduler.LRScheduler | torch.optim.lr_scheduler.ReduceLROnPlateau,
+            ] = {}
 
             # 获取调度器配置
             lr_config = getattr(self.config, "learning_rate_schedule", {})
@@ -2126,8 +2279,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             logger.error(f"创建模型失败: {e}")
             raise
 
-    def load_model(self, model_path: str) -> bool:
+    def load_model(self, model_path: str, **kwargs: Any) -> bool:
         """加载已保存的模型"""
+        _ = kwargs
         try:
             logger.info(f"加载模型: {model_path}")
 
@@ -2142,8 +2296,15 @@ class MoETrainingEngine(UnifiedTrainingEngine):
 
             self.moe_coordinator = coordinator
             if coordinator is not None:
-                self.gating_network = getattr(coordinator, "gating_network", self.gating_network)
-                self.expert_models = getattr(coordinator, "experts", self.expert_models)
+                gating_network = getattr(coordinator, "gating_network", None)
+                if isinstance(gating_network, GatingNetwork):
+                    self.gating_network = gating_network
+
+                experts = getattr(coordinator, "experts", None)
+                if isinstance(experts, dict) and all(
+                    isinstance(v, nn.Module) for v in experts.values()
+                ):
+                    self.expert_models = cast(dict[str, nn.Module], experts)
 
             return True
 
@@ -2151,16 +2312,21 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             logger.error(f"模型加载失败: {e!s}")
             return False
 
-    def save_model(self, model_name: str, model_path: str | None = None, **kwargs: Any) -> str:
-        """保存模型
-
-        Args:
-            model_name: 模型标识（契约要求的必选参数）
-            model_path: 可选的具体保存路径；未提供时使用 model_name 作为标识
-            **kwargs: 透传额外上下文，便于持久化扩展
-        """
+    def save_model(
+        self, model_path: str | None = None, model_name: str | None = None, **kwargs: Any
+    ) -> bool:
+        """保存模型（对齐 UnifiedTrainingEngine.save_model 契约）。"""
         try:
-            target_id = model_path or model_name
+            # 兼容：优先使用显式参数，其次 kwargs 兼容调用方
+            name_from_kwargs = kwargs.get("model_name")
+            model_name = str(model_name or name_from_kwargs or "")
+            path = str(model_path or "")
+
+            if not path and not model_name:
+                logger.error("save_model 需要提供 model_path 或 kwargs['model_name']")
+                return False
+
+            target_id = path or model_name
             logger.info(f"保存模型到: {target_id}")
 
             persistence = self.persistence or self._create_persistence()
@@ -2185,7 +2351,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
                 gating_network_config={
                     "hidden_dims": getattr(self.config, "gating_hidden_dims", [])
                 },
-                expert_configs={"hidden_dims": getattr(self.config, "expert_hidden_dims", [])},
+                expert_configs={
+                    "default": {"hidden_dims": getattr(self.config, "expert_hidden_dims", [])}
+                },
                 coordinator_config={"trainer_id": self.trader_id or "moe_trainer"},
                 training_mode="joint",
                 joint_training_epochs=int(getattr(self.config, "epochs", 0) or 0),
@@ -2206,8 +2374,9 @@ class MoETrainingEngine(UnifiedTrainingEngine):
             )
 
             self.moe_coordinator = coordinator
-            return saved_path
+            logger.info(f"模型已保存到: {saved_path}")
+            return True
 
         except Exception as e:
             logger.error(f"模型保存失败: {e!s}")
-            raise
+            return False

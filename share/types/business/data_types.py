@@ -29,6 +29,7 @@ class DataType(Enum):
 
     # 基金相关数据
     FUND_DATA = "fund_data"  # 基金数据（统一类型）
+    ENHANCED_MONEY_FLOW = "enhanced_money_flow"  # Enhanced money flow data
 
     # 指数相关数据
     INDEX_DAILY = "index_daily"  # 指数日线数据
@@ -77,6 +78,7 @@ class DataType(Enum):
             cls.FUND_DATA,
             cls.DRAGON_TIGER_LIST,
             cls.INSTITUTIONAL_FLOW,
+            cls.ENHANCED_MONEY_FLOW,
         ]
 
     @classmethod
@@ -237,11 +239,19 @@ class ValidationIssue:
     用于描述数据验证过程中发现的问题
     """
 
-    level: str  # ValidationSeverity的值
-    category: str
+    # 统一口径（SSOT）：
+    # - 生产链路大量使用 severity/message/file_path/details（zinfra/zservices）
+    # - 部分 handler 期望 issue.level.value 与 issue.category（迁移期兼容）
+    severity: ValidationSeverity
     message: str
     file_path: str | None = None
     details: dict[str, Any] | None = None
+    category: str = "validation"
+
+    @property
+    def level(self) -> ValidationSeverity:
+        """兼容属性：旧 handler 使用 issue.level.value。"""
+        return self.severity
 
 
 @dataclass
@@ -251,24 +261,33 @@ class ValidationReport:
     用于汇总数据验证的结果和统计信息
     """
 
-    total_files: int
-    passed_files: int
-    warning_files: int
-    error_files: int
-    issues: list[ValidationIssue]
-    summary: dict[str, Any]
+    # 统一口径（SSOT）：先满足核心链路的计数与 issues，再提供可选 summary/is_valid
+    total_files: int = 0
+    passed_files: int = 0
+    warning_files: int = 0
+    error_files: int = 0
+    issues: list[ValidationIssue] = field(default_factory=list)
+    # 兼容：历史/迁移期代码存在 6 参位置调用（最后一个是 success_rate）
+    success_rate: float = 0.0
+    # 兼容：一些实现会在 report 中带上结构化摘要（例如耗时、hash、shape 等）
+    summary: dict[str, Any] = field(default_factory=dict)
+    # 兼容：部分实现直接给 is_valid（否则按计数推导）
     is_valid: bool | None = None
+    # 兼容：部分实现显式传 quality_score（否则按 success_rate 推导）
     quality_score: float | None = None
 
     def __post_init__(self):
         """初始化后处理"""
-        if self.is_valid is None:
-            self.is_valid = self.error_files == 0
+        if self.total_files > 0:
+            self.success_rate = self.passed_files / self.total_files
+        else:
+            self.success_rate = 0.0
+
         if self.quality_score is None:
-            if self.total_files > 0:
-                self.quality_score = (self.passed_files / self.total_files) * 100
-            else:
-                self.quality_score = 100.0
+            self.quality_score = self.success_rate * 100.0
+
+        if self.is_valid is None:
+            self.is_valid = self.error_files == 0 and self.total_files > 0
 
     @property
     def has_errors(self) -> bool:
@@ -281,11 +300,12 @@ class ValidationReport:
         return self.warning_files > 0
 
     @property
-    def success_rate(self) -> float:
-        """成功率(兼容字段)."""
-        if self.total_files <= 0:
-            return 0.0
-        return self.passed_files / self.total_files
+    def summary_text(self) -> str:
+        """兼容属性：返回文本摘要（避免与 summary dict 同名冲突）。"""
+        return (
+            f"total={self.total_files}, passed={self.passed_files}, "
+            f"warnings={self.warning_files}, errors={self.error_files}"
+        )
 
 
 # 数据下载状态枚举
@@ -407,6 +427,7 @@ class DataStatusLevel(Enum):
     COMPLETE = "complete"  # 完整
     PARTIAL = "partial"  # 部分
     MISSING = "missing"  # 缺失
+    UNKNOWN = "unknown"  # 未知/无法判定
     ERROR = "error"  # 错误
 
 

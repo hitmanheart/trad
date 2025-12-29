@@ -295,7 +295,7 @@ class FileSystemModelPersistence(IModelPersistence):
         filter_criteria: dict[str, Any] | None = None,
     ) -> dict[str, dict[str, Any]]:
         """列出所有模型"""
-        models = {}
+        models: dict[str, dict[str, Any]] = {}
         metadata_dir = self.base_dir / "metadata"
 
         if not metadata_dir.exists():
@@ -343,3 +343,61 @@ class FileSystemModelPersistence(IModelPersistence):
         except Exception as e:
             logger.error(f"读取模型元数据失败 {model_id}: {e}")
             raise ModelPersistenceError(f"读取模型元数据失败: {e}") from e
+
+    def get_metadata(self, model_id: str) -> dict[str, Any]:
+        """获取模型元数据（IModelPersistence 接口实现）"""
+        return self.get_model_metadata(model_id)
+
+    def update_metadata(self, model_id: str, metadata: dict[str, Any]) -> None:
+        """更新模型元数据（IModelPersistence 接口实现）"""
+        metadata_path = self._get_metadata_path(model_id)
+        if not metadata_path.exists():
+            raise ModelNotFoundError(f"模型元数据不存在: {model_id}")
+
+        try:
+            current = self.get_model_metadata(model_id)
+            current.update(metadata)
+            current["updated_at"] = datetime.now().isoformat()
+            with open(metadata_path, "w", encoding="utf-8") as f:
+                json.dump(current, f, ensure_ascii=False, indent=2)
+        except ModelNotFoundError:
+            raise
+        except Exception as e:
+            raise ModelPersistenceError(f"元数据更新失败: {e}") from e
+
+    def get_model_versions(self, base_model_id: str) -> dict[str, dict[str, Any]]:
+        """获取模型的所有版本（IModelPersistence 接口实现）"""
+        versions: dict[str, dict[str, Any]] = {}
+        metadata_dir = self.base_dir / "metadata"
+        if not metadata_dir.exists():
+            return versions
+
+        pattern = f"{base_model_id}*.json"
+        for metadata_file in metadata_dir.glob(pattern):
+            model_id = metadata_file.stem
+            try:
+                versions[model_id] = self.get_model_metadata(model_id)
+            except Exception as e:
+                logger.warning(f"读取模型版本元数据失败 {metadata_file}: {e}")
+        return versions
+
+    def cleanup_old_versions(self, base_model_id: str, keep_count: int = 5) -> int:
+        """清理旧版本模型（IModelPersistence 接口实现）"""
+        versions = self.get_model_versions(base_model_id)
+        if len(versions) <= keep_count:
+            return 0
+
+        def _sort_key(item: tuple[str, dict[str, Any]]) -> str:
+            meta = item[1]
+            # 优先使用 updated_at，其次 created_at；两者皆无则空串
+            return str(meta.get("updated_at") or meta.get("created_at") or "")
+
+        sorted_versions = sorted(versions.items(), key=_sort_key, reverse=True)
+        deleted_count = 0
+        for model_id, _ in sorted_versions[keep_count:]:
+            try:
+                if self.delete_model(model_id):
+                    deleted_count += 1
+            except Exception as e:
+                logger.warning(f"清理模型版本 {model_id} 失败: {e}")
+        return deleted_count

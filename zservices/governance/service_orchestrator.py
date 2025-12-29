@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from threading import Event, Lock, Thread
-from typing import Any
+from typing import Any, TypeAlias, TypedDict
 
 from config.unified_config import UnifiedConfigManager
 from zinfra.base.audit import audit_logger, generate_trace_id
@@ -28,7 +28,16 @@ from zservices.governance.service_base import ServiceHealthStatus
 from zservices.governance.service_factory import ServiceGovernanceFactory
 
 # 使用接口中定义的 ServiceState
-ServiceState = IServiceState
+ServiceState: TypeAlias = IServiceState
+
+
+class OrchestrationMetrics(TypedDict):
+    total_tasks: int
+    completed_tasks: int
+    failed_tasks: int
+    services_managed: int
+    last_orchestration_time: datetime | None
+    average_task_duration: float
 
 
 class OrchestrationAction(Enum):
@@ -147,7 +156,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
             )
 
         # 编排指标
-        self._orchestration_metrics = {
+        self._orchestration_metrics: OrchestrationMetrics = {
             "total_tasks": 0,
             "completed_tasks": 0,
             "failed_tasks": 0,
@@ -913,7 +922,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
         task_id = self._generate_task_id()
 
         # 构建基础元数据
-        metadata = {}
+        metadata: dict[str, Any] = {}
         if force:
             metadata["force"] = force
         if wait_for_dependencies is not None:
@@ -949,7 +958,7 @@ class ServiceOrchestrator(IServiceOrchestrator):
             self._task_queue.append(task)
 
         # 记录审计日志
-        audit_data = {
+        audit_data: dict[str, Any] = {
             "service_name": service_name,
             "task_id": task_id,
         }

@@ -69,6 +69,7 @@ class TraderType(Enum):
     TREND = "trend"  # 趋势型交易员
     OPPORTUNISTIC = "opportunistic"  # 机会型交易员
     EXPLORER = "explorer"  # 探索型交易员
+    RL = "rl"  # 强化学习型（性能/演示用）
 
     def __str__(self) -> str:
         return self.value

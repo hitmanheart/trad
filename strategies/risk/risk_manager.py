@@ -53,11 +53,11 @@ class RiskManager:
             self.optimizer = None
 
         self.original_risk_params = self.config.copy()
-        self.risk_params = {}
-        self.trader_performance = {}
+        self.risk_params: dict[str, Any] = {}
+        self.trader_performance: dict[str, dict[str, Any]] = {}
         self.portfolio_risk_score = 0.0
-        self.asset_specific_risk = {}
-        self.risk_budget = {}
+        self.asset_specific_risk: dict[str, Any] = {}
+        self.risk_budget: dict[str, float] = {}
         self.current_sharpe_ratio = 0.0
         self.current_max_drawdown = 0.0
         self.current_cvar = 0.0
@@ -204,6 +204,36 @@ class RiskManager:
             params["max_position_size"] = self.risk_budget[trader_id]
         return params
 
+    def get_base_thresholds(self) -> dict[str, float]:
+        """返回基础风险阈值（供阈值映射器/训练域使用的只读视图）。
+
+        说明：
+        - 该方法不引入任何新业务规则，仅暴露当前 RiskManager 持有的阈值事实；
+        - 若配置中缺失对应字段，返回 0.0（调用方可自行做降级/默认）。
+        """
+        keys = ("var_max", "cvar_max", "single_name_max", "volatility_target")
+        out: dict[str, float] = {}
+        for key in keys:
+            raw = self.config.get(key, self.risk_params.get(key, 0.0))
+            try:
+                out[key] = float(raw)
+            except Exception:
+                out[key] = 0.0
+        return out
+
+    def get_risk_report(self) -> dict[str, Any]:
+        """返回当前风险状态报告（对外只读聚合）。
+
+        说明：仅聚合现有字段，避免多处重复拼装导致口径漂移。
+        """
+        return {
+            "risk_parameters": self.get_base_thresholds(),
+            "portfolio_risk_score": float(getattr(self, "portfolio_risk_score", 0.0)),
+            "current_sharpe_ratio": float(getattr(self, "current_sharpe_ratio", 0.0)),
+            "current_max_drawdown": float(getattr(self, "current_max_drawdown", 0.0)),
+            "current_cvar": float(getattr(self, "current_cvar", 0.0)),
+        }
+
     @exception_handler(
         "set_asset_specific_risk",
         "risk_manager",
@@ -339,21 +369,23 @@ class RiskManager:
     )
     def _check_portfolio_risk_limits(self, portfolio: dict) -> dict[str, Any]:
         """检查组合风险限制"""
-        result = {
+        breaches: list[dict[str, Any]] = []
+        details: dict[str, Any] = {"breaches": breaches}
+        result: dict[str, Any] = {
             "is_compliant": True,
             "message": "组合风险限制检查通过",
-            "details": {"breaches": []},
+            "details": details,
         }
 
         risk_score = self._update_portfolio_risk_score(portfolio)
         risk_limit = self.config.get("portfolio_risk_limit", 0.15)
-        result["details"]["risk_score"] = risk_score
-        result["details"]["risk_limit"] = risk_limit
+        details["risk_score"] = risk_score
+        details["risk_limit"] = risk_limit
 
         if risk_score > risk_limit:
             result["is_compliant"] = False
             result["message"] = "组合风险评分超过限制"
-            result["details"]["breaches"].append(
+            breaches.append(
                 {"type": "portfolio_risk_score", "value": risk_score, "limit": risk_limit},
             )
 
@@ -365,7 +397,7 @@ class RiskManager:
                 if position_weight > max_position_size:
                     result["is_compliant"] = False
                     result["message"] = "组合风险限制检查失败"
-                    result["details"]["breaches"].append(
+                    breaches.append(
                         {
                             "type": "asset_position_size",
                             "asset_id": asset_id,
@@ -681,11 +713,19 @@ class RiskManager:
 
             # 记录审计日志
             if hasattr(self, "audit_logger") and self.audit_logger:
-                self.audit_logger.log_risk_assessment(
-                    assessment_type="institutional_flow",
-                    risk_score=risk_assessment["risk_score"],
-                    adjustments=risk_adjustments,
-                )
+                try:
+                    self.audit_logger.info(
+                        json.dumps(
+                            {
+                                "assessment_type": "institutional_flow",
+                                "risk_score": risk_assessment.get("risk_score", 0.0),
+                                "adjustments": risk_adjustments,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    )
+                except Exception:
+                    self.audit_logger.info("institutional_flow risk assessment recorded")
 
             self.logger.info(f"机构资金流风险评估完成，风险等级: {risk_level}")
             return risk_assessment

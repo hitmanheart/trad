@@ -352,6 +352,10 @@ vader_lexicon.zip
 !examples/**
 !trad_data/metadata/
 !trad_data/metadata/**
+# Metadata runtime caches (generated; do not track)
+trad_data/metadata/**/cache.json
+trad_data/metadata/**/cache.json.bak
+trad_data/metadata/**/.cache.json.*.tmp
 !news/config/
 !news/config/**
 !templates/

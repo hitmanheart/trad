@@ -67,7 +67,7 @@ class MetaManagerFactory:
     _instances: dict[str, DataMetaManager] = {}
 
     @classmethod
-    def get_manager(cls, data_type: str) -> DataMetaManager | None:
+    def get_manager(cls, data_type: str | DataType) -> DataMetaManager | None:
         """获取指定数据类型的元数据管理器实例
 
         Args:

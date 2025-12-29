@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
+from typing import Any, cast
 
 import pandas as pd
 
@@ -43,6 +44,8 @@ class BaseDataInterface(ABC):
 
 
 class StandardDataFormat:
+    DRAGON_TIGER_LIST: dict[str, str] | list[str] = {}
+    ENHANCED_MONEY_FLOW: dict[str, str] | list[str] = {}
     """标准数据格式定义
     说明：为保证导入稳定，这里提供轻量实现以避免对其他模块的强依赖。
     提供的静态方法与原接口保持一致，返回值尽量简单但足够安全。
@@ -199,24 +202,26 @@ class DataQualityStandards:
         return True
 
     @staticmethod
-    def validate_share_capital_data(df: pd.DataFrame) -> dict:
+    def validate_share_capital_data(df: pd.DataFrame) -> dict[str, Any]:
         """验证股本数据质量
         Args:
             df: 股本数据DataFrame
         Returns:
             dict: 包含验证结果和详细信息的字典
         """
-        result = {
+        issues: list[str] = []
+        warnings: list[str] = []
+        result: dict[str, Any] = {
             "is_valid": True,
             "quality_score": 0.0,
-            "issues": [],
-            "warnings": [],
+            "issues": issues,
+            "warnings": warnings,
             "statistics": {},
         }
 
         if df is None or not isinstance(df, pd.DataFrame) or df.empty:
             result["is_valid"] = False
-            result["issues"].append("数据为空或格式错误")
+            issues.append("数据为空或格式错误")
             return result
 
         total_checks = 0
@@ -229,7 +234,7 @@ class DataQualityStandards:
             if field in df.columns and not df[field].isna().all():
                 passed_checks += 1
             else:
-                result["issues"].append(f"缺少必要字段: {field}")
+                issues.append(f"缺少必要字段: {field}")
 
         # 2. 检查股本字段存在性和合理性
         share_fields = ["total_shares", "float_shares"]
@@ -249,17 +254,17 @@ class DataQualityStandards:
                         max_val = series.max()
 
                         if min_val < DataQualityStandards.MIN_SHARE_VALUE:
-                            result["warnings"].append(f"{field}存在异常小值: {min_val}")
+                            warnings.append(f"{field}存在异常小值: {min_val}")
 
                         if max_val > DataQualityStandards.MAX_SHARE_VALUE:
-                            result["warnings"].append(f"{field}存在异常大值: {max_val}")
+                            warnings.append(f"{field}存在异常大值: {max_val}")
 
                         # 检查缺失率
-                        missing_ratio = df[field].isna().sum() / len(df)
+                        missing_ratio: float = float(cast(Any, df[field].isna().sum())) / float(len(df))
                         if missing_ratio > DataQualityStandards.SHARE_CAPITAL_MISSING_TOLERANCE:
-                            result["warnings"].append(f"{field}缺失率过高: {missing_ratio:.1%}")
+                            warnings.append(f"{field}缺失率过高: {missing_ratio:.1%}")
         else:
-            result["warnings"].append("未找到股本相关字段")
+            warnings.append("未找到股本相关字段")
 
         # 3. 检查市值字段
         market_value_fields = ["total_market_value", "float_market_value"]
@@ -276,46 +281,50 @@ class DataQualityStandards:
                     max_val = series.max()
 
                     if min_val < DataQualityStandards.MIN_MARKET_VALUE:
-                        result["warnings"].append(f"{field}存在异常小值: {min_val}")
+                        warnings.append(f"{field}存在异常小值: {min_val}")
 
                     if max_val > DataQualityStandards.MAX_MARKET_VALUE:
-                        result["warnings"].append(f"{field}存在异常大值: {max_val}")
+                        warnings.append(f"{field}存在异常大值: {max_val}")
 
         # 4. 检查数据逻辑一致性
         if "total_shares" in df.columns and "float_shares" in df.columns:
             total_checks += 1
             # 流通股本应该小于等于总股本
-            valid_ratio = (df["float_shares"] <= df["total_shares"]).sum() / len(df)
+            valid_ratio: float = float(cast(Any, (df["float_shares"] <= df["total_shares"]).sum())) / float(len(df))
             if valid_ratio > 0.95:  # 95%以上的数据应该满足逻辑
                 passed_checks += 1
             else:
-                result["issues"].append(f"流通股本大于总股本的比例过高: {1 - valid_ratio:.1%}")
+                issues.append(f"流通股本大于总股本的比例过高: {1 - valid_ratio:.1%}")
 
         if "total_market_value" in df.columns and "float_market_value" in df.columns:
             total_checks += 1
             # 流通市值应该小于等于总市值
-            valid_ratio = (df["float_market_value"] <= df["total_market_value"]).sum() / len(df)
-            if valid_ratio > 0.95:
+            mv_valid_ratio: float = float(
+                cast(Any, (df["float_market_value"] <= df["total_market_value"]).sum())
+            ) / float(len(df))
+            if mv_valid_ratio > 0.95:
                 passed_checks += 1
             else:
-                result["issues"].append(f"流通市值大于总市值的比例过高: {1 - valid_ratio:.1%}")
+                issues.append(f"流通市值大于总市值的比例过高: {1 - mv_valid_ratio:.1%}")
 
         # 5. 检查日期格式
         if "date" in df.columns:
             total_checks += 1
             try:
-                pd.to_datetime(
-                    df["date"].dropna().iloc[0] if len(df["date"].dropna()) > 0 else None,
-                )
+                date_series = df["date"].dropna()
+                if len(date_series) > 0:
+                    pd.to_datetime(date_series.iloc[0])
+                else:
+                    raise TypeError("date column is empty")
                 passed_checks += 1
             except (ValueError, IndexError, TypeError):
-                result["issues"].append("日期格式错误")
+                issues.append("日期格式错误")
 
         # 计算质量评分
         result["quality_score"] = passed_checks / total_checks if total_checks > 0 else 0.0
 
         # 如果有严重问题，标记为无效
-        if len(result["issues"]) > 0:
+        if len(issues) > 0:
             result["is_valid"] = False
 
         # 统计信息
@@ -323,8 +332,8 @@ class DataQualityStandards:
             "total_records": len(df),
             "total_checks": total_checks,
             "passed_checks": passed_checks,
-            "issues_count": len(result["issues"]),
-            "warnings_count": len(result["warnings"]),
+            "issues_count": len(issues),
+            "warnings_count": len(warnings),
         }
 
         return result

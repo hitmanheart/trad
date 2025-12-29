@@ -23,7 +23,7 @@ class SafeCommitExecutor:
 
     def check_prerequisites(self) -> dict[str, Any]:
         """Check execution prerequisites"""
-        result = {
+        result: dict[str, Any] = {
             "success": True,
             "errors": [],
             "warnings": [],
@@ -115,7 +115,7 @@ class SafeCommitExecutor:
 
     def _check_file_encoding(self, files: list[str]) -> list[str]:
         """Check file encoding"""
-        issues = []
+        issues: list[str] = []
 
         # Only check Python files
         python_files = [f for f in files if f.endswith(".py")]
@@ -180,7 +180,7 @@ class SafeCommitExecutor:
 
     def execute_commit(self, message: str, force: bool = False) -> dict[str, Any]:
         """Execute safe commit"""
-        result = {
+        result: dict[str, Any] = {
             "success": False,
             "message": "",
             "commit_hash": "",
@@ -242,7 +242,7 @@ class SafeCommitExecutor:
 
     def execute_with_powershell(self, message: str) -> dict[str, Any]:
         """使用PowerShell脚本执行提交"""
-        result = {
+        result: dict[str, Any] = {
             "success": False,
             "message": "",
             "errors": [],
@@ -285,7 +285,7 @@ class SafeCommitExecutor:
 
     def execute_with_python_native(self, message: str) -> dict[str, Any]:
         """使用Python原生方法执行编码安全提交"""
-        result = {
+        result: dict[str, Any] = {
             "success": False,
             "message": "",
             "errors": [],
@@ -341,7 +341,7 @@ class SafeCommitExecutor:
 
     def _setup_git_encoding_config(self) -> dict[str, Any]:
         """设置Git编码配置"""
-        result = {"success": True, "errors": [], "configs_set": []}
+        result: dict[str, Any] = {"success": True, "errors": [], "configs_set": []}
 
         # Git编码配置项
         git_configs = {
@@ -382,7 +382,7 @@ class SafeCommitExecutor:
 
     def _check_encoding_safety(self, staged_files: list[str]) -> dict[str, Any]:
         """检查文件编码安全性"""
-        result = {
+        result: dict[str, Any] = {
             "success": True,
             "errors": [],
             "warnings": [],
@@ -437,7 +437,7 @@ class SafeCommitExecutor:
 
     def _validate_staged_content_native(self, staged_files: list[str]) -> dict[str, Any]:
         """验证暂存区内容（Python原生实现）"""
-        result = {
+        result: dict[str, Any] = {
             "success": True,
             "warnings": [],
             "non_ascii_files": [],
@@ -476,7 +476,7 @@ class SafeCommitExecutor:
 
     def _execute_git_commit_native(self, message: str) -> dict[str, Any]:
         """执行Git提交（Python原生实现）"""
-        result = {"success": False, "errors": [], "commit_hash": ""}
+        result: dict[str, Any] = {"success": False, "errors": [], "commit_hash": ""}
 
         try:
             # 确保提交信息是UTF-8编码
@@ -524,7 +524,7 @@ class SafeCommitExecutor:
 
     def validate_staged_content(self) -> dict[str, Any]:
         """验证暂存区内容"""
-        result = {
+        result: dict[str, Any] = {
             "success": True,
             "files_checked": 0,
             "encoding_issues": [],

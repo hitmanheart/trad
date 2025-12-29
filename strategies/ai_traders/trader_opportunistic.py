@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """OpportunisticTrader simplified implementation for training/eval contracts."""
 
 from __future__ import annotations
@@ -34,29 +33,15 @@ class OpportunisticTrader:
         self.performance_metrics: dict[str, Any] = {}
         self.models: dict[str, Any] = {}
 
-    # 数据加载器获取：优先统一管理器，失败降级本地工厂
+    # 数据加载器获取：训练域（strategies.ai_traders）禁止依赖 zinfra/config/trad_data 等基础设施。
+    # 规则：必须通过构造参数注入 data_loader；本类不再进行“隐式回退导入”。
     @property
     def data_loader(self):
         if self._data_loader is None:
-            try:
-                from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager
-
-                manager = get_unified_data_manager()
-                if manager is not None:
-                    self._data_loader = manager.get_loader()
-            except Exception:
-                self._data_loader = None
-
-            if self._data_loader is None:
-                try:
-                    from zinfra.persistence.data_loader_factory import get_data_loader_factory
-
-                    factory = get_data_loader_factory()
-                    self._data_loader = factory.get_loader(singleton=True, source="local")
-                except Exception as exc:  # pragma: no cover
-                    raise ValueError(
-                        "OpportunisticTrader.data_loader is not injected; pass `data_loader=` when constructing the trader."
-                    ) from exc
+            raise ValueError(
+                "OpportunisticTrader.data_loader 未注入：请在构造时传入 `data_loader=`，"
+                "或在调用 `train()`/`predict()` 时显式传入 `data=`。"
+            )
         return self._data_loader
 
     # 训练：记录简单统计，标记训练完成

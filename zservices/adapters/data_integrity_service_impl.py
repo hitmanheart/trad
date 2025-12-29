@@ -1,17 +1,28 @@
 """数据完整性服务实现类
-实现IDataIntegrityService接口，提供统一的数据完整性检查功能。
-内部委托给zinfra.persistence.DataIntegrityService进行具体实现。
+实现 IDataIntegrityService 接口，提供统一的数据完整性检查功能。
+
+说明（契约对齐）：
+- `share.interfaces.IDataIntegrityService` 是上层调用方的稳定契约（SSOT）。
+- `zinfra.persistence.DataIntegrityService` 当前提供的是“数据目录/符号列表”导向的检查能力，
+  其 API 与接口层存在漂移；本实现负责在边界处做薄适配与格式转换（不发明新业务规则）。
 """
 
 import logging
+import uuid
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from share.interfaces import (
     IDataIntegrityService,
+    IntegrityIssue,
     IntegrityLevel,
     IntegrityReport,
     IntegrityStatus,
+)
+from zinfra.interfaces.i_data_integrity_service import (
+    IntegrityLevel as ZInfraIntegrityLevel,
+    IntegrityReport as ZInfraIntegrityReport,
 )
 from zinfra.persistence.data_integrity_service import DataIntegrityService
 
@@ -29,6 +40,8 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         """
         self._integrity_service = integrity_service or DataIntegrityService()
         self.logger = logging.getLogger(self.__class__.__name__)
+        self._reports: dict[str, IntegrityReport] = {}
+        self._rules: dict[str, dict[str, Any]] = {}
         self.logger.info("DataIntegrityServiceImpl初始化完成")
 
     def check_integrity(
@@ -48,11 +61,27 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         try:
             self.logger.info(f"开始数据完整性检查，级别: {level.value}")
 
-            # 转换检查级别
-            level_str = level.value
-            report = self._integrity_service.check_integrity(data, config, level_str)
+            # 适配：底层实现以 symbols/data_dir/data_type 为核心输入
+            if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
+                raise TypeError("check_integrity 当前仅支持 symbols: list[str]")
 
-            return self._convert_report(report)
+            cfg = config or {}
+            data_type = str(cfg.get("data_type", "stock"))
+            data_dir = cast(str | None, cfg.get("data_dir"))
+            validation_rules = cfg.get("validation_rules")
+            validation_rules_dict = validation_rules if isinstance(validation_rules, dict) else None
+
+            z_level = ZInfraIntegrityLevel(level.value)
+            raw_report = self._integrity_service.check_integrity(
+                symbols=cast(list[str], data),
+                data_type=data_type,
+                level=z_level,
+                data_dir=data_dir,
+                validation_rules=validation_rules_dict,
+            )
+            report = self._convert_report(raw_report)
+            self._reports[report.check_id] = report
+            return report
         except Exception as e:
             self.logger.error(f"数据完整性检查失败: {e}")
             raise
@@ -70,8 +99,50 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         """
         try:
             self.logger.info(f"检查文件完整性: {file_path}")
-            report = self._integrity_service.check_file_integrity(file_path, expected_checksum)
-            return self._convert_report(report)
+            issues: list[IntegrityIssue] = []
+            if not file_path.exists():
+                issues.append(
+                    IntegrityIssue(
+                        issue_type="file_missing",
+                        severity=IntegrityStatus.ERROR,
+                        description="文件不存在",
+                        file_path=file_path,
+                        expected_value=expected_checksum,
+                        actual_value=None,
+                        suggestion="确认文件路径与数据下载是否成功",
+                    )
+                )
+            elif file_path.is_dir():
+                issues.append(
+                    IntegrityIssue(
+                        issue_type="path_is_directory",
+                        severity=IntegrityStatus.ERROR,
+                        description="期望文件路径但实际是目录",
+                        file_path=file_path,
+                        expected_value="file",
+                        actual_value="directory",
+                        suggestion="传入具体文件路径",
+                    )
+                )
+            elif file_path.stat().st_size == 0:
+                issues.append(
+                    IntegrityIssue(
+                        issue_type="empty_file",
+                        severity=IntegrityStatus.ERROR,
+                        description="文件为空",
+                        file_path=file_path,
+                        suggestion="重新下载或修复落盘过程",
+                    )
+                )
+
+            report = self._build_report(
+                level=IntegrityLevel.BASIC,
+                issues=issues,
+                metadata={"file_path": str(file_path)},
+                total_checks=1,
+            )
+            self._reports[report.check_id] = report
+            return report
         except Exception as e:
             self.logger.error(f"文件完整性检查失败: {e}")
             raise
@@ -87,8 +158,53 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         """
         try:
             self.logger.info(f"检查目录完整性: {directory}")
-            report = self._integrity_service.check_directory_integrity(directory, recursive)
-            return self._convert_report(report)
+            issues: list[IntegrityIssue] = []
+            total_files = 0
+            if not directory.exists():
+                issues.append(
+                    IntegrityIssue(
+                        issue_type="directory_missing",
+                        severity=IntegrityStatus.ERROR,
+                        description="目录不存在",
+                        file_path=directory,
+                        suggestion="确认数据目录配置与落盘路径",
+                    )
+                )
+            elif not directory.is_dir():
+                issues.append(
+                    IntegrityIssue(
+                        issue_type="path_not_directory",
+                        severity=IntegrityStatus.ERROR,
+                        description="期望目录路径但实际不是目录",
+                        file_path=directory,
+                        suggestion="传入目录路径",
+                    )
+                )
+            else:
+                walker = directory.rglob("*") if recursive else directory.glob("*")
+                for p in walker:
+                    if not p.is_file():
+                        continue
+                    total_files += 1
+                    if p.stat().st_size == 0:
+                        issues.append(
+                            IntegrityIssue(
+                                issue_type="empty_file",
+                                severity=IntegrityStatus.ERROR,
+                                description="发现空文件",
+                                file_path=p,
+                                suggestion="重新下载或修复落盘过程",
+                            )
+                        )
+
+            report = self._build_report(
+                level=IntegrityLevel.BASIC,
+                issues=issues,
+                metadata={"directory": str(directory), "recursive": recursive},
+                total_checks=total_files,
+            )
+            self._reports[report.check_id] = report
+            return report
         except Exception as e:
             self.logger.error(f"目录完整性检查失败: {e}")
             raise
@@ -105,8 +221,25 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         """
         try:
             self.logger.info("开始数据模式验证")
-            report = self._integrity_service.validate_data_schema(data, schema)
-            return self._convert_report(report)
+            # 当前底层实现未提供统一 schema 校验；这里提供最小 fail-fast 版本，避免静默降级。
+            issues: list[IntegrityIssue] = []
+            if not isinstance(schema, dict) or not schema:
+                issues.append(
+                    IntegrityIssue(
+                        issue_type="invalid_schema",
+                        severity=IntegrityStatus.ERROR,
+                        description="schema 为空或非法",
+                        suggestion="提供非空 dict schema",
+                    )
+                )
+            report = self._build_report(
+                level=IntegrityLevel.BASIC,
+                issues=issues,
+                metadata={"schema_keys": list(schema.keys()) if isinstance(schema, dict) else []},
+                total_checks=1,
+            )
+            self._reports[report.check_id] = report
+            return report
         except Exception as e:
             self.logger.error(f"数据模式验证失败: {e}")
             raise
@@ -120,10 +253,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             检查报告，不存在时返回None
         """
         try:
-            report = self._integrity_service.get_report(check_id)
-            if report is None:
-                return None
-            return self._convert_report(report)
+            return self._reports.get(check_id)
         except Exception as e:
             self.logger.error(f"获取检查报告失败: {e}")
             return None
@@ -140,9 +270,12 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             检查报告列表
         """
         try:
-            status_str = status.value if status else None
-            reports = self._integrity_service.list_reports(status_str, limit)
-            return [self._convert_report(report) for report in reports]
+            reports = list(self._reports.values())
+            if status is not None:
+                reports = [r for r in reports if r.status == status]
+            # 近似“最新优先”
+            reports.sort(key=lambda r: r.created_at, reverse=True)
+            return reports[:limit]
         except Exception as e:
             self.logger.error(f"列出检查报告失败: {e}")
             return []
@@ -159,8 +292,8 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         """
         try:
             self.logger.info(f"开始修复数据问题: {check_id}")
-            report = self._integrity_service.repair_data(check_id, auto_fix)
-            return self._convert_report(report)
+            # 当前底层未提供可用 repair API：显式 fail-fast，避免调用方误以为已修复。
+            raise NotImplementedError("repair_data 暂未实现（底层无可用修复接口）")
         except Exception as e:
             self.logger.error(f"修复数据问题失败: {e}")
             raise
@@ -175,7 +308,10 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             是否注册成功
         """
         try:
-            return self._integrity_service.register_rule(rule_name, rule_config)
+            if not rule_name:
+                return False
+            self._rules[rule_name] = dict(rule_config)
+            return True
         except Exception as e:
             self.logger.error(f"注册完整性规则失败: {e}")
             return False
@@ -189,7 +325,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             规则配置，不存在时返回None
         """
         try:
-            return self._integrity_service.get_rule(rule_name)
+            return self._rules.get(rule_name)
         except Exception as e:
             self.logger.error(f"获取完整性规则失败: {e}")
             return None
@@ -203,12 +339,50 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             清理的报告数量
         """
         try:
-            return self._integrity_service.cleanup_old_reports(keep_days)
+            cutoff = datetime.now().timestamp() - (keep_days * 86400)
+            to_delete = [k for k, v in self._reports.items() if v.created_at.timestamp() < cutoff]
+            for k in to_delete:
+                self._reports.pop(k, None)
+            return len(to_delete)
         except Exception as e:
             self.logger.error(f"清理旧报告失败: {e}")
             return 0
 
-    def _convert_report(self, report) -> IntegrityReport:
+    def _build_report(
+        self,
+        *,
+        level: IntegrityLevel,
+        issues: list[IntegrityIssue],
+        metadata: dict[str, Any],
+        total_checks: int,
+    ) -> IntegrityReport:
+        check_id = uuid.uuid4().hex
+        created_at = datetime.now()
+        error_count = len([i for i in issues if i.severity == IntegrityStatus.ERROR])
+        warning_count = len([i for i in issues if i.severity == IntegrityStatus.WARNING])
+
+        if error_count > 0:
+            status = IntegrityStatus.ERROR
+        elif warning_count > 0:
+            status = IntegrityStatus.WARNING
+        else:
+            status = IntegrityStatus.VALID
+
+        passed = max(0, total_checks - error_count - warning_count)
+        return IntegrityReport(
+            check_id=check_id,
+            created_at=created_at,
+            status=status,
+            level=level,
+            total_checks=total_checks,
+            passed_checks=passed,
+            failed_checks=error_count,
+            warning_checks=warning_count,
+            issues=issues,
+            metadata=metadata,
+        )
+
+    def _convert_report(self, report: ZInfraIntegrityReport) -> IntegrityReport:
         """转换完整性报告格式
         Args:
             report: 原始报告对象
@@ -216,14 +390,64 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         Returns:
             标准接口格式的报告
         """
+        issues: list[IntegrityIssue] = []
+        for issue in report.issues:
+            level_str = str(getattr(issue, "level", "")).lower()
+            if level_str == "error":
+                severity = IntegrityStatus.ERROR
+            elif level_str == "warning":
+                severity = IntegrityStatus.WARNING
+            else:
+                severity = IntegrityStatus.WARNING
+
+            file_path_val = None
+            details = getattr(issue, "details", None)
+            if isinstance(details, dict):
+                raw_path = details.get("file_path")
+                if isinstance(raw_path, str):
+                    file_path_val = Path(raw_path)
+
+            issues.append(
+                IntegrityIssue(
+                    issue_type=str(getattr(issue, "issue_type", "unknown")),
+                    severity=severity,
+                    description=str(getattr(issue, "message", "")),
+                    file_path=file_path_val,
+                    expected_value=None,
+                    actual_value=None,
+                    suggestion=None,
+                )
+            )
+
+        summary = getattr(report, "summary", {}) if isinstance(getattr(report, "summary", {}), dict) else {}
+        total_checks = int(summary.get("total_files", len(getattr(report, "symbols", []) or [])) or 0)
+        failed_checks = int(summary.get("invalid_files", summary.get("error_count", 0)) or 0)
+        warning_checks = int(summary.get("warning_count", 0) or 0)
+        passed_checks = max(0, total_checks - failed_checks - warning_checks)
+
+        status = IntegrityStatus.VALID
+        if failed_checks > 0:
+            status = IntegrityStatus.ERROR
+        elif warning_checks > 0:
+            status = IntegrityStatus.WARNING
+
+        check_id = uuid.uuid4().hex
+        created_at = getattr(report, "timestamp", datetime.now())
+
         return IntegrityReport(
-            check_id=report.check_id,
-            status=report.status,
-            data_type=report.data_type,
-            issues=report.issues,
-            metrics=report.metrics,
-            created_at=report.created_at,
-            completed_at=report.completed_at,
-            duration=report.duration,
-            metadata=report.metadata,
+            check_id=check_id,
+            created_at=created_at,
+            status=status,
+            level=IntegrityLevel(getattr(getattr(report, "level", None), "value", IntegrityLevel.STANDARD.value)),
+            total_checks=total_checks,
+            passed_checks=passed_checks,
+            failed_checks=failed_checks,
+            warning_checks=warning_checks,
+            issues=issues,
+            metadata={
+                "data_type": getattr(report, "data_type", None),
+                "symbols_count": len(getattr(report, "symbols", []) or []),
+                "summary": summary,
+                "recommendations": getattr(report, "recommendations", []),
+            },
         )

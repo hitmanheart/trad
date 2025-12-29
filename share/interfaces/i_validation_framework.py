@@ -5,62 +5,16 @@
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from enum import Enum
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
+from share.types.business.data_types import (
+    ValidationReport,
+)
+from share.types.core.base_enums import ValidationLevel
 
 # 导入系统唯一权威的验证结果类型
-
-
-class ValidationLevel(Enum):
-    """验证级别枚举"""
-
-    BASIC = "basic"
-    NORMAL = "normal"
-    COMPREHENSIVE = "comprehensive"
-    STRICT = "strict"
-
-
-class ValidationSeverity(Enum):
-    """数据验证问题严重性级别枚举
-
-    注意：本枚举专门用于标记数据质量框架中的单个验证问题严重程度。
-    不要与 share.types.validation_types.ValidationResult (dataclass) 混淆。
-    """
-
-    PASSED = "passed"
-    WARNING = "warning"
-    ERROR = "error"
-
-
-@dataclass
-class ValidationIssue:
-    """验证问题数据类"""
-
-    severity: ValidationSeverity
-    message: str
-    file_path: str
-    details: dict[str, Any] | None = None
-
-
-@dataclass
-class ValidationReport:
-    """验证报告数据类"""
-
-    total_files: int
-    passed_files: int
-    warning_files: int
-    error_files: int
-    issues: list[ValidationIssue]
-    success_rate: float = 0.0
-
-    def __post_init__(self):
-        """计算成功率"""
-        if self.total_files > 0:
-            self.success_rate = self.passed_files / self.total_files
-        else:
-            self.success_rate = 0.0
 
 
 class IValidationFramework(ABC):

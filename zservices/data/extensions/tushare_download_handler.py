@@ -119,73 +119,84 @@ class TushareDownloadHandler:
     # ========== 具体下载方法 ==========
 
     def _download_stock_daily(
-        self, symbol: str, start_date: str, end_date: str
+        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
     ) -> Optional[pd.DataFrame]:
         """下载股票日线数据"""
-        return self.tushare_loader.load_stock_daily(
-            symbol=symbol, start_date=start_date, end_date=end_date
-        )
+        loader = self.tushare_loader
+        if loader is None or not symbol or not start_date or not end_date:
+            return None
+        return loader.load_stock_daily(symbol=symbol, start_date=start_date, end_date=end_date)
 
     def _download_index_daily(
-        self, symbol: str, start_date: str, end_date: str
+        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
     ) -> Optional[pd.DataFrame]:
         """下载指数日线数据"""
-        return self.tushare_loader.load_index_daily(
-            symbol=symbol, start_date=start_date, end_date=end_date
-        )
+        loader = self.tushare_loader
+        if loader is None or not symbol or not start_date or not end_date:
+            return None
+        return loader.load_index_daily(symbol=symbol, start_date=start_date, end_date=end_date)
 
-    def _download_fund_flow(self, trade_date: str) -> Optional[pd.DataFrame]:
+    def _download_fund_flow(self, trade_date: Optional[str]) -> Optional[pd.DataFrame]:
         """下载资金流数据"""
+        loader = self.tushare_loader
+        if loader is None or not trade_date:
+            return None
         try:
-            df = self.tushare_loader.pro.moneyflow(trade_date=trade_date)
+            df = loader.pro.moneyflow(trade_date=trade_date)
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download fund flow failed for {trade_date}: {e}")
             return None
 
     def _download_stock_technical(
-        self, symbol: str, start_date: str, end_date: str
+        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
     ) -> Optional[pd.DataFrame]:
         """下载技术指标数据"""
+        loader = self.tushare_loader
+        if loader is None or not symbol or not start_date or not end_date:
+            return None
         try:
-            df = self.tushare_loader.pro.stk_factor(
-                ts_code=symbol, start_date=start_date, end_date=end_date
-            )
+            df = loader.pro.stk_factor(ts_code=symbol, start_date=start_date, end_date=end_date)
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download stock technical failed for {symbol}: {e}")
             return None
 
-    def _download_dragon_tiger(self, trade_date: str) -> Optional[pd.DataFrame]:
+    def _download_dragon_tiger(self, trade_date: Optional[str]) -> Optional[pd.DataFrame]:
         """下载龙虎榜数据"""
+        loader = self.tushare_loader
+        if loader is None or not trade_date:
+            return None
         try:
-            df = self.tushare_loader.pro.top_list(trade_date=trade_date)
+            df = loader.pro.top_list(trade_date=trade_date)
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download dragon tiger failed for {trade_date}: {e}")
             return None
 
     def _download_institutional_flow(
-        self, symbol: str, start_date: str, end_date: str
+        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
     ) -> Optional[pd.DataFrame]:
         """下载机构资金流数据（大股东增减持）"""
+        loader = self.tushare_loader
+        if loader is None or not symbol or not start_date or not end_date:
+            return None
         try:
-            df = self.tushare_loader.pro.stk_holdertrade(
-                ts_code=symbol, start_date=start_date, end_date=end_date
-            )
+            df = loader.pro.stk_holdertrade(ts_code=symbol, start_date=start_date, end_date=end_date)
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download institutional flow failed for {symbol}: {e}")
             return None
 
     def _download_stock_fundamental(
-        self, symbol: str, start_date: str, end_date: str
+        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
     ) -> Optional[pd.DataFrame]:
         """下载基本面指标数据"""
+        loader = self.tushare_loader
+        if loader is None or not symbol or not start_date or not end_date:
+            return None
         try:
-            df = self.tushare_loader.pro.daily_basic(
-                ts_code=symbol, start_date=start_date, end_date=end_date
-            )
+            df = loader.pro.daily_basic(ts_code=symbol, start_date=start_date, end_date=end_date)
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download stock fundamental failed for {symbol}: {e}")
@@ -193,12 +204,18 @@ class TushareDownloadHandler:
 
     def _download_stock_basic(self) -> Optional[pd.DataFrame]:
         """下载股票基本信息"""
-        return self.tushare_loader.load_stock_basic()
+        loader = self.tushare_loader
+        if loader is None:
+            return None
+        return loader.load_stock_basic()
 
-    def _download_share_capital(self, symbol: str) -> Optional[pd.DataFrame]:
+    def _download_share_capital(self, symbol: Optional[str]) -> Optional[pd.DataFrame]:
         """下载股本结构数据"""
+        loader = self.tushare_loader
+        if loader is None or not symbol:
+            return None
         try:
-            df = self.tushare_loader.pro.share_float(ts_code=symbol)
+            df = loader.pro.share_float(ts_code=symbol)
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download share capital failed for {symbol}: {e}")

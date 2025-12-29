@@ -19,9 +19,9 @@ class InstitutionalFlowMetaManager(DataMetaManager):
     专门处理机构资金流数据的元信息管理功能。
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self) -> None:
         """初始化机构资金流数据元信息管理器"""
-        super()._initialize(data_type="institutional_flow", **kwargs)
+        self._initialize_common(data_type="institutional_flow")
 
         # 获取机构资金流数据配置
         config = DATA_TYPE_CONFIGS.get("institutional_flow", {})
@@ -81,7 +81,7 @@ class InstitutionalFlowMetaManager(DataMetaManager):
             数据文件路径列表
 
         """
-        files = []
+        files: list[Path] = []
         if self.data_root.exists():
             for pattern in self.file_patterns:
                 files.extend(self.data_root.rglob(pattern))

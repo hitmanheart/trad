@@ -9,6 +9,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from indicators.manager import IndicatorManager
@@ -84,7 +85,10 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
                 raise ValueError(f"数据缺少必要字段: {missing_fields}")
 
             # 转换为IndicatorManager期望的格式
-            indicator_configs = [{"name": config["name"], "params": config.get("params", {})}]
+            params = config.get("params")
+            if params is None:
+                params = config.get("parameters", {})
+            indicator_configs = [{"name": config["name"], "params": params}]
 
             # 计算指标
             result_data = self.indicator_manager.calculate(data.copy(), indicator_configs)
@@ -238,6 +242,168 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         except Exception as e:
             raise ValueError(f"批量计算指标时出错: {e!s}") from e
 
+    @staticmethod
+    def _to_series(data: pd.Series | np.ndarray | list[float]) -> pd.Series:
+        if isinstance(data, pd.Series):
+            return data
+        if isinstance(data, np.ndarray):
+            return pd.Series(data.astype(float))
+        return pd.Series([float(x) for x in data])
+
+    def calculate_sma(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        period: int,
+        **kwargs: Any,
+    ) -> pd.Series | np.ndarray:
+        series = self._to_series(data)
+        window = int(period) if period and period > 0 else 1
+        return series.rolling(window=window, min_periods=1).mean()
+
+    def calculate_ema(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        period: int,
+        alpha: float | None = None,
+        **kwargs: Any,
+    ) -> pd.Series | np.ndarray:
+        series = self._to_series(data)
+        span = int(period) if period and period > 0 else 1
+        if alpha is None:
+            return series.ewm(span=span, adjust=False).mean()
+        return series.ewm(alpha=float(alpha), adjust=False).mean()
+
+    def calculate_rsi(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        period: int = 14,
+        **kwargs: Any,
+    ) -> pd.Series | np.ndarray:
+        series = self._to_series(data)
+        p = int(period) if period and period > 0 else 1
+        delta = series.diff().fillna(0.0)
+        gain = delta.where(delta > 0.0, 0.0)
+        loss = (-delta).where(delta < 0.0, 0.0)
+        avg_gain = gain.rolling(window=p, min_periods=1).mean()
+        avg_loss = loss.rolling(window=p, min_periods=1).mean()
+        rs = avg_gain / (avg_loss.replace(0.0, np.nan))
+        rsi = 100.0 - (100.0 / (1.0 + rs))
+        return rsi.fillna(0.0)
+
+    def calculate_macd(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        fast_period: int = 12,
+        slow_period: int = 26,
+        signal_period: int = 9,
+        **kwargs: Any,
+    ) -> dict[str, pd.Series | np.ndarray]:
+        series = self._to_series(data)
+        fast = int(fast_period) if fast_period and fast_period > 0 else 1
+        slow = int(slow_period) if slow_period and slow_period > 0 else 1
+        signal = int(signal_period) if signal_period and signal_period > 0 else 1
+        ema_fast = series.ewm(span=fast, adjust=False).mean()
+        ema_slow = series.ewm(span=slow, adjust=False).mean()
+        macd_line = ema_fast - ema_slow
+        signal_line = macd_line.ewm(span=signal, adjust=False).mean()
+        histogram = macd_line - signal_line
+        return {"macd": macd_line, "signal": signal_line, "histogram": histogram}
+
+    def calculate_bollinger_bands(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        period: int = 20,
+        std_dev: float = 2.0,
+        **kwargs: Any,
+    ) -> dict[str, pd.Series | np.ndarray]:
+        series = self._to_series(data)
+        p = int(period) if period and period > 0 else 1
+        rolling_mean = series.rolling(window=p, min_periods=1).mean()
+        rolling_std = series.rolling(window=p, min_periods=1).std(ddof=0)
+        multiplier = float(std_dev)
+        upper = rolling_mean + (rolling_std * multiplier)
+        lower = rolling_mean - (rolling_std * multiplier)
+        return {"upper": upper, "middle": rolling_mean, "lower": lower}
+
+    def calculate_atr(
+        self,
+        high: pd.Series | np.ndarray | list[float],
+        low: pd.Series | np.ndarray | list[float],
+        close: pd.Series | np.ndarray | list[float],
+        period: int = 14,
+        **kwargs: Any,
+    ) -> pd.Series | np.ndarray:
+        high_s = self._to_series(high)
+        low_s = self._to_series(low)
+        close_s = self._to_series(close)
+        p = int(period) if period and period > 0 else 1
+        prev_close = close_s.shift(1)
+        tr1 = high_s - low_s
+        tr2 = (high_s - prev_close).abs()
+        tr3 = (low_s - prev_close).abs()
+        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+        return tr.rolling(window=p, min_periods=1).mean()
+
+    def calculate_kdj(
+        self,
+        high: pd.Series | np.ndarray | list[float],
+        low: pd.Series | np.ndarray | list[float],
+        close: pd.Series | np.ndarray | list[float],
+        k_period: int = 9,
+        d_period: int = 3,
+        j_period: int = 3,
+        **kwargs: Any,
+    ) -> dict[str, pd.Series | np.ndarray]:
+        high_s = self._to_series(high)
+        low_s = self._to_series(low)
+        close_s = self._to_series(close)
+        n = int(k_period) if k_period and k_period > 0 else 1
+        m1 = int(d_period) if d_period and d_period > 0 else 1
+        m2 = int(j_period) if j_period and j_period > 0 else 1
+        low_n = low_s.rolling(window=n, min_periods=1).min()
+        high_n = high_s.rolling(window=n, min_periods=1).max()
+        denom = (high_n - low_n).replace(0.0, np.nan)
+        rsv = ((close_s - low_n) / denom * 100.0).fillna(0.0)
+        k = rsv.ewm(com=m1 - 1, adjust=False).mean()
+        d = k.ewm(com=m2 - 1, adjust=False).mean()
+        j = 3.0 * k - 2.0 * d
+        return {"k": k, "d": d, "j": j}
+
+    def calculate_custom_indicator(
+        self,
+        indicator_name: str,
+        data: dict[str, Any],
+        params: dict[str, Any],
+        **kwargs: Any,
+    ) -> Any:
+        if not isinstance(data, dict):
+            raise ValueError("custom indicator data must be a dict[str, Any]")
+        df = pd.DataFrame(data)
+        indicator_configs = [{"name": indicator_name, "params": params}]
+        return self.indicator_manager.calculate(df, indicator_configs)
+
+    def batch_calculate(
+        self,
+        indicators: list[str],
+        data: dict[str, Any],
+        params: dict[str, dict[str, Any]],
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        results: dict[str, Any] = {}
+        for name in indicators:
+            results[name] = self.calculate_custom_indicator(
+                name,
+                data=data,
+                params=params.get(name, {}),
+                **kwargs,
+            )
+        return results
+
+    def get_supported_indicators(self) -> list[str]:
+        base = {"sma", "ema", "rsi", "macd", "bollinger_bands", "atr", "kdj"}
+        available = set(self.indicator_manager.indicators.keys())
+        return sorted(available | base)
+
     def _calculate_single_symbol(
         self,
         symbol: str,
@@ -308,21 +474,23 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             "output_columns": getattr(indicator, "output_columns", []),
         }
 
-    def validate_data(self, data: pd.DataFrame) -> bool:
-        """验证数据格式是否符合要求
-
-        Args:
-            data: 待验证的数据
-
-        Returns:
-            是否符合要求
-
-        """
-        if data.empty:
+    def validate_data(self, data: Any, indicator_type: str = "stock") -> bool:
+        """验证数据是否适用于指定指标计算（share.interfaces.IIndicatorCalculator 契约）"""
+        if data is None:
             return False
-
-        required_columns = ["open", "high", "low", "close", "volume"]
-        return all(col in data.columns for col in required_columns)
+        if isinstance(data, (pd.Series, np.ndarray, list)):
+            return True
+        if isinstance(data, pd.DataFrame):
+            if data.empty:
+                return False
+            required_columns = ["open", "high", "low", "close"]
+            return all(col in data.columns for col in required_columns)
+        if isinstance(data, dict):
+            t = (indicator_type or "").lower()
+            if t in {"atr", "kdj"}:
+                return all(k in data for k in ("high", "low", "close"))
+            return len(data) > 0
+        return False
 
     def clear_cache(self) -> None:
         """清空缓存目录"""

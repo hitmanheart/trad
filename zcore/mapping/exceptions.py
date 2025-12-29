@@ -2,7 +2,6 @@
 
 定义映射过程中可能出现的各种异常类型
 """
-from typing import Any
 
 
 class MappingError(Exception):

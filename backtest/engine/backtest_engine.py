@@ -91,7 +91,12 @@ class BacktestEngine:
         #         logger.warning("无法加载SSOTEvaluator，策略评估功能不可用")
 
     def load_and_preprocess_data(
-        self, symbol: str, start_date=None, end_date=None, data_source=None, force_refresh=False,
+        self,
+        symbol: str,
+        start_date=None,
+        end_date=None,
+        data_source=None,
+        force_refresh=False,
     ) -> pd.DataFrame:
         """加载并预处理数据
 
@@ -164,7 +169,8 @@ class BacktestEngine:
                     try:
                         new_index = pd.to_datetime(data.index, errors="coerce")
                         # 检查是否大量解析失败
-                        if new_index.isna().sum() < len(data) * 0.5:
+                        missing_count = int(new_index.isna().to_numpy().sum())
+                        if missing_count < len(data) * 0.5:
                             data.index = new_index
                         else:
                             logger.warning(
@@ -183,7 +189,7 @@ class BacktestEngine:
 
         # 填充缺失值
         try:
-            data = data.fillna(method="ffill").fillna(method="bfill")
+            data = data.ffill().bfill()
         except Exception as e:
             logger.warning(f"填充缺失值失败: {e}")
 
@@ -287,7 +293,8 @@ class BacktestEngine:
             first_portfolio = list(portfolios.values())[0]
             if hasattr(first_portfolio, "portfolio_history") and first_portfolio.portfolio_history:
                 self.report = StandardReport(
-                    first_portfolio.portfolio_history, first_portfolio.trades,
+                    first_portfolio.portfolio_history,
+                    first_portfolio.trades,
                 )
             else:
                 # 如果历史记录为空或格式不正确，则创建一个空的报告
@@ -366,7 +373,7 @@ class BacktestEngine:
         slippage: float = 0.001,
         window_size: int = 252,
         step_size: int = 21,
-    ) -> dict[str, list]:
+    ) -> dict[str, list[dict[str, Any]]]:
         """滚动窗口回测，支持通过 StrategyManager 运行多策略回测
 
         Args:
@@ -389,7 +396,9 @@ class BacktestEngine:
             return {}
 
         dates = market_data.get_dates()
-        results = {tag: [] for tag in strategy_manager.get_strategy_tags()}
+        results: dict[str, list[dict[str, Any]]] = {
+            tag: [] for tag in strategy_manager.get_strategy_tags()
+        }
 
         # 滚动窗口回测
         for i in range(0, len(dates) - window_size + 1, step_size):
@@ -438,7 +447,7 @@ class BacktestEngine:
         logger.info("滚动回测完成")
         return results
 
-    def generate_report(self, output_dir: str = None, report_name: str = None) -> str:
+    def generate_report(self, output_dir: str | None = None, report_name: str | None = None) -> str:
         """生成回测报告
 
         Args:

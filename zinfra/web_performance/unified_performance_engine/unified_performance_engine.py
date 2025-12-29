@@ -21,21 +21,27 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from zinfra.web_performance.optimization_engine import get_unified_optimization_engine
-from zinfra.web_performance.smart_refresh_engine import UnifiedRefreshManager
-from zinfra.web_performance.unified_cache_engine import get_unified_cache_engine
+from zinfra.web_performance.optimization_engine import (
+    UnifiedOptimizationEngine,
+    get_unified_optimization_engine,
+)
+from zinfra.web_performance.smart_refresh_engine import (
+    UnifiedRefreshManager,
+    get_unified_refresh_manager,
+)
+from zinfra.web_performance.unified_cache_engine import UnifiedCacheEngine, get_unified_cache_engine
 
 from .configuration_manager import (
     PerformanceConfig,
     get_configuration_manager,
 )
-from .performance_coordinator import PerformanceCoordinator
-from .performance_monitor import PerformanceMonitor
+from .performance_coordinator import ComponentPriority, ComponentType, PerformanceCoordinator
+from .performance_monitor import PerformanceAlert, PerformanceMonitor
 
 
 class EngineState(Enum):
@@ -112,7 +118,7 @@ class PerformanceReport:
 
     # 问题和告警
     issues: list[dict[str, Any]] = field(default_factory=list)
-    alerts: list[dict[str, Any]] = field(default_factory=list)
+    alerts: list[PerformanceAlert] = field(default_factory=list)
 
 
 class UnifiedPerformanceEngine:
@@ -132,11 +138,11 @@ class UnifiedPerformanceEngine:
         self.config_manager.add_change_callback(self._on_config_changed)
 
         # 核心组件
-        self.cache_engine = None
-        self.optimization_engine = None
-        self.refresh_manager = None
-        self.coordinator = None
-        self.monitor = None
+        self.cache_engine: UnifiedCacheEngine | None = None
+        self.optimization_engine: UnifiedOptimizationEngine | None = None
+        self.refresh_manager: UnifiedRefreshManager | None = None
+        self.coordinator: PerformanceCoordinator | None = None
+        self.monitor: PerformanceMonitor | None = None
 
         # 组件初始化标志
         self.components_initialized = False
@@ -161,7 +167,7 @@ class UnifiedPerformanceEngine:
         """初始化引擎"""
         try:
             with self.initialization_lock:
-                if not self.components_initialized:
+                if self.components_initialized:
                     return True
 
                 self.logger.info("开始初始化统一性能管理引擎...")
@@ -169,52 +175,49 @@ class UnifiedPerformanceEngine:
                 # 获取配置
                 self.config_manager.get_config()
 
-                # 初始化缓存引擎
-                self.cache_engine = get_unified_cache_engine()
-                if not self.cache_engine.initialize():
-                    self.logger.error("缓存引擎初始化失败")
-                    return False
+                # 初始化缓存引擎（UnifiedCacheEngine 不需要显式 initialize）
+                cache_engine = get_unified_cache_engine()
+                self.cache_engine = cache_engine
 
                 # 初始化优化引擎
-                self.optimization_engine = get_unified_optimization_engine()
-                if not self.optimization_engine.initialize():
-                    self.logger.error("优化引擎初始化失败")
-                    return False
+                optimization_engine = get_unified_optimization_engine()
+                self.optimization_engine = optimization_engine
+                optimization_engine.initialize()
 
                 # 初始化刷新管理器
-                self.refresh_manager = UnifiedRefreshManager.get_instance()
+                refresh_manager = get_unified_refresh_manager()
+                self.refresh_manager = refresh_manager
 
                 # 初始化协调器
-                self.coordinator = PerformanceCoordinator()
+                coordinator = PerformanceCoordinator()
+                self.coordinator = coordinator
 
                 # 注册组件到协调器
-                self.coordinator.register_component(
-                    "cache_engine",
-                    self.cache_engine,
-                    "high",
-                    "cache",
+                coordinator.register_component(
+                    ComponentType.CACHE_ENGINE,
+                    cache_engine,
+                    ComponentPriority.HIGH,
                 )
-                self.coordinator.register_component(
-                    "optimization_engine",
-                    self.optimization_engine,
-                    "medium",
-                    "optimization",
+                coordinator.register_component(
+                    ComponentType.OPTIMIZATION_ENGINE,
+                    optimization_engine,
+                    ComponentPriority.NORMAL,
                 )
-                self.coordinator.register_component(
-                    "refresh_manager",
-                    self.refresh_manager,
-                    "medium",
-                    "refresh",
+                coordinator.register_component(
+                    ComponentType.REFRESH_MANAGER,
+                    refresh_manager,
+                    ComponentPriority.NORMAL,
                 )
 
                 # 初始化监控器
-                self.monitor = PerformanceMonitor()
+                monitor = PerformanceMonitor()
+                self.monitor = monitor
 
                 # 注册组件到监控器
-                self.monitor.register_component("cache_engine", self.cache_engine)
-                self.monitor.register_component("optimization_engine", self.optimization_engine)
-                self.monitor.register_component("refresh_manager", self.refresh_manager)
-                self.monitor.register_component("coordinator", self.coordinator)
+                monitor.register_component("cache_engine", cache_engine)
+                monitor.register_component("optimization_engine", optimization_engine)
+                monitor.register_component("refresh_manager", refresh_manager)
+                monitor.register_component("coordinator", coordinator)
 
                 self.components_initialized = True
                 self.logger.info("统一性能管理引擎初始化完成")
@@ -247,13 +250,23 @@ class UnifiedPerformanceEngine:
             self.logger.info("开始启动统一性能管理引擎...")
 
             # 启动协调器
-            if not self.coordinator.start_coordination():
+            coordinator = self.coordinator
+            if coordinator is None:
+                self.logger.error("协调器未初始化")
+                self._set_state(EngineState.ERROR)
+                return False
+            if not coordinator.start_coordination():
                 self.logger.error("协调器启动失败")
                 self._set_state(EngineState.ERROR)
                 return False
 
             # 启动监控器
-            if not self.monitor.start_monitoring():
+            monitor = self.monitor
+            if monitor is None:
+                self.logger.error("监控器未初始化")
+                self._set_state(EngineState.ERROR)
+                return False
+            if not monitor.start_monitoring():
                 self.logger.error("监控器启动失败")
                 self._set_state(EngineState.ERROR)
                 return False
@@ -305,9 +318,6 @@ class UnifiedPerformanceEngine:
             # 关闭组件
             if self.optimization_engine:
                 self.optimization_engine.shutdown()
-
-            if self.cache_engine:
-                self.cache_engine.shutdown()
 
             # 更新状态
             with self.state_lock:
@@ -378,19 +388,19 @@ class UnifiedPerformanceEngine:
 
             # 收集组件报告
             if self.cache_engine:
-                report.cache_report = self.cache_engine.get_stats()
+                report.cache_report = self.cache_engine.get_cache_info()
 
             if self.optimization_engine:
-                report.optimization_report = self.optimization_engine.get_stats()
+                report.optimization_report = self.optimization_engine.get_engine_stats()
 
             if self.refresh_manager:
-                report.refresh_report = self.refresh_manager.get_stats()
+                report.refresh_report = self.refresh_manager.get_refresh_status()
 
             if self.coordinator:
-                report.coordination_report = self.coordinator.get_stats()
+                report.coordination_report = self.coordinator.get_coordination_stats()
 
             if self.monitor:
-                report.monitoring_report = self.monitor.get_summary()
+                report.monitoring_report = self.monitor.get_monitoring_summary()
 
             # 生成性能分析
             report.performance_analysis = self._analyze_performance()
@@ -425,15 +435,17 @@ class UnifiedPerformanceEngine:
                 target_metrics = self._determine_optimization_targets(current_metrics)
 
             # 执行优化
-            optimization_tasks = []
+            optimization_tasks: list[tuple[str, Callable[..., Any]]] = []
 
             # 缓存优化
             if self.cache_engine:
-                optimization_tasks.append(("cache", self.cache_engine.optimize))
+                cache_engine = self.cache_engine
+                optimization_tasks.append(("cache", cache_engine.optimize_cache))
 
             # 性能优化
             if self.optimization_engine:
-                optimization_tasks.append(("optimization", self.optimization_engine.optimize))
+                optimization_engine = self.optimization_engine
+                optimization_tasks.append(("optimization", optimization_engine.optimize_all))
 
             # 刷新优化
             if self.refresh_manager:
@@ -443,10 +455,10 @@ class UnifiedPerformanceEngine:
             if self.coordinator:
                 for task_name, task_func in optimization_tasks:
                     self.coordinator.schedule_task(
-                        task_id=f"optimize_{task_name}_{int(time.time())}",
-                        task_func=task_func,
-                        priority="high",
-                        component_type="optimization",
+                        component_type=ComponentType.OPTIMIZATION_ENGINE,
+                        operation=f"optimize_{task_name}",
+                        callback=task_func,
+                        priority=ComponentPriority.HIGH,
                     )
 
             self.logger.info("性能优化任务已提交")
@@ -626,22 +638,21 @@ class UnifiedPerformanceEngine:
 
     def _collect_current_metrics(self) -> dict[str, float]:
         """收集当前性能指标"""
-        metrics = {}
+        metrics: dict[str, float] = {}
 
         try:
             if self.monitor:
                 current_metrics = self.monitor.get_current_metrics()
-                if current_metrics:
-                    metrics.update(current_metrics)
+                metrics.update({k: float(v) for k, v in asdict(current_metrics).items()})
 
             if self.cache_engine:
-                cache_stats = self.cache_engine.get_stats()
-                metrics["cache_hit_rate"] = cache_stats.get("hit_rate", 0.0)
-                metrics["cache_memory_usage"] = cache_stats.get("memory_usage", 0.0)
+                cache_stats = self.cache_engine.get_cache_info()
+                metrics["cache_hit_rate"] = float(cache_stats.get("hit_rate", 0.0))
+                metrics["cache_memory_usage"] = float(cache_stats.get("memory_usage", 0.0))
 
             if self.optimization_engine:
-                opt_stats = self.optimization_engine.get_stats()
-                metrics["optimization_efficiency"] = opt_stats.get("efficiency", 0.0)
+                opt_stats = self.optimization_engine.get_engine_stats()
+                metrics["optimization_efficiency"] = float(opt_stats.get("efficiency", 0.0))
 
         except Exception as e:
             self.logger.error(f"收集性能指标失败: {e}")
@@ -653,7 +664,7 @@ class UnifiedPerformanceEngine:
         current_metrics: dict[str, float],
     ) -> dict[str, float]:
         """确定优化目标"""
-        targets = {}
+        targets: dict[str, float] = {}
 
         # 基于当前指标和模式确定目标
         if self.mode == PerformanceMode.PERFORMANCE:
@@ -692,7 +703,7 @@ class UnifiedPerformanceEngine:
                 alerts = self.monitor.get_active_alerts()
                 if alerts:
                     analysis["overall_health"] = "warning" if len(alerts) < 5 else "critical"
-                    analysis["bottlenecks"] = [alert["message"] for alert in alerts[:3]]
+                    analysis["bottlenecks"] = [alert.message for alert in alerts[:3]]
 
             # 分析性能趋势
             current_metrics = self._collect_current_metrics()

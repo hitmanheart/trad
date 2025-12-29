@@ -1,5 +1,6 @@
 # mypy: ignore-errors
-from typing import Callable
+from collections.abc import Callable
+
 """Strategy Configuration Component
 
 提供策略配置界面，包括策略类型选择、基础参数和高级参数设置。

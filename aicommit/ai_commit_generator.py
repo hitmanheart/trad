@@ -92,20 +92,14 @@ class AICommitGenerator:
     def analyze_staged_changes(self) -> list[FileChange]:
         """分析暂存区变更"""
         try:
-            # 获取暂存区文件状态
-            result = subprocess.run(
+            output = subprocess.check_output(
                 ["git", "diff", "--cached", "--name-status"],
-                check=False,
-                capture_output=True,
                 text=True,
                 encoding="utf-8",
             )
 
-            if result.returncode != 0:
-                raise RuntimeError(f"Git命令执行失败: {result.stderr}")
-
             changes = []
-            for line in result.stdout.strip().split("\n"):
+            for line in output.strip().split("\n"):
                 if not line:
                     continue
 

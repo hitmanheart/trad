@@ -89,7 +89,7 @@ class SchedulerStats:
     success_rate: float = 0.0
 
     tasks_by_type: dict[str, int] = field(default_factory=dict)
-    tasks_by_priority: dict[str, int] = field(default_factory=dict)
+    tasks_by_priority: dict[int, int] = field(default_factory=dict)
 
 
 class OptimizationScheduler:
@@ -446,12 +446,18 @@ class OptimizationScheduler:
                 raise RuntimeError("任务已被取消")
 
             # 创建优化结果
+            start_time = task.start_time if task.start_time is not None else time.time()
+            execution_time = time.time() - start_time
             result = OptimizationResult(
+                optimization_name=task.task_id,
                 optimization_type=task.optimization_type,
                 success=True,
-                improvement=0.1,  # 模拟10%的改进
-                execution_time=time.time() - task.start_time,
-                details={"task_id": task.task_id, "config": task.target_config},
+                old_config={},
+                new_config=task.target_config,
+                performance_improvement=0.1,  # 模拟10%的改进
+                execution_time=execution_time,
+                timestamp=time.time(),
+                metrics={"task_id": task.task_id, "config": task.target_config},
             )
 
             return result
@@ -474,7 +480,10 @@ class OptimizationScheduler:
                 self._stats.running_tasks -= 1
                 self._stats.completed_tasks += 1
 
-                execution_time = task.end_time - task.start_time
+                if task.end_time is None or task.start_time is None:
+                    execution_time = 0.0
+                else:
+                    execution_time = task.end_time - task.start_time
                 self._stats.total_execution_time += execution_time
                 self._execution_history.append(execution_time)
 
@@ -571,11 +580,14 @@ class OptimizationScheduler:
                     expired_task_ids.append(task_id)
 
             for task_id in expired_task_ids:
-                task = self._tasks_by_id.pop(task_id, None)
-                if task:
-                    # 从类型和优先级索引中移除
-                    self._tasks_by_type[task.optimization_type].remove(task_id)
-                    self._tasks_by_priority[task.priority].remove(task_id)
+                try:
+                    task = self._tasks_by_id.pop(task_id)
+                except KeyError:
+                    continue
+
+                # 从类型和优先级索引中移除
+                self._tasks_by_type[task.optimization_type].remove(task_id)
+                self._tasks_by_priority[task.priority].remove(task_id)
 
             if expired_task_ids:
                 self.logger.info(f"清理了 {len(expired_task_ids)} 个过期任务")

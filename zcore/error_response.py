@@ -10,7 +10,7 @@
 import json
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, ClassVar
 
 from zcore.utils.trace_utils import generate_trace_id
 
@@ -66,29 +66,29 @@ class ErrorCode:
         self.message = message
 
     # 系统错误 (5xx)
-    SYSTEM_INTERNAL_ERROR = None  # 将在类定义后初始化
-    SYS_CONFIG_001 = None
-    SYS_DB_001 = None
-    SYS_CACHE_001 = None
-    SYS_API_001 = None
+    SYSTEM_INTERNAL_ERROR: ClassVar["ErrorCode"]
+    SYS_CONFIG_001: ClassVar["ErrorCode"]
+    SYS_DB_001: ClassVar["ErrorCode"]
+    SYS_CACHE_001: ClassVar["ErrorCode"]
+    SYS_API_001: ClassVar["ErrorCode"]
 
     # 业务错误 (4xx)
-    BIZ_DATA_001 = None
-    BIZ_DATA_002 = None
-    BIZ_STRATEGY_001 = None
-    BIZ_TRADER_001 = None
-    BIZ_FUNDS_001 = None
+    BIZ_DATA_001: ClassVar["ErrorCode"]
+    BIZ_DATA_002: ClassVar["ErrorCode"]
+    BIZ_STRATEGY_001: ClassVar["ErrorCode"]
+    BIZ_TRADER_001: ClassVar["ErrorCode"]
+    BIZ_FUNDS_001: ClassVar["ErrorCode"]
 
     # 验证错误 (400)
-    VALIDATION_INVALID_PARAM = None
-    VAL_FORMAT_001 = None
-    VAL_RANGE_001 = None
+    VALIDATION_INVALID_PARAM: ClassVar["ErrorCode"]
+    VAL_FORMAT_001: ClassVar["ErrorCode"]
+    VAL_RANGE_001: ClassVar["ErrorCode"]
 
     # 数据相关错误
-    DATA_FETCH_FAILED = None
-    DATA_NOT_FOUND = None
-    DATA_INVALID_FORMAT = None
-    DATA_PROCESSING_FAILED = None
+    DATA_FETCH_FAILED: ClassVar["ErrorCode"]
+    DATA_NOT_FOUND: ClassVar["ErrorCode"]
+    DATA_INVALID_FORMAT: ClassVar["ErrorCode"]
+    DATA_PROCESSING_FAILED: ClassVar["ErrorCode"]
 
 
 # 初始化错误码实例
@@ -164,7 +164,7 @@ class ErrorResponseBuilder:
 
     @staticmethod
     def system_error(
-        error_code: str = None,
+        error_code: str | None = None,
         message: str = "系统内部错误",
         details: dict[str, Any] | None = None,
         trace_id: str | None = None,
@@ -196,7 +196,7 @@ class ErrorResponseBuilder:
 
     @staticmethod
     def validation_error(
-        error_code: str = None,
+        error_code: str | None = None,
         message: str = "参数验证失败",
         details: dict[str, Any] | None = None,
         trace_id: str | None = None,
@@ -234,7 +234,7 @@ class ErrorResponseBuilder:
                 default_code = ErrorCode.SYSTEM_INTERNAL_ERROR
             elif http_code == 400:
                 category = ErrorCategory.VALIDATION
-                default_code = ErrorCode.VAL_PARAM_001
+                default_code = ErrorCode.VALIDATION_INVALID_PARAM
             elif http_code == 404:
                 category = ErrorCategory.NOT_FOUND
                 default_code = ErrorCode.BIZ_DATA_001
@@ -243,7 +243,7 @@ class ErrorResponseBuilder:
                 default_code = ErrorCode.BIZ_DATA_002
 
             return ErrorResponse(
-                error_code=error_code or default_code,
+                error_code=error_code or default_code.code,
                 message=error_dict.get("message", str(exception)),
                 category=category,
                 details=details,

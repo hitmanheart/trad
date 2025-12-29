@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from zinfra.di.service_container import ServiceContainer
+    from zinfra.di.container import Container
 
 from zinfra.di.container import LifecycleScope
 
@@ -14,7 +14,7 @@ from zinfra.di.container import LifecycleScope
 class ZServicesRegistration:
     """zservices层服务注册器"""
 
-    def __init__(self, container: ServiceContainer):
+    def __init__(self, container: Container):
         self.container = container
 
     def register_zservices_adapters(self) -> None:

@@ -3,7 +3,7 @@
 定义了金丝雀发布的评估和决策策略接口及实现
 """
 
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 
@@ -170,7 +170,7 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-        market_env: pd.DataFrame = None,
+        market_env: pd.DataFrame | None = None,
     ) -> dict[str, Any]:
         """在不同市场环境下评估挑战者与冠军策略表现。
 
@@ -290,14 +290,14 @@ class BayesianABPolicy(BaseCanaryPolicy):
             from scipy.stats import t
         except ImportError:
             # 如果scipy不可用，使用简化的方法
-            champ_returns = champion_performance["returns"]
-            chall_returns = challenger_performance["returns"]
+            champ_returns = pd.to_numeric(champion_performance["returns"], errors="coerce").dropna()
+            chall_returns = pd.to_numeric(challenger_performance["returns"], errors="coerce").dropna()
 
             if champ_returns.empty or chall_returns.empty:
                 return {"prob_challenger_is_better": 0.5, "expected_lift": 0.0}
 
-            mean_c, var_c, n_c = champ_returns.mean(), champ_returns.var(), len(champ_returns)
-            mean_ch, var_ch, n_ch = chall_returns.mean(), chall_returns.var(), len(chall_returns)
+            mean_c, var_c, n_c = cast(float, champ_returns.mean()), cast(float, champ_returns.var()), int(len(champ_returns))
+            mean_ch, var_ch, n_ch = cast(float, chall_returns.mean()), cast(float, chall_returns.var()), int(len(chall_returns))
 
             # 简化版贝叶斯估计
             df = n_c + n_ch - 2
@@ -317,15 +317,15 @@ class BayesianABPolicy(BaseCanaryPolicy):
 
             return {"prob_challenger_is_better": prob_better, "expected_lift": expected_lift}
 
-        champ_returns = champion_performance["returns"]
-        chall_returns = challenger_performance["returns"]
+        champ_returns = pd.to_numeric(champion_performance["returns"], errors="coerce").dropna()
+        chall_returns = pd.to_numeric(challenger_performance["returns"], errors="coerce").dropna()
 
         if champ_returns.empty or chall_returns.empty:
             return {"prob_challenger_is_better": 0.5, "expected_lift": 0.0}
 
         # 使用t分布作为先验,因为它对小样本更稳定
-        mean_c, var_c, n_c = champ_returns.mean(), champ_returns.var(), len(champ_returns)
-        mean_ch, var_ch, n_ch = chall_returns.mean(), chall_returns.var(), len(chall_returns)
+        mean_c, var_c, n_c = cast(float, champ_returns.mean()), cast(float, champ_returns.var()), int(len(champ_returns))
+        mean_ch, var_ch, n_ch = cast(float, chall_returns.mean()), cast(float, chall_returns.var()), int(len(chall_returns))
 
         # 计算挑战者优于冠军的概率
         # 这是一个简单的估计,实际应用中可能需要更复杂的MCMC模拟

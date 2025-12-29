@@ -11,6 +11,7 @@ class SMA(BaseIndicator):
 
     def calculate(self, data: pd.DataFrame) -> pd.DataFrame:
         result = pd.DataFrame(index=data.index)
-        close_series = data["close"]
-        result[f"sma_{self.period}"] = talib.SMA(close_series.to_numpy(), timeperiod=self.period)
+        close_series = pd.to_numeric(data["close"], errors="coerce")
+        close_values = close_series.to_numpy(dtype="float64", copy=False)
+        result[f"sma_{self.period}"] = talib.SMA(close_values, timeperiod=self.period)
         return result

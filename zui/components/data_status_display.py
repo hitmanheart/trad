@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Callable
+from typing import Literal
 
 import streamlit as st
 
@@ -300,8 +301,8 @@ class DataStatusDisplay:
             # 根据状态决定下载按钮的文本和样式
             if status_info.status_level == DataStatusLevel.ERROR:
                 download_text = "🔄 重新下载数据"
-                download_type = "primary"
-            elif status_info.status_level == DataStatusLevel.WARNING:
+                download_type: Literal["primary", "secondary", "tertiary"] = "primary"
+            elif status_info.status_level in (DataStatusLevel.PARTIAL, DataStatusLevel.MISSING):
                 download_text = "📥 增量更新数据"
                 download_type = "secondary"
             else:
@@ -311,7 +312,7 @@ class DataStatusDisplay:
             download_clicked = st.button(
                 download_text,
                 type=download_type,
-                disabled=(status_info.status_level == DataStatusLevel.GOOD),
+                disabled=(status_info.status_level == DataStatusLevel.COMPLETE),
                 key=f"download_{id(status_info)}",
             )
 
@@ -343,8 +344,9 @@ class DataStatusDisplay:
 
         """
         styles = {
-            DataStatusLevel.GOOD: ("#28a745", "✅"),
-            DataStatusLevel.WARNING: ("#ffc107", "⚠️"),
+            DataStatusLevel.COMPLETE: ("#28a745", "✅"),
+            DataStatusLevel.PARTIAL: ("#ffc107", "⚠️"),
+            DataStatusLevel.MISSING: ("#fd7e14", "⚠️"),
             DataStatusLevel.ERROR: ("#dc3545", "❌"),
             DataStatusLevel.UNKNOWN: ("#6c757d", "❓"),
         }
@@ -359,8 +361,9 @@ class DataStatusDisplay:
                 st.write(f"**总股票数**: {status_info.total_symbols}")
                 if status_info.symbols_with_gaps > 0:
                     st.write(f"**缺失股票**: {status_info.symbols_with_gaps}")
-                if len(status_info.gaps) > 0:
-                    st.write(f"**数据缺口**: {len(status_info.gaps)}")
+                gaps = status_info.gaps or []
+                if len(gaps) > 0:
+                    st.write(f"**数据缺口**: {len(gaps)}")
 
             with col2:
                 if status_info.last_check_time:

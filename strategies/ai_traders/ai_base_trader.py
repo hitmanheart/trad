@@ -96,7 +96,7 @@ class BaseEnvTrader(IExpertModel):
         """
         self.config = config
         self.model: BaseAlgorithm | None = None
-        self.env = None
+        self.env: Any = None
         self.is_trained = False
         self.trader_id = config.get("trader_id", self.__class__.__name__)
         self.version = config.get("version", "1.0.0")
@@ -108,7 +108,7 @@ class BaseEnvTrader(IExpertModel):
         # 基本面分析开关，可复用，异常安全
         self.enable_fundamental = config.get("enable_fundamental", False)
         self.fundamental_analyzer = None
-        self._fundamental_cache = {}  # 基本面数据缓存
+        self._fundamental_cache: dict[str, Any] = {}  # 基本面数据缓存
         if self.enable_fundamental:
             try:
                 # 初始化基本面分析器

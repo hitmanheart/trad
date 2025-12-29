@@ -81,7 +81,7 @@ class DataSourceMapper:
         """
         try:
             with exception_context("generic_operation", "data_module", "default") as ctx:
-                ctx.add_context("operation", "akshare_field_mapping")
+                ctx["operation_detail"] = "akshare_field_mapping"
                 df = df.rename(columns=self.akshare_mapping)
                 logger.info(f"Mapped akshare fields. Columns after mapping: {list(df.columns)}")
                 if "date" not in df.columns:

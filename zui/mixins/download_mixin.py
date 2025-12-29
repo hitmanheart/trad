@@ -5,17 +5,31 @@
 
 import logging
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 # 导入服务模块
 try:
-    from zui.services.unified_status_query_service import unified_status_query_service
+    from zui.services.unified_status_query_service import (
+        unified_status_query_service as _unified_status_query_service,
+    )
 except ImportError:
-    unified_status_query_service = None
+    _unified_status_query_service = None
 
 try:
-    from zservices.data.unified_data_status_service import unified_data_status_service
+    from zservices.data.unified_data_status_service import (
+        get_unified_data_status_service as _get_unified_data_status_service,
+    )
 except ImportError:
-    unified_data_status_service = None
+    _get_unified_data_status_service = None
+
+if TYPE_CHECKING:
+    from zservices.data.unified_data_status_service import UnifiedDataStatusService
+    from zui.services.unified_status_query_service import UnifiedStatusQueryService
+
+unified_status_query_service: "UnifiedStatusQueryService | None" = _unified_status_query_service
+unified_data_status_service: "UnifiedDataStatusService | None" = (
+    _get_unified_data_status_service() if _get_unified_data_status_service else None
+)
 
 
 @dataclass
@@ -25,7 +39,7 @@ class DownloadValidationResult:
     success: bool
     message: str
     can_proceed: bool
-    errors: list[str] = None
+    errors: list[str] | None = None
 
     def __post_init__(self):
         if self.errors is None:

@@ -14,7 +14,6 @@ import pandas as pd
 
 from share.interfaces.i_validation_framework import IValidationFramework
 from share.types import DataType as GapDataType
-from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 from zservices.data.data_download_service_impl import UnifiedDataDownloadService
 from zservices.data.gap_analysis_service import GapAnalysisService
 from zservices.trading.universe_resolver import UniverseResolver
@@ -32,6 +31,7 @@ class IndexDataHandler:
         self,
         download_service: UnifiedDataDownloadService | None = None,
         gap_analysis_service: GapAnalysisService | None = None,
+        validation_framework: IValidationFramework | None = None,
     ):
         """初始化指数数据处理器"""
         self.logger = logging.getLogger(__name__)
@@ -42,11 +42,11 @@ class IndexDataHandler:
         # 初始化依赖组件
         self.gap_analysis_service = gap_analysis_service or GapAnalysisService()
         # 验证框架将通过依赖注入获取
-        self.validation_framework: IValidationFramework = None
+        self.validation_framework: IValidationFramework | None = validation_framework
         self.universe_resolver = UniverseResolver()
 
         # 数据加载器（保留以兼容旧方法；新代码使用适配器）
-        self.data_loader = get_unified_data_manager_factory().get_instance().get_loader()
+        self.data_loader: Any | None = None
         self.download_service = download_service or UnifiedDataDownloadService()
 
         # 数据目录配置
@@ -210,7 +210,7 @@ class IndexDataHandler:
             )
 
             # 转换为标准的格式
-            gaps_dict = {}
+            gaps_dict: dict[str, list[tuple[Any, Any, int]]] = {}
             for gap_info in gap_result.gaps:
                 symbol = gap_info.symbol
                 if symbol not in gaps_dict:
@@ -313,30 +313,36 @@ class IndexDataHandler:
             Dict[str, Any]: 验证结果
         """
         try:
-            validation_result = {"is_valid": True, "errors": [], "warnings": []}
+            errors: list[str] = []
+            warnings: list[str] = []
+            validation_result: dict[str, Any] = {
+                "is_valid": True,
+                "errors": errors,
+                "warnings": warnings,
+            }
 
             # 必需字段
             missing_fields = self.required_fields - set(data.columns)
             if missing_fields:
                 validation_result["is_valid"] = False
-                validation_result["errors"].append(f"缺少必需字段: {missing_fields}")
+                errors.append(f"缺少必需字段: {missing_fields}")
 
             # 检查数据类型
             numeric_fields = {"open", "high", "low", "close", "volume"}
             for field in numeric_fields.intersection(data.columns):
                 if not pd.api.types.is_numeric_dtype(data[field]):
-                    validation_result["warnings"].append(f"字段 {field} 不是数值类型")
+                    warnings.append(f"字段 {field} 不是数值类型")
 
             # 检查数据量
             if data.empty:
                 validation_result["is_valid"] = False
-                validation_result["errors"].append("数据为空")
+                errors.append("数据为空")
 
             # 价格合理性检查
             if "high" in data.columns and "low" in data.columns:
                 invalid_price = data["high"] < data["low"]
                 if invalid_price.any():
-                    validation_result["warnings"].append(
+                    warnings.append(
                         f"发现 {invalid_price.sum()} 行最高价小于最低价"
                     )
 

@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Any
 
+
 def normalize_time_str(ts: datetime | str) -> str:
     if isinstance(ts, datetime):
         return ts.isoformat()

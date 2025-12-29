@@ -103,7 +103,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
     def __init__(
         self,
         config: TrainingConfig,
-        trader_id: str = None,
+        trader_id: str | None = None,
         *,
         fund_analyzer: Any = None,
         data_manager: Any = None,
@@ -140,7 +140,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         logger.info("已初始化训练数据缓存（2GB上限，500项，TTL=1天，LRU策略）")
 
         # 模型相关
-        self.transformer_model = None
+        self.transformer_model: FundFlowTransformer | None = None
         self.rl_model = None
 
         # 特征工程参数
@@ -181,9 +181,9 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
     def prepare_training_data(
         self,
-        symbols: list[str] = None,
-        start_date: str = None,
-        end_date: str = None,
+        symbols: list[str] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         use_parallel: bool = True,
         use_parallel_feature: bool = True,
         **kwargs,
@@ -268,7 +268,10 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         raise ValueError(f"不支持的训练模式: {self.config.mode}")
 
     def _load_data_sequential(
-        self, symbols: list[str], start_date: str = None, end_date: str = None
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
     ) -> pd.DataFrame:
         """顺序加载数据（降级方案）"""
         all_fund_data = []
@@ -292,7 +295,10 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         return combined_data
 
     def _merge_loaded_data(
-        self, symbols: list[str], start_date: str = None, end_date: str = None
+        self,
+        symbols: list[str],
+        start_date: str | None = None,
+        end_date: str | None = None,
     ) -> pd.DataFrame:
         """合并已加载的数据（从data_manager获取）
 
@@ -435,7 +441,9 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
             return self._feature_engineering(data)
 
     def _calculate_features_single_stock(
-        self, data: pd.DataFrame, feature_configs: list = None
+        self,
+        data: pd.DataFrame,
+        feature_configs: list[Any] | None = None,
     ) -> pd.DataFrame:
         """为单只股票计算特征（在子进程中执行）
 
@@ -886,7 +894,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
                 )
 
         # 评估最终性能
-        final_metrics = {
+        final_metrics: dict[str, float | str] = {
             "train_accuracy": train_accs[-1],
             "val_accuracy": val_accs[-1],
             "best_val_accuracy": best_val_acc,

@@ -9,6 +9,7 @@
 import os
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -18,9 +19,18 @@ import pandas as pd
 # 移除对旧数据管理器的依赖
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
 _unified_data_manager_instance = None
+
+
+def _normalize_date_arg(value: str | datetime | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d")
+    return value
 
 
 class StockDataLoader:
@@ -386,21 +396,57 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
     def _init_technical_indicators(self):
         """延迟初始化技术指标管理器"""
         try:
-            # 使用字符串导入避免架构违规
-            import importlib
+            # 分层强约束：zinfra 禁止通过动态导入/字符串导入绕过 Import Linter。
+            # 指标能力应由上层通过 share.di 的 technical_indicators_service 提供。
+            try:
+                from share.di import get_global_registry
 
-            indicators_module = importlib.import_module("zcore.indicators.technical_indicators")
-            get_technical_indicators = indicators_module.get_technical_indicators
-            # 修复：get_technical_indicators不需要参数
-            self._technical_indicators = get_technical_indicators
-            # 为了兼容性 也提供indicators属性
+                registry = get_global_registry()
+                indicators_service = registry.get_service("technical_indicators_service")
+            except Exception:
+                indicators_service = None
+
+            class _TechnicalIndicatorsAdapter:
+                def __init__(self, service):
+                    self._service = service
+
+                def calculate_indicators(self, data, configs, symbol=None, use_cache=True):
+                    _ = symbol
+                    _ = use_cache
+                    if not self._service or not hasattr(self._service, "get_technical_indicators"):
+                        return data
+                    return self._service.get_technical_indicators(data, configs)
+
+                def add_basic_indicators(self, data):
+                    default_configs = {
+                        "ma": {"periods": [5, 10, 20, 60]},
+                        "rsi": {"period": 14},
+                        "macd": {"fast": 12, "slow": 26, "signal": 9},
+                    }
+                    return self.calculate_indicators(data, default_configs)
+
+                def calculate_batch_indicators(self, **kwargs):
+                    data = kwargs.get("data")
+                    configs = kwargs.get("configs") or {}
+                    if data is None:
+                        return {}
+                    result = self.calculate_indicators(data, configs)
+                    return {"data": result}
+
+            if indicators_service is None:
+                self.logger.warning("technical_indicators_service 未注册，使用 DummyIndicators")
+
+            self._technical_indicators = _TechnicalIndicatorsAdapter(indicators_service)
             self._indicators = self._technical_indicators
-        except (ImportError, AttributeError) as e:
-            self.logger.warning(f"技术指标模块不可用: {e}")
 
-            # 创建一个简单的占位符对象
+        except Exception as e:
+            self.logger.warning(f"技术指标初始化失败，使用 DummyIndicators: {e}")
+
             class DummyIndicators:
-                def calculate_indicators(self, data, configs, symbol, use_cache=True):
+                def calculate_indicators(self, data, configs, symbol=None, use_cache=True):
+                    _ = configs
+                    _ = symbol
+                    _ = use_cache
                     return data
 
                 def add_basic_indicators(self, data):
@@ -770,6 +816,22 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             results[symbol] = data
         return results
 
+    def load_equity_market_data(
+        self,
+        *,
+        as_of_date: str,
+        universe: list[str],
+        **kwargs: Any,
+    ) -> dict[str, pd.DataFrame | None]:
+        """批量加载权益类行情快照（面向选股/评估等上层场景）。"""
+        # 以 as_of_date 作为单日快照：start_date=end_date=as_of_date
+        return self.load_batch_stock_data(
+            symbols=list(universe),
+            start_date=str(as_of_date),
+            end_date=str(as_of_date),
+            **kwargs,
+        )
+
     def load_fund_data(
         self,
         symbol: str,
@@ -808,8 +870,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
     def get_fund_data(
         self,
         symbol: str,
-        start_date: str | None = None,
-        end_date: str | None = None,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
         source: str | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
@@ -833,28 +895,35 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             # 导入datetime模块和时间窗口配置
             from datetime import datetime, timedelta
 
-            from config.time_window_config import calculate_date_range, get_lookback_years
+            from config.time_window_config import (
+                DataTypeCategory,
+                TimeWindowType,
+                calculate_date_range,
+                get_lookback_years,
+            )
 
             # 处理默认日期
-            if end_date is None:
-                end_date = datetime.now().strftime("%Y-%m-%d")
-            if start_date is None:
+            end_date_str = _normalize_date_arg(end_date) or datetime.now().strftime("%Y-%m-%d")
+            start_date_str = _normalize_date_arg(start_date)
+            if start_date_str is None:
                 # 使用统一时间窗口配置计算开始日期
                 try:
-                    end_dt = datetime.strptime(end_date, "%Y-%m-%d")
-                    start_dt, _ = calculate_date_range("fund_behavior", end_dt)
-                    start_date = start_dt.strftime("%Y-%m-%d")
-                    self.logger.debug(f"使用配置化时间窗口 {start_date} - {end_date}")
+                    start_date_str, _ = calculate_date_range(
+                        window_type=TimeWindowType.DATA_DOWNLOAD,
+                        data_type=DataTypeCategory.FUND_DATA,
+                        end_date=end_date_str,
+                    )
+                    self.logger.debug(f"使用配置化时间窗口 {start_date_str} - {end_date_str}")
                 except Exception as e:
                     # 向后兼容: 如果配置加载失败, 使用默认
                     self.logger.warning(f"时间窗口配置加载失败, 使用默认 {e}")
-                    end_dt = datetime.strptime(end_date, "%Y-%m-%d")
+                    end_dt = datetime.strptime(end_date_str, "%Y-%m-%d")
                     years = get_lookback_years("fund_behavior")
                     start_dt = end_dt - timedelta(days=years * 365)
-                    start_date = start_dt.strftime("%Y-%m-%d")
+                    start_date_str = start_dt.strftime("%Y-%m-%d")
 
             # 生成缓存键
-            cache_key = f"fund_data_{symbol}_{start_date}_{end_date}_{source or 'default'}"
+            cache_key = f"fund_data_{symbol}_{start_date_str}_{end_date_str}_{source or 'default'}"
 
             # 检查缓存
             if use_cache and not force_refresh:
@@ -873,8 +942,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
 
                 # 调用Tushare加载器获取资金数据
                 fund_data = tushare_loader.get_fund_data(
-                    start_date=start_date.replace("-", ""),  # Tushare需要YYYYMMDD格式
-                    end_date=end_date.replace("-", ""),
+                    start_date=start_date_str.replace("-", ""),  # Tushare需要YYYYMMDD格式
+                    end_date=end_date_str.replace("-", ""),
                     **kwargs,
                 )
             except Exception as loader_error:
@@ -1488,7 +1557,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         """估算数据大小(字节)"""
         try:
             if isinstance(data, pd.DataFrame):
-                return data.memory_usage(deep=True).sum()
+                return int(data.memory_usage(deep=True).sum())
             if isinstance(data, dict):
                 return sum(self._estimate_size(v) for v in data.values())
             return len(str(data).encode("utf-8"))
@@ -1535,13 +1604,19 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         except Exception as e:
             self.logger.warning(f"保存缓存元数据失败 {e}")
 
-    def clear_cache(self) -> None:
-        """清空所有缓存"""
+    def clear_cache(self, pattern: str | None = None) -> int:
+        """清空缓存
+
+        说明：当前实现为全量清空；pattern 保留为将来的精细化清理入口。
+        """
+        _ = pattern
+        cleared = len(self.cache)
         self.cache.clear()
         self.cache_metadata.clear()
         self._cache.clear()
         self._save_cache_metadata()
         self.logger.info("缓存已清空")
+        return cleared
 
     def get_cache_info(self) -> dict:
         """获取缓存信息"""
@@ -1562,8 +1637,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
     def get_stock_data(
         self,
         symbol: str,
-        start_date: str | None = None,
-        end_date: str | None = None,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        frequency: str = "daily",
         source: str | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
@@ -1588,10 +1664,14 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             股票数据DataFrame，失败时返回None
         """
         try:
+            _ = source
+            _ = frequency
+            start_date_str = _normalize_date_arg(start_date)
+            end_date_str = _normalize_date_arg(end_date)
             return self.load_stock_data(
                 symbol=symbol,
-                start_date=start_date,
-                end_date=end_date,
+                start_date=start_date_str,
+                end_date=end_date_str,
                 with_indicators=with_indicators,
                 indicator_configs=indicator_configs
                 if isinstance(indicator_configs, list)
@@ -1608,8 +1688,9 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
     def get_index_data(
         self,
         symbol: str,
-        start_date: str | None = None,
-        end_date: str | None = None,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        frequency: str = "daily",
         source: str | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
@@ -1630,10 +1711,14 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             指数数据DataFrame，失败时返回None
         """
         try:
+            _ = source
+            _ = frequency
+            start_date_str = _normalize_date_arg(start_date)
+            end_date_str = _normalize_date_arg(end_date)
             return self.load_index_data(
                 symbol=symbol,
-                start_date=start_date,
-                end_date=end_date,
+                start_date=start_date_str,
+                end_date=end_date_str,
                 use_cache=use_cache,
                 force_refresh=force_refresh,
                 **kwargs,
@@ -1643,16 +1728,16 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             self.logger.error(f"获取指数数据失败 {symbol}: {e}")
             return None
 
-    def get_data_path(self, symbol: str, data_type: str = "stock") -> str:
-        """获取数据文件路径
+    @classmethod
+    def get_data_path(cls, data_kind: str, asset_type: str, data_type: str) -> Path:
+        """获取数据目录路径（脚本/索引器常用）。
 
-        Args:
-            symbol: 股票/指数代码
-            data_type: 数据类型
-
-        Returns:
-            数据文件路径
+        说明：路径 SSOT 由 `zinfra.config.path_settings.resolve_data_dir()` 提供。
         """
+        return Path(resolve_data_dir()) / data_kind / asset_type / data_type
+
+    def _get_legacy_symbol_csv_path(self, symbol: str, data_type: str = "stock") -> str:
+        """旧口径：根据实例 base_path 推导 {symbol}.csv 的路径（仅用于旧逻辑/兼容）。"""
         return os.path.join(self.base_path, data_type, f"{symbol}.csv")
 
     def get_available_symbols(self, data_type: str = "stock") -> list[str]:
@@ -1691,7 +1776,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             数据信息字典
         """
         try:
-            data_path = self.get_data_path(symbol, data_type)
+            data_path = self._get_legacy_symbol_csv_path(symbol, data_type)
             if not os.path.exists(data_path):
                 return {}
 
@@ -1727,6 +1812,7 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         self,
         data: pd.DataFrame,
         indicator_configs: dict[str, Any] | None = None,
+        **kwargs: Any,
     ) -> pd.DataFrame:
         """添加技术指标
 
@@ -1738,33 +1824,33 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             包含技术指标的数据
         """
         try:
+            _ = kwargs
             if data is None or data.empty:
                 return data
 
-            # 使用服务注册机制获取技术指标服务
+            configs = indicator_configs or {
+                "ma": {"periods": [5, 10, 20, 60]},
+                "rsi": {"period": 14},
+                "macd": {"fast": 12, "slow": 26, "signal": 9},
+            }
+
+            # 优先使用服务注册机制（如可用）
             try:
                 from share.di import get_global_registry
 
                 registry = get_global_registry()
                 indicators_service = registry.get_service("technical_indicators_service")
-
                 if indicators_service and hasattr(indicators_service, "get_technical_indicators"):
-                    # 使用默认配置或提供的配置
-                    configs = indicator_configs or {
-                        "ma": {"periods": [5, 10, 20, 60]},
-                        "rsi": {"period": 14},
-                        "macd": {"fast": 12, "slow": 26, "signal": 9},
-                    }
-
                     return indicators_service.get_technical_indicators(data, configs)
             except Exception:
                 pass
 
-                return get_technical_indicators(data, configs)
-
-            except ImportError:
-                self.logger.warning("技术指标模块未找到，返回原始数据")
-                return data
+            # 不再回退导入 zcore（zinfra -> zcore 分层违规）；由上层注册
+            # share.di 的 `technical_indicators_service` 来提供实现。
+            self.logger.warning(
+                "technical_indicators_service 未注册，返回原始数据",
+            )
+            return data
 
         except Exception as e:
             self.logger.error(f"添加技术指标失败: {e}")
@@ -1943,9 +2029,10 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
         try:
             if isinstance(symbols, str):
                 # 单个股票
-                return self.load_stock_data(
+                data = self.load_stock_data(
                     symbol=symbols, start_date=start_date, end_date=end_date, **kwargs
                 )
+                return data if data is not None else pd.DataFrame()
             else:
                 # 多个股票
                 result = {}
@@ -1977,11 +2064,8 @@ class UnifiedDataManager(UnifiedBaseManager, IUnifiedDataManager):
             value: 配置值
         """
         try:
-            # 更新内存中的配置
-            if hasattr(self, "config") and self.config:
-                self.config[key] = value
-            else:
-                self.config = {key: value}
+            # BaseManager 里 config 是只读 copy，真实存储在 _config
+            self._config[key] = value
 
             self.logger.debug(f"设置配置 {key} = {value}")
 

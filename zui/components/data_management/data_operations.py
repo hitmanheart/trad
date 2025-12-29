@@ -87,7 +87,8 @@ class DataOperationsComponent(BaseUIComponent):
         """使用上下文渲染（统一架构）"""
         try:
             # 可以根据上下文信息调整渲染行为
-            self.logger.info(f"使用上下文渲染数据操作组件: {context.page_name}")
+            page_name = getattr(context, "page_name", None) or getattr(context, "get", lambda *a, **k: None)("page_name", None) or "unknown"
+            self.logger.info(f"使用上下文渲染数据操作组件: {page_name}")
             self._render_data_operations()
             return {"status": "success", "component": "data_operations"}
         except Exception as e:

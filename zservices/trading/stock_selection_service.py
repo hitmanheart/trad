@@ -12,7 +12,7 @@ def build_stock_selection_request(
     trader_type: str,
     as_of_date: str,
     risk_profile: str = "neutral",
-    universe: list[str],
+    universe: list[str] | None = None,
     market_context: dict[str, Any] | None = None,
     symbol_config: dict[str, Any] | None = None,
     trace_id: str | None = None,

@@ -11,7 +11,7 @@
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, TypedDict, cast
 
 from config.unified_config import UnifiedConfigManager
 from share.types import DataType
@@ -19,6 +19,15 @@ from zinfra.base.audit import generate_trace_id
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zservices.data.download_facade import DataDownloadFacade
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+
+
+class _DownloadMetrics(TypedDict):
+    total_downloads: int
+    successful_downloads: int
+    failed_downloads: int
+    last_download_time: str | None
+    average_download_time: float
+    total_download_time: float
 from zservices.utils.data_status_checker import DataStatusChecker
 
 
@@ -69,7 +78,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         }
 
         # 性能监控指标
-        self._metrics = {
+        self._metrics: _DownloadMetrics = {
             "total_downloads": 0,
             "successful_downloads": 0,
             "failed_downloads": 0,
@@ -128,6 +137,9 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         if self._initialization_error:
             raise RuntimeError(f"DataDownloadFacade 初始化失败: {self._initialization_error}")
 
+        if self._facade is None:
+            raise RuntimeError("DataDownloadFacade 未初始化")
+
         return self._facade
 
     def _get_status_checker(self) -> DataStatusChecker:
@@ -180,9 +192,9 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
     def download_stock_data(
         self,
         symbols: list[str],
-        start_date: datetime = None,
-        end_date: datetime = None,
-        **kwargs,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         """下载股票数据（带治理增强）
         Args:
@@ -280,10 +292,10 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
     def analyze_data_gaps(
         self,
-        symbols: list[str] = None,
+        symbols: list[str] | None = None,
         use_full_market: bool = True,
         data_type: str = "stock",
-    ) -> dict:
+    ) -> dict[str, Any]:
         """分析数据缺口（带治理增强）
         Args:
             symbols: 股票代码列表
@@ -383,7 +395,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             self.audit_exception(exception=e, operation="get_data_status")
             raise
 
-    def _update_metrics(self, success: bool, download_time: float):
+    def _update_metrics(self, success: bool, download_time: float) -> None:
         """更新性能指标
 
         Args:
@@ -393,7 +405,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         """
         self._metrics["total_downloads"] += 1
         self._metrics["last_download_time"] = datetime.now().isoformat()
-        self._metrics["total_download_time"] += download_time
+        self._metrics["total_download_time"] += float(download_time)
 
         if success:
             self._metrics["successful_downloads"] += 1
@@ -401,10 +413,9 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             self._metrics["failed_downloads"] += 1
 
         # 计算平均下载时间
-        if self._metrics["total_downloads"] > 0:
-            self._metrics["average_download_time"] = (
-                self._metrics["total_download_time"] / self._metrics["total_downloads"]
-            )
+        total_downloads = self._metrics["total_downloads"]
+        if total_downloads > 0:
+            self._metrics["average_download_time"] = self._metrics["total_download_time"] / total_downloads
 
     def get_metrics(self) -> dict[str, Any]:
         """获取服务性能指标
@@ -413,7 +424,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             性能指标字典
 
         """
-        return self._metrics.copy()
+        return cast(dict[str, Any], self._metrics.copy())
 
     def shutdown(self):
         """关闭服务"""

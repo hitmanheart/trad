@@ -21,7 +21,7 @@ from pathlib import Path
 # 确保项目根目录在 sys.path 中
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from share.types import DataType
+from share.types import AuditLevel, DataType
 from trad_data.stock_pool_factory import StockPoolManagerFactory
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.data.unified_download_service import UnifiedDataDownloadService
@@ -178,7 +178,7 @@ def download_data_by_type(
             event=f"download_failed_{data_type.value}",
             data={"error": str(e)},
             trace_id=trace_id,
-            level="ERROR",
+            level=AuditLevel.ERROR,
         )
 
         return {

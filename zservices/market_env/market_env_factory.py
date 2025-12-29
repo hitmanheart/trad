@@ -154,6 +154,31 @@ class MarketEnvJudge:
             timestamp=result.timestamp,
         )
 
+    def get_market_regime(self) -> str:
+        """向后兼容：返回简化的市场状态标签（bull/bear/volatile/other）。
+
+        说明：
+        - 该方法用于旧版阈值映射器等轻量逻辑；
+        - 真实环境判断仍以 judge_market_state/identify_market_environment 为准。
+        """
+        # 优先从内部服务拿到最近一次预测（如果实现支持）；否则返回 other
+        try:
+            env = getattr(self._service, "last_environment", None)
+        except Exception:
+            env = None
+
+        if env is None:
+            return "other"
+
+        value = str(env).lower()
+        if "bull" in value:
+            return "bull"
+        if "bear" in value:
+            return "bear"
+        if "vol" in value:
+            return "volatile"
+        return "other"
+
     def get_trader_environment_score(
         self,
         trader_type: TraderType,

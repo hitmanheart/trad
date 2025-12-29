@@ -399,7 +399,7 @@ class UnifiedDataStatusService:
             gaps = gap_result.gaps if gap_result else []
 
             # 转换缺口数据为字典列表
-            gaps_dict_list = []
+            gaps_dict_list: list[dict[str, Any]] = []
             for gap in gaps:
                 # 手动转换，因为不确定GapInfo对象是否有to_dict方法
                 gaps_dict_list.append({
@@ -433,11 +433,16 @@ class UnifiedDataStatusService:
                 "enable_integrity_check": enable_integrity_check,
             }
 
-            after_summary = {
+            total_missing_days = (
+                sum(int(gap.get("missing_days", 0) or 0) for gap in gaps_dict_list)
+                if gaps_dict_list
+                else 0
+            )
+            after_summary: dict[str, Any] = {
                 "gaps_found": len(gaps_dict_list),
                 "status_level": status_info.status_level.value,
                 "symbols_with_gaps": len(set(gap.get("symbol", "") for gap in gaps_dict_list)) if gaps_dict_list else 0,
-                "total_missing_days": sum(gap.get("missing_days", 0) for gap in gaps_dict_list) if gaps_dict_list else 0,
+                "total_missing_days": total_missing_days,
                 "recommended_action": getattr(status_info, "recommended_action", None),
             }
 
@@ -537,7 +542,7 @@ class UnifiedDataStatusService:
             gaps = gap_result.gaps if gap_result else []
 
             # 转换缺口数据为字典列表
-            gaps_dict_list = []
+            gaps_dict_list: list[dict[str, Any]] = []
             for gap in gaps:
                 # 手动转换，因为不确定GapInfo对象是否有to_dict方法
                 gaps_dict_list.append({
@@ -614,16 +619,16 @@ class UnifiedDataStatusService:
             if enable_strict_validation:
                 coverage_check = self._validate_data_coverage(symbols, data_type)
                 if not coverage_check["is_valid"]:
-                    level = DataStatusLevel.WARNING
+                    level = DataStatusLevel.PARTIAL
                     message = f"数据覆盖率不足: {coverage_check['message']}"
                     recommended_action = "补充数据覆盖率"
                 else:
-                    level = DataStatusLevel.GOOD
+                    level = DataStatusLevel.COMPLETE
                     message = "数据完整且最新"
                     recommended_action = None
             else:
                 # 兼容模式：保持原有逻辑
-                level = DataStatusLevel.GOOD
+                level = DataStatusLevel.COMPLETE
                 message = "数据完整且最新"
                 recommended_action = None
         else:
@@ -634,7 +639,7 @@ class UnifiedDataStatusService:
                 message = f"发现{gaps_count}个数据缺口，涉及{symbols_with_gaps}只股票，存在严重缺口"
                 recommended_action = "立即补充数据下载"
             elif gaps_count <= 5:
-                level = DataStatusLevel.WARNING
+                level = DataStatusLevel.PARTIAL
                 message = f"发现{gaps_count}个数据缺口，涉及{symbols_with_gaps}只股票"
                 recommended_action = "建议补充更新"
             else:
@@ -651,14 +656,14 @@ class UnifiedDataStatusService:
                     level = DataStatusLevel.ERROR
                     message += f", 数据落后{days_diff}天"
                 elif days_diff > 3:
-                    if level == DataStatusLevel.GOOD:
-                        level = DataStatusLevel.WARNING
+                    if level == DataStatusLevel.COMPLETE:
+                        level = DataStatusLevel.PARTIAL
                     message += f", 数据落后{days_diff}天"
             except Exception:
                 pass
 
         # 转换缺口数据为DataGapInfo对象 - 从GapInfo转换
-        gap_infos = []
+        gap_infos: list[DataGapInfo] = []
         for gap in gaps:
             gap_info = DataGapInfo(
                 symbol=gap.get("symbol", ""),
@@ -675,7 +680,7 @@ class UnifiedDataStatusService:
             gaps=gap_infos,
             total_symbols=total_symbols,
             symbols_with_gaps=symbols_with_gaps,
-            total_missing_days=sum(gap.get("missing_days", 0) for gap in gaps),
+            total_missing_days=sum(int(gap.get("missing_days", 0) or 0) for gap in gaps),
             last_check_time=analysis_time,
             recommended_action=recommended_action,
         )
@@ -741,10 +746,16 @@ class UnifiedDataStatusService:
             # 检查数据新鲜度
             latest_date = manager.get_latest_data_date()
             if latest_date:
-                from datetime import datetime
-                days_old = (datetime.now().date() - latest_date).days
+                from datetime import date as _date, datetime as _datetime
+                days_old: int | None
+                if isinstance(latest_date, _datetime):
+                    days_old = (_datetime.now().date() - latest_date.date()).days
+                elif isinstance(latest_date, _date):
+                    days_old = (_datetime.now().date() - latest_date).days
+                else:
+                    days_old = None
                 # 检查数据新鲜度阈值
-                if days_old > config.data_freshness_threshold_days:
+                if days_old is not None and days_old > config.data_freshness_threshold_days:
                     return {
                         "is_valid": False,
                         "message": f"数据落后{days_old}天（最新日期: {latest_date}）",
@@ -794,24 +805,32 @@ class UnifiedDataStatusService:
 
             # 检查数据新鲜度
             if latest_date:
-                days_diff = (datetime.now() - latest_date).days
-                if days_diff > 7:
+                from datetime import date as _date, datetime as _datetime
+                days_diff: int | None
+                if isinstance(latest_date, _datetime):
+                    days_diff = (_datetime.now() - latest_date).days
+                elif isinstance(latest_date, _date):
+                    days_diff = (_datetime.now().date() - latest_date).days
+                else:
+                    days_diff = None
+
+                if days_diff is not None and days_diff > 7:
                     return DataStatusInfo(
                         status_level=DataStatusLevel.ERROR,
                         message=f"数据文件基本完整({file_count}个)，但落后{days_diff}天",
                         total_symbols=len(symbols),
                         last_check_time=datetime.now(),
                     )
-                elif days_diff > 3:
+                elif days_diff is not None and days_diff > 3:
                     return DataStatusInfo(
-                        status_level=DataStatusLevel.WARNING,
+                        status_level=DataStatusLevel.PARTIAL,
                         message=f"数据文件基本完整({file_count}个)，但落后{days_diff}天",
                         total_symbols=len(symbols),
                         last_check_time=datetime.now(),
                     )
 
             return DataStatusInfo(
-                status_level=DataStatusLevel.GOOD,
+                status_level=DataStatusLevel.COMPLETE,
                 message=f"数据文件基本完整，共{file_count}个文件",
                 total_symbols=len(symbols),
                 last_check_time=datetime.now(),
@@ -979,9 +998,10 @@ class UnifiedDataStatusService:
 
         try:
             all_keys = self.cache_manager.get_all_keys()
-            cache_stats = {
+            keys_by_type: dict[str, int] = {}
+            cache_stats: dict[str, Any] = {
                 "total_keys": len(all_keys),
-                "keys_by_type": {},
+                "keys_by_type": keys_by_type,
                 "cache_size_mb": 0,  # 需要根据实际缓存实现获取
             }
 
@@ -989,7 +1009,7 @@ class UnifiedDataStatusService:
             for key in all_keys:
                 if "_" in key:
                     data_type = key.split("_")[0]
-                    cache_stats["keys_by_type"][data_type] = cache_stats["keys_by_type"].get(data_type, 0) + 1
+                    keys_by_type[data_type] = keys_by_type.get(data_type, 0) + 1
 
             return cache_stats
         except Exception as e:

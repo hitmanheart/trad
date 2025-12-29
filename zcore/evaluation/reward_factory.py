@@ -4,7 +4,7 @@
 """
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
@@ -26,6 +26,42 @@ from zcore.evaluation.reward_functions import (
 from zcore.evaluation.reward_registry import RewardFunctionRegistry
 
 logger = logging.getLogger(__name__)
+
+
+def _as_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except Exception:
+        return default
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    return default
+
+
+def _as_parameters(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return cast(dict[str, Any], value)
+    return {}
+
+
+def _as_trader_types(value: Any) -> list[TraderType] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        return None
+    parsed: list[TraderType] = []
+    for item in value:
+        if isinstance(item, TraderType):
+            parsed.append(item)
+        elif isinstance(item, str):
+            try:
+                parsed.append(TraderType(item))
+            except Exception:
+                continue
+    return parsed or None
 
 
 class RewardFunctionFactory:
@@ -66,7 +102,7 @@ class RewardFunctionFactory:
         return True
 
     # 默认配置
-    _DEFAULT_CONFIGS = {
+    _DEFAULT_CONFIGS: dict[str, dict[str, dict[str, Any]]] = {
         "conservative": {
             "sharpe_ratio": {"weight": 0.3, "parameters": {"risk_free_rate": 0.02}},
             "max_drawdown_penalty": {
@@ -126,48 +162,38 @@ class RewardFunctionFactory:
             },
         )
 
-        # 创建基础奖励函数
-        base_functions = [
-            cls.create_function(RewardFunctionType.SHARPE_RATIO),
-            cls.create_function(RewardFunctionType.MAX_DRAWDOWN, {"max_acceptable_drawdown": 0.2}),
-            cls.create_function(RewardFunctionType.VOLATILITY_PENALTY, {"target_volatility": 0.15}),
+        factory_instance = cls()
+
+        base_function_types = [
+            RewardFunctionType.SHARPE_RATIO,
+            RewardFunctionType.MAX_DRAWDOWN,
+            RewardFunctionType.VOLATILITY_PENALTY,
         ]
+        base_parameters = {
+            RewardFunctionType.SHARPE_RATIO: {},
+            RewardFunctionType.MAX_DRAWDOWN: {"max_acceptable_drawdown": 0.2},
+            RewardFunctionType.VOLATILITY_PENALTY: {"target_volatility": 0.15},
+        }
 
-        # 添加交易者类型特定的奖励函数
-        specific_function = cls.create_trader_specific_function(trader_type)
+        rewards: list[IRewardFunction] = []
+        for function_type in base_function_types:
+            config = factory_instance.create_config(
+                name=f"{function_type.value}_for_{trader_type.value}",
+                function_type=function_type,
+                weight=weights.get(function_type, 1.0),
+                parameters=base_parameters.get(function_type, {}),
+                trader_types=[trader_type],
+            )
+            rewards.append(factory_instance.create_reward_function(config))
 
-        rewards = []
-        rewards.extend(base_functions)
-        rewards.append(specific_function)
-
-        # 为所有奖励函数添加config属性
-        factory_instance = cls()  # 创建工厂实例
-        for i, reward in enumerate(rewards):
-            if not hasattr(reward, "config") or reward.config is None:
-                # 创建默认配置
-                if i < len(base_functions):
-                    # 基础函数
-                    function_types = [
-                        RewardFunctionType.SHARPE_RATIO,
-                        RewardFunctionType.MAX_DRAWDOWN,
-                        RewardFunctionType.VOLATILITY_PENALTY,
-                    ]
-                    weight = weights.get(function_types[i], 1.0)
-                    config = factory_instance.create_config(
-                        name=f"{function_types[i].value}_for_{trader_type.value}",
-                        function_type=function_types[i],
-                        weight=weight,
-                        trader_types=[trader_type],
-                    )
-                else:
-                    # 特定函数
-                    config = factory_instance.create_config(
-                        name=f"trader_specific_{trader_type.value}",
-                        function_type=RewardFunctionType.CUSTOM,
-                        weight=1.0,
-                        trader_types=[trader_type],
-                    )
-                reward.config = config
+        # 交易者类型特定奖励函数（通过构造参数锁定 trader_type）
+        specific_config = factory_instance.create_config(
+            name=f"trader_specific_{trader_type.value}",
+            function_type=RewardFunctionType.CUSTOM,
+            weight=1.0,
+            trader_types=[trader_type],
+        )
+        rewards.append(TraderTypeSpecificReward(trader_type=trader_type, config=specific_config))
 
         return rewards
 
@@ -199,21 +225,36 @@ class RewardFunctionFactory:
         cls,
         function_type: RewardFunctionType,
         parameters: dict[str, Any] | None = None,
+        *,
+        config: RewardFunctionConfig | None = None,
     ) -> IRewardFunction:
         """创建奖励函数实例"""
         if function_type not in cls._FUNCTION_CLASSES:
             raise ValueError(f"Unsupported reward function type: {function_type}")
+        if function_type == RewardFunctionType.CUSTOM:
+            raise ValueError("CUSTOM reward function must be created via create_trader_specific_function()")
 
         function_class = cls._FUNCTION_CLASSES[function_type]
 
-        if parameters:
+        kwargs = parameters or {}
+        if config is not None:
             try:
-                reward_func = function_class(**parameters)
-            except TypeError as e:
-                logger.warning(f"Invalid parameters for {function_type}: {e}, using defaults")
-                reward_func = function_class()
+                reward_func = function_class(config=config, **kwargs)
+            except TypeError:
+                try:
+                    reward_func = function_class(config=config)
+                except TypeError as e:
+                    logger.warning(f"Invalid parameters for {function_type}: {e}, using defaults")
+                    reward_func = function_class()
         else:
-            reward_func = function_class()
+            if kwargs:
+                try:
+                    reward_func = function_class(**kwargs)
+                except TypeError as e:
+                    logger.warning(f"Invalid parameters for {function_type}: {e}, using defaults")
+                    reward_func = function_class()
+            else:
+                reward_func = function_class()
 
         # 确保返回的对象不为None
         if reward_func is None:
@@ -280,12 +321,19 @@ class RewardFunctionFactory:
         # 验证配置
         self.validate_config(config)
 
-        # 创建函数实例
-        reward_func = self.create_function(config.function_type, config.parameters)
+        if config.function_type == RewardFunctionType.CUSTOM:
+            trader_type = (config.trader_types or [None])[0]
+            if not isinstance(trader_type, TraderType):
+                raise ValueError("CUSTOM reward function requires a single TraderType in config.trader_types")
+            return TraderTypeSpecificReward(trader_type=trader_type, config=config)
 
-        # 设置配置
-        reward_func.config = config
-
+        reward_func = self.create_function(
+            config.function_type,
+            _as_parameters(config.parameters),
+            config=config,
+        )
+        config.name = reward_func.get_name()
+        config.function_type = reward_func.get_type()
         return reward_func
 
     @classmethod
@@ -307,10 +355,10 @@ class RewardFunctionFactory:
                 config = factory_instance.create_config(
                     name=func_name,
                     function_type=function_type,
-                    weight=config_data.get("weight", 1.0),
-                    parameters=config_data.get("parameters", {}),
-                    trader_types=config_data.get("trader_types"),
-                    enabled=config_data.get("enabled", True),
+                    weight=_as_float(config_data.get("weight"), 1.0),
+                    parameters=_as_parameters(config_data.get("parameters")),
+                    trader_types=_as_trader_types(config_data.get("trader_types")),
+                    enabled=_as_bool(config_data.get("enabled"), True),
                 )
 
                 # 创建函数实例

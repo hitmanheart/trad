@@ -19,9 +19,9 @@ class DragonTigerListMetaManager(DataMetaManager):
     专门处理龙虎榜数据的元信息管理功能。
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self) -> None:
         """初始化龙虎榜数据元信息管理器"""
-        super()._initialize(data_type="dragon_tiger_list", **kwargs)
+        self._initialize_common(data_type="dragon_tiger_list")
 
         # 获取龙虎榜数据配置
         config = DATA_TYPE_CONFIGS.get("dragon_tiger_list", {})
@@ -81,7 +81,7 @@ class DragonTigerListMetaManager(DataMetaManager):
             数据文件路径列表
 
         """
-        files = []
+        files: list[Path] = []
         if self.data_root.exists():
             for pattern in self.file_patterns:
                 files.extend(self.data_root.rglob(pattern))

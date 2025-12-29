@@ -52,9 +52,6 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         # Pages are only imported when actually accessed
         # All pages now use lightweight render functions from page_renders module
 
-        # 使用简化版dashboard（已验证快速）
-        self._register_lazy_page("dashboard", "zui.pages.dashboard_page_simple", "render_dashboard")
-
         # 功能页面 - 使用轻量级render函数（延迟实例化+缓存）
         self._register_lazy_page(
             "data_management", "zui.pages.page_renders", "render_data_management"
@@ -255,7 +252,6 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
     def get_available_pages(self) -> dict[str, Any]:
         """Get available pages"""
         return {
-            "dashboard": {"title": "Dashboard", "icon": "🏠"},
             "data_management": {"title": "Data Management", "icon": "📊"},
             "stock_pool_stats": {"title": "Stock Pool Stats", "icon": "📈"},
             "news_policy_training": {"title": "News Policy Training", "icon": "📰"},
@@ -296,7 +292,14 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
     def get_current_page(self) -> str:
         """Get current page"""
-        return st.session_state.get("current_page", "dashboard")
+        default_page = "data_management"
+        requested = st.session_state.get("current_page", default_page)
+        if requested in self._pages:
+            return requested
+
+        # 兼容旧 session_state（例如历史保存了 "dashboard"）
+        st.session_state.current_page = default_page
+        return default_page
 
     def render_current_page(self) -> None:
         """Render current page with lazy loading support"""
@@ -304,9 +307,14 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             current_page = self.get_current_page()
 
             if current_page not in self._pages:
-                st.error(f"Page '{current_page}' not found!")
-                logger.error(f"Page '{current_page}' not registered")
-                return
+                # get_current_page 已做兜底，这里只做防御
+                default_page = "data_management"
+                st.warning(f"Page '{current_page}' not found, fallback to '{default_page}'")
+                logger.warning(
+                    f"Page '{current_page}' not registered, fallback to '{default_page}'",
+                )
+                self.set_current_page(default_page)
+                current_page = default_page
 
             page_entry = self._pages[current_page]
 

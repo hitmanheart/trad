@@ -1,15 +1,16 @@
-from typing import Any, Callable
+import re
+from collections.abc import Callable
+from typing import Any
 
-def validate_rule(rule: Any, data: Any) -> bool:
+
+def validate_rule(rule: dict[str, Any] | None, data: dict[str, Any] | None) -> bool:
     if rule is None or data is None:
-        return False
-    if not isinstance(rule, dict):
         return False
     rule_value = rule.get("value")
     rule_key = rule.get("key")
-    if data and rule_value in data:
+    if rule_value is not None and rule_value in data:
         return True
-    if data and rule_key in data:
+    if rule_key is not None and rule_key in data:
         return True
     return False
 
@@ -30,7 +31,37 @@ class BusinessRuleValidator:
                     errors.append(f"业务规则校验失败: {validator_name}")
                 continue
 
-            if not validate_rule(rule, data):
+            rule_type = rule.get("type")
+            if rule_type == "range_check":
+                field = rule.get("field")
+                if not isinstance(field, str) or not field:
+                    continue
+                max_v = rule.get("max_value")
+                min_v = rule.get("min_value")
+                value = data.get(field)
+                if value is None:
+                    continue
+                try:
+                    numeric_value = float(value)
+                    if max_v is not None and numeric_value > max_v:
+                        errors.append("최대값 초과")
+                        continue
+                    if min_v is not None and numeric_value < min_v:
+                        errors.append("최소값 미만")
+                        continue
+                except Exception:
+                    errors.append("범위 검증 실패")
+            elif rule_type == "pattern_match":
+                field = rule.get("field")
+                pattern = rule.get("pattern")
+                if not isinstance(field, str) or not field:
+                    continue
+                value = data.get(field, "")
+                if pattern and not re.match(pattern, str(value)):
+                    errors.append("패턴 미일치")
+            elif rule_type == "custom_function":
+                errors.append("사용자 정의 함수 검증 미구현")
+            elif not validate_rule(rule, data):
                 errors.append("业务规则校验失败")
         return errors
 

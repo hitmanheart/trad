@@ -98,14 +98,38 @@ class TaskQueueManager:
             db_name=db_name,
         )
 
-        self.client = MongoClient(resolved_mongo_uri)
-        self.db = self.client[resolved_db_name]
-        self.tasks = self.db["download_tasks"]
+        self.client: Any = MongoClient(resolved_mongo_uri)
+        self.db: Any = self.client[resolved_db_name]
+        self.tasks: Any = self.db["download_tasks"]
 
         # 创建索引
         self.tasks.create_index("status")
         self.tasks.create_index("created_at")
         self.tasks.create_index([("status", 1), ("created_at", 1)])
+
+    def add_task(self, task_type: str, **metadata: Any) -> str:
+        """兼容入口：向任务队列新增任务。
+
+        约束：薄别名，仅委托到 create_task()，不发明新业务规则。
+        """
+        return self.create_task(task_type=task_type, metadata=metadata or None)
+
+    def stop(self) -> None:
+        """停止/释放资源（兼容旧 TaskManager.stop() 调用面）。"""
+        try:
+            self.client.close()
+        except Exception:
+            # 关闭失败不应影响主流程
+            pass
+
+    def get_task_counts(self) -> dict[str, int]:
+        """获取各状态任务数量（用于状态面板/健康检查）。"""
+        return {
+            "pending": int(self.tasks.count_documents({"status": "pending"})),
+            "running": int(self.tasks.count_documents({"status": "running"})),
+            "completed": int(self.tasks.count_documents({"status": "completed"})),
+            "failed": int(self.tasks.count_documents({"status": "failed"})),
+        }
 
     def create_task(
         self, task_type: str = "data_download", metadata: dict[str, Any] | None = None
@@ -173,7 +197,7 @@ class TaskQueueManager:
         """
         from bson import ObjectId
 
-        update_data = {"status": status}
+        update_data: dict[str, Any] = {"status": status}
 
         if status == "running" and progress is not None:
             update_data["progress"] = progress

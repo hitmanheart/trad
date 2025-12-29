@@ -22,11 +22,10 @@ from zinfra.persistence import (
 )
 from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
-try:
-    from zcore.algorithms.indicators import CachedIndicatorCalculator, TechnicalIndicatorCalculator
-except Exception:
-    CachedIndicatorCalculator = None  # 兼容测试 patch：即便依赖缺失也保留符号
-    TechnicalIndicatorCalculator = None
+# Backward-compat patch surface: tests may patch these symbols by module path.
+# Do NOT import zcore here (zinfra -> zcore is forbidden by Layered Architecture).
+CachedIndicatorCalculator = None
+TechnicalIndicatorCalculator = None
 
 logger = logging.getLogger(__name__)
 
@@ -150,36 +149,14 @@ class AppConfig:
 
     def _register_indicator_calculators(self, config: dict) -> None:
         """注册技术指标计算器（兼容旧初始化路径）"""
-        if not TechnicalIndicatorCalculator:
-            logger.warning("技术指标计算器依赖缺失，跳过注册")
+        try:
+            from bootstrap_app_services import register_indicator_calculator
+
+            register_indicator_calculator(self._container, config)
+            logger.debug("已注册技术指标计算器（通过组合根模块）")
+        except Exception as e:
+            logger.warning(f"技术指标计算器注册失败，跳过注册: {e}")
             return
-
-        cache_enabled = config.get("cache_enabled", True)
-        cache_ttl = config.get("cache_ttl", 3600)
-        cache_dir = config.get("cache_dir", "cache/indicators")
-
-        def _factory(container: Container):
-            base_calc = TechnicalIndicatorCalculator(
-                data_manager=container.resolve("IDataManager"),
-                cache_dir=cache_dir,
-                enable_cache=cache_enabled,
-            )
-            if cache_enabled and CachedIndicatorCalculator:
-                return CachedIndicatorCalculator(
-                    base_calc,
-                    cache_manager=container.resolve("ICacheManager"),
-                    cache_ttl=cache_ttl,
-                    enable_cache=cache_enabled,
-                )
-            return base_calc
-
-        self._container.register_factory(
-            "IIndicatorCalculator",
-            _factory,
-            allow_override=True,
-        )
-
-        logger.debug("已注册技术指标计算器（兼容路径）")
 
     def _register_indicator_services(self, config: dict) -> None:
         """兼容旧方法名：委托到 _register_indicator_calculators"""

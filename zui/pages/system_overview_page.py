@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -7,37 +8,44 @@ import streamlit as st
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
 
-# 尝试导入真实服务，如果失败则使用模拟实现
-try:
-    from zservices.system.background_service_manager import BackgroundServiceManager
 
+class _ColumnLayout(TypedDict):
+    width: int
+    content: str
+
+
+if TYPE_CHECKING:
+    from zservices.governance.service_factory import get_service_factory
     from zservices.governance.service_orchestrator import ServiceOrchestrator
-except ImportError:
-    # 如果无法导入真实服务，使用模拟实现
-    class ServiceOrchestrator:
-        def __init__(self):
-            pass
+    from zservices.services.background_service_manager import BackgroundServiceManager
+else:
+    # 运行时：允许依赖缺失，提供最小 stub，确保 UI 可启动。
+    try:
+        from zservices.governance.service_factory import get_service_factory
+        from zservices.governance.service_orchestrator import ServiceOrchestrator
+        from zservices.services.background_service_manager import BackgroundServiceManager
+    except Exception:  # noqa: BLE001
+        get_service_factory = None  # type: ignore[assignment]
 
-        def get_all_status(self):
-            return {
-                "data_service": {"healthy": True, "last_update": "2024-01-15 10:30:45"},
-                "trading_engine": {"healthy": True, "last_update": "2024-01-15 10:30:40"},
-                "strategy_executor": {"healthy": True, "last_update": "2024-01-15 10:30:35"},
-                "risk_manager": {
-                    "healthy": False,
-                    "error": "Connection timeout",
-                    "last_update": "2024-01-15 10:15:22",
-                },
-            }
+        class ServiceOrchestrator:  # type: ignore[no-redef]
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                pass
 
-    class BackgroundServiceManager:
-        def get_service_instance(self, _):
-            # 模拟服务实例
-            class MockService:
-                def is_running(self):
-                    return True
+            def get_orchestration_status(self) -> dict[str, dict[str, object]]:
+                return {
+                    "data_service": {"healthy": True, "last_update": "2024-01-15 10:30:45"},
+                    "trading_engine": {"healthy": True, "last_update": "2024-01-15 10:30:40"},
+                    "strategy_executor": {"healthy": True, "last_update": "2024-01-15 10:30:35"},
+                    "risk_manager": {
+                        "healthy": False,
+                        "error": "Connection timeout",
+                        "last_update": "2024-01-15 10:15:22",
+                    },
+                }
 
-            return MockService()
+        class BackgroundServiceManager:  # type: ignore[no-redef]
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                pass
 
 
 logger = get_logger(__name__)
@@ -51,8 +59,16 @@ class SystemOverviewPage(ZBasePage):
         super().__init__(page_name="system_overview", title="🖥️ 系统概览")
 
         # 初始化系统状态服务
+        self.service_orchestrator: ServiceOrchestrator | None
+        self.service_manager: BackgroundServiceManager | None
         try:
-            self.service_orchestrator = ServiceOrchestrator()
+            # ServiceOrchestrator 真实签名需要 service_factory；用全局工厂注入，避免 UI 层 new 具体依赖。
+            if get_service_factory is None:  # pragma: no cover - fallback 分支
+                self.service_orchestrator = ServiceOrchestrator()
+            else:
+                self.service_orchestrator = ServiceOrchestrator(
+                    service_factory=get_service_factory(),
+                )
             self.service_manager = BackgroundServiceManager()
         except Exception as e:
             self.logger.error(f"初始化系统状态服务失败: {e}")
@@ -116,7 +132,7 @@ class SystemOverviewPage(ZBasePage):
         all_status = None
         if self.service_orchestrator:
             try:
-                all_status = self.service_orchestrator.get_all_status()
+                all_status = self.service_orchestrator.get_orchestration_status()
             except Exception as e:
                 self.logger.error(f"获取系统状态失败: {e}")
                 all_status = None
@@ -127,11 +143,16 @@ class SystemOverviewPage(ZBasePage):
         uptime = "72小时15分钟"  # 模拟运行时间
         active_connections = 25  # 模拟活跃连接数
 
-        # 模块健康状态
-        if all_status:
-            healthy_modules = sum(
-                1 for status in all_status.values() if status.get("healthy", False)
-            )
+        # Module health summary (supports dict[str, dict] and dict[str, bool])
+        def _is_healthy(raw_status: object) -> bool:
+            if isinstance(raw_status, bool):
+                return raw_status
+            if isinstance(raw_status, dict):
+                return bool(raw_status.get("healthy", False))
+            return False
+
+        if isinstance(all_status, dict) and all_status:
+            healthy_modules = sum(1 for status in all_status.values() if _is_healthy(status))
             total_modules = len(all_status)
             module_status = f"{healthy_modules}/{total_modules}"
         else:
@@ -169,14 +190,14 @@ class SystemOverviewPage(ZBasePage):
         )
 
         # 模块详细状态
-        if all_status:
+        if isinstance(all_status, dict) and all_status:
             st.subheader("📋 模块详细状态")
             for module_name, status_info in all_status.items():
                 self._render_module_status(module_name, status_info)
         else:
             st.info("暂无模块状态信息")
 
-    def _render_module_status(self, module_name: str, status_info: dict) -> None:
+    def _render_module_status(self, module_name: str, status_info: object) -> None:
         """渲染单个模块状态
 
         Args:
@@ -185,20 +206,27 @@ class SystemOverviewPage(ZBasePage):
 
         """
         with st.expander(f"📦 {module_name}", expanded=False):
-            healthy = status_info.get("healthy", False)
+            healthy = False
+            if isinstance(status_info, bool):
+                healthy = status_info
+            elif isinstance(status_info, dict):
+                healthy = bool(status_info.get("healthy", False))
             status_icon = "✅" if healthy else "❌"
             st.write(f"**状态:** {status_icon} {'健康' if healthy else '异常'}")
 
-            if "error" in status_info:
+            if isinstance(status_info, dict) and "error" in status_info:
                 st.error(f"**错误:** {status_info['error']}")
 
-            last_update = status_info.get("last_update", "未知")
+            last_update = "未知"
+            if isinstance(status_info, dict):
+                last_update = str(status_info.get("last_update", "未知"))
             st.write(f"**最后更新:** {last_update}")
 
             # 如果有额外信息，显示它们
-            for key, value in status_info.items():
-                if key not in ["healthy", "error", "last_update"]:
-                    st.write(f"**{key}:** {value}")
+            if isinstance(status_info, dict):
+                for key, value in status_info.items():
+                    if key not in ["healthy", "error", "last_update"]:
+                        st.write(f"**{key}:** {value}")
 
     def _render_resource_monitoring(self) -> None:
         """渲染资源监控标签页"""
@@ -266,12 +294,12 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("⏰ 定时任务")
 
         # 任务调度器状态配置
-        scheduler_config = [
+        scheduler_config: list[_ColumnLayout] = [
             {"width": 1, "content": "scheduler_status"},
             {"width": 1, "content": "task_configuration"},
         ]
 
-        cols = st.columns([config["width"] for config in scheduler_config])
+        cols = st.columns([int(config["width"]) for config in scheduler_config])
 
         with cols[0]:
             # 调度器状态显示
@@ -406,12 +434,12 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("⚙️ 系统配置")
 
         # 系统配置选项配置
-        system_config_layout = [
+        system_config_layout: list[_ColumnLayout] = [
             {"width": 1, "content": "basic_config"},
             {"width": 1, "content": "security_config"},
         ]
 
-        config_cols = st.columns([config["width"] for config in system_config_layout])
+        config_cols = st.columns([int(config["width"]) for config in system_config_layout])
 
         with config_cols[0]:
             st.subheader("🔧 基础配置")
@@ -500,14 +528,17 @@ class SystemOverviewPage(ZBasePage):
         st.success("🔄 核心服务重启命令已发送")
 
     def _render_metrics_grid(
-        self, title: str | None, metrics_data: list[dict], num_columns: int
+        self,
+        title: str | None,
+        metrics_data: list[dict[str, Any]],
+        num_columns: int = 3,
     ) -> None:
         """渲染指标网格
 
         Args:
             title: 网格标题（可选）
             metrics_data: 指标数据列表，每个元素包含 label, value, delta, help
-            num_columns: 列数
+            num_columns: 列数（默认 3，与 BasePage 契约一致）
         """
         if title:
             st.subheader(title)

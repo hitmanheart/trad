@@ -84,7 +84,7 @@ class OpponentAnalyzerValidator:
         """
         logger.info(f"开始回测验证：{start_date} ~ {end_date}")
 
-        results = {
+        results: dict[str, Any] = {
             "overall": {"correct": 0, "total": 0, "accuracy": 0.0},
             "by_pattern": {},
             "by_stage": {},
@@ -367,7 +367,7 @@ class OpponentAnalyzerValidator:
         total = len(validations)
         correct = sum(1 for v in validations if v["prediction_correct"])
 
-        by_pattern = {}
+        by_pattern: dict[str, dict[str, int | float]] = {}
         for v in validations:
             pattern = v["pattern"]
             if pattern not in by_pattern:

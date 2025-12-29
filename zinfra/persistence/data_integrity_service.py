@@ -9,12 +9,16 @@
 
 import os
 from datetime import datetime
+from types import ModuleType
 from typing import Any
 
+pd: ModuleType | None
 try:
-    import pandas as pd
+    import pandas as _pd
 except ImportError:
     pd = None
+else:
+    pd = _pd
 
 from zinfra.interfaces.i_data_integrity_service import (
     IntegrityIssue,

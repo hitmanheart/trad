@@ -14,10 +14,9 @@
 import logging
 from datetime import datetime
 from threading import Lock
-from typing import Any
+from typing import Any, TypedDict, TypeVar
 
 from config.unified_config import UnifiedConfigManager
-from share.interfaces import IUnifiedServiceFactory
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
 from zservices.governance.adapters.data_orchestrator_adapter import DataOrchestratorAdapter
@@ -25,6 +24,17 @@ from zservices.governance.adapters.unified_data_downloader_adapter import (
     UnifiedDataDownloaderAdapter,
 )
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+
+TService = TypeVar("TService", bound=ServiceGovernanceBase)
+
+
+class ServiceHealthSummary(TypedDict):
+    total_services: int
+    healthy_count: int
+    degraded_count: int
+    unhealthy_count: int
+    unknown_count: int
+    services: dict[str, dict[str, Any]]
 
 
 class ServiceRegistry:
@@ -110,13 +120,13 @@ class ServiceRegistry:
             self.logger.warning(f"尝试注销不存在的服务: {service_name}")
             return False
 
-    def get_service_health_summary(self) -> dict[str, Any]:
+    def get_service_health_summary(self) -> ServiceHealthSummary:
         """获取所有服务的健康状态摘要
         Returns:
             健康状态摘要
         """
         with self._lock:
-            summary = {
+            summary: ServiceHealthSummary = {
                 "total_services": len(self._services),
                 "healthy_count": 0,
                 "degraded_count": 0,
@@ -171,7 +181,7 @@ class ServiceRegistry:
             self.logger.info("所有服务已关闭")
 
 
-class ServiceGovernanceFactory(IUnifiedServiceFactory):
+class ServiceGovernanceFactory:
     """服务治理工厂
 
     负责创建、配置和管理符合治理标准的服务实例
@@ -195,12 +205,12 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
 
     def create_service(
         self,
-        service_class: type[ServiceGovernanceBase],
+        service_class: type[TService],
         service_name: str,
         service_config: dict[str, Any] | None = None,
         auto_register: bool = True,
         **kwargs,
-    ) -> ServiceGovernanceBase:
+    ) -> TService:
         """创建服务实例
 
         Args:
@@ -245,12 +255,12 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
 
         except Exception as e:
             # 审计创建失败
-            audit_logger.exception(
-                stage="service_factory",
+            audit_logger.audit_exception(
                 exception=e,
-                operation="create_service",
-                module="ServiceGovernanceFactory",
-                additional_data={
+                stage="service_factory",
+                context={
+                    "operation": "create_service",
+                    "module": "ServiceGovernanceFactory",
                     "service_name": service_name,
                     "service_class": service_class.__name__,
                 },
@@ -324,6 +334,25 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
         """
         return self.registry.get_service(service_name)
 
+    def get_service_instance(
+        self,
+        service_class: type[TService],
+        service_name: str,
+        service_config: dict[str, Any] | None = None,
+        **kwargs,
+    ) -> TService:
+        """获取或创建服务实例，满足 IUnifiedServiceFactory 契约。"""
+        existing = self.get_service(service_name)
+        if existing is not None and isinstance(existing, service_class):
+            return existing  # type: ignore[return-value]
+        return self.create_service(
+            service_class=service_class,
+            service_name=service_name,
+            service_config=service_config,
+            auto_register=True,
+            **kwargs,
+        )
+
     def list_services(self) -> list[str]:
         """列出所有已注册的服务
         Returns:
@@ -331,14 +360,14 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
         """
         return self.registry.list_services()
 
-    def get_health_summary(self) -> dict[str, Any]:
+    def get_health_summary(self) -> ServiceHealthSummary:
         """获取所有服务的健康状态摘要
         Returns:
             健康状态摘要
         """
         return self.registry.get_service_health_summary()
 
-    def perform_health_checks(self) -> dict[str, Any]:
+    def perform_health_checks(self) -> ServiceHealthSummary:
         """对所有服务执行健康检查
         Returns:
             健康检查结果
@@ -364,12 +393,14 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
             return health_summary
 
         except Exception as e:
-            audit_logger.exception(
-                stage="service_factory",
+            audit_logger.audit_exception(
                 exception=e,
-                operation="perform_health_checks",
-                module="ServiceGovernanceFactory",
+                stage="service_factory",
                 trace_id=trace_id,
+                context={
+                    "operation": "perform_health_checks",
+                    "module": "ServiceGovernanceFactory",
+                },
             )
             raise
 
@@ -460,11 +491,13 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
             self.logger.info("服务治理工厂已关闭")
 
         except Exception as e:
-            audit_logger.exception(
-                stage="service_factory",
+            audit_logger.audit_exception(
                 exception=e,
-                operation="factory_shutdown",
-                module="ServiceGovernanceFactory",
+                stage="service_factory",
+                context={
+                    "operation": "factory_shutdown",
+                    "module": "ServiceGovernanceFactory",
+                },
             )
             raise
 

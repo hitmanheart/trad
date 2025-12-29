@@ -9,11 +9,24 @@ including registration, dependency management, and handler retrieval.
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
-from typing import Any, Optional
+from typing import Any, Optional, Protocol
 
 from zservices.data.data_download_service_impl import DataHandler, DataType
-from zservices.data.data_type_specific_handler import DataTypeConfig
+
+
+class DataTypeRegistryConfig(Protocol):
+    """Registry entry contract.
+
+    注意：这不是 `data_type_specific_handler.DataTypeConfig`（后者是“业务规则/阈值”配置）。
+    本模块的 registry 只需要最小契约：`data_type` + `get_handler()` + `to_dict()`。
+    """
+
+    data_type: DataType
+    display_name: str
+
+    def get_handler(self) -> DataHandler: ...
+
+    def to_dict(self) -> dict[str, Any]: ...
 
 
 @dataclass
@@ -30,6 +43,12 @@ class _BuiltinRegistryConfig:
             return DragonTigerListHandler()
         raise ValueError(f"No builtin handler for data type: {self.data_type.value}")
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "data_type": self.data_type.value,
+            "display_name": self.display_name,
+        }
+
 
 class DataTypeRegistry:
     """Registry for managing data types and their handlers.
@@ -40,12 +59,12 @@ class DataTypeRegistry:
 
     def __init__(self):
         """Initialize the data type registry."""
-        self._registry: dict[DataType, DataTypeConfig] = {}
+        self._registry: dict[DataType, DataTypeRegistryConfig] = {}
         self._dependencies: dict[DataType, list[DataType]] = {}
         self._priorities: dict[DataType, int] = {}
         self.logger = logging.getLogger(__name__)
 
-    def register(self, config: DataTypeConfig) -> bool:
+    def register(self, config: DataTypeRegistryConfig) -> bool:
         """Register a data type configuration.
 
         Args:
@@ -126,14 +145,14 @@ class DataTypeRegistry:
                 self.logger.error(f"Error creating handler for {data_type.value}: {e}")
         return None
 
-    def get_config(self, data_type: DataType) -> Optional[DataTypeConfig]:
+    def get_config(self, data_type: DataType) -> Optional[DataTypeRegistryConfig]:
         """Get configuration for a data type.
 
         Args:
             data_type: Data type
 
         Returns:
-            DataTypeConfig if found, None otherwise
+            DataTypeRegistryConfig if found, None otherwise
         """
         return self._registry.get(data_type)
 
@@ -236,7 +255,7 @@ class DataTypeRegistry:
             Dictionary with registry information
         """
         try:
-            info = {
+            info: dict[str, Any] = {
                 "total_registered": len(self._registry),
                 "registered_types": {},
                 "dependencies": {},
@@ -288,11 +307,11 @@ class DataTypeRegistry:
                     for method_name in required_methods:
                         if not hasattr(handler, method_name):
                             issues.append(
-                                f"Handler {config.handler_class.__name__} missing method: {method_name}"
+                                f"Handler {handler.__class__.__name__} missing method: {method_name}"
                             )
                         elif not callable(getattr(handler, method_name)):
                             issues.append(
-                                f"Handler {config.handler_class.__name__} method '{method_name}' not callable"
+                                f"Handler {handler.__class__.__name__} method '{method_name}' not callable"
                             )
                 except Exception as e:
                     issues.append(f"Handler creation failed for {data_type.value}: {str(e)}")
@@ -358,7 +377,7 @@ def get_global_registry() -> DataTypeRegistry:
     return _global_registry
 
 
-def register_data_type(config: DataTypeConfig) -> bool:
+def register_data_type(config: DataTypeRegistryConfig) -> bool:
     """Register data type to global registry.
 
     Args:

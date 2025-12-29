@@ -35,6 +35,7 @@ class ComponentInfo:
     refresh_callback: Callable[[], Any]
     refresh_condition: RefreshCondition
     strategy: RefreshStrategy
+    conditions: list[RefreshCondition] = field(default_factory=list)
 
     # State
     is_active: bool = True
@@ -129,71 +130,62 @@ class UnifiedRefreshManager(IRefreshManager):
     def register_component(
         self,
         component_id: str,
-        refresh_callback: Callable[[], Any],
-        refresh_condition: RefreshCondition | None = None,
-        strategy_config: dict[str, Any] | None = None,
-    ) -> bool:
+        refresh_func: Callable,
+        conditions: list[RefreshCondition],
+    ) -> None:
         """Register a component for refresh management."""
-        try:
-            with self.components_lock:
-                # Default condition
-                if refresh_condition is None:
-                    refresh_condition = RefreshCondition(
+        with self.components_lock:
+            if not conditions:
+                conditions = [
+                    RefreshCondition(
                         trigger=RefreshTrigger.MANUAL,
                         min_interval=self.global_refresh_interval,
                         max_interval=self.global_refresh_interval * 6,
                         condition_func=None,
                     )
+                ]
 
-                # Strategy
-                strategy = self._create_refresh_strategy(strategy_config)
+            # Pick the highest-priority condition as the primary one.
+            primary = max(conditions, key=lambda c: c.priority)
 
-                # Component info
-                component_info = ComponentInfo(
-                    component_id=component_id,
-                    refresh_callback=refresh_callback,
-                    refresh_condition=refresh_condition,
-                    strategy=strategy,
-                )
+            # The scheduler expects a zero-arg callback.
+            refresh_callback: Callable[[], Any] = lambda: refresh_func()
 
-                self.components[component_id] = component_info
+            strategy = self._create_refresh_strategy(None)
 
-                # Update stats
-                with self.stats_lock:
-                    self.stats.total_components += 1
-                    self.stats.active_components += 1
+            component_info = ComponentInfo(
+                component_id=component_id,
+                refresh_callback=refresh_callback,
+                refresh_condition=primary,
+                conditions=list(conditions),
+                strategy=strategy,
+            )
 
-            self.logger.info(f"Component registered: {component_id}")
-            return True
-        except Exception as e:
-            self.logger.error(f"register_component failed: {component_id}, error: {e}")
-            return False
+            self.components[component_id] = component_info
 
-    def unregister_component(self, component_id: str) -> bool:
+            with self.stats_lock:
+                self.stats.total_components += 1
+                self.stats.active_components += 1
+
+        self.logger.info(f"Component registered: {component_id}")
+
+    def unregister_component(self, component_id: str) -> None:
         """Unregister a component."""
-        try:
-            with self.components_lock:
-                if component_id not in self.components:
-                    return False
+        with self.components_lock:
+            if component_id not in self.components:
+                return
 
-                # Cancel scheduled tasks
-                component_tasks = self.scheduler.get_component_tasks(component_id)
-                for task in component_tasks:
-                    self.scheduler.cancel_task(task.task_id)
+            component_tasks = self.scheduler.get_component_tasks(component_id)
+            for task in component_tasks:
+                self.scheduler.cancel_task(task.task_id)
 
-                # Remove component
-                del self.components[component_id]
+            del self.components[component_id]
 
-                # Update stats
-                with self.stats_lock:
-                    self.stats.total_components -= 1
-                    self.stats.active_components -= 1
+            with self.stats_lock:
+                self.stats.total_components -= 1
+                self.stats.active_components -= 1
 
-            self.logger.info(f"Component unregistered: {component_id}")
-            return True
-        except Exception as e:
-            self.logger.error(f"unregister_component failed: {component_id}, error: {e}")
-            return False
+        self.logger.info(f"Component unregistered: {component_id}")
 
     def _get_trigger_priority(self, trigger: RefreshTrigger) -> int:
         mapping = {
@@ -204,9 +196,7 @@ class UnifiedRefreshManager(IRefreshManager):
         }
         return mapping.get(trigger, 1)
 
-    def should_refresh(
-        self, component_id: str, trigger: RefreshTrigger, current_state: Any = None
-    ) -> bool:
+    def should_refresh(self, component_id: str, trigger: RefreshTrigger) -> bool:
         """Decide whether a component should refresh now."""
         if self.is_paused:
             return False
@@ -216,10 +206,24 @@ class UnifiedRefreshManager(IRefreshManager):
             if not component or not component.is_active:
                 return False
 
+            # Condition gate (trigger + min_interval + optional function)
+            conditions = component.conditions or [component.refresh_condition]
+            matched = [c for c in conditions if c.trigger == trigger]
+            if not matched:
+                return False
+
+            selected = max(matched, key=lambda c: c.priority)
+            if component.last_refresh_time is not None:
+                elapsed = (datetime.now() - component.last_refresh_time).total_seconds()
+                if elapsed < float(selected.min_interval):
+                    return False
+            if selected.condition_func is not None and not selected.condition_func():
+                return False
+
             context = RefreshContext(
                 component_id=component_id,
                 trigger=trigger,
-                current_state=current_state,
+                current_state=None,
                 last_refresh_time=component.last_refresh_time,
                 refresh_count=component.refresh_count,
                 metadata=component.metadata,
@@ -228,21 +232,26 @@ class UnifiedRefreshManager(IRefreshManager):
             decision = component.strategy.should_refresh(context)
             return decision.should_refresh
 
-    def refresh_component(self, component_id: str, trigger: RefreshTrigger) -> bool:
+    def refresh_component(self, component_id: str, force: bool = False) -> bool:
         """Schedule a refresh task for a component.
 
         兼容：
         - IRefreshManager.refresh_component(component_id, force=False)
         - 旧调用 refresh_component(component_id, trigger)
         """
-        # 兼容接口：如果第二参数传入的是 bool，则使用 MANUAL 触发器
-        if isinstance(trigger, bool):  # type: ignore[redundant-expr]
-            trigger = RefreshTrigger.MANUAL  # type: ignore[assignment]
+        trigger = RefreshTrigger.MANUAL
+        force_obj: object = force
+        if isinstance(force_obj, RefreshTrigger):
+            trigger = force_obj
+            force = False
 
         with self.components_lock:
             component = self.components.get(component_id)
             if not component or not component.is_active:
                 return False
+
+        if not force and not self.should_refresh(component_id, trigger):
+            return False
 
         task_id = self.scheduler.schedule_task(
             component_id=component_id,
@@ -260,7 +269,10 @@ class UnifiedRefreshManager(IRefreshManager):
         with self.components_lock:
             active = [cid for cid, comp in self.components.items() if comp.is_active]
         for cid in active:
-            results[cid] = bool(self.refresh_component(cid, trigger))
+            if trigger == RefreshTrigger.MANUAL:
+                results[cid] = bool(self.refresh_component(cid, force=True))
+            else:
+                results[cid] = bool(self.refresh_component(cid, force=trigger))  # type: ignore[arg-type]
         self.logger.info(
             f"Refresh all: {sum(1 for ok in results.values() if ok)}/{len(active)} components"
         )

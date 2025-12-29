@@ -71,8 +71,8 @@ class IndexDownloadWorkflow(GapDownloadMixin):
 
     def download_all_index_data(
         self,
-        start_date: str = None,
-        end_date: str = None
+        start_date: str | None = None,
+        end_date: str | None = None,
     ) -> bool:
         """下载预配置的指数数据
         Args:

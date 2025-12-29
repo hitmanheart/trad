@@ -129,7 +129,7 @@ class VisualizationManager(UnifiedManager):
         config_manager: ConfigManagerProtocol | None,
     ) -> dict[str, Any]:
         if config is not None:
-            return config
+            return self._merge_config_with_default(config)
         if config_manager is None:
             return self._get_default_config()
 
@@ -139,7 +139,7 @@ class VisualizationManager(UnifiedManager):
             if callable(get_config):
                 loaded = get_config("visualization_manager")
                 if isinstance(loaded, dict) and loaded:
-                    return loaded
+                    return self._merge_config_with_default(loaded)
         except Exception as e:
             # 禁止静默降级：记录可定位日志，但不阻断构造（测试/收集期需要）。
             logging.getLogger("visualization_manager").warning(
@@ -148,6 +148,19 @@ class VisualizationManager(UnifiedManager):
             )
 
         return self._get_default_config()
+
+    def _merge_config_with_default(self, custom: dict[str, Any]) -> dict[str, Any]:
+        """将外部/配置中心返回的部分配置与默认配置合并，填充必需字段。"""
+        default_cfg = self._get_default_config()
+        merged: dict[str, Any] = dict(default_cfg)
+        for key, value in custom.items():
+            if isinstance(value, dict) and isinstance(default_cfg.get(key), dict):
+                nested = dict(default_cfg[key])
+                nested.update(value)
+                merged[key] = nested
+            else:
+                merged[key] = value
+        return merged
 
     def _initialize_impl(self) -> None:
         """BaseManager.initialize() 的具体实现（契约：不得抛出以避免收集期中断）"""

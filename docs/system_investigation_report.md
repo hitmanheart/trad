@@ -113,7 +113,6 @@ class Planner:
 **已注册页面**:
 ```python
 available_pages = {
-    "dashboard": "Dashboard",                     # 总览
     "data_management": "Data Management",         # 数据管理
     "stock_pool_stats": "Stock Pool Stats",       # 股票池统计
     "news_policy_training": "News Policy Training", # 新闻训练
@@ -128,7 +127,7 @@ available_pages = {
 ```
 
 **评估**:
-- ✅ **有11个功能页面**: 覆盖数据、训练、监控等
+- ✅ **有10个功能页面**: 覆盖数据、训练、监控等
 - ❌ **缺失关键页面**: **没有"交易决策/操作计划"页面** ⚠️
 - ❌ **缺失持仓管理页面**: 没有当前持仓、资金状况的展示
 

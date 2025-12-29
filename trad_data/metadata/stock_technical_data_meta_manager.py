@@ -10,6 +10,7 @@
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -23,9 +24,9 @@ class StockTechnicalDataMetaManager(DataMetaManager):
     专门处理股票技术指标数据的元信息管理功能。
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self) -> None:
         """初始化股票技术指标数据元信息管理器"""
-        super()._initialize(data_type="stock_technical", **kwargs)
+        self._initialize_common(data_type="stock_technical")
 
         # 获取股票技术指标数据配置
         config = DATA_TYPE_CONFIGS.get("stock_technical", {})
@@ -94,7 +95,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
             股票技术指标数据文件路径列表
 
         """
-        data_files = []
+        data_files: list[Path] = []
 
         if not self.data_root.exists():
             self.logger.warning(f"股票技术指标数据目录不存在: {self.data_root}")
@@ -112,54 +113,7 @@ class StockTechnicalDataMetaManager(DataMetaManager):
         self.logger.info(f"扫描到{len(data_files)}个股票技术指标数据文件")
         return data_files
 
-    def _extract_date_from_content(
-        self,
-        file_path: Path,
-    ) -> tuple[datetime | None, datetime | None]:
-        """从文件内容中提取日期范围
-
-        Args:
-            file_path: 文件路径
-
-        Returns:
-            (开始日期, 结束日期) 元组，如果无法提取则返回 (None, None)
-
-        """
-        try:
-            # 读取CSV文件的前几行和后几行来确定日期范围
-            df_head = pd.read_csv(file_path, nrows=10)
-            df_tail = pd.read_csv(file_path).tail(10)
-
-            # 尝试找到日期列
-            date_column = None
-            for col in self.date_columns:
-                if col in df_head.columns:
-                    date_column = col
-                    break
-
-            if not date_column:
-                self.logger.warning(f"文件 {file_path} 中未找到日期列")
-                return None, None
-
-            # 提取日期范围
-            dates_head = pd.to_datetime(df_head[date_column], errors="coerce")
-            dates_tail = pd.to_datetime(df_tail[date_column], errors="coerce")
-
-            all_dates = pd.concat([dates_head, dates_tail]).dropna()
-
-            if len(all_dates) == 0:
-                return None, None
-
-            start_date = all_dates.min().to_pydatetime()
-            end_date = all_dates.max().to_pydatetime()
-
-            return start_date, end_date
-
-        except Exception as e:
-            self.logger.error(f"从文件 {file_path} 提取日期时出错: {e!s}")
-            return None, None
-
-    def _validate_stock_data_quality(self, file_path: Path) -> dict:
+    def _validate_stock_data_quality(self, file_path: Path) -> dict[str, Any]:
         """验证股票技术指标数据质量
 
         Args:
@@ -169,24 +123,32 @@ class StockTechnicalDataMetaManager(DataMetaManager):
             质量检查结果字典
 
         """
-        quality_result = {"quality_score": 0.0, "issues": [], "warnings": [], "info": []}
+        issues: list[str] = []
+        warnings: list[str] = []
+        info: list[str] = []
+        quality_result: dict[str, Any] = {
+            "quality_score": 0.0,
+            "issues": issues,
+            "warnings": warnings,
+            "info": info,
+        }
 
         try:
             # 读取数据文件
             df = pd.read_csv(file_path)
 
             if df.empty:
-                quality_result["issues"].append("数据文件为空")
+                issues.append("数据文件为空")
                 return quality_result
 
             # 检查必要的列是否存在
-            missing_columns = []
+            missing_columns: list[str] = []
             for col in self.key_columns:
                 if col not in df.columns:
                     missing_columns.append(col)
 
             if missing_columns:
-                quality_result["warnings"].append(f"缺少关键列: {', '.join(missing_columns)}")
+                warnings.append(f"缺少关键列: {', '.join(missing_columns)}")
 
             # 检查移动平均线数据的合理性
             ma_columns = ["ma5", "ma10", "ma20", "ma60"]
@@ -195,66 +157,66 @@ class StockTechnicalDataMetaManager(DataMetaManager):
             if existing_ma_cols:
                 for col in existing_ma_cols:
                     if (df[col] <= 0).any():
-                        quality_result["warnings"].append(f"{col}存在非正数值")
+                        warnings.append(f"{col}存在非正数值")
 
                     if df[col].isnull().sum() > 0:
-                        quality_result["warnings"].append(f"{col}列存在空值")
+                        warnings.append(f"{col}列存在空值")
 
                 # 检查移动平均线的逻辑关系（短期MA应该更敏感）
                 if "ma5" in df.columns and "ma20" in df.columns:
                     # 计算MA5和MA20的相关性，应该很高
                     correlation = df["ma5"].corr(df["ma20"])
                     if correlation < 0.8:
-                        quality_result["warnings"].append("MA5和MA20相关性较低，可能存在数据问题")
+                        warnings.append("MA5和MA20相关性较低，可能存在数据问题")
                     else:
-                        quality_result["info"].append(f"移动平均线相关性正常: {correlation:.3f}")
+                        info.append(f"移动平均线相关性正常: {correlation:.3f}")
 
             # 检查RSI指标的合理性
             if "rsi" in df.columns:
                 rsi_values = df["rsi"].dropna()
                 if len(rsi_values) > 0:
                     if (rsi_values < 0).any() or (rsi_values > 100).any():
-                        quality_result["issues"].append("RSI值超出合理范围[0,100]")
+                        issues.append("RSI值超出合理范围[0,100]")
                     else:
-                        quality_result["info"].append("RSI值在合理范围内")
+                        info.append("RSI值在合理范围内")
 
                 if df["rsi"].isnull().sum() > 0:
-                    quality_result["warnings"].append("RSI列存在空值")
+                    warnings.append("RSI列存在空值")
 
             # 检查MACD指标的合理性
             macd_columns = ["macd", "signal", "histogram"]
             existing_macd_cols = [col for col in macd_columns if col in df.columns]
 
             if len(existing_macd_cols) >= 2:
-                quality_result["info"].append("包含MACD指标数据")
+                info.append("包含MACD指标数据")
 
                 for col in existing_macd_cols:
                     if df[col].isnull().sum() > 0:
-                        quality_result["warnings"].append(f"{col}列存在空值")
+                        warnings.append(f"{col}列存在空值")
 
                 # 检查MACD和Signal的关系
                 if "macd" in df.columns and "signal" in df.columns:
                     correlation = df["macd"].corr(df["signal"])
                     if correlation < 0.7:
-                        quality_result["warnings"].append("MACD和Signal相关性较低")
+                        warnings.append("MACD和Signal相关性较低")
 
             # 检查布林带指标的合理性
             bollinger_columns = ["upper_band", "lower_band", "middle_band"]
             existing_bollinger_cols = [col for col in bollinger_columns if col in df.columns]
 
             if len(existing_bollinger_cols) >= 2:
-                quality_result["info"].append("包含布林带指标数据")
+                info.append("包含布林带指标数据")
 
                 # 检查布林带的逻辑关系
                 if all(col in df.columns for col in bollinger_columns):
                     # 上轨应该大于中轨，中轨应该大于下轨
                     if not (df["upper_band"] >= df["middle_band"]).all():
-                        quality_result["issues"].append("布林带上轨小于中轨，数据异常")
+                        issues.append("布林带上轨小于中轨，数据异常")
                     if not (df["middle_band"] >= df["lower_band"]).all():
-                        quality_result["issues"].append("布林带中轨小于下轨，数据异常")
+                        issues.append("布林带中轨小于下轨，数据异常")
 
-                    if len(quality_result["issues"]) == 0:
-                        quality_result["info"].append("布林带指标逻辑关系正确")
+                    if len(issues) == 0:
+                        info.append("布林带指标逻辑关系正确")
 
             # 检查日期列
             date_column = None
@@ -266,32 +228,32 @@ class StockTechnicalDataMetaManager(DataMetaManager):
             if date_column:
                 try:
                     pd.to_datetime(df[date_column])
-                    quality_result["info"].append("日期格式正确")
+                    info.append("日期格式正确")
                 except Exception:
-                    quality_result["issues"].append("日期格式不正确")
+                    issues.append("日期格式不正确")
             else:
-                quality_result["warnings"].append("未找到日期列")
+                warnings.append("未找到日期列")
 
             # 检查股票代码列
             stock_code_columns = ["stock_code", "symbol", "code", "股票代码"]
             has_stock_code = any(col in df.columns for col in stock_code_columns)
 
             if has_stock_code:
-                quality_result["info"].append("包含股票代码信息")
+                info.append("包含股票代码信息")
             else:
-                quality_result["warnings"].append("未找到股票代码列")
+                warnings.append("未找到股票代码列")
 
             # 计算质量评分
             # total_checks = 10  # 总检查项数
-            issues_count = len(quality_result["issues"])
-            warnings_count = len(quality_result["warnings"])
+            issues_count = len(issues)
+            warnings_count = len(warnings)
 
             # 评分逻辑：严重问题扣分更多
             score = 1.0 - (issues_count * 0.3 + warnings_count * 0.1)
             quality_result["quality_score"] = max(0.0, min(1.0, score))
 
         except Exception as e:
-            quality_result["issues"].append(f"质量检查时出错: {e!s}")
+            issues.append(f"质量检查时出错: {e!s}")
             quality_result["quality_score"] = 0.0
 
         return quality_result

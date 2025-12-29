@@ -1,4 +1,6 @@
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
+
 """Training Controls Component
 
 Handles training control panel UI including data selection,

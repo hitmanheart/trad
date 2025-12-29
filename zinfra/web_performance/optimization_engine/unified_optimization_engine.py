@@ -13,7 +13,11 @@ import streamlit as st
 
 from zinfra.base.audit import audit_logger
 from zinfra.logging import get_logger
-from zinfra.web_performance.contracts.i_optimizer import IOptimizer, OptimizationType
+from zinfra.web_performance.contracts.i_optimizer import (
+    IOptimizer,
+    OptimizationResult,
+    OptimizationType,
+)
 
 from .optimization_scheduler import (
     OptimizationScheduler,
@@ -22,9 +26,7 @@ from .optimization_scheduler import (
     TaskPriority,
 )
 from .optimization_strategy_manager import (
-    OptimizationConfig,
     OptimizationLevel,
-    OptimizationResult,
     OptimizationStrategyManager,
     PerformanceMetrics,
 )
@@ -179,7 +181,10 @@ class UnifiedOptimizationEngine(IOptimizer):
                 self.logger.error(f"引擎关闭失败: {e}", exc_info=True)
 
     def optimize(
-        self, optimization_type: OptimizationType, config: dict[str, Any] | None = None
+        self,
+        optimization_type: OptimizationType,
+        target: str | None = None,
+        params: dict[str, Any] | None = None,
     ) -> OptimizationResult:
         """执行单次优化"""
         if not self._is_running:
@@ -193,20 +198,17 @@ class UnifiedOptimizationEngine(IOptimizer):
             if not strategy:
                 raise ValueError(f"未找到优化策略: {optimization_type}")
 
-            # 创建优化配置
-            optimization_config = OptimizationConfig(
-                optimization_type=optimization_type,
-                optimization_level=OptimizationLevel.BALANCED,
-                target_config=config or {},
-                priority=1,
-                timeout=300.0,
-            )
-
             # 获取当前性能指标
             current_metrics = self._get_current_performance_metrics()
 
             # 执行优化
-            result = strategy.optimize(optimization_config, current_metrics)
+            current_config: dict[str, Any] = dict(self._config)
+            if target is not None:
+                current_config["target"] = target
+            if params:
+                current_config.update(params)
+
+            result = strategy.optimize(current_config, current_metrics)
 
             # 更新统计
             self._update_optimization_stats(result)
@@ -214,7 +216,9 @@ class UnifiedOptimizationEngine(IOptimizer):
             # 执行回调
             self._execute_optimization_callbacks(result)
 
-            self.logger.info(f"优化完成: {optimization_type.value}, 改进: {result.improvement:.2%}")
+            self.logger.info(
+                f"优化完成: {optimization_type.value}, 改进: {result.performance_improvement:.2%}"
+            )
             return result
 
         except Exception as e:
@@ -222,11 +226,16 @@ class UnifiedOptimizationEngine(IOptimizer):
 
             # 返回失败结果
             return OptimizationResult(
+                optimization_name=f"{optimization_type.value}_optimization",
                 optimization_type=optimization_type,
                 success=False,
-                improvement=0.0,
-                execution_time=time.time() - start_time,
                 error_message=str(e),
+                old_config={},
+                new_config={},
+                performance_improvement=0.0,
+                execution_time=time.time() - start_time,
+                timestamp=time.time(),
+                metrics={},
             )
 
     def start_optimization_session(
@@ -568,7 +577,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         self._engine_stats["total_optimizations"] += 1
 
         if result.success:
-            self._engine_stats["total_improvement"] += result.improvement
+            self._engine_stats["total_improvement"] += result.performance_improvement
 
             if self._engine_stats["total_optimizations"] > 0:
                 self._engine_stats["average_improvement"] = (
@@ -612,8 +621,9 @@ class UnifiedOptimizationEngine(IOptimizer):
 
             # 记录执行时间审计
             audit_logger.log(
-                "ui_performance",
-                {
+                stage="ui_performance",
+                event="function_execution",
+                data={
                     "function": func.__name__,
                     "execution_time": execution_time,
                     "args_count": len(args),
@@ -781,7 +791,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         self,
         data: list[Any],
         batch_size: int = 100,
-        progress_callback: Callable[[int], None] | None = None,
+        progress_callback: Callable[[float], None] | None = None,
     ) -> list[Any]:
         """批量处理数据以提高性能
 
@@ -817,7 +827,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         if exclude_types:
             available_types = [t for t in available_types if t not in exclude_types]
 
-        results = []
+        results: list[OptimizationResult] = []
         for opt_type in available_types:
             try:
                 result = self.optimize(opt_type)
@@ -826,20 +836,24 @@ class UnifiedOptimizationEngine(IOptimizer):
                 self.logger.error(f"优化失败 {opt_type}: {e}")
                 results.append(
                     OptimizationResult(
+                        optimization_name=f"{opt_type.value}_optimization",
                         optimization_type=opt_type,
                         success=False,
-                        improvement_percentage=0.0,
-                        before_metrics={},
-                        after_metrics={},
+                        old_config={},
+                        new_config={},
+                        performance_improvement=0.0,
                         execution_time=0.0,
-                        message=str(e),
+                        timestamp=time.time(),
+                        error_message=str(e),
+                        metrics={},
                     )
                 )
         return results
 
     def get_optimization_suggestions(self) -> list[dict[str, Any]]:
         """获取优化建议"""
-        return self.get_optimization_recommendations()
+        recommendations = self.get_optimization_recommendations()
+        return [{"message": message} for message in recommendations]
 
     def register_optimization_strategy(
         self, optimization_type: OptimizationType, strategy: Callable
@@ -892,7 +906,7 @@ class UnifiedOptimizationEngine(IOptimizer):
     ) -> list[OptimizationResult]:
         """获取优化历史"""
         # 从会话中获取历史记录
-        history = []
+        history: list[OptimizationResult] = []
         for _session in self._active_sessions.values():
             # 这里应该从会话中提取优化结果
             pass

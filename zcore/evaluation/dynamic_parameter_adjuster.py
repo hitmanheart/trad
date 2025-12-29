@@ -1,21 +1,20 @@
 import importlib
 import json
+import logging
 from typing import Any
 
+from share.interfaces import IMarketEnvJudge
 from zcore.evaluation.ssot_evaluator import SSOTEvaluator
-from zinfra.logging.log_config import get_logger
 
-# 延迟导入避免循环依赖
+logger = logging.getLogger(__name__)
 try:
-    market_env_module = importlib.import_module("zservices.market_env.market_env_factory")
-    MarketEnvJudge = market_env_module.MarketEnvJudge
-except ImportError:
-    # 降级处理：提供占位符类
-    class MarketEnvJudge:
-        pass
-
-
-logger = get_logger(__name__)
+    log_config_module = importlib.import_module("zservices.monitoring.logging.log_config")
+    get_logger = log_config_module.get_logger
+    resolved_logger = get_logger(__name__)
+    if resolved_logger is not None:
+        logger = resolved_logger
+except (ImportError, AttributeError):
+    pass
 
 
 class DynamicParameterAdjuster:
@@ -23,7 +22,7 @@ class DynamicParameterAdjuster:
 
     def __init__(
         self,
-        market_judge: MarketEnvJudge,
+        market_judge: IMarketEnvJudge,
         evaluator: SSOTEvaluator,
         strategy_config: dict[str, Any],
         risk_manager: Any,  # 接受 RiskManager 实例
@@ -48,7 +47,7 @@ class DynamicParameterAdjuster:
         self.gating_rules_path = gating_rules_path
         self.adjustment_rules = self._load_adjustment_rules(adjustment_rules_path)
         self.gating_rules = self._load_gating_rules(gating_rules_path)
-        self.adjustment_history = []
+        self.adjustment_history: list[dict[str, Any]] = []
 
     def _load_adjustment_rules(self, file_path: str | None) -> dict[str, Any]:
         """加载参数调整规则.
@@ -66,7 +65,7 @@ class DynamicParameterAdjuster:
             logger.warning("No adjustment rules path provided, using empty rules.")
             return {}
 
-    def _load_gating_rules(self, file_path: str | None) -> list:
+    def _load_gating_rules(self, file_path: str | None) -> list[Any]:
         """加载门控规则."""
         if file_path:
             try:

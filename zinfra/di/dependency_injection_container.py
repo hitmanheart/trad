@@ -186,6 +186,19 @@ class Container:
             allow_override=allow_override,
         )
 
+    def is_registered(self, interface: type, name: str | None = None) -> bool:
+        """判断组件是否已注册（用于配置/启动阶段的幂等注册）。"""
+        key = self._get_key(interface, name)
+        with self._lock:
+            return key in self._registrations
+
+    def reset(self) -> None:
+        """清理容器内的注册与单例缓存（用于测试或重建场景）。"""
+        with self._lock:
+            self._registrations.clear()
+            self._singletons.clear()
+            self._resolution_stack.clear()
+
     def resolve(self, interface: type[T], name: str | None = None) -> T:
         """解析依赖"""
         key = self._get_key(interface, name)

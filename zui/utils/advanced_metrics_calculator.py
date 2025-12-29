@@ -10,7 +10,7 @@
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -39,16 +39,28 @@ class AdvancedMetricsCalculator:
         self.portfolio_history = (
             portfolio_history.copy() if not portfolio_history.empty else pd.DataFrame()
         )
+        self.trades: list[dict[str, Any]]
         if trades is None:
             self.trades = []
         elif isinstance(trades, pd.DataFrame):
-            self.trades = trades.to_dict("records")
+            self.trades = cast(list[dict[str, Any]], trades.to_dict("records"))
         else:
             self.trades = trades.copy()
         self.benchmark_data = benchmark_data.copy() if benchmark_data is not None else None
 
         # 预处理数据
         self._preprocess_data()
+
+    @staticmethod
+    def _to_float_series(series: pd.Series | pd.DataFrame) -> pd.Series:
+        """将任意 dtype 的序列安全收敛为 float 序列（用于数值运算，避免 object/date 混入）。"""
+        if isinstance(series, pd.DataFrame):
+            if series.shape[1] == 0:
+                return pd.Series(dtype=float)
+            series = series.iloc[:, 0]
+        numeric = pd.to_numeric(series, errors="coerce")
+        numeric = numeric.replace([np.inf, -np.inf], np.nan).dropna()
+        return numeric.astype(float)
 
     def _preprocess_data(self) -> None:
         """预处理数据，计算收益率等基础指标"""
@@ -350,7 +362,7 @@ class AdvancedMetricsCalculator:
                     continue
             if not trade_values:
                 return None
-            avg_value = (
+            avg_value: float = float(
                 self.portfolio_history["total_value"]
                 .replace([np.inf, -np.inf], np.nan)
                 .dropna()
@@ -427,8 +439,12 @@ class AdvancedMetricsCalculator:
             up = merged[merged["daily_return_b"] > 0]
             if up.empty:
                 return None
-            port_total = (1.0 + up["daily_return_p"].astype(float)).prod() - 1.0
-            bench_total = (1.0 + up["daily_return_b"].astype(float)).prod() - 1.0
+            port = self._to_float_series(up["daily_return_p"])
+            bench = self._to_float_series(up["daily_return_b"])
+            if port.empty or bench.empty:
+                return None
+            port_total = float(np.prod(1.0 + port.to_numpy(dtype=float)) - 1.0)
+            bench_total = float(np.prod(1.0 + bench.to_numpy(dtype=float)) - 1.0)
             if bench_total == 0:
                 return None
             return float(port_total / bench_total)
@@ -461,8 +477,12 @@ class AdvancedMetricsCalculator:
             down = merged[merged["daily_return_b"] < 0]
             if down.empty:
                 return None
-            port_total = (1.0 + down["daily_return_p"].astype(float)).prod() - 1.0
-            bench_total = (1.0 + down["daily_return_b"].astype(float)).prod() - 1.0
+            port = self._to_float_series(down["daily_return_p"])
+            bench = self._to_float_series(down["daily_return_b"])
+            if port.empty or bench.empty:
+                return None
+            port_total = float(np.prod(1.0 + port.to_numpy(dtype=float)) - 1.0)
+            bench_total = float(np.prod(1.0 + bench.to_numpy(dtype=float)) - 1.0)
             if bench_total == 0:
                 return None
             return float(abs(port_total) / abs(bench_total))
@@ -534,22 +554,21 @@ class AdvancedMetricsCalculator:
                 return 0.0
 
             # 按股票分组，计算每次买卖的持仓时间
-            holding_periods = []
-            positions = {}  # {symbol: [(buy_date, shares, price), ...]}
+            holding_periods: list[int] = []
+            positions: dict[str, list[tuple[pd.Timestamp, float, float]]] = {}
 
             for trade in sorted(self.trades, key=lambda x: x.get("date", datetime.min)):
                 symbol = trade.get("symbol", "default")
                 action = trade.get("action", "").lower()
-                shares = trade.get("shares", 0)
+                shares = float(trade.get("shares", 0) or 0.0)
                 date = trade.get("date")
-
-                if not date:
+                if not isinstance(date, pd.Timestamp):
                     continue
 
                 if action == "buy":
                     if symbol not in positions:
                         positions[symbol] = []
-                    positions[symbol].append((date, shares, trade.get("price", 0)))
+                    positions[symbol].append((date, shares, float(trade.get("price", 0) or 0.0)))
 
                 elif action == "sell" and symbol in positions:
                     remaining_shares = shares
@@ -558,18 +577,18 @@ class AdvancedMetricsCalculator:
 
                         if buy_shares <= remaining_shares:
                             # 完全卖出这批持仓
-                            holding_days = (date - buy_date).days
+                            holding_days = int((date - buy_date).days)
                             holding_periods.append(holding_days)
                             remaining_shares -= buy_shares
                             positions[symbol].pop(0)
                         else:
                             # 部分卖出
-                            holding_days = (date - buy_date).days
+                            holding_days = int((date - buy_date).days)
                             holding_periods.append(holding_days)
                             positions[symbol][0] = (buy_date, buy_shares - remaining_shares, _)
                             remaining_shares = 0
 
-            return round(np.mean(holding_periods), 2) if holding_periods else 0.0
+            return round(float(np.mean(holding_periods)), 2) if holding_periods else 0.0
 
         except Exception as e:
             logger.warning(f"计算平均持仓时间失败: {e}")
@@ -587,17 +606,16 @@ class AdvancedMetricsCalculator:
                 return {}
 
             # 计算每笔交易的盈亏和持仓时间
-            trade_results = []
-            positions = {}  # {symbol: [(buy_date, shares, price), ...]}
+            trade_results: list[dict[str, Any]] = []
+            positions: dict[str, list[tuple[pd.Timestamp, float, float]]] = {}
 
             for trade in sorted(self.trades, key=lambda x: x.get("date", datetime.min)):
                 symbol = trade.get("symbol", "default")
                 action = trade.get("action", "").lower()
-                shares = trade.get("shares", 0)
-                price = trade.get("price", 0)
+                shares = float(trade.get("shares", 0) or 0.0)
+                price = float(trade.get("price", 0) or 0.0)
                 date = trade.get("date")
-
-                if not date:
+                if not isinstance(date, pd.Timestamp):
                     continue
 
                 if action == "buy":
@@ -612,7 +630,7 @@ class AdvancedMetricsCalculator:
 
                         if buy_shares <= remaining_shares:
                             # 完全卖出这批持仓
-                            holding_days = (date - buy_date).days
+                            holding_days = int((date - buy_date).days)
                             profit = (price - buy_price) * buy_shares
                             trade_results.append(
                                 {
@@ -691,24 +709,19 @@ class AdvancedMetricsCalculator:
 
             # 计算月度收益率
             monthly_returns = df["daily_return"].resample("ME").apply(lambda x: (1 + x).prod() - 1)
-            monthly_cv = (
-                monthly_returns.std() / abs(monthly_returns.mean())
-                if monthly_returns.mean() != 0
-                else 0
-            )
+            monthly_returns = self._to_float_series(monthly_returns)
+            monthly_mean = float(monthly_returns.mean()) if not monthly_returns.empty else 0.0
+            monthly_std = float(monthly_returns.std(ddof=0)) if len(monthly_returns) > 1 else 0.0
+            monthly_cv = monthly_std / abs(monthly_mean) if monthly_mean != 0 else 0.0
 
             # 计算周度收益率
             weekly_returns = df["daily_return"].resample("W").apply(lambda x: (1 + x).prod() - 1)
-            weekly_cv = (
-                weekly_returns.std() / abs(weekly_returns.mean())
-                if weekly_returns.mean() != 0
-                else 0
-            )
+            weekly_returns = self._to_float_series(weekly_returns)
+            weekly_mean = float(weekly_returns.mean()) if not weekly_returns.empty else 0.0
+            weekly_std = float(weekly_returns.std(ddof=0)) if len(weekly_returns) > 1 else 0.0
+            weekly_cv = weekly_std / abs(weekly_mean) if weekly_mean != 0 else 0.0
 
-            return {
-                "monthly": round(monthly_cv, 4),
-                "weekly": round(weekly_cv, 4),
-            }
+            return {"monthly": round(float(monthly_cv), 4), "weekly": round(float(weekly_cv), 4)}
 
         except Exception as e:
             logger.warning(f"计算收益稳定性系数失败: {e}")
@@ -751,7 +764,7 @@ class AdvancedMetricsCalculator:
                     in_drawdown = False
                     drawdown_start = None
 
-            return round(np.mean(recovery_times), 2) if recovery_times else 0.0
+            return round(float(np.mean(recovery_times)), 2) if recovery_times else 0.0
 
         except Exception as e:
             logger.warning(f"计算回撤恢复时间失败: {e}")
@@ -920,7 +933,7 @@ class AdvancedMetricsCalculator:
 
         """
         try:
-            metrics = {}
+            metrics: dict[str, Any] = {}
 
             # 风险调整收益指标
             metrics["information_ratio"] = self.calculate_information_ratio()

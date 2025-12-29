@@ -10,7 +10,7 @@
 4. 职责分离: 适配器只负责治理功能, 不改变业务逻辑
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 # from zinfra.persistence.data_orchestrator import DataOrchestrator  # 模块不存在，暂时注释
@@ -41,11 +41,8 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             config_manager: 统一配置管理器
             service_config: 服务特定配置
         """
-        super().__init__(
-            service_name="data_orchestrator",
-            config_manager=config_manager,
-            service_config=service_config or {},
-        )
+        super().__init__(service_name="data_orchestrator", config_manager=config_manager)
+        self._service_config: dict[str, Any] = service_config or {}
 
         self._orchestrator: Any | None = None
         self._initialization_error: str | None = None
@@ -57,7 +54,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             "health_check_interval": 60,  # 秒
             "max_retry_attempts": 3,
             "retry_delay": 5,  # 秒
-            **self.service_config,
+            **self._service_config,
         }
 
         # 如果启用自动初始化, 则立即初始化
@@ -75,13 +72,10 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
         try:
             audit_logger.info(
-                "开始初始化数据编排器",
-                extra={
-                    "service_name": self.service_name,
-                    "trace_id": trace_id,
-                    "stage": "initialization",
-                    "action": "start",
-                },
+                stage=self.service_name,
+                event="initialization_start",
+                trace_id=trace_id,
+                data={"action": "start"},
             )
 
             # 创建数据编排器实例 - 暂时禁用，因为依赖模块不存在
@@ -90,13 +84,10 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             self._initialization_error = None
 
             audit_logger.info(
-                "数据编排器初始化成功",
-                extra={
-                    "service_name": self.service_name,
-                    "trace_id": trace_id,
-                    "stage": "initialization",
-                    "action": "success",
-                },
+                stage=self.service_name,
+                event="initialization_success",
+                trace_id=trace_id,
+                data={"action": "success"},
             )
 
             return True
@@ -106,13 +97,12 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             self._initialization_error = error_msg
             self.logger.error(error_msg, exc_info=True)
 
-            audit_logger.log_exception(
-                error_msg,
-                e,
-                extra={
-                    "service_name": self.service_name,
-                    "trace_id": trace_id,
-                    "stage": "initialization",
+            audit_logger.audit_exception(
+                exception=e,
+                stage=self.service_name,
+                trace_id=trace_id,
+                context={
+                    "operation": "initialization",
                     "action": "error",
                     "error": str(e),
                 },
@@ -120,29 +110,69 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
             return False
 
-    def _perform_health_check(self) -> ServiceHealthStatus:
+    def _perform_health_check(self) -> dict[str, Any]:
         """执行健康检查
         Returns:
-            ServiceHealthStatus: 健康状态
+            健康状态信息字典（必须包含 status 字段）
         """
+        health_info: dict[str, Any] = {
+            "service_name": self.service_name,
+            "check_time": datetime.now().isoformat(),
+        }
         if not self._config.get("enabled", True):
-            return ServiceHealthStatus.DISABLED
+            health_info.update(
+                {
+                    "status": ServiceHealthStatus.UNKNOWN,
+                    "details": {"enabled": False},
+                },
+            )
+            return health_info
 
         if self._orchestrator is None:
             if self._initialization_error:
-                return ServiceHealthStatus.UNHEALTHY
-            return ServiceHealthStatus.INITIALIZING
+                health_info.update(
+                    {
+                        "status": ServiceHealthStatus.UNHEALTHY,
+                        "details": {"initialization_error": self._initialization_error},
+                    },
+                )
+                return health_info
+            health_info.update(
+                {
+                    "status": ServiceHealthStatus.UNKNOWN,
+                    "details": {"initialized": False},
+                },
+            )
+            return health_info
 
         try:
             # 检查数据编排器的基本功能
             # 这里可以添加更具体的健康检查逻辑
             if hasattr(self._orchestrator, "registry") and self._orchestrator.registry:
-                return ServiceHealthStatus.HEALTHY
-            return ServiceHealthStatus.DEGRADED
+                health_info.update(
+                    {
+                        "status": ServiceHealthStatus.HEALTHY,
+                        "details": {"registry_ready": True},
+                    },
+                )
+                return health_info
+            health_info.update(
+                {
+                    "status": ServiceHealthStatus.DEGRADED,
+                    "details": {"registry_ready": False},
+                },
+            )
+            return health_info
 
         except Exception as e:
             self.logger.error(f"健康检查失败: {e}", exc_info=True)
-            return ServiceHealthStatus.UNHEALTHY
+            health_info.update(
+                {
+                    "status": ServiceHealthStatus.UNHEALTHY,
+                    "details": {"error": str(e)},
+                },
+            )
+            return health_info
 
     def get_orchestrator(self) -> Any | None:  # DataOrchestrator | None:
         """获取数据编排器实例
@@ -178,12 +208,10 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
         # 审计日志记录开始
         audit_logger.info(
-            "开始数据下载编排",
-            extra={
-                "service_name": self.service_name,
-                "trace_id": trace_id,
-                "stage": "data_download",
-                "action": "start",
+            stage=self.service_name,
+            event="data_download_start",
+            trace_id=trace_id,
+            data={
                 "data_types": [dt.value for dt in data_types],
                 "symbols_count": len(symbols) if symbols else 0,
                 "start_date": start_date.isoformat() if start_date else None,
@@ -207,12 +235,10 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
             # 审计日志记录结果
             audit_logger.info(
-                "数据下载编排完成",
-                extra={
-                    "service_name": self.service_name,
-                    "trace_id": trace_id,
-                    "stage": "data_download",
-                    "action": "success",
+                stage=self.service_name,
+                event="data_download_success",
+                trace_id=trace_id,
+                data={
                     "success": result.get("success", False),
                     "errors_count": len(result.get("errors", [])),
                     "download_results_count": len(result.get("download_results", {})),
@@ -226,13 +252,12 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             self.logger.error(error_msg, exc_info=True)
 
             # 审计日志记录错误
-            audit_logger.log_exception(
-                error_msg,
-                e,
-                extra={
-                    "service_name": self.service_name,
-                    "trace_id": trace_id,
-                    "stage": "data_download",
+            audit_logger.audit_exception(
+                exception=e,
+                stage=self.service_name,
+                trace_id=trace_id,
+                context={
+                    "operation": "data_download",
                     "action": "error",
                     "error": str(e),
                 },
@@ -270,7 +295,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             orchestrator = self.get_orchestrator()
             base_status = {
                 "service_name": self.service_name,
-                "health_status": self.get_health_status().value,
+                "health_status": self._health_status.value,
                 "initialized": orchestrator is not None,
                 "config": self._config,
                 "initialization_error": self._initialization_error,
@@ -299,11 +324,8 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
         """
         try:
-            # 重新加载基础配置
-            super().reload_config()
-
-            # 更新服务特定配置
-            self._config.update(self.service_config)
+            # 更新服务特定配置（保留显式注入的 service_config 作为 SSOT）
+            self._config.update(self._service_config)
 
             # 如果配置发生变化, 可能需要重新初始化编排器
             if self._config.get("auto_initialize", True) and self._orchestrator is None:
@@ -323,9 +345,12 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
         """
         try:
+            trace_id = generate_trace_id()
             audit_logger.info(
-                "停止数据编排器服务",
-                extra={"service_name": self.service_name, "stage": "shutdown", "action": "start"},
+                stage=self.service_name,
+                event="shutdown_start",
+                trace_id=trace_id,
+                data={"action": "start"},
             )
 
             # 清理
@@ -333,8 +358,10 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             self._initialization_error = None
 
             audit_logger.info(
-                "数据编排器服务已停止",
-                extra={"service_name": self.service_name, "stage": "shutdown", "action": "success"},
+                stage=self.service_name,
+                event="shutdown_success",
+                trace_id=trace_id,
+                data={"action": "success"},
             )
 
             return True
@@ -343,15 +370,18 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             error_msg = f"停止数据编排器服务失败: {e}"
             self.logger.error(error_msg, exc_info=True)
 
-            audit_logger.log_exception(
-                error_msg,
-                e,
-                extra={
-                    "service_name": self.service_name,
-                    "stage": "shutdown",
+            audit_logger.audit_exception(
+                exception=e,
+                stage=self.service_name,
+                trace_id=trace_id,
+                context={
+                    "operation": "shutdown",
                     "action": "error",
                     "error": str(e),
                 },
             )
 
             return False
+
+    def _perform_shutdown(self) -> None:
+        self.stop()

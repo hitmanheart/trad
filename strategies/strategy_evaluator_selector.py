@@ -607,7 +607,7 @@ class StrategySelector:
 
 def create_strategy_selector(
     evaluator: UnifiedTrainingEvaluator,
-    market_judge: MarketEnvJudge,
+    market_judge: MarketEnvJudge | MarketEnvJudgeService,
     evolutionary_framework: AIEvolutionaryFramework,
 ) -> StrategySelector:
     """创建策略选择器实例

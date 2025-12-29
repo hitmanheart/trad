@@ -168,7 +168,7 @@ class MarketEnvBacktestAdapter:
 
         # 3. 运行回测引擎（暂时注释掉）
         # backtest_results = self._run_backtest_engine(trading_signals, market_data)
-        backtest_results = {
+        backtest_results: dict[str, Any] = {
             "total_return": 0.0,
             "annualized_return": 0.0,
             "sharpe_ratio": 0.0,
@@ -179,10 +179,10 @@ class MarketEnvBacktestAdapter:
         }
 
         # 4. 计算准确性指标
-        accuracy_metrics = self._calculate_accuracy_metrics(signals)
+        accuracy_metrics: dict[str, Any] = self._calculate_accuracy_metrics(signals)
 
         # 5. 分析性能表现
-        performance_analysis = self._analyze_performance(signals, backtest_results)
+        performance_analysis: dict[str, Any] = self._analyze_performance(signals, backtest_results)
 
         # 6. 构建结果
         result = BacktestAdapterResult(
@@ -202,7 +202,7 @@ class MarketEnvBacktestAdapter:
 
     def compare_model_versions(
         self, market_env_judge, market_data: MarketData, model_versions: list[str]
-    ) -> dict[str, BacktestAdapterResult]:
+    ) -> dict[str, BacktestAdapterResult | None]:
         """对比多个模型版本
 
         Args:
@@ -215,7 +215,7 @@ class MarketEnvBacktestAdapter:
         """
         logger.info(f"开始多版本对比，版本数: {len(model_versions)}")
 
-        results = {}
+        results: dict[str, BacktestAdapterResult | None] = {}
 
         if self.config.enable_parallel and len(model_versions) > 1:
             # 并行处理
@@ -547,7 +547,7 @@ class MarketEnvBacktestAdapter:
             混淆矩阵字典
         """
         # 环境混淆矩阵
-        env_matrix = {}
+        env_matrix: dict[str, dict[str, int]] = {}
         for actual in MarketEnvironment:
             env_matrix[actual.value] = {}
             for predicted in MarketEnvironment:
@@ -556,7 +556,7 @@ class MarketEnvBacktestAdapter:
                 )
                 env_matrix[actual.value][predicted.value] = count
 
-        return {"environment": env_matrix}
+        return env_matrix
 
     def _analyze_confidence_vs_accuracy(
         self, signals: list[MarketEnvSignal]
@@ -570,7 +570,7 @@ class MarketEnvBacktestAdapter:
             置信度vs准确率分析结果
         """
         confidence_bins = [(0.0, 0.6), (0.6, 0.8), (0.8, 1.0)]
-        analysis = {}
+        analysis: dict[str, dict[str, float]] = {}
 
         for bin_name, (min_conf, max_conf) in zip(
             ["low", "medium", "high"], confidence_bins, strict=False
@@ -581,12 +581,12 @@ class MarketEnvBacktestAdapter:
                 correct = sum(1 for s in bin_signals if s.predicted_env == s.actual_env)
                 accuracy = correct / len(bin_signals)
                 analysis[bin_name] = {
-                    "accuracy": accuracy,
-                    "count": len(bin_signals),
-                    "avg_confidence": np.mean([s.confidence for s in bin_signals]),
+                    "accuracy": float(accuracy),
+                    "count": float(len(bin_signals)),
+                    "avg_confidence": float(np.mean([s.confidence for s in bin_signals])),
                 }
             else:
-                analysis[bin_name] = {"accuracy": 0.0, "count": 0, "avg_confidence": 0.0}
+                analysis[bin_name] = {"accuracy": 0.0, "count": 0.0, "avg_confidence": 0.0}
 
         return analysis
 
@@ -630,7 +630,7 @@ class MarketEnvBacktestAdapter:
         errors = []
 
         # 统计各类错误
-        error_counts = {}
+        error_counts: dict[str, int] = {}
         for signal in signals:
             if signal.actual_env and signal.predicted_env != signal.actual_env:
                 error_key = f"{signal.predicted_env.value} -> {signal.actual_env.value}"
@@ -669,7 +669,7 @@ class MarketEnvBacktestAdapter:
     ) -> list[dict[str, Any]]:
         """计算性能趋势"""
         # 按周分组计算趋势
-        weekly_groups = {}
+        weekly_groups: dict[str, list[MarketEnvSignal]] = {}
 
         for signal in signals:
             week_key = signal.timestamp.strftime("%Y-W%U")
@@ -771,7 +771,7 @@ class MarketEnvBacktestAdapter:
 
         logger.info(f"回测结果已保存 {filepath}")
 
-    def _generate_comparison_report(self, results: dict[str, BacktestAdapterResult]):
+    def _generate_comparison_report(self, results: dict[str, BacktestAdapterResult | None]):
         """生成对比报告"""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"model_comparison_{timestamp}.md"

@@ -11,7 +11,9 @@ from types import ModuleType
 _refresh_module: ModuleType | None
 try:
     # 尽量使用真实的统一刷新管理器（契约优先）
-    from zinfra.web_performance.smart_refresh_engine import unified_refresh_manager as _refresh_module  # type: ignore[import-not-found]
+    from zinfra.web_performance.smart_refresh_engine import (
+        unified_refresh_manager as _refresh_module,  # type: ignore[import-not-found]
+    )
 except ImportError:
     _refresh_module = None
 

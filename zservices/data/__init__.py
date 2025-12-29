@@ -21,13 +21,13 @@ __all__ = [
 
 def __getattr__(name: str) -> Any:  # PEP 562 lazy attribute access
     if name == "UnifiedDataDownloadService":
-        from .data_download_service_impl import UnifiedDataDownloadService as _C
+        from .data_download_service_impl import UnifiedDataDownloadService as _download_cls
 
-        return _C
+        return _download_cls
     if name == "DataOperationService":
-        from .data_operation_service import DataOperationService as _C
+        from .data_operation_service import DataOperationService as _operation_cls
 
-        return _C
+        return _operation_cls
     raise AttributeError(name)
 
 

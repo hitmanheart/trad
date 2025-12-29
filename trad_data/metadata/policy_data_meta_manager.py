@@ -24,9 +24,9 @@ class PolicyDataMetaManager(DataMetaManager):
     专门处理政策数据的元信息管理功能。
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self) -> None:
         """初始化政策数据元信息管理器"""
-        super()._initialize(data_type="policy", **kwargs)
+        self._initialize_common(data_type="policy")
 
         # 获取政策数据配置
         config = DATA_TYPE_CONFIGS.get("policy", {})
@@ -73,7 +73,7 @@ class PolicyDataMetaManager(DataMetaManager):
             政策数据文件路径列表
 
         """
-        data_files = []
+        data_files: list[Path] = []
 
         if not self.data_root.exists():
             self.logger.warning(f"政策数据目录不存在: {self.data_root}")

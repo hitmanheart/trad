@@ -6,7 +6,7 @@
 
 import logging
 from collections.abc import Callable as CallableABC
-from typing import Any
+from typing import Any, cast
 
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
@@ -176,6 +176,10 @@ class EnhancedRewardMechanism:
         """添加新的奖励函数"""
         if not self.registry:
             self.enable_new_system()
+        registry = self.registry
+        if registry is None:
+            logger.warning("Reward registry is not available, skip registering function")
+            return
 
         from share.contracts.reward_function_contracts import RewardFunctionConfig
 
@@ -186,7 +190,7 @@ class EnhancedRewardMechanism:
             trader_types=trader_types,
         )
 
-        self.registry.register(config, function)
+        registry.register(config, function)
         logger.info(f"Added new reward function: {function.get_name()} with weight {weight}")
 
     def register_reward_function(self, function: IRewardFunction):
@@ -198,7 +202,9 @@ class EnhancedRewardMechanism:
         # 尝试从参数中构建RewardCalculationContext
         context = self._build_context_from_args(*args, **kwargs)
         if context:
-            return self.registry.calculate_aggregated_reward(context)
+            registry = self.registry
+            if registry is not None:
+                return registry.calculate_aggregated_reward(context)
         logger.warning("Could not build context from arguments, falling back to legacy system")
         return self._calculate_legacy_reward(*args, **kwargs)
 
@@ -216,7 +222,11 @@ class EnhancedRewardMechanism:
             historical_data={},
         )
 
-        return self.registry.calculate_aggregated_reward(context)
+        registry = self.registry
+        if registry is None:
+            logger.warning("Reward registry is not available, fallback to legacy reward")
+            return self._calculate_legacy_total_reward(metrics)
+        return registry.calculate_aggregated_reward(context)
 
     def _build_context_from_args(self, *args, **kwargs) -> RewardCalculationContext | None:
         """从参数构建奖励计算上下文"""
@@ -273,22 +283,24 @@ class EnhancedRewardMechanism:
 
     def get_reward_breakdown(self, metrics: dict) -> dict[str, Any]:
         """获取奖励分解详情"""
-        breakdown = {
+        legacy_system: dict[str, Any] = {
+            "enabled": len(self.reward_functions) > 0,
+            "functions": [],
             "total_reward": 0.0,
-            "legacy_system": {
-                "enabled": len(self.reward_functions) > 0,
-                "functions": [],
-                "total_reward": 0.0,
-            },
-            "new_system": {
-                "enabled": self._use_new_system and self.registry is not None,
-                "functions": {},
-                "total_reward": 0.0,
-            },
+        }
+        new_system: dict[str, Any] = {
+            "enabled": self._use_new_system and self.registry is not None,
+            "functions": {},
+            "total_reward": 0.0,
+        }
+        breakdown: dict[str, Any] = {
+            "total_reward": 0.0,
+            "legacy_system": legacy_system,
+            "new_system": new_system,
         }
 
         # 传统系统分解
-        if breakdown["legacy_system"]["enabled"]:
+        if cast(bool, legacy_system.get("enabled", False)):
             legacy_total = 0.0
             for i, func in enumerate(self.reward_functions):
                 try:
@@ -297,7 +309,7 @@ class EnhancedRewardMechanism:
                     weighted_reward = self.weights[i] * reward
                     legacy_total += weighted_reward
 
-                    breakdown["legacy_system"]["functions"].append(
+                    cast(list[dict[str, Any]], legacy_system["functions"]).append(
                         {
                             "name": func.__name__,
                             "weight": self.weights[i],
@@ -308,10 +320,11 @@ class EnhancedRewardMechanism:
                 except Exception as e:
                     logger.error(f"Error in legacy breakdown for {func.__name__}: {e}")
 
-            breakdown["legacy_system"]["total_reward"] = legacy_total
+            legacy_system["total_reward"] = legacy_total
 
         # 新系统分解
-        if breakdown["new_system"]["enabled"]:
+        registry = self.registry
+        if cast(bool, new_system.get("enabled", False)) and registry is not None:
             trader_type = self.trader_type or TraderType.STABLE
             context = RewardCalculationContext(
                 trader_type=trader_type,
@@ -319,8 +332,8 @@ class EnhancedRewardMechanism:
                 historical_data={},
             )
 
-            results = self.registry.calculate_total_reward(context)
-            breakdown["new_system"]["functions"] = {
+            results = registry.calculate_total_reward(context)
+            new_system["functions"] = {
                 name: {
                     "value": result.value,
                     "weight": result.weight,
@@ -329,15 +342,13 @@ class EnhancedRewardMechanism:
                 }
                 for name, result in results.items()
             }
-            breakdown["new_system"]["total_reward"] = self.registry.calculate_aggregated_reward(
-                context,
-            )
+            new_system["total_reward"] = registry.calculate_aggregated_reward(context)
 
         # 计算总奖励
         if self._use_new_system:
-            breakdown["total_reward"] = breakdown["new_system"]["total_reward"]
+            breakdown["total_reward"] = new_system["total_reward"]
         else:
-            breakdown["total_reward"] = breakdown["legacy_system"]["total_reward"]
+            breakdown["total_reward"] = legacy_system["total_reward"]
 
         return breakdown
 

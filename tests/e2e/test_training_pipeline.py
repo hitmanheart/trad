@@ -164,14 +164,8 @@ class TestTrainingPipeline(BaseTestCase):
             "Training time should not exceed 5 minutes (test environment)"
         )
 
-        # Return test results for subsequent verification
-        return {
-            "success": True,
-            "trader": trader,
-            "training_metrics": training_metrics,
-            "artifacts": [],  # Model file paths will be verified in model persistence test
-            "trace_id": f"e2e-training-{int(time.time())}",
-        }
+        # Return test results for subsequent verification（保持断言式收尾，避免返回值触发 DeprecationWarning）
+        assert True
 
     @pytest.mark.e2e
     def test_training_evaluation_integration(self):
@@ -202,13 +196,8 @@ class TestTrainingPipeline(BaseTestCase):
         # Step 3: Verify evaluation results
         assert evaluation_success, "Evaluation should complete successfully"
 
-        # Return evaluation results
-        return {
-            "success": evaluation_success,
-            "evaluation_episodes": 3,
-            "evaluation_data_size": len(evaluation_data),
-            "trace_id": f"e2e-evaluation-{int(time.time())}",
-        }
+        # Return evaluation results（保持断言式收尾，避免返回值触发 DeprecationWarning）
+        assert True
 
     @pytest.mark.e2e
     def test_training_performance_monitoring(self):
@@ -272,10 +261,4 @@ class TestTrainingPipeline(BaseTestCase):
         )
 
         # Return test results
-        return {
-            "success": True,
-            "performance_metrics": performance_metrics,
-            "performance_thresholds": performance_thresholds,
-            "performance_ok": performance_ok,
-            "trace_id": f"e2e-performance-{int(time.time())}",
-        }
+        assert performance_ok

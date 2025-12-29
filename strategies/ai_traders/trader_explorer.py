@@ -34,15 +34,21 @@ class ExplorerTradingEnv(gym.Env):
 
         self.current_step = 0
         self.balance = self.initial_balance
-        self.shares_held = 0
+        self.shares_held = 0.0
         self.net_worth = self.initial_balance
 
-    def reset(self) -> np.ndarray:
+    def reset(
+        self,
+        *,
+        seed: int | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        super().reset(seed=seed)
         self.current_step = self.window_size
         self.balance = self.initial_balance
-        self.shares_held = 0
+        self.shares_held = 0.0
         self.net_worth = self.initial_balance
-        return self._next_observation()
+        return self._next_observation(), {}
 
     def _next_observation(self) -> np.ndarray:
         frame = self.data.iloc[self.current_step - self.window_size : self.current_step][
@@ -51,16 +57,17 @@ class ExplorerTradingEnv(gym.Env):
         obs = np.concatenate(([self.balance, self.shares_held], frame))
         return obs
 
-    def step(self, action: int) -> tuple[np.ndarray, float, bool, dict]:
+    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         current_price = self.data["close"].iloc[self.current_step]
         self._take_action(action, current_price)
         self.current_step += 1
 
         reward = self.net_worth - self.initial_balance  # 简单的奖励函数
-        done = self.current_step >= len(self.data) - 1
+        terminated = self.current_step >= len(self.data) - 1
+        truncated = False
 
         obs = self._next_observation()
-        return obs, reward, done, {}
+        return obs, reward, terminated, truncated, {}
 
     def _take_action(self, action: int, current_price: float):
         if action == 1 and self.balance > current_price:  # Buy
@@ -68,7 +75,7 @@ class ExplorerTradingEnv(gym.Env):
             self.balance = 0
         elif action == 2 and self.shares_held > 0:  # Sell
             self.balance += self.shares_held * current_price
-            self.shares_held = 0
+            self.shares_held = 0.0
 
         self.net_worth = self.balance + self.shares_held * current_price
 
@@ -78,10 +85,15 @@ class ExplorerTrader(BaseEnvTrader):
 
     def __init__(self, config: dict[str, Any]):
         super().__init__(config)
-        self.model = None
-        self.data = None
+        self.model: SAC | None = None
+        self.data: pd.DataFrame | None = None
 
-    def prepare_data(self, start_date: str = None, end_date: str = None, **kwargs) -> pd.DataFrame:
+    def prepare_data(
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
         """准备训练和推理所需的数据。"""
         # 这里应该从数据源加载真实数据，暂时使用模拟数据
         if start_date is None:
@@ -90,28 +102,28 @@ class ExplorerTrader(BaseEnvTrader):
             end_date = self.config.get("data", {}).get("end_date", "2023-12-31")
 
         # 生成模拟数据，实际应用中应从数据源获取
-        import numpy as np
-
         days = (pd.to_datetime(end_date) - pd.to_datetime(start_date)).days
+        days = max(int(days), 2)
         dates = pd.date_range(start=start_date, periods=days)
         price = 100 + np.random.randn(days).cumsum()
         self.data = pd.DataFrame({"close": price}, index=dates)
         return self.data
 
-    def create_environment(self, data: pd.DataFrame, **kwargs):
+    def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> ExplorerTradingEnv:
         """根据准备好的数据创建交易环境。"""
         return ExplorerTradingEnv(
             data=data,
             initial_balance=self.config.get("environment", {}).get("initial_balance", 100000),
-            window_size=self.config.get("environment", {}).get("window_size", 30),
+            window_size=int(self.config.get("environment", {}).get("window_size", 30)),
         )
 
-    def train_model(self, data: pd.DataFrame, **kwargs):
+    def train_model(self, data: pd.DataFrame, **kwargs: Any) -> SAC:
         """训练交易模型。"""
         self.env = self.create_environment(data)
         self.model = SAC("MlpPolicy", self.env, verbose=0)
         total_timesteps = kwargs.get("total_timesteps", 10000)
         logger.info(f"开始训练SAC模型，总步数: {total_timesteps}")
+        assert self.model is not None
         self.model.learn(total_timesteps=total_timesteps)
         self.is_trained = True
         logger.info("SAC模型训练完成。")
@@ -119,10 +131,13 @@ class ExplorerTrader(BaseEnvTrader):
 
     def _create_environment(self) -> ExplorerTradingEnv:
         """创建并返回探索性交易环境。"""
+        if self.data is None:
+            self.prepare_data()
+        assert self.data is not None
         return ExplorerTradingEnv(
             data=self.data,
             initial_balance=self.config["environment"].get("initial_balance", 100000),
-            window_size=self.config["environment"].get("window_size", 30),
+            window_size=int(self.config["environment"].get("window_size", 30)),
         )
 
     def train(self, total_timesteps: int = 10000, model_type: str = "SAC"):
@@ -130,6 +145,7 @@ class ExplorerTrader(BaseEnvTrader):
         self.env = self._create_environment()
         self.model = SAC("MlpPolicy", self.env, verbose=0)
         logger.info(f"开始训练 {model_type} 模型...")
+        assert self.model is not None
         self.model.learn(total_timesteps=total_timesteps)
         self.is_trained = True
         logger.info("模型训练完成。")
@@ -143,22 +159,25 @@ class ExplorerTrader(BaseEnvTrader):
     def generate_trading_signals(self, start_date: str, end_date: str) -> pd.DataFrame:
         """生成指定时间范围内的交易信号。"""
         self.prepare_data(start_date, end_date)
+        assert self.data is not None
         self.env = self._create_environment()
-        obs = self.env.reset()
+        obs, _info = self.env.reset()
         signals = []
 
         for i in range(self.env.window_size, len(self.data)):
             action, _ = self.predict(obs)
-            obs, _, done, _ = self.env.step(action)
-            signal = self._actions_to_signals(action, i)
+            action_int = int(np.asarray(action).item())
+            obs, _, terminated, truncated, _info = self.env.step(action_int)
+            signal = self._actions_to_signals(action_int, i)
             signals.append(signal)
-            if done:
+            if terminated or truncated:
                 break
 
         return pd.DataFrame(signals)
 
-    def _actions_to_signals(self, action: np.ndarray, step: int) -> dict:
+    def _actions_to_signals(self, action: int, step: int) -> dict[str, Any]:
         """将动作转换为交易信号。"""
+        assert self.data is not None
         signal = "hold"
         if action == 1:
             signal = "buy"
@@ -170,7 +189,7 @@ class ExplorerTrader(BaseEnvTrader):
             "price": float(self.data["close"].iloc[step]),
         }
 
-    def evaluate(self, test_env: gym.Env, n_eval_episodes: int = 10):
+    def evaluate(self, test_env: gym.Env, n_eval_episodes: int = 10) -> tuple[float, float]:
         """评估模型在测试环境下的表现。"""
         if not self.model:
             raise RuntimeError("模型未加载或未训练，无法进行评估。")

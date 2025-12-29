@@ -1,6 +1,6 @@
 import logging
 import time
-from typing import Any, ClassVar
+from typing import Any
 
 import gymnasium as gym
 import numpy as np
@@ -23,7 +23,7 @@ class TradingEnv(gym.Env):
     支持A股T+1交易规则
     """
 
-    metadata: ClassVar[dict[str, list[str]]] = {"render.modes": ["human"]}
+    metadata = {"render_modes": ["human"]}
 
     def __init__(
         self,
@@ -33,33 +33,32 @@ class TradingEnv(gym.Env):
         trader_id: str,
         risk_manager: RiskManager | None = None,
         enable_fundamental: bool = False,
-        fundamental_analyzer=None,
+        fundamental_analyzer: Any | None = None,
         fundamental_weight: float = 0.15,
         enable_valuation_deviation: bool = False,
-        valuation_deviation_detector=None,
-    ):
+        valuation_deviation_detector: Any | None = None,
+    ) -> None:
         super().__init__()
+
         # 处理多股票数据格式：检测是否为带前缀的列名格式
         self.data = self._process_multi_stock_data(data)
         self.window_size = window_size
         self.initial_balance = initial_balance
         self.balance = initial_balance
-        self.shares_held = 0
+        self.shares_held = 0.0
         self.current_step = 0
         self.max_steps = len(self.data) - window_size - 1
         self.trader_id = trader_id
-        self.purchase_dates = []
+        self.purchase_dates: list[tuple[pd.Timestamp, float]] = []
         self.risk_manager = risk_manager or RiskManager()
         self.risk_params = self.risk_manager.get_trader_risk_params(self.trader_id)
-        self.performance_history = []
+        self.performance_history: list[float] = []
         self.action_space = spaces.Discrete(3)  # 0: Hold, 1: Buy, 2: Sell
 
         # 基本面分析支持（可选启用，确保向后兼容）
         self.enable_fundamental = enable_fundamental
         self.fundamental_analyzer = fundamental_analyzer
-        self.symbol = (
-            data.get("symbol", "000001.SZ") if hasattr(data, "get") else "000001.SZ"
-        )  # 默认股票代码
+        self.symbol = data.get("symbol", "000001.SZ") if hasattr(data, "get") else "000001.SZ"
 
         # 估值偏差分析支持（可选启用）
         self.enable_valuation_deviation = enable_valuation_deviation
@@ -122,7 +121,7 @@ class TradingEnv(gym.Env):
             self.data = self._calculate_technical_indicators_for_env(self.data)
 
         # 基本面特征（可选）
-        self.fundamental_features = []
+        self.fundamental_features: list[str] = []
         if self.enable_fundamental and self.fundamental_analyzer:
             self.fundamental_features = [
                 "pe_ratio",
@@ -220,31 +219,36 @@ class TradingEnv(gym.Env):
     def _calculate_technical_indicators_for_env(self, df: pd.DataFrame) -> pd.DataFrame:
         """为环境数据计算技术指标"""
         try:
+            close = df["close"].to_numpy(dtype=float)
+            high = df["high"].to_numpy(dtype=float)
+            low = df["low"].to_numpy(dtype=float)
+            volume = df["volume"].to_numpy(dtype=float)
+
             # 移动平均线
-            df["ma5"] = ta.SMA(df["close"], timeperiod=5)
-            df["ma10"] = ta.SMA(df["close"], timeperiod=10)
-            df["ma20"] = ta.SMA(df["close"], timeperiod=20)
-            df["ma60"] = ta.SMA(df["close"], timeperiod=60)
+            df["ma5"] = ta.SMA(close, timeperiod=5)
+            df["ma10"] = ta.SMA(close, timeperiod=10)
+            df["ma20"] = ta.SMA(close, timeperiod=20)
+            df["ma60"] = ta.SMA(close, timeperiod=60)
 
             # MACD
-            df["macd"], df["macdsignal"], df["macdhist"] = ta.MACD(df["close"])
+            df["macd"], df["macdsignal"], df["macdhist"] = ta.MACD(close)
 
             # RSI
-            df["rsi14"] = ta.RSI(df["close"], timeperiod=14)
+            df["rsi14"] = ta.RSI(close, timeperiod=14)
 
             # KDJ
-            df["slowk"], df["slowd"] = ta.STOCH(df["high"], df["low"], df["close"])
+            df["slowk"], df["slowd"] = ta.STOCH(high, low, close)
             df["fastj"] = 3 * df["slowk"] - 2 * df["slowd"]
 
             # 布林带
-            df["upperband"], df["middleband"], df["lowerband"] = ta.BBANDS(df["close"])
+            df["upperband"], df["middleband"], df["lowerband"] = ta.BBANDS(close)
 
             # 成交量移动平均
-            df["volume_ma5"] = ta.SMA(df["volume"], timeperiod=5)
-            df["volume_ma10"] = ta.SMA(df["volume"], timeperiod=10)
+            df["volume_ma5"] = ta.SMA(volume, timeperiod=5)
+            df["volume_ma10"] = ta.SMA(volume, timeperiod=10)
 
-            # 填充NaN值
-            df = df.fillna(method="bfill").fillna(method="ffill")
+            # 填充 NaN 值：用 bfill/ffill 明确表达（避免 pandas stubs 对 fillna(method=...) 的误判）
+            df = df.bfill().ffill()
 
             return df
 
@@ -707,14 +711,29 @@ class StableTrader(BaseEnvTrader):
         self.improve_timesteps = self.config.get("improve_timesteps", 50000)
         self.risk_aversion = self.config.get("risk_aversion", 1.5)
 
-        self.models = {}
-        self.best_model = None
-        self.env = None
+        self.models: dict[str, PPO] = {}
+        self.best_model: PPO | None = None
+        self.env: TradingEnv | None = None
         self.is_trained = False
         self.stock_limit = 10
 
-    def prepare_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
+    def prepare_data(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
         """准备训练数据，包括获取、计算指标和集成分析，并进行缓存。"""
+        stock_code = kwargs.get("stock_code") or kwargs.get("symbol")
+        start_date = kwargs.get("start_date")
+        end_date = kwargs.get("end_date")
+        if len(args) >= 3:
+            stock_code = args[0]
+            start_date = args[1]
+            end_date = args[2]
+
+        if (
+            not isinstance(stock_code, str)
+            or not isinstance(start_date, str)
+            or not isinstance(end_date, str)
+        ):
+            raise ValueError("StableTrader.prepare_data requires stock_code/start_date/end_date")
+
         self.logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
 
         # 检查是否启用基本面分析来调整缓存键
@@ -756,28 +775,31 @@ class StableTrader(BaseEnvTrader):
     def _calculate_technical_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
         """计算技术指标。"""
         df_copy = df.copy()
-        df_copy["ma5"] = ta.SMA(df_copy["close"], timeperiod=5)
-        df_copy["ma10"] = ta.SMA(df_copy["close"], timeperiod=10)
-        df_copy["ma20"] = ta.SMA(df_copy["close"], timeperiod=20)
-        df_copy["ma60"] = ta.SMA(df_copy["close"], timeperiod=60)
+        close = df_copy["close"].to_numpy(dtype=float)
+        high = df_copy["high"].to_numpy(dtype=float)
+        low = df_copy["low"].to_numpy(dtype=float)
+        volume = df_copy["volume"].to_numpy(dtype=float)
+
+        df_copy["ma5"] = ta.SMA(close, timeperiod=5)
+        df_copy["ma10"] = ta.SMA(close, timeperiod=10)
+        df_copy["ma20"] = ta.SMA(close, timeperiod=20)
+        df_copy["ma60"] = ta.SMA(close, timeperiod=60)
         df_copy["macd"], df_copy["macdsignal"], df_copy["macdhist"] = ta.MACD(
-            df_copy["close"],
+            close,
             fastperiod=12,
             slowperiod=26,
             signalperiod=9,
         )
-        df_copy["rsi14"] = ta.RSI(df_copy["close"], timeperiod=14)
+        df_copy["rsi14"] = ta.RSI(close, timeperiod=14)
         df_copy["slowk"], df_copy["slowd"] = ta.STOCH(
-            df_copy["high"],
-            df_copy["low"],
-            df_copy["close"],
+            high,
+            low,
+            close,
         )
-        df_copy["upperband"], df_copy["middleband"], df_copy["lowerband"] = ta.BBANDS(
-            df_copy["close"],
-        )
+        df_copy["upperband"], df_copy["middleband"], df_copy["lowerband"] = ta.BBANDS(close)
         df_copy["fastj"] = 3 * df_copy["slowk"] - 2 * df_copy["slowd"]
-        df_copy["volume_ma5"] = ta.SMA(df_copy["volume"], timeperiod=5)
-        df_copy["volume_ma10"] = ta.SMA(df_copy["volume"], timeperiod=10)
+        df_copy["volume_ma5"] = ta.SMA(volume, timeperiod=5)
+        df_copy["volume_ma10"] = ta.SMA(volume, timeperiod=10)
         return df_copy.dropna()
 
     def _integrate_news_policy_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
@@ -809,10 +831,13 @@ class StableTrader(BaseEnvTrader):
         return df_copy
 
     def _integrate_fundamental_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
-        """集成基本面分析特征到数据中。"""
+        """Optionally enrich df with fundamental features."""
+        enable_fundamental = bool(self.config.get("enable_fundamental", True))
+        if not enable_fundamental or self.fundamental_analyzer is None:
+            return df
+
         df_copy = df.copy()
 
-        # 初始化基本面特征列
         fundamental_features = [
             "pe_ratio",
             "pb_ratio",
@@ -830,60 +855,61 @@ class StableTrader(BaseEnvTrader):
         ]
 
         for feature in fundamental_features:
-            df_copy[feature] = 0.0
+            if feature not in df_copy.columns:
+                df_copy[feature] = 0.0
 
-        # 为每个交易日获取基本面数据
         for date in df_copy.index:
             try:
-                # 获取基本面分析结果
                 fundamental_data = self.fundamental_analyzer.comprehensive_analysis(
                     stock_code,
                     date.strftime("%Y-%m-%d"),
                 )
+                if not fundamental_data:
+                    continue
 
-                if fundamental_data:
-                    # 估值指标
-                    valuation = fundamental_data.get("valuation", {})
-                    df_copy.at[date, "pe_ratio"] = valuation.get("pe_ratio", 0.0)
-                    df_copy.at[date, "pb_ratio"] = valuation.get("pb_ratio", 0.0)
-                    df_copy.at[date, "ps_ratio"] = valuation.get("ps_ratio", 0.0)
+                valuation = fundamental_data.get("valuation", {})
+                df_copy.at[date, "pe_ratio"] = float(valuation.get("pe_ratio", 0.0) or 0.0)
+                df_copy.at[date, "pb_ratio"] = float(valuation.get("pb_ratio", 0.0) or 0.0)
+                df_copy.at[date, "ps_ratio"] = float(valuation.get("ps_ratio", 0.0) or 0.0)
 
-                    # 财务指标
-                    financial = fundamental_data.get("financial_health", {})
-                    df_copy.at[date, "roe"] = financial.get("roe", 0.0)
-                    df_copy.at[date, "roa"] = financial.get("roa", 0.0)
-                    df_copy.at[date, "debt_ratio"] = financial.get("debt_ratio", 0.0)
-                    df_copy.at[date, "current_ratio"] = financial.get("current_ratio", 0.0)
-                    df_copy.at[date, "quick_ratio"] = financial.get("quick_ratio", 0.0)
+                financial = fundamental_data.get("financial_health", {})
+                df_copy.at[date, "roe"] = float(financial.get("roe", 0.0) or 0.0)
+                df_copy.at[date, "roa"] = float(financial.get("roa", 0.0) or 0.0)
+                df_copy.at[date, "debt_ratio"] = float(financial.get("debt_ratio", 0.0) or 0.0)
+                df_copy.at[date, "current_ratio"] = float(
+                    financial.get("current_ratio", 0.0) or 0.0
+                )
+                df_copy.at[date, "quick_ratio"] = float(financial.get("quick_ratio", 0.0) or 0.0)
 
-                    # 盈利能力
-                    profitability = fundamental_data.get("profitability", {})
-                    df_copy.at[date, "gross_margin"] = profitability.get("gross_margin", 0.0)
-                    df_copy.at[date, "net_margin"] = profitability.get("net_margin", 0.0)
+                profitability = fundamental_data.get("profitability", {})
+                df_copy.at[date, "gross_margin"] = float(
+                    profitability.get("gross_margin", 0.0) or 0.0
+                )
+                df_copy.at[date, "net_margin"] = float(profitability.get("net_margin", 0.0) or 0.0)
 
-                    # 成长性
-                    growth = fundamental_data.get("growth", {})
-                    df_copy.at[date, "revenue_growth"] = growth.get("revenue_growth", 0.0)
-                    df_copy.at[date, "profit_growth"] = growth.get("profit_growth", 0.0)
+                growth = fundamental_data.get("growth", {})
+                df_copy.at[date, "revenue_growth"] = float(growth.get("revenue_growth", 0.0) or 0.0)
+                df_copy.at[date, "profit_growth"] = float(growth.get("profit_growth", 0.0) or 0.0)
 
-                    # 综合评分
-                    df_copy.at[date, "overall_score"] = fundamental_data.get("overall_score", 0.0)
+                df_copy.at[date, "overall_score"] = float(
+                    fundamental_data.get("overall_score", 0.0) or 0.0
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.logger.warning(f"fundamental analyzer failed for {stock_code} @ {date}: {exc}")
+                pos = int(df_copy.index.get_indexer(pd.Index([date]))[0])
+                if pos > 0:
+                    prev_date = df_copy.index.to_list()[pos - 1]
+                    for feature in fundamental_features:
+                        df_copy.at[date, feature] = df_copy.at[prev_date, feature]
 
-            except Exception as e:
-                self.logger.warning(f"获取股票 {stock_code} 在 {date} 的基本面数据时出错: {e}")
-                # 使用前一日数据或保持默认值
-                if len(df_copy) > 1:
-                    prev_idx = df_copy.index.get_loc(date) - 1
-                    if prev_idx >= 0:
-                        prev_date = df_copy.index[prev_idx]
-                        for feature in fundamental_features:
-                            df_copy.at[date, feature] = df_copy.at[prev_date, feature]
-
-        self.logger.info(f"已为股票 {stock_code} 添加 {len(fundamental_features)} 个基本面特征")
+        self.logger.info(
+            f"fundamental features added for {stock_code}: {len(fundamental_features)}"
+        )
         return df_copy
 
-    def create_environment(self, data: pd.DataFrame, symbol: str = None) -> TradingEnv:
+    def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> Any:
         """根据提供的数据创建交易环境（支持基本面分析）。"""
+        symbol = kwargs.get("symbol") or kwargs.get("stock_code")
         # 获取基本面分析配置
         enable_fundamental = self.config.get(
             "enable_fundamental",
@@ -895,7 +921,7 @@ class StableTrader(BaseEnvTrader):
         )  # StableTrader默认权重0.15
 
         # 创建交易环境，传入基本面分析支持
-        self.env = TradingEnv(
+        env = TradingEnv(
             data=data,
             window_size=self.window_size,
             initial_balance=self.config.get("initial_balance", 1000000),
@@ -905,18 +931,21 @@ class StableTrader(BaseEnvTrader):
             fundamental_analyzer=self.fundamental_analyzer if enable_fundamental else None,
             fundamental_weight=fundamental_weight,
         )
+        self.env = env
 
         if enable_fundamental and self.fundamental_analyzer:
             self.logger.info(f"交易环境创建成功（已启用基本面分析，股票代码: {symbol}）。")
         else:
             self.logger.info("交易环境创建成功（未启用基本面分析）。")
 
-        return self.env
+        return env
 
-    def train_model(self, data: pd.DataFrame, symbol: str = None) -> PPO | None:
+    def train_model(self, data: pd.DataFrame, **kwargs: Any) -> PPO | None:
         """训练模型，并选择最佳模型（针对基本面特征优化）。"""
+        symbol = kwargs.get("symbol") or kwargs.get("stock_code")
         if self.env is None:
-            self.create_environment(data, symbol)
+            self.create_environment(data, symbol=symbol)
+        assert self.env is not None
 
         # 检查是否启用基本面分析来调整训练参数
         enable_fundamental = self.config.get("enable_fundamental", True)
@@ -977,11 +1006,13 @@ class StableTrader(BaseEnvTrader):
             self.models["ppo"],
             self.env,
             n_eval_episodes=eval_episodes,
+            return_episode_rewards=False,
         )
         ppo2_mean_reward, ppo2_std_reward = evaluate_policy(
             self.models["ppo2"],
             self.env,
             n_eval_episodes=eval_episodes,
+            return_episode_rewards=False,
         )
 
         self.logger.info(f"PPO 模型平均奖励: {ppo_mean_reward:.2f} ± {ppo_std_reward:.2f}")
@@ -1009,8 +1040,8 @@ class StableTrader(BaseEnvTrader):
         self.is_trained = True
         return self.best_model
 
-    def predict(self, observation: np.ndarray) -> np.ndarray:
-        """使用训练好的模型进行决策。"""
+    def predict_action(self, observation: np.ndarray) -> np.ndarray:
+        """使用训练好的模型对 observation 预测动作。"""
         if not self.is_trained or self.model is None:
             self.logger.warning("模型尚未训练，无法进行决策。返回默认动作（持有）。")
             return np.array([0])

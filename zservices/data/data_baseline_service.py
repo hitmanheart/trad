@@ -198,7 +198,7 @@ class DataBaselineService:
                 # 记录缓存命中审计日志
                 audit_logger.log(
                     stage="data_baseline_cache",
-                    action="cache_hit",
+                    event="cache_hit",
                     data={
                         "test_name": test_name,
                         "config_hash": config_hash,
@@ -270,7 +270,7 @@ class DataBaselineService:
             # 记录审计日志
             audit_logger.log(
                 stage="data_baseline_calculation",
-                action="baseline_calculated",
+                event="baseline_calculated",
                 data={
                     "data_type": data_type.value,
                     "start_date": start_date,
@@ -299,7 +299,7 @@ class DataBaselineService:
                 # 记录缓存存储审计日志
                 audit_logger.log(
                     stage="data_baseline_cache",
-                    action="cache_store",
+                    event="cache_store",
                     data={
                         "test_name": test_name,
                         "config_hash": config_hash,
@@ -314,7 +314,7 @@ class DataBaselineService:
                 # 记录缓存存储失败审计日志
                 audit_logger.log(
                     stage="data_baseline_cache",
-                    action="cache_store_failed",
+                    event="cache_store_failed",
                     data={
                         "test_name": test_name,
                         "config_hash": config_hash,
@@ -327,7 +327,7 @@ class DataBaselineService:
             self.logger.error(f"数据基准计算失败: {e}")
             audit_logger.log(
                 stage="data_baseline_calculation",
-                action="baseline_calculation_failed",
+                event="baseline_calculation_failed",
                 data={
                     "error": str(e),
                     "data_type": data_type.value,

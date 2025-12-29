@@ -4,7 +4,7 @@
 
 import os
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI,
@@ -39,7 +39,7 @@ class ModelPersistenceFactory:
     """
 
     _instances: dict[str, IModelPersistence] = {}
-    _default_config = {
+    _default_config: dict[str, Any] = {
         "type": PersistenceType.AUTO,
         "filesystem": {
             "base_dir": None,  # 使用PathManager默认路径
@@ -88,6 +88,7 @@ class ModelPersistenceFactory:
 
         # 创建实例
         try:
+            instance: IModelPersistence
             if target_type == PersistenceType.FILESYSTEM:
                 instance = cls._create_filesystem_persistence(final_config["filesystem"])
             elif target_type == PersistenceType.MONGODB:
@@ -108,15 +109,15 @@ class ModelPersistenceFactory:
     @classmethod
     def _merge_config(cls, user_config: dict[str, Any] | None) -> dict[str, Any]:
         """合并用户配置和默认配置"""
-        config = cls._default_config.copy()
+        config: dict[str, Any] = cls._default_config.copy()
 
         if user_config:
             # 深度合并配置
-            for key, value in user_config.items():
-                if key in config and isinstance(config[key], dict) and isinstance(value, dict):
-                    config[key].update(value)
-                else:
-                    config[key] = value
+                for key, value in user_config.items():
+                    if key in config and isinstance(config[key], dict) and isinstance(value, dict):
+                        cast(dict[str, Any], config[key]).update(value)
+                    else:
+                        config[key] = value
 
         # 从环境变量读取配置
         cls._load_env_config(config)
@@ -137,20 +138,20 @@ class ModelPersistenceFactory:
         # MongoDB配置
         env_mongo_uri = mongo_uri_from_env()
         if env_mongo_uri:
-            config["mongodb"]["connection_string"] = env_mongo_uri
+            cast(dict[str, Any], config["mongodb"])["connection_string"] = env_mongo_uri
 
         env_mongo_db = mongo_db_name_from_env()
         if env_mongo_db:
-            config["mongodb"]["database_name"] = env_mongo_db
+            cast(dict[str, Any], config["mongodb"])["database_name"] = env_mongo_db
 
         # 文件系统配置
         fs_base_dir = os.getenv("MODEL_BASE_DIR")
         if fs_base_dir:
-            config["filesystem"]["base_dir"] = fs_base_dir
+            cast(dict[str, Any], config["filesystem"])["base_dir"] = fs_base_dir
 
         compress_models = os.getenv("MODEL_COMPRESS")
         if compress_models:
-            config["filesystem"]["compress_models"] = compress_models.lower() in (
+            cast(dict[str, Any], config["filesystem"])["compress_models"] = compress_models.lower() in (
                 "true",
                 "1",
                 "yes",
@@ -192,7 +193,7 @@ class ModelPersistenceFactory:
             from pymongo import MongoClient
             from pymongo.errors import ServerSelectionTimeoutError
 
-            client = MongoClient(
+            client: Any = MongoClient(
                 mongo_config["connection_string"],
                 serverSelectionTimeoutMS=3000,  # 3秒超时
             )
@@ -254,20 +255,26 @@ class ModelPersistenceFactory:
     def get_filesystem_persistence(cls, **kwargs) -> FileSystemModelPersistence:
         """获取文件系统持久化实例"""
         config = {"filesystem": kwargs} if kwargs else None
-        return cls.create_persistence(
-            config=config,
-            persistence_type=PersistenceType.FILESYSTEM,
-            instance_name="filesystem",
+        return cast(
+            FileSystemModelPersistence,
+            cls.create_persistence(
+                config=config,
+                persistence_type=PersistenceType.FILESYSTEM,
+                instance_name="filesystem",
+            ),
         )
 
     @classmethod
     def get_mongodb_persistence(cls, **kwargs) -> MongoDBModelPersistence:
         """获取MongoDB持久化实例"""
         config = {"mongodb": kwargs} if kwargs else None
-        return cls.create_persistence(
-            config=config,
-            persistence_type=PersistenceType.MONGODB,
-            instance_name="mongodb",
+        return cast(
+            MongoDBModelPersistence,
+            cls.create_persistence(
+                config=config,
+                persistence_type=PersistenceType.MONGODB,
+                instance_name="mongodb",
+            ),
         )
 
     @classmethod
@@ -291,7 +298,7 @@ class ModelPersistenceFactory:
 
         # 检查MongoDB
         try:
-            if cls._is_mongodb_available(cls._default_config["mongodb"]):
+            if cls._is_mongodb_available(cast(dict[str, Any], cls._default_config["mongodb"])):
                 available.append(PersistenceType.MONGODB)
         except Exception as e:
             logger.debug(f"MongoDB不可用: {e}")

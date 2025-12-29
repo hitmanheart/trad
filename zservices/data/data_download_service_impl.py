@@ -90,6 +90,69 @@ class DownloadTask:
     checkpoints: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    def to_dict(self) -> dict[str, Any]:
+        """序列化为可落盘的 dict（供断点续传/审计存储）。"""
+        return {
+            "task_id": self.task_id,
+            "data_type": self.data_type.value,
+            "symbols": list(self.symbols),
+            "start_date": self.start_date.isoformat(),
+            "end_date": self.end_date.isoformat(),
+            "status": self.status.value,
+            "progress": float(self.progress),
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat(),
+            "error_message": self.error_message,
+            "checkpoints": dict(self.checkpoints),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "DownloadTask":
+        """从落盘 dict 反序列化为 DownloadTask（兼容旧字段/旧格式）。"""
+        data_type_value = data.get("data_type", DataType.STOCK.value)
+        try:
+            data_type = DataType(str(data_type_value))
+        except Exception:
+            data_type = DataType.STOCK
+
+        def _parse_dt(value: Any, *, default: datetime) -> datetime:
+            if isinstance(value, datetime):
+                return value
+            if value is None:
+                return default
+            try:
+                return datetime.fromisoformat(str(value))
+            except Exception:
+                return default
+
+        start_dt = _parse_dt(data.get("start_date"), default=datetime.now())
+        end_dt = _parse_dt(data.get("end_date"), default=start_dt)
+
+        status_value = str(data.get("status", DownloadStatus.PENDING.value))
+        try:
+            status = DownloadStatus(status_value)
+        except Exception:
+            status = DownloadStatus.PENDING
+
+        created_at = _parse_dt(data.get("created_at"), default=datetime.now())
+        updated_at = _parse_dt(data.get("updated_at"), default=created_at)
+
+        return cls(
+            task_id=str(data.get("task_id", "")),
+            data_type=data_type,
+            symbols=[str(s) for s in data.get("symbols", []) if s is not None],
+            start_date=start_dt,
+            end_date=end_dt,
+            status=status,
+            progress=float(data.get("progress", 0.0) or 0.0),
+            created_at=created_at,
+            updated_at=updated_at,
+            error_message=data.get("error_message"),
+            checkpoints=dict(data.get("checkpoints", {}) or {}),
+            metadata=dict(data.get("metadata", {}) or {}),
+        )
+
 
 @dataclass
 class DownloadResult:
@@ -508,6 +571,38 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             **kwargs,
         )
 
+    async def download_stock_data(
+        self,
+        symbols: list[str],
+        start_date: datetime,
+        end_date: datetime,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Legacy compatibility: stock handlers expect a dedicated API."""
+        return await self.download_data(
+            data_types=[DataType.STOCK.value],
+            symbols=symbols,
+            start_date=start_date,
+            end_date=end_date,
+            **kwargs,
+        )
+
+    async def download_index_data(
+        self,
+        symbols: list[str],
+        start_date: datetime,
+        end_date: datetime,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Legacy compatibility: index handlers expect a dedicated API."""
+        return await self.download_data(
+            data_types=[DataType.INDEX_DAILY.value],
+            symbols=symbols,
+            start_date=start_date,
+            end_date=end_date,
+            **kwargs,
+        )
+
     async def start_download(self, task_id: str, resume: bool = False) -> DownloadResult:
         """开始下载任务
 
@@ -517,11 +612,13 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
         Returns:
             DownloadResult: 下载结果
         """
+        task: DownloadTask | None = None
         try:
             # 加载任务
-            task = await self.breakpoint_manager.load_task(task_id)
-            if not task:
+            loaded_task = await self.breakpoint_manager.load_task(task_id)
+            if loaded_task is None:
                 raise ValueError(f"任务不存在: {task_id}")
+            task = loaded_task
 
             # 检查任务状态
             if task.status == DownloadStatus.COMPLETED:
@@ -643,10 +740,13 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
         except Exception as e:
             self.logger.error(f"下载任务执行失败: {e}")
 
-            # 更新任务状态为失败
-            task.status = DownloadStatus.FAILED
-            task.error_message = str(e)
-            await self.breakpoint_manager.save_task(task)
+            # 更新任务状态为失败（fail-fast，不静默吞错）
+            total_symbols = 0
+            if task is not None:
+                task.status = DownloadStatus.FAILED
+                task.error_message = str(e)
+                await self.breakpoint_manager.save_task(task)
+                total_symbols = len(task.symbols)
 
             # 清理运行任务
             if task_id in self._running_tasks:
@@ -655,7 +755,7 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             return DownloadResult(
                 task_id=task_id,
                 status=DownloadStatus.FAILED,
-                total_symbols=len(task.symbols),
+                total_symbols=total_symbols,
                 completed_symbols=0,
                 downloaded_symbols=[],
                 error_message=str(e),

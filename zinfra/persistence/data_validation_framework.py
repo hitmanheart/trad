@@ -4,7 +4,7 @@
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 
@@ -20,7 +20,7 @@ class DataValidationFramework:
         self.logger = logging.getLogger(__name__)
 
         # 验证规则配置
-        self.validation_rules = {
+        self.validation_rules: dict[str, Any] = {
             "min_rows": 1,
             "max_missing_ratio": 0.1,  # 最大缺失数据比例
             "price_range": (0.01, 10000),  # 价格合理范围
@@ -52,6 +52,36 @@ class DataValidationFramework:
             warning_files=0,
             error_files=0,
             issues=[],
+        )
+
+    def validate_dataframe_report(
+        self,
+        df: pd.DataFrame,
+        *,
+        file_path: str = "",
+        validation_level: ValidationLevel | None = None,
+    ) -> ValidationReport:
+        """验证 DataFrame 并返回统一 ValidationReport（供上层服务复用）"""
+        level = validation_level or self.validation_level
+        path = Path(file_path) if file_path else Path("<dataframe>")
+
+        issues: list[ValidationIssue] = []
+        issues.extend(self._validate_basic_structure(df, path))
+
+        if level in [ValidationLevel.COMPREHENSIVE, ValidationLevel.STRICT]:
+            issues.extend(self._validate_data_quality(df, path))
+        if level == ValidationLevel.COMPREHENSIVE:
+            issues.extend(self._validate_data_continuity(df, path))
+
+        has_error = any(issue.severity == ValidationSeverity.ERROR for issue in issues)
+        has_warning = any(issue.severity == ValidationSeverity.WARNING for issue in issues)
+
+        return ValidationReport(
+            total_files=1,
+            passed_files=0 if has_error else 1,
+            warning_files=1 if (not has_error and has_warning) else 0,
+            error_files=1 if has_error else 0,
+            issues=issues,
         )
 
     def _validate_single_file(self, file_path: Path) -> list[ValidationIssue]:
@@ -117,10 +147,11 @@ class DataValidationFramework:
 
     def _validate_basic_structure(self, df: pd.DataFrame, file_path: Path) -> list[ValidationIssue]:
         """验证基础结构"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         # 检查行数
-        if len(df) < self.validation_rules["min_rows"]:
+        min_rows = int(self.validation_rules.get("min_rows", 1))
+        if len(df) < min_rows:
             issues.append(
                 ValidationIssue(
                     severity=ValidationSeverity.WARNING,
@@ -159,21 +190,21 @@ class DataValidationFramework:
 
     def _validate_data_quality(self, df: pd.DataFrame, file_path: Path) -> list[ValidationIssue]:
         """验证数据质量"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         # 实现数据质量验证逻辑
         return issues
 
     def _validate_data_continuity(self, df: pd.DataFrame, file_path: Path) -> list[ValidationIssue]:
         """验证数据连续性"""
-        issues = []
+        issues: list[ValidationIssue] = []
 
         if "date" not in df.columns:
             return issues
 
         try:
             # 转换日期列
-            df["date"] = pd.to_datetime(df["date"])
+            df["date"] = pd.to_datetime(df["date"], errors="coerce")
             df = df.sort_values("date")
 
             # 检查日期重复
@@ -189,8 +220,9 @@ class DataValidationFramework:
                 )
 
             # 检查日期间隔
-            date_diff = df["date"].diff().dt.days
-            large_gaps = date_diff[date_diff > 7]  # 超过7天的间隔
+            date_series = cast(Any, df["date"])
+            date_diff_days = cast(Any, date_series.diff()).dt.days
+            large_gaps = date_diff_days[date_diff_days > 7]  # 超过7天的间隔
             if not large_gaps.empty:
                 issues.append(
                     ValidationIssue(
@@ -224,8 +256,8 @@ class DataValidationFramework:
             issues = self._validate_single_file(temp_path)
 
             # 转换为旧格式
-            missing_values = {}
-            validation_issues = []
+            missing_values: dict[str, Any] = {}
+            validation_issues: list[str] = []
 
             for issue in issues:
                 if issue.severity == ValidationSeverity.ERROR:

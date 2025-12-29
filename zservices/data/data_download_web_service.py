@@ -7,13 +7,14 @@
 
 import logging
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from collections.abc import Callable
+from typing import Any
 
 from config.data_download_config import (
     DAILY_UPDATE_DATA_TYPES,
     MONTHLY_UPDATE_DATA_TYPES,
     QUARTERLY_UPDATE_DATA_TYPES,
-    STORAGE_MODE_CONFIG
+    STORAGE_MODE_CONFIG,
 )
 from share.types import DataType
 from zservices.data.download_status_manager import DownloadStatusManager
@@ -33,7 +34,7 @@ class DataDownloadWebService:
         self.status_manager = DownloadStatusManager()
         logger.info("DataDownloadWebService initialized (using existing services)")
 
-    def get_today_status(self) -> Dict:
+    def get_today_status(self) -> dict[str, Any]:
         """获取今日更新状态
 
         Returns:
@@ -42,7 +43,7 @@ class DataDownloadWebService:
         today = datetime.now().strftime('%Y-%m-%d')
         return self.status_manager.get_today_status(today)
 
-    def trigger_daily_update(self, data_types: List[DataType] = None) -> Dict:
+    def trigger_daily_update(self, data_types: list[DataType] | None = None) -> dict[str, Any]:
         """手动触发当日数据更新
 
         Args:
@@ -84,9 +85,9 @@ class DataDownloadWebService:
     def download_initial_data(
         self,
         years: float = 3.0,
-        data_types: List[DataType] = None,
-        progress_callback: Optional[callable] = None
-    ) -> Dict:
+        data_types: list[DataType] | None = None,
+        progress_callback: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
         """下载初始数据（近N年）
 
         Args:
@@ -98,12 +99,7 @@ class DataDownloadWebService:
             下载结果
         """
         if data_types is None:
-            # 所有数据类型
-            data_types = (
-                DAILY_UPDATE_DATA_TYPES +
-                MONTHLY_UPDATE_DATA_TYPES +
-                QUARTERLY_UPDATE_DATA_TYPES
-            )
+            data_types = DAILY_UPDATE_DATA_TYPES + MONTHLY_UPDATE_DATA_TYPES + QUARTERLY_UPDATE_DATA_TYPES
 
         logger.info(f"开始下载近{years}年初始数据, 数据类型: {[dt.value for dt in data_types]}")
 
@@ -120,7 +116,7 @@ class DataDownloadWebService:
 
             # 逐日下载
             total_days = len(trading_days)
-            results = []
+            results: list[dict[str, Any]] = []
 
             for i, date in enumerate(trading_days):
                 if progress_callback:
@@ -152,9 +148,9 @@ class DataDownloadWebService:
     def download_single_day(
         self,
         date: str,
-        data_types: List[DataType] = None,
-        force: bool = False
-    ) -> Dict:
+        data_types: list[DataType] | None = None,
+        force: bool = False,
+    ) -> dict[str, Any]:
         """下载单日数据
 
         Args:
@@ -168,6 +164,54 @@ class DataDownloadWebService:
         if data_types is None:
             data_types = DAILY_UPDATE_DATA_TYPES
 
+        def _get_symbols_for_data_type(current_type: DataType) -> list[str] | None:
+            storage_mode = STORAGE_MODE_CONFIG.get(current_type, "symbol_based")
+            if storage_mode in ["date_based", "global_versioned"]:
+                return None
+
+            if current_type == DataType.INDEX_DAILY:
+                return [
+                    "000001.SH",
+                    "399001.SZ",
+                    "000300.SH",
+                    "000905.SH",
+                    "399006.SZ",
+                    "000852.SH",
+                ]
+
+            try:
+                import pandas as pd
+                from pathlib import Path
+
+                stock_basic_path = Path(
+                    "trad_data/unified/raw/stock/basic/stock_basic_20251019.csv"
+                )
+                if stock_basic_path.exists():
+                    df = pd.read_csv(stock_basic_path)
+                    symbols_any = df["symbol"].tolist()
+                    if isinstance(symbols_any, list) and all(
+                        isinstance(item, str) for item in symbols_any
+                    ):
+                        return symbols_any
+            except Exception:
+                pass
+
+            try:
+                from trad_data.metadata.manager_factory import MetaManagerFactory
+
+                manager = MetaManagerFactory.get_manager(DataType.STOCK.value)
+                if manager is None:
+                    return ["000001.SZ"]
+                metadata = manager.get_metadata(force_refresh=False)
+                symbol_index = metadata.get("symbol_index")
+                if isinstance(symbol_index, dict):
+                    keys = [k for k in symbol_index.keys() if isinstance(k, str)]
+                    return keys if keys else ["000001.SZ"]
+            except Exception:
+                return ["000001.SZ"]
+
+            return ["000001.SZ"]
+
         # 开始任务
         task_id = self.status_manager.start_daily_update(
             date=date,
@@ -175,41 +219,10 @@ class DataDownloadWebService:
             data_types=data_types
         )
 
-        results = []
+        results: list[dict[str, Any]] = []
         for data_type in data_types:
             try:
-                # 获取symbols列表（根据数据类型）
-                if data_type in [DataType.STOCK, DataType.STOCK_TECHNICAL, DataType.STOCK_FUNDAMENTAL]:
-                    # 股票相关数据：读取stock_basic获取全部股票代码
-                    import pandas as pd
-                    from pathlib import Path
-
-                    stock_basic_path = Path("trad_data/unified/raw/stock/basic/stock_basic_20251019.csv")
-                    if stock_basic_path.exists():
-                        df = pd.read_csv(stock_basic_path)
-                        symbols = df['symbol'].tolist()  # ✅ 正确列名：symbol
-                    else:
-                        # 降级方案：使用元数据
-                        from trad_data.metadata.manager_factory import MetaManagerFactory
-                        manager = MetaManagerFactory.get_manager(DataType.STOCK)
-                        metadata = manager.load_metadata()
-                        if metadata and "symbol_index" in metadata:
-                            symbols = list(metadata["symbol_index"].keys())
-                        else:
-                            symbols = ['000001.SZ']  # 最后降级：只下载一个股票
-                elif data_type == DataType.INDEX_DAILY:
-                    # 指数数据：固定几个指数
-                    symbols = ['000001.SH', '399001.SZ', '000300.SH', '000905.SH', '399006.SZ', '000852.SH']
-                elif data_type in [DataType.HSGT_FLOW, DataType.MONEYFLOW, DataType.DRAGON_TIGER_LIST, DataType.INSTITUTIONAL_FLOW]:
-                    # 资金流数据（date_based）：这些数据类型不需要symbols参数
-                    # 它们按日期存储，一个日期一个文件
-                    symbols = None  # 不使用symbols参数
-                elif data_type in [DataType.STOCK_BASIC, DataType.MACRO, DataType.SHARE_CAPITAL]:
-                    # 全局版本化数据：不需要symbols参数，一次性下载全部
-                    symbols = None
-                else:
-                    # 其他数据类型：使用单个占位符
-                    symbols = ['ALL']  # 占位符
+                symbols = _get_symbols_for_data_type(data_type)
 
                 # 使用现有下载服务
                 if symbols is None:
@@ -236,7 +249,7 @@ class DataDownloadWebService:
                     date=date,
                     data_type=data_type,
                     status='success',
-                    record_count=getattr(download_result, 'total_records', 0)
+                    record_count=int(getattr(download_result, 'total_records', 0) or 0),
                 )
 
                 results.append({
@@ -268,7 +281,7 @@ class DataDownloadWebService:
             'results': results
         }
 
-    def check_missing_data(self) -> Dict:
+    def check_missing_data(self) -> dict[str, Any]:
         """检查缺失数据
 
         Returns:
@@ -292,7 +305,7 @@ class DataDownloadWebService:
                 "missing_dates": []
             }
 
-    def detect_missing_dates(self) -> List[str]:
+    def detect_missing_dates(self) -> list[str]:
         """检测缺失交易日
 
         Returns:
@@ -318,7 +331,11 @@ class DataDownloadWebService:
 
         return sorted(list(missing))
 
-    def fill_missing_data(self, missing_dates: List[str], data_types: List[DataType] = None) -> Dict:
+    def fill_missing_data(
+        self,
+        missing_dates: list[str],
+        data_types: list[DataType] | None = None,
+    ) -> dict[str, Any]:
         """补充缺失数据
 
         Args:
@@ -336,15 +353,11 @@ class DataDownloadWebService:
 
         if data_types is None:
             # 使用所有数据类型
-            data_types = (
-                DAILY_UPDATE_DATA_TYPES +
-                MONTHLY_UPDATE_DATA_TYPES +
-                QUARTERLY_UPDATE_DATA_TYPES
-            )
+            data_types = DAILY_UPDATE_DATA_TYPES + MONTHLY_UPDATE_DATA_TYPES + QUARTERLY_UPDATE_DATA_TYPES
 
         logger.info(f"开始补充{len(missing_dates)}个缺失交易日, 数据类型: {[dt.value for dt in data_types]}")
 
-        results = []
+        results: list[dict[str, Any]] = []
         for date in missing_dates:
             result = self.download_single_day(date, data_types, force=False)  # force=False 增量下载
             results.append(result)
@@ -358,7 +371,7 @@ class DataDownloadWebService:
             "results": results
         }
 
-    def get_download_history(self, days: int = 7) -> List[Dict]:
+    def get_download_history(self, days: int = 7) -> list[dict[str, Any]]:
         """获取下载历史
 
         Args:
@@ -395,21 +408,19 @@ class DataDownloadWebService:
             # 使用元数据扫描各数据类型的开始日期
             from trad_data.metadata.manager_factory import MetaManagerFactory
 
-            earliest_dates = []
+            earliest_dates: list[str] = []
             for data_type in DAILY_UPDATE_DATA_TYPES:
                 try:
                     manager = MetaManagerFactory.get_manager(data_type)
-                    metadata = manager.load_metadata()
+                    if manager is None:
+                        continue
+                    metadata = manager.get_metadata(force_refresh=False)
 
-                    # 从symbol_index中找出最早的start_date
-                    if metadata and "symbol_index" in metadata:
-                        for symbol_data in metadata["symbol_index"].values():
-                            start_date = symbol_data.get("start_date")
-                            if start_date:
-                                # 转换为YYYY-MM-DD格式
-                                if len(start_date) == 8:  # YYYYMMDD
-                                    start_date = f"{start_date[:4]}-{start_date[4:6]}-{start_date[6:8]}"
-                                earliest_dates.append(start_date)
+                    date_range = metadata.get("date_range")
+                    if isinstance(date_range, dict):
+                        start_date = date_range.get("start_date")
+                        if isinstance(start_date, str) and start_date:
+                            earliest_dates.append(start_date[:10])
                 except Exception as e:
                     logger.debug(f"获取 {data_type.value} 最早日期失败: {e}")
                     continue
@@ -454,7 +465,7 @@ class DataDownloadWebService:
 
 
 # 全局单例
-_web_service_instance = None
+_web_service_instance: DataDownloadWebService | None = None
 
 
 def get_web_service() -> DataDownloadWebService:

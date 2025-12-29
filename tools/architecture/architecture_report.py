@@ -263,7 +263,7 @@ class ArchitectureReporter:
                 "available": True,
                 "total_files": len(file_stats),
                 "files": file_stats,
-                "large_files": [f for f in file_stats if f["lines"] > 500],
+                "huge_files": [f for f in file_stats if f["lines"] > 800],
             }
         except Exception as exc:  # noqa: BLE001
             return {"available": False, "error": str(exc)}
@@ -298,10 +298,20 @@ class ArchitectureReporter:
                 summary["issues"].append(f"高复杂度函数比例: {high_ratio:.1%}")
 
         if report.get("duplicates", {}).get("available"):
-            large_files = report["duplicates"].get("large_files") or []
-            if len(large_files) > 5:
+            huge_files = report["duplicates"].get("huge_files") or []
+            if len(huge_files) > 0:
                 summary["health_score"] -= 10
-                summary["issues"].append(f"发现 {len(large_files)} 个大文件（>500行）")
+                top5 = sorted(
+                    huge_files,
+                    key=lambda x: x.get("lines", 0),
+                    reverse=True,
+                )[:5]
+                top5_text = ", ".join(
+                    [f"{x.get('path')}({x.get('lines')})" for x in top5],
+                )
+                summary["issues"].append(
+                    f"发现 {len(huge_files)} 个超大文件（>800行），TOP5: {top5_text}",
+                )
 
         summary["health_score"] = max(0, int(summary["health_score"]))
         return summary

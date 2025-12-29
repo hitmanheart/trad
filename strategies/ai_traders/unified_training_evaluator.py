@@ -14,7 +14,6 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
-from pandas import Series
 
 from share.contracts.evaluation_contracts import (
     EvaluationConfig,
@@ -162,7 +161,7 @@ class UnifiedTrainingEvaluator:
     def calculate_performance_metrics(self, performance_data: Any) -> dict[str, float]:
         """兼容旧调用链/测试：从收益序列或 dict 生成指标字典。"""
         # 支持 pandas Series/DataFrame 的 pct_change 或直接 dict
-        returns: Series[float] | None = None
+        returns: pd.Series | None = None
         if isinstance(performance_data, pd.DataFrame) and "portfolio_value" in performance_data:
             returns = performance_data.dropna()["portfolio_value"].pct_change().dropna()
         elif isinstance(performance_data, pd.Series):
@@ -196,12 +195,12 @@ class UnifiedTrainingEvaluator:
 
         assert returns is not None
         if not isinstance(returns, pd.Series):
-            returns = Series(returns, dtype=float)
+            returns = pd.Series(returns, dtype=float)
         else:
-            returns = cast(Series[float], returns.astype(float, copy=False))
+            returns = cast(pd.Series, returns.astype(float, copy=False))
 
         # 强制数值化并保持 float dtype，避免对象/日期混入
-        numeric_returns: Series[float] = Series(pd.to_numeric(returns, errors="coerce"), dtype=float).dropna()
+        numeric_returns: pd.Series = pd.Series(pd.to_numeric(returns, errors="coerce"), dtype=float).dropna()
         if numeric_returns.empty or not pd.api.types.is_numeric_dtype(numeric_returns.dtype):
             return {
                 "total_return": 0.0,
@@ -737,6 +736,9 @@ class UnifiedTrainingEvaluator:
             result.evaluation_start_time = start_time
             result.evaluation_end_time = end_time
             result.evaluation_duration_seconds = duration
+            if getattr(result, "success", False):
+                # 契约期望成功时 error_message 为 None
+                result.error_message = None
             self.logger.info("评估完成，耗时: %.2f 秒", duration)
             response = EvaluationResponse(result=result, processing_time=duration)
             return response.result if return_result_only else response

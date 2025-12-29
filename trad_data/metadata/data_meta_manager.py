@@ -52,7 +52,7 @@ class DataMetaManager(UnifiedBaseManager):
 
         子类应重写_initialize方法来提供具体的初始化逻辑。
         """
-        # 调用子类的_initialize方法（子类会传入data_type等参数）
+        # 调用子类的_initialize方法（子类在其中选择 data_type 并调用 _initialize_common）
         self._initialize()
 
     def get_config_value(self, key: str, default: Any = None) -> Any:
@@ -73,12 +73,17 @@ class DataMetaManager(UnifiedBaseManager):
         """获取logger实例（兼容性属性）"""
         return self._logger
 
-    def _initialize(self, data_type: str, **kwargs) -> None:
-        """初始化元数据管理器
+    def _initialize(self) -> None:
+        """子类初始化入口（由 BaseManager.initialize() 调用）"""
+        raise NotImplementedError(
+            "子类必须实现 _initialize()，并在其中调用 _initialize_common(data_type)。"
+        )
+
+    def _initialize_common(self, data_type: str) -> None:
+        """通用初始化逻辑（供子类复用）
 
         Args:
-            data_type: 数据类型（stock, fund, news, policy）
-            **kwargs: 其他初始化参数
+            data_type: 数据类型（stock, fund, news, policy...）
 
         """
         self.data_type = data_type
@@ -125,6 +130,15 @@ class DataMetaManager(UnifiedBaseManager):
         self.enable_incremental_update = self.get_config_value("enable_incremental_update", True)
 
         self._logger.info(f"{data_type}数据元信息管理器初始化完成")
+
+    def _initialize_with_data_type(self, data_type: str, **kwargs: Any) -> None:
+        """兼容入口：历史代码可能会直接调用 _initialize(data_type=...)。
+
+        说明：BaseManager.initialize() 不会走这里；新代码请在子类 _initialize() 中调用
+        _initialize_common(data_type)。
+        """
+        _ = kwargs
+        self._initialize_common(data_type)
 
     @abstractmethod
     def get_data_directory(self) -> Path:
@@ -174,6 +188,7 @@ class DataMetaManager(UnifiedBaseManager):
         """
         # 检查缓存是否有效
         if not force_refresh and self._is_cache_valid():
+            assert self._metadata_cache is not None
             return self._metadata_cache
 
         # 重新扫描和计算元数据
@@ -214,7 +229,7 @@ class DataMetaManager(UnifiedBaseManager):
         data_files = self.scan_data_files()
 
         # 初始化统计信息
-        metadata = {
+        metadata: dict[str, Any] = {
             "data_type": self.data_type,
             "last_updated": datetime.now().isoformat(),
             "file_count": len(data_files),

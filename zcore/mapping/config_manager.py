@@ -254,3 +254,26 @@ class MappingConfigManager:
         self._configs.clear()
         self._load_all_configs()
         logger.info("映射配置已重新加载")
+
+    def reload_config(self) -> None:
+        """重新加载所有配置（兼容旧接口名）。"""
+        self.reload_configs()
+
+    def update_config(self, config_type: str, config_data: dict[str, Any]) -> None:
+        """更新单类配置（内存态）。
+
+        说明：
+        - 该方法用于运行时更新映射配置的内存视图，避免直接操作内部 _configs。
+        - 当前实现不做落盘；如需持久化，应由上层配置管理模块负责写入文件并调用 reload_configs。
+        """
+        type_aliases = {
+            "data_source": "data_sources",
+            "data_sources": "data_sources",
+            "market_state": "market_states",
+            "market_states": "market_states",
+            "threshold": "thresholds",
+            "thresholds": "thresholds",
+        }
+        config_key = type_aliases.get(config_type, config_type)
+        self._configs[config_key] = config_data
+        logger.info("映射配置已更新: %s", config_key)

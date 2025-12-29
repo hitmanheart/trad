@@ -25,9 +25,9 @@ class ShareCapitalDataMetaManager(DataMetaManager):
     专门处理股本数据的元信息管理功能。
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self) -> None:
         """初始化股本数据元信息管理器"""
-        super()._initialize(data_type="share_capital", **kwargs)
+        self._initialize_common(data_type="share_capital")
 
         # 获取股本数据配置并合并到self.config中
         share_capital_config = DATA_TYPE_CONFIGS.get("share_capital", {})
@@ -73,6 +73,10 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         self.logger.info("股本数据元信息管理器初始化完成")
 
+        # 本地短 TTL 缓存（用于减少高频 UI/接口调用时的重复扫描）
+        self._cached_metadata: dict[str, Any] | None = None
+        self._cache_timestamp: float = 0.0
+
     def _scan_data_files(self) -> list[Path]:
         """内部方法：扫描股本数据文件（为了兼容测试）
 
@@ -82,14 +86,17 @@ class ShareCapitalDataMetaManager(DataMetaManager):
         """
         return self.scan_data_files()
 
-    def _extract_date_range_from_file(self, file_path: str) -> tuple[str, str]:
+    def _extract_date_range_from_file(
+        self,
+        file_path: str,
+    ) -> tuple[str | None, str | None]:
         """从文件中提取日期范围（为了兼容测试）
 
         Args:
             file_path: 文件路径
 
         Returns:
-            (开始日期, 结束日期) 字符串格式
+            (开始日期, 结束日期) 字符串格式；如果无法提取则返回 (None, None)
 
         """
         date_range = self.extract_date_from_file(Path(file_path))
@@ -180,50 +187,31 @@ class ShareCapitalDataMetaManager(DataMetaManager):
 
         return issues
 
-    def refresh_cache(self):
+    def refresh_cache(self) -> None:
         """刷新缓存"""
         # 清除本地缓存
-        if hasattr(self, "_cached_metadata"):
-            delattr(self, "_cached_metadata")
-        if hasattr(self, "_cache_timestamp"):
-            delattr(self, "_cache_timestamp")
+        self._cached_metadata = None
+        self._cache_timestamp = 0.0
 
         # 调用基类的缓存清理方法
         super().clear_cache()
 
         # 强制重新计算元数据
-        self.get_metadata()
+        self.get_metadata(force_refresh=True)
 
-    def get_metadata(self) -> dict[str, Any]:
-        """获取元数据信息"""
-        # 检查缓存
+    def get_metadata(self, force_refresh: bool = False) -> dict[str, Any]:
+        """获取元数据信息（在基类口径上增加 5 分钟短缓存）"""
         if (
-            hasattr(self, "_cached_metadata")
-            and hasattr(self, "_cache_timestamp")
+            not force_refresh
+            and self._cached_metadata is not None
             and time.time() - self._cache_timestamp < 300
-        ):  # 5分钟缓存
+        ):
             return self._cached_metadata
 
-        # 扫描文件
-        files = self.scan_data_files()
+        metadata = super().get_metadata(force_refresh=force_refresh)
 
-        # 计算质量评分
-        quality_score = self._calculate_quality_score(files)
-
-        # 构建元数据
-        metadata = {
-            "summary": {
-                "file_count": len(files),
-                "quality_score": quality_score,
-                "last_updated": datetime.now().isoformat(),
-            },
-            "files": [str(f) for f in files],
-        }
-
-        # 缓存结果
         self._cached_metadata = metadata
         self._cache_timestamp = time.time()
-
         return metadata
 
     def _calculate_quality_score(self, files: list[Path]) -> float:
@@ -258,7 +246,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
             股本数据文件路径列表
 
         """
-        data_files = []
+        data_files: list[Path] = []
 
         # 支持动态目录（用于测试）
         scan_dir = getattr(self, "data_directory", self.data_root)
@@ -468,7 +456,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
             dict: 数据摘要
 
         """
-        summary = {
+        summary: dict[str, Any] = {
             "symbol": symbol,
             "file_count": 0,
             "date_range": {"start_date": None, "end_date": None},
@@ -481,7 +469,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
             return summary
 
         # 查找包含该股票代码的文件
-        matching_files = []
+        matching_files: list[Path] = []
         for pattern in self.file_patterns:
             for file_path in self.data_root.rglob(pattern):
                 if (
@@ -494,7 +482,7 @@ class ShareCapitalDataMetaManager(DataMetaManager):
             return summary
 
         summary["file_count"] = len(matching_files)
-        all_dates = []
+        all_dates: list[datetime] = []
         total_quality = 0.0
         total_data_points = 0
         latest_mtime = None
@@ -510,7 +498,11 @@ class ShareCapitalDataMetaManager(DataMetaManager):
                 if date_col:
                     dates = pd.to_datetime(df[date_col], errors="coerce").dropna()
                     if not dates.empty:
-                        all_dates.extend(dates.tolist())
+                        for date_value in dates.tolist():
+                            if isinstance(date_value, datetime):
+                                all_dates.append(date_value)
+                            elif hasattr(date_value, "to_pydatetime"):
+                                all_dates.append(date_value.to_pydatetime())
 
                 # 计算质量评分
                 quality = self._validate_stock_data_quality(df, file_path)

@@ -141,7 +141,7 @@ class TestMOECoordinator:
         # Create performance history
         performance_history = pd.DataFrame(
             {
-                "timestamp": pd.date_range("2023-01-01", periods=50, freq="H"),
+                "timestamp": pd.date_range("2023-01-01", periods=50, freq="h"),
                 "decision": np.random.choice(["buy", "sell", "hold"], 50),
                 "signal_strength": np.random.uniform(-1, 1, 50),
                 "confidence": np.random.uniform(0.6, 0.95, 50),

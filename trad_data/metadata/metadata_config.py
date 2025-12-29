@@ -233,6 +233,28 @@ DATA_TYPE_CONFIGS = {
         "cache_ttl_hours": 24,
         "scan_interval_hours": 3,  # 基金数据每3小时扫描一次
     },
+    "enhanced_money_flow": {
+        "display_name": "增强资金流数据",
+        "description": "资金流强化数据（与基金流向类共用存储结构）",
+        "data_directory": "unified/raw/fund/enhanced_money_flow",
+        "metadata_storage": "storage/enhanced_money_flow",
+        "file_patterns": [
+            "*enhanced_money*.csv",
+            "*money_flow*.csv",
+            "*capital_flow*.csv",
+            "*.csv",
+        ],
+        "date_columns": ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
+        "quality_checks": [
+            "file_exists",
+            "file_readable",
+            "date_range_valid",
+            "data_completeness",
+            "duplicate_detection",
+        ],
+        "cache_ttl_hours": 24,
+        "scan_interval_hours": 3,
+    },
     "index_daily": {
         "display_name": "指数日线数据",
         "description": "指数价格和成交量数据",

@@ -178,7 +178,7 @@ class StockPoolStatsPage(BasePage):
             )
 
             # 股票池选择
-            pool_selection_config = {
+            pool_selection_config: dict[str, Any] = {
                 "columns": [1, 2],
                 "left_content": {
                     "pool_options": [

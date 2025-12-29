@@ -5,7 +5,7 @@
 """
 
 import logging
-from typing import Any
+from typing import Any, TypeAlias
 
 import numpy as np
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
@@ -14,6 +14,8 @@ from .config_manager import MappingConfigManager
 from .exceptions import MappingError, MappingNotFoundError
 
 logger = logging.getLogger(__name__)
+
+Scaler: TypeAlias = StandardScaler | MinMaxScaler | RobustScaler
 
 
 class ThresholdMapper:
@@ -28,7 +30,7 @@ class ThresholdMapper:
         """
         self.config_manager = config_manager or MappingConfigManager()
         self._threshold_config = self.config_manager.get_config("thresholds")
-        self._scalers = {}  # 缓存已训练的缩放器
+        self._scalers: dict[str, Scaler] = {}  # 缓存已训练的缩放器
         logger.info("阈值映射器初始化完成")
 
     def map_environment_to_threshold(
@@ -445,7 +447,9 @@ class ThresholdMapper:
         strategy_config = self._threshold_config[strategy]
         constraints = strategy_config.get("constraints", {})
 
-        validation_result = {"valid": True, "violations": [], "warnings": []}
+        valid = True
+        violations: list[str] = []
+        warnings: list[str] = []
 
         for threshold_name, value in thresholds.items():
             if threshold_name in constraints:
@@ -453,16 +457,16 @@ class ThresholdMapper:
 
                 # 检查最小值约束
                 if "min" in constraint and value < constraint["min"]:
-                    validation_result["valid"] = False
-                    validation_result["violations"].append(
+                    valid = False
+                    violations.append(
                         f"{threshold_name} 值 {value} 小于最小值 {constraint['min']}",
                     )
 
                 # 检查最大值约束
                 if "max" in constraint and value > constraint["max"]:
-                    validation_result["valid"] = False
-                    validation_result["violations"].append(
+                    valid = False
+                    violations.append(
                         f"{threshold_name} 值 {value} 大于最大值 {constraint['max']}",
                     )
 
-        return validation_result
+        return {"valid": valid, "violations": violations, "warnings": warnings}

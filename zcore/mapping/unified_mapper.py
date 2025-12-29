@@ -96,7 +96,7 @@ class UnifiedMapper:
     def batch_map_data_fields(
         self,
         data_input: list[tuple[pd.DataFrame, str]] | dict[str, pd.DataFrame],
-        source: str = None,
+        source: str | None = None,
         mapping_type: str = "default",
     ) -> list[pd.DataFrame] | dict[str, pd.DataFrame]:
         """批量映射数据字段
@@ -114,17 +114,17 @@ class UnifiedMapper:
             # 处理字典输入
             if source is None:
                 raise ValueError("当data_input为字典时, 必须指定source参数")
-            results = {}
+            results_dict: dict[str, pd.DataFrame] = {}
             for key, df in data_input.items():
                 mapped_df = self.map_data_fields(df, source, mapping_type)
-                results[key] = mapped_df
-            return results
+                results_dict[key] = mapped_df
+            return results_dict
         # 处理元组列表输入
-        results = []
+        results_list: list[pd.DataFrame] = []
         for df, df_source in data_input:
             mapped_df = self.map_data_fields(df, df_source, mapping_type)
-            results.append(mapped_df)
-        return results
+            results_list.append(mapped_df)
+        return results_list
 
     def map_akshare_fields(self, df: pd.DataFrame) -> pd.DataFrame:
         """映射AKShare字段（向后兼容）"""
@@ -427,42 +427,48 @@ class UnifiedMapper:
             健康检查结果
 
         """
-        health_status = {"status": "healthy", "components": {}, "errors": []}
+        components: dict[str, str] = {}
+        errors: list[str] = []
+        health_status: dict[str, Any] = {
+            "status": "healthy",
+            "components": components,
+            "errors": errors,
+        }
 
         # 检查配置管理器
         try:
             self.config_manager.get_supported_sources()
-            health_status["components"]["config_manager"] = "healthy"
+            components["config_manager"] = "healthy"
         except Exception as e:
-            health_status["components"]["config_manager"] = "unhealthy"
-            health_status["errors"].append(f"配置管理器错误: {e}")
+            components["config_manager"] = "unhealthy"
+            errors.append(f"配置管理器错误: {e}")
             health_status["status"] = "unhealthy"
 
         # 检查数据字段映射器
         try:
             self.data_field_mapper.get_supported_sources()
-            health_status["components"]["data_field_mapper"] = "healthy"
+            components["data_field_mapper"] = "healthy"
         except Exception as e:
-            health_status["components"]["data_field_mapper"] = "unhealthy"
-            health_status["errors"].append(f"数据字段映射器错误: {e}")
+            components["data_field_mapper"] = "unhealthy"
+            errors.append(f"数据字段映射器错误: {e}")
             health_status["status"] = "unhealthy"
 
         # 检查市场状态映射器
         try:
             self.market_state_mapper.get_supported_markets()
-            health_status["components"]["market_state_mapper"] = "healthy"
+            components["market_state_mapper"] = "healthy"
         except Exception as e:
-            health_status["components"]["market_state_mapper"] = "unhealthy"
-            health_status["errors"].append(f"市场状态映射器错误: {e}")
+            components["market_state_mapper"] = "unhealthy"
+            errors.append(f"市场状态映射器错误: {e}")
             health_status["status"] = "unhealthy"
 
         # 检查阈值映射器
         try:
             self.threshold_mapper.get_supported_strategies()
-            health_status["components"]["threshold_mapper"] = "healthy"
+            components["threshold_mapper"] = "healthy"
         except Exception as e:
-            health_status["components"]["threshold_mapper"] = "unhealthy"
-            health_status["errors"].append(f"阈值映射器错误: {e}")
+            components["threshold_mapper"] = "unhealthy"
+            errors.append(f"阈值映射器错误: {e}")
             health_status["status"] = "unhealthy"
 
         return health_status
@@ -543,6 +549,119 @@ class UnifiedMapper:
         """
         unified_state = self.marketenv_to_unified(market_env)
         return self.unified_to_news(unified_state)
+
+    def to_unified_format(self, market_state_result: dict[str, Any]) -> dict[str, Any]:
+        """将 MarketEnvJudge 的原始输出映射为统一格式（薄适配）
+
+        说明：
+        - 该方法是为兼容历史调用面（例如 UnifiedMarketEnvInterface）提供的 thin shim；
+        - 仅做字段标准化与状态名映射，不引入新业务规则。
+
+        Args:
+            market_state_result: 市场环境官输出（通常为 dict，至少包含 market_state/confidence/state_probabilities）
+
+        Returns:
+            统一格式字典：market_state/confidence/state_probabilities
+
+        """
+        raw_state = str(market_state_result.get("market_state", "")).strip()
+        unified_state = self._normalize_to_unified_market_state(raw_state)
+
+        confidence_raw = market_state_result.get("confidence", 0.0)
+        try:
+            confidence = float(confidence_raw)
+        except Exception:
+            confidence = 0.0
+
+        state_probabilities = self._normalize_state_probabilities(
+            market_state_result.get("state_probabilities", {}),
+        )
+
+        result: dict[str, Any] = {
+            "market_state": unified_state,
+            "confidence": confidence,
+            "state_probabilities": state_probabilities,
+        }
+
+        # 保留可选信息（不影响调用方读取）
+        if raw_state and raw_state != unified_state:
+            result["original_market_state"] = raw_state
+        for key in ("timestamp", "volatility_state", "trend_direction", "trend_strength", "error"):
+            if key in market_state_result:
+                result[key] = market_state_result[key]
+        return result
+
+    def to_news_format(self, market_state_result: dict[str, Any]) -> dict[str, Any]:
+        """将 MarketEnvJudge 的原始输出映射为新闻模块格式（薄适配）"""
+        unified_state = self.to_unified_format(market_state_result)
+        unified_state_str = str(unified_state.get("market_state", "stable"))
+        news_state = self._unified_state_to_news(unified_state_str)
+
+        result: dict[str, Any] = {
+            "market_state": news_state,
+            "confidence": unified_state.get("confidence", 0.0),
+            "state_probabilities": unified_state.get("state_probabilities", {}),
+        }
+        for key in ("timestamp", "error"):
+            if key in unified_state:
+                result[key] = unified_state[key]
+        return result
+
+    def _normalize_to_unified_market_state(self, raw_state: str) -> str:
+        """将原始 market_state 字符串归一到统一状态枚举值（字符串）"""
+        normalized = raw_state.strip().lower()
+        if not normalized:
+            return UnifiedMarketState.STABLE.value
+
+        unified_values = {state.value for state in UnifiedMarketState}
+        if normalized in unified_values:
+            return normalized
+
+        # Share层 MarketEnvironment / 旧系统 MarketEnv / 各类别名
+        mapping: dict[str, str] = {
+            # 趋势/牛熊
+            "bull_market": UnifiedMarketState.TRENDING_UP.value,
+            "rebound_market": UnifiedMarketState.TRENDING_UP.value,
+            "trend_up": UnifiedMarketState.TRENDING_UP.value,
+            "bear_market": UnifiedMarketState.TRENDING_DOWN.value,
+            "trend_down": UnifiedMarketState.TRENDING_DOWN.value,
+            # 震荡/区间
+            "range_bound": UnifiedMarketState.CHOPPY.value,
+            "volatile_sideways": UnifiedMarketState.CHOPPY.value,
+            "calm_sideways": UnifiedMarketState.STABLE.value,
+            # 波动
+            "volatile": UnifiedMarketState.VOLATILE.value,
+            "high_volatility": UnifiedMarketState.VOLATILE.value,
+            "low_volatility": UnifiedMarketState.STABLE.value,
+            # 中性/未知
+            "neutral": UnifiedMarketState.STABLE.value,
+            "unknown": UnifiedMarketState.STABLE.value,
+        }
+        return mapping.get(normalized, UnifiedMarketState.STABLE.value)
+
+    def _unified_state_to_news(self, unified_state: str) -> str:
+        """将统一状态字符串映射到新闻模块状态"""
+        try:
+            enum_state = UnifiedMarketState(unified_state)
+        except Exception:
+            return "stable"
+        return self.unified_to_news(enum_state)
+
+    def _normalize_state_probabilities(self, raw: Any) -> dict[str, float]:
+        """把概率分布统一成 dict[str, float]（容忍 Enum key / 数值字符串）"""
+        if not isinstance(raw, dict):
+            return {}
+        normalized: dict[str, float] = {}
+        for key, value in raw.items():
+            if hasattr(key, "value"):
+                key_str = str(key.value)
+            else:
+                key_str = str(key)
+            try:
+                normalized[key_str] = float(value)
+            except Exception:
+                continue
+        return normalized
 
     def get_all_unified_states(self) -> list[str]:
         """获取所有统一状态

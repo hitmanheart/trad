@@ -158,3 +158,39 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
  - 治理检测（强约束）
    - 必须检测 SSOT 漂移：除上述 SSOT 模块外，不得直接读取这些关键 env（`os.getenv` / `os.environ.get`）。
    - 必须有最小金丝雀：对“SSOT fail-fast”与关键指标计算做无外部依赖自检，捕获“算错但不崩/静默降级”。
+
+
+14. 组合根（Composition Root）与跨层装配（强约束）
+
+目标：在不破坏 Import Linter 分层合约的前提下，允许“跨层依赖”的唯一合法位置，用于
+DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices 等层内导致反向依赖。
+
+- 唯一允许位置
+  - 仓库根部组合根模块：`bootstrap_app_services.py`
+
+- 允许做的事（必须保持薄）
+  - 仅做“注册/装配/委托”：
+    - 向 `zinfra.di.Container` 注册实现（例如 `zoned_evolution_runner` 等）；
+    - 向 `share.di.get_global_registry()` 注册服务（例如 `technical_indicators_service`）。
+  - 允许 import `zservices` / `zcore` / `zinfra`，但只允许用于装配。
+
+- 禁止做的事（硬约束）
+  - 禁止在组合根里新增业务规则/策略逻辑/静默吞错；
+  - 禁止在各层内部（尤其 zinfra）通过动态导入/字符串导入绕过 Import Linter，形成
+    “门禁通过但代码仍可跨层”的暗门。
+
+- 验收（必须）
+  - `docker compose exec app sh -lc "cd /app && lint-imports --config pyproject.toml --debug"`
+
+
+15. 文件规模治理口径（强约束）
+
+目标：用简单且有效的方式控制超大文件带来的长期维护成本。
+
+- 口径
+  - 超大文件：文件行数 > 800 行（必须纳入治理计划）
+
+- 治理策略（最小集合）
+  - 每批次只治理 TOP5（按行数降序）；
+  - 仅允许同层内拆分（不跨层迁移），保持对外行为与契约不变；
+  - 任何拆分必须附带最小回归验证（至少跑一次 lint-imports + 关键路径 pytest 子集）。

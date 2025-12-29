@@ -51,7 +51,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         # 创建测试数据
         self.test_data = pd.DataFrame(
             {
-                "timestamp": pd.date_range("2023-01-01", periods=100, freq="1H"),
+                "timestamp": pd.date_range("2023-01-01", periods=100, freq="1h"),
                 "price": np.random.randn(100).cumsum() + 100,
                 "volume": np.random.randint(1000, 10000, 100),
             }

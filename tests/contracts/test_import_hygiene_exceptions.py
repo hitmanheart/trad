@@ -34,13 +34,31 @@ SKIP_DIR_NAMES = {
     "test-results",
 }
 
+# 只扫描核心源码/测试目录，避免遍历无关路径导致超时
+SEARCH_DIRS = [
+    "zcore",
+    "zinfra",
+    "zservices",
+    "strategies",
+    "share",
+    "config",
+    "trad_data",
+    "zui",
+    "agents",
+    "tests",
+]
+
 
 def _iter_python_files() -> list[Path]:
     files: list[Path] = []
-    for path in PROJECT_ROOT.rglob("*.py"):
-        if any(part in SKIP_DIR_NAMES for part in path.parts):
+    for subdir in SEARCH_DIRS:
+        base = PROJECT_ROOT / subdir
+        if not base.exists():
             continue
-        files.append(path)
+        for path in base.rglob("*.py"):
+            if any(part in SKIP_DIR_NAMES for part in path.parts):
+                continue
+            files.append(path)
     return files
 
 

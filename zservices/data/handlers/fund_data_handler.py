@@ -25,7 +25,7 @@ class FundDataHandler:
         self.download_service = download_service or UnifiedDataDownloadService()
         self.gap_analysis_service = gap_analysis_service or GapAnalysisService()
         # 验证框架将通过依赖注入获取
-        self.validation_framework: IValidationFramework = None
+        self.validation_framework: IValidationFramework | None = None
 
         # 数据目录配置
         self.fund_data_dir = Path("/app/trad_data/unified/raw/fund")
@@ -180,7 +180,7 @@ class FundDataHandler:
             )
 
             # 转换为标准格式
-            gaps = {}
+            gaps: dict[str, list[tuple[str, str]]] = {}
             for gap in gap_result.gaps:
                 symbol = gap.symbol
                 if symbol not in gaps:
@@ -219,7 +219,7 @@ class FundDataHandler:
         try:
             self.logger.info(f"开始获取资金数据覆盖状态: {len(symbols)} 只股票, 类型 {fund_type}")
 
-            coverage_status = {}
+            coverage_status: dict[str, dict[str, Any]] = {}
             for symbol in symbols:
                 try:
                     # 使用GapAnalysisService获取覆盖状态
@@ -228,7 +228,7 @@ class FundDataHandler:
                     )
 
                     # 从缺口分析结果计算覆盖状态
-                    symbol_gaps = [gap for gap in gap_result.gaps if gap["symbol"] == symbol]
+                    symbol_gaps = [gap for gap in gap_result.gaps if gap.symbol == symbol]
                     has_data = len(symbol_gaps) == 0  # 无缺口表示有实际的数据
                     symbol_coverage = {
                         "has_data": has_data,
@@ -247,7 +247,7 @@ class FundDataHandler:
                         "coverage_rate": symbol_coverage.get("coverage_rate", 0.0),
                         "first_date": symbol_coverage.get("first_date"),
                         "last_date": symbol_coverage.get("last_date"),
-                        "gaps_count": len(symbol_coverage.get("gaps", [])),
+                        "gaps_count": len(symbol_gaps),
                         "fund_type": fund_type,
                     }
 
@@ -304,20 +304,22 @@ class FundDataHandler:
                     "status": "no_data",
                 }
 
-            summary = {
+            fund_types_summary: dict[str, dict[str, Any]] = {}
+            summary: dict[str, Any] = {
                 "total_files": 0,
                 "total_symbols": 0,
                 "data_size": 0,
                 "data_size_mb": 0,
-                "fund_types": {},
+                "fund_types": fund_types_summary,
                 "latest_date": None,
                 "earliest_date": None,
                 "status": "available",
             }
 
             # 统计各资金数据类型
-            all_symbols = set()
+            all_symbols: set[str] = set()
             total_size = 0
+            total_files = 0
 
             for fund_type, _ in self.fund_data_types.items():
                 type_dir = self.fund_data_dir / fund_type
@@ -326,7 +328,7 @@ class FundDataHandler:
                     type_size = sum(f.stat().st_size for f in csv_files if f.exists())
                     type_symbols = [f.stem for f in csv_files]
 
-                    summary["fund_types"][fund_type] = {
+                    fund_types_summary[fund_type] = {
                         "files": len(csv_files),
                         "symbols": len(type_symbols),
                         "size": type_size,
@@ -335,21 +337,22 @@ class FundDataHandler:
 
                     all_symbols.update(type_symbols)
                     total_size += type_size
-                    summary["total_files"] += len(csv_files)
+                    total_files += len(csv_files)
                 else:
-                    summary["fund_types"][fund_type] = {
+                    fund_types_summary[fund_type] = {
                         "files": 0,
                         "symbols": 0,
                         "size": 0,
                         "size_mb": 0,
                     }
 
+            summary["total_files"] = total_files
             summary["total_symbols"] = len(all_symbols)
             summary["data_size"] = total_size
             summary["data_size_mb"] = round(total_size / (1024 * 1024), 2)
 
             # 如果没有数据文件
-            if summary["total_files"] == 0:
+            if total_files == 0:
                 summary["status"] = "empty"
 
             # 尝试获取日期范围（从第一个有数据的类型开始）

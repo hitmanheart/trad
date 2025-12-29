@@ -109,8 +109,8 @@ class TrainingEvaluatorSelector:
         ) -> float:
             if not returns:
                 return 0.0
-            mean_return = np.mean(returns)
-            return mean_return - risk_free_rate
+            mean_return = float(np.mean(returns))
+            return float(mean_return - risk_free_rate)
 
         def sharpe_ratio_reward(returns: list[float], risk_free_rate: float = 0.02) -> float:
             if len(returns) < 2:
@@ -118,8 +118,8 @@ class TrainingEvaluatorSelector:
             std_dev = np.std(returns)
             if std_dev == 0:
                 return 0.0
-            sharpe_ratio = (np.mean(returns) - risk_free_rate) / std_dev
-            return sharpe_ratio
+            sharpe_ratio = (float(np.mean(returns)) - risk_free_rate) / float(std_dev)
+            return float(sharpe_ratio)
 
         def max_drawdown_penalty(max_drawdown: float) -> float:
             return -min(max(max_drawdown, 0), 1)

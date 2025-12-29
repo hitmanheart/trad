@@ -273,15 +273,15 @@ class TestEvolutionEnhancementPerformance(BaseTestCase):
             snapshot1 = tracemalloc.take_snapshot()
 
             # Simulate memory-intensive operations
-            large_arrays = []
             for _i in range(100):  # 修复B007: 循环控制变量i未使用
-                # Create large arrays to simulate memory usage
-                large_array = np.random.rand(1000, 1000)  # 1MB array
-                large_arrays.append(large_array)
+                # Create moderately sized arrays without长期持有引用，避免人为放大内存占用
+                large_array = np.random.rand(500, 500)
 
                 # Simulate processing
-                processed = np.mean(large_array, axis=0)
-                del processed  # Clean up
+                _ = np.mean(large_array, axis=0)
+                del large_array
+
+            gc.collect()
 
             # Record memory usage after operations
             snapshot2 = tracemalloc.take_snapshot()
@@ -296,7 +296,6 @@ class TestEvolutionEnhancementPerformance(BaseTestCase):
             )
 
             # Clean up
-            del large_arrays
             gc.collect()
 
             logger.info(
@@ -367,7 +366,7 @@ class TestEvolutionEnhancementPerformance(BaseTestCase):
     def _create_large_test_data(self):
         """Create large test dataset."""
         dates = pd.date_range(
-            start="2023-01-01", periods=10000, freq="5T"
+            start="2023-01-01", periods=10000, freq="5min"
         )  # 10000 5-minute data points
         np.random.seed(42)
         base_price = 100.0

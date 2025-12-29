@@ -11,15 +11,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from threading import Event, Lock, Thread
-from typing import Any
+from typing import Any, TypedDict
 
 from config.unified_config import UnifiedConfigManager
-
-# 从share.governance.service_factory导入ServiceGovernanceFactory
-from share.governance.service_factory import ServiceGovernanceFactory
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import AuditAction, AuditLevel, audit_logger, generate_trace_id
 from zservices.governance.service_base import ServiceHealthStatus
+
+# 健康监控属于 zservices 治理域，依赖同域的 ServiceGovernanceFactory 实现。
+from zservices.governance.service_factory import ServiceGovernanceFactory
 
 # 提取ServiceHealthStatus的属性值，避免类型检查问题
 HEALTHY_STATUS = ServiceHealthStatus.HEALTHY
@@ -30,6 +30,16 @@ UNKNOWN_STATUS = ServiceHealthStatus.UNKNOWN
 
 # 注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
 # 此处保留注释以说明迁移情况
+
+
+class MonitorMetrics(TypedDict):
+    total_checks: int
+    healthy_checks: int
+    unhealthy_checks: int
+    recovery_attempts: int
+    successful_recoveries: int
+    failed_recoveries: int
+    last_check_time: str | None
 
 
 @dataclass
@@ -99,7 +109,7 @@ class ServiceHealthMonitor:
         self._custom_recovery_actions: dict[str, Callable[[str], bool]] = {}
 
         # 监控指标
-        self._monitor_metrics = {
+        self._monitor_metrics: MonitorMetrics = {
             "total_checks": 0,
             "healthy_checks": 0,
             "unhealthy_checks": 0,

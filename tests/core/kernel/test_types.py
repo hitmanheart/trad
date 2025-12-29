@@ -24,6 +24,7 @@ from share.types import (
     ValidationLevel,
     ValidationReport,
     ValidationResultEnum,
+    ValidationSeverity,
 )
 from share.types.system import ServiceLifecycleState as ServiceStatus
 
@@ -205,13 +206,13 @@ class TestValidationIssue:
     def test_validation_issue_creation(self):
         """测试验证问题创建"""
         issue = ValidationIssue(
-            level="error",
-            category="data_quality",
+            severity=ValidationSeverity.ERROR,
             message="Missing required field",
             file_path="/path/to/file.csv",
+            category="data_quality",
         )
 
-        assert issue.level == "error"
+        assert issue.level == ValidationSeverity.ERROR
         assert issue.category == "data_quality"
         assert issue.message == "Missing required field"
         assert issue.file_path == "/path/to/file.csv"
@@ -222,13 +223,13 @@ class TestValidationIssue:
         details = {"field": "price", "expected": "float", "actual": "string"}
 
         issue = ValidationIssue(
-            level="warning",
-            category="type_mismatch",
+            severity=ValidationSeverity.WARNING,
             message="Type validation failed",
             details=details,
+            category="type_mismatch",
         )
 
-        assert issue.level == "warning"
+        assert issue.level == ValidationSeverity.WARNING
         assert issue.category == "type_mismatch"
         assert issue.details == details
         # 检查details不为None后再访问其属性
@@ -237,11 +238,15 @@ class TestValidationIssue:
 
     def test_validation_issue_frozen(self):
         """测试验证问题不可变性"""
-        issue = ValidationIssue(level="error", category="test", message="Test message")
+        issue = ValidationIssue(
+            severity=ValidationSeverity.ERROR,
+            category="test",
+            message="Test message",
+        )
 
         # 验证数据类是frozen，尝试修改属性会抛出FrozenInstanceError
         with pytest.raises(FrozenInstanceError):
-            issue.level = "warning"
+            issue.severity = ValidationSeverity.WARNING
 
 
 class TestValidationReport:
@@ -250,8 +255,16 @@ class TestValidationReport:
     def test_validation_report_creation(self):
         """测试验证报告创建"""
         issues = [
-            ValidationIssue("error", "data_quality", "Missing field"),
-            ValidationIssue("warning", "format", "Invalid format"),
+            ValidationIssue(
+                severity=ValidationSeverity.ERROR,
+                category="data_quality",
+                message="Missing field",
+            ),
+            ValidationIssue(
+                severity=ValidationSeverity.WARNING,
+                category="format",
+                message="Invalid format",
+            ),
         ]
 
         report = ValidationReport(

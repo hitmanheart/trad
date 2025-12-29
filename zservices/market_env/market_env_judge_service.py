@@ -18,13 +18,11 @@ from share.contracts.market_env_contracts import (
     MarketEnvJudgeOutputContract,
     TraderAdaptationContract,
 )
-from share.interfaces.i_market_env_judge import IMarketEnvJudge
 from share.types.market_environment_types import (
     ConceptHeatInfo,
     FeatureCacheConfig,
     MarketEnvironment as ShareMarketEnvironment,
     MarketStateFeatures,
-    TraderEnvironmentAdaptation,
     TraderType,
     TrendDirection,
     UnifiedMarketFeatures,
@@ -69,7 +67,7 @@ class ServiceConfig:
     log_features: bool = False
 
 
-class MarketEnvJudgeService(IMarketEnvJudge):
+class MarketEnvJudgeService:
     """市场环境判断服务实现"""
 
     def __init__(self, config: ServiceConfig | None = None):
@@ -78,11 +76,13 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         # 初始化特征工程组件
         if self.config.use_unified_features:
             # 使用统一特征仓库
-            self.unified_feature_engineer = UnifiedMarketFeatureEngineer(
-                config=self.config.feature_config or FeatureConfig(),
-                cache_config=self.config.feature_cache_config or FeatureCacheConfig(),
+            self.unified_feature_engineer: UnifiedMarketFeatureEngineer | None = (
+                UnifiedMarketFeatureEngineer(
+                    config=self.config.feature_config or FeatureConfig(),
+                    cache_config=self.config.feature_cache_config or FeatureCacheConfig(),
+                )
             )
-            self.feature_engineer = None  # 保持向后兼容
+            self.feature_engineer: MarketFeatureEngineer | None = None  # 保持向后兼容
         else:
             # 使用传统特征工程
             self.feature_engineer = MarketFeatureEngineer(
@@ -93,12 +93,12 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         self.ml_model = KMeansTransformerModel(self.config.model_config or ModelConfig())
 
         # 缓存
-        self._prediction_cache = {}
-        self._cache_timestamps = {}
+        self._prediction_cache: dict[str, MarketEnvJudgeOutputContract] = {}
+        self._cache_timestamps: dict[str, datetime] = {}
 
         # 状态
         self._is_model_loaded = False
-        self._last_training_time = None
+        self._last_training_time: datetime | None = None
 
         # 尝试加载已有模型
         self._try_load_existing_model()
@@ -250,7 +250,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         environment: ShareMarketEnvironment | None = None,
         market_state: ShareMarketEnvironment | None = None,
         timestamp: datetime | None = None,
-    ) -> TraderEnvironmentAdaptation:
+    ) -> TraderAdaptationContract:
         """获取交易员环境适应性评分
 
         Args:
@@ -265,47 +265,71 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         """
         # 使用正确的MarketEnvironment枚举
         neutral_env = ShareMarketEnvironment.NEUTRAL
-        effective_env = environment or getattr(market_state, "environment", None) or neutral_env
+        effective_env = environment or neutral_env
+        market_state_contract: MarketEnvJudgeOutputContract | None = None
+
+        # 兼容传入 MarketEnvJudgeOutputContract 或枚举
+        if isinstance(market_state, MarketEnvJudgeOutputContract):
+            effective_env = market_state.environment
+            normalized_prob = self._normalize_probability_distribution(
+                market_state.probability_distribution, preferred_env=effective_env
+            )
+            market_state_contract = MarketEnvJudgeOutputContract(
+                environment=effective_env,
+                confidence=market_state.confidence,
+                probability_distribution=normalized_prob,
+                volatility_state=market_state.volatility_state,
+                trend_direction=market_state.trend_direction,
+                trend_strength=market_state.trend_strength,
+                timestamp=market_state.timestamp or timestamp or datetime.now(),
+                features=market_state.features,
+                model_version=market_state.model_version,
+                processing_time_ms=market_state.processing_time_ms,
+            )
+        elif isinstance(market_state, ShareMarketEnvironment):
+            effective_env = market_state
 
         try:
-            # 创建模拟的市场状态契约以保持兼容性
-            market_state = MarketEnvJudgeOutputContract(
-                environment=effective_env,
-                confidence=0.8,
-                probability_distribution={
+            # 创建/复用市场状态契约以保持兼容性
+            if market_state_contract is None:
+                probability_distribution = {
                     env: (1.0 if env == effective_env else 0.0) for env in ShareMarketEnvironment
-                },
-                volatility_state=VolatilityState.MEDIUM,
-                trend_direction=TrendDirection.SIDEWAYS,
-                trend_strength=0.0,
-                timestamp=timestamp or datetime.now(),
-            )
+                }
+                market_state_contract = MarketEnvJudgeOutputContract(
+                    environment=effective_env,
+                    confidence=0.8,
+                    probability_distribution=probability_distribution,
+                    volatility_state=VolatilityState.MEDIUM,
+                    trend_direction=TrendDirection.SIDEWAYS,
+                    trend_strength=0.0,
+                    timestamp=timestamp or datetime.now(),
+                )
 
             # 计算适应性评估
-            adaptation_score = self._calculate_trader_adaptation(trader_type, market_state)
+            adaptation_score = self._calculate_trader_adaptation(trader_type, market_state_contract)
 
             # 计算预期表现
             performance_expectation = self._calculate_performance_expectation(
-                trader_type, market_state, adaptation_score
+                trader_type, market_state_contract, adaptation_score
             )
 
             # 评估风险等级
-            risk_level = self._assess_risk_level(market_state)
+            risk_level = self._assess_risk_level(market_state_contract)
 
             # 建议仓位
             recommended_position = self._recommend_position_size(
-                trader_type, market_state, adaptation_score
+                trader_type, market_state_contract, adaptation_score
             )
 
             # 转换为TraderEnvironmentAdaptation类型以符合接口
             return TraderAdaptationContract(
                 trader_type=trader_type,
-                environment=market_state.environment,
+                environment=market_state_contract.environment,
                 adaptation_score=adaptation_score,
                 performance_expectation=performance_expectation,
                 risk_level=risk_level,
                 recommended_position_size=recommended_position,
-                timestamp=market_state.timestamp or datetime.now(),
+                timestamp=market_state_contract.timestamp or datetime.now(),
             )
 
         except Exception as e:
@@ -631,7 +655,7 @@ class MarketEnvJudgeService(IMarketEnvJudge):
         Returns:
             特征字典
         """
-        features = {}
+        features: dict[str, float] = {}
 
         if data.empty:
             return features

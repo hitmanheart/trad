@@ -1,13 +1,10 @@
-"""测试方法"""
+from __future__ import annotations
 
-#!/usr/bin/env python3
-"""\
+"""
 调试CatalogService路径配置问题
 
 检查 DATA_TYPE_CONFIGS 中的路径配置与实际数据存在路径的匹配情况。
 """
-
-from __future__ import annotations
 
 from pathlib import Path
 
@@ -20,7 +17,7 @@ def test_path_configuration() -> None:
     print("=== CatalogService路径配置调试 ===")
 
     # 1. 检查 DATA_TYPE_CONFIGS 中 stock 的配置
-    print("\n1. 检查DATA_TYPE_CONFIGS配置:")
+    print("\\n1. 检查DATA_TYPE_CONFIGS配置:")
     try:
         stock_config = get_data_type_config("stock")
         configured_path = stock_config["data_directory"]
@@ -31,11 +28,11 @@ def test_path_configuration() -> None:
             csv_files = list(Path(configured_path).rglob("*.csv"))
             print(f"  配置路径下CSV文件数: {len(csv_files)}")
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 调试脚本保留宽泛异常
         print(f"  获取stock配置失败: {e}")
 
     # 2. 检查实际数据存在路径
-    print("\n2. 检查实际数据存在路径:")
+    print("\\n2. 检查实际数据存在路径:")
     actual_paths = [
         "/app/trad_data/unified/raw/stock/daily",
         "./trad_data/unified/raw/stock/daily",
@@ -52,7 +49,7 @@ def test_path_configuration() -> None:
                 print(f"    示例文件: {csv_files[0]}")
 
     # 3. 测试 CatalogService 扫描
-    print("\n3. 测试CatalogService扫描:")
+    print("\\n3. 测试CatalogService扫描:")
     try:
         from zinfra.di.bootstrap import get_initialized_container
         from zinfra.interfaces.data_catalog_service import IDataCatalogService
@@ -65,17 +62,17 @@ def test_path_configuration() -> None:
         if entries:
             print(f"  示例条目: {entries[0].symbol} - {entries[0].filepath}")
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 调试脚本保留宽泛异常
         print(f"  CatalogService扫描失败: {e}")
 
     # 4. 路径配置建议
-    print("\n4. 路径配置建议:")
+    print("\\n4. 路径配置建议:")
     print("  推荐配置: 确保路径与实际存在路径一致")
     print("  推荐路径: /app/trad_data/unified/raw/stock/daily")
     print("  历史错误: /app/data/trad_data/... 这类路径多了'data' 目录")
 
     # 5. 检查所有数据类型的路径配置
-    print("\n5. 检查所有数据类型的路径配置:")
+    print("\\n5. 检查所有数据类型的路径配置:")
     for data_type, config in DATA_TYPE_CONFIGS.items():
         configured_path = config.get("data_directory", "")
         path_exists = Path(configured_path).exists()

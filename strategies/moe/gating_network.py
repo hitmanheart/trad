@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, TypedDict, cast
 
 import numpy as np
 import torch
@@ -63,6 +63,21 @@ class GatingDecision:
     feature_importance: dict[str, float]  # 特征重要性
 
 
+class PerformanceStats(TypedDict):
+    total_decisions: int
+    strategy_usage: dict[str, int]
+    expert_selection_count: list[float]
+    average_confidence: float
+    feature_importance: dict[str, float]
+
+
+class ExpertPerformanceStats(TypedDict):
+    avg_weight: float
+    max_weight: float
+    selection_rate: float
+    total_selections: int
+
+
 class GatingNetwork(nn.Module):
     """MoE门控网络
 
@@ -77,7 +92,7 @@ class GatingNetwork(nn.Module):
         self,
         input_dim: int = 32,
         num_experts: int = 3,
-        hidden_dims: list[int] = None,
+        hidden_dims: list[int] | None = None,
         gating_strategy: GatingStrategy = GatingStrategy.SOFTMAX,
         top_k: int = 2,
         sparse_threshold: float = 0.1,
@@ -139,10 +154,10 @@ class GatingNetwork(nn.Module):
         self.decision_history: list[GatingDecision] = []
 
         # 性能统计
-        self.performance_stats = {
+        self.performance_stats: PerformanceStats = {
             "total_decisions": 0,
             "strategy_usage": {s.value: 0 for s in GatingStrategy},
-            "expert_selection_count": [0] * num_experts,
+            "expert_selection_count": [0.0] * num_experts,
             "average_confidence": 0.0,
             "feature_importance": {},
         }
@@ -468,10 +483,13 @@ class GatingNetwork(nn.Module):
         """记录决策统计信息"""
         # 更新性能统计
         self.performance_stats["total_decisions"] += 1
-        self.performance_stats["strategy_usage"][decision_info["strategy"]] += 1
+        strategy = str(decision_info.get("strategy", "unknown"))
+        self.performance_stats["strategy_usage"][strategy] = (
+            self.performance_stats["strategy_usage"].get(strategy, 0) + 1
+        )
 
         # 更新专家选择统计
-        weights = decision_info["weights"]
+        weights = cast(Any, decision_info["weights"])
         if weights.ndim == 2:
             weights = weights.mean(axis=0)  # 批次平均
 
@@ -747,21 +765,21 @@ class GatingNetwork(nn.Module):
 
         logger.info(f"门控策略已更新: {old_strategy.value} -> {new_strategy.value}")
 
-    def get_expert_performance_stats(self) -> dict[str, dict[str, float]]:
+    def get_expert_performance_stats(self) -> dict[str, ExpertPerformanceStats]:
         """获取专家性能统计"""
         if not self.decision_history:
             return {}
 
-        stats = {}
+        stats: dict[str, ExpertPerformanceStats] = {}
         for expert_name in self.expert_names:
             weights = [d.expert_weights.get(expert_name, 0.0) for d in self.decision_history]
             selections = sum(1 for d in self.decision_history if expert_name in d.selected_experts)
 
             stats[expert_name] = {
-                "avg_weight": np.mean(weights),
-                "max_weight": np.max(weights),
-                "selection_rate": selections / len(self.decision_history),
-                "total_selections": selections,
+                "avg_weight": float(np.mean(weights)),
+                "max_weight": float(np.max(weights)),
+                "selection_rate": float(selections / len(self.decision_history)),
+                "total_selections": int(selections),
             }
 
         return stats

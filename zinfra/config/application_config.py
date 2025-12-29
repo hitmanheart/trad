@@ -19,26 +19,37 @@ from zinfra.interfaces.i_cache_manager import ICacheManager
 from zinfra.interfaces.i_config_manager import IConfigManager
 from zinfra.interfaces.i_data_manager import IDataManager
 
-# 数据层实现
-from zinfra.persistence import (
-    DataLoaderImpl,
-    EnhancedDataManagerImpl,
-)
+# 数据层实现（延迟容错，避免循环依赖）
+try:
+    from zinfra.persistence import (
+        DataLoaderImpl,
+        EnhancedDataManagerImpl,
+    )
+except Exception:
+    DataLoaderImpl = None  # type: ignore[assignment]
+    EnhancedDataManagerImpl = None  # type: ignore[assignment]
 
 # 缓存层实现
 from zinfra.persistence.cache_strategy_manager import (
     CacheLevel,
     CachePriority,
     CacheStrategy,
+    CacheStrategyManager,
     UnifiedCacheManager,
 )
 
 try:
-    from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+    from zinfra.persistence.cache_strategy_manager import (
+        get_cache_strategy_manager as _get_cache_strategy_manager,
+    )
 except ImportError:
+    _get_cache_strategy_manager = None
 
-    def get_cache_strategy_manager():
+
+def get_cache_strategy_manager() -> CacheStrategyManager | None:
+    if _get_cache_strategy_manager is None:
         return None
+    return _get_cache_strategy_manager()
 
 
 # 技术指标实现 - 通过延迟加载避免直接导入zcore
@@ -193,12 +204,14 @@ class AppConfig:
         """注册数据管理器"""
         data_source = config.get("source", "enhanced")
 
-        if data_source == "loader":
+        if data_source == "loader" and DataLoaderImpl:
             # 使用DataLoader实现
             self._container.register(IDataManager, DataLoaderImpl, allow_override=True)
-        else:
+        elif EnhancedDataManagerImpl:
             # 使用EnhancedDataManager实现（默认）
             self._container.register(IDataManager, EnhancedDataManagerImpl, allow_override=True)
+        else:
+            logger.warning("未找到可用的数据管理器实现，跳过注册")
         logger.debug(f"已注册数据管理器: {data_source}")
 
     def _register_indicator_calculators(self, config: dict) -> None:

@@ -11,6 +11,7 @@ Core functions:
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from share.types import DataType
 
@@ -23,6 +24,11 @@ from .data_governance_registry import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _dt_requirements(requirements: dict[DataType, DataPriority]) -> dict[str, Any]:
+    """把 DataType->Priority 映射规范化为 str->Any（契约层要求 key 为 str）。"""
+    return {data_type.value: priority for data_type, priority in requirements.items()}
 
 
 class ConsumerRegistryInitializer:
@@ -50,14 +56,16 @@ class ConsumerRegistryInitializer:
                 ),
                 required_fields=["ts_code", "trade_date", "close"],
                 optional_fields=["open", "high", "low", "volume", "amount", "pct_chg"],
-                data_requirements={
-                    DataType.STOCK: DataPriority.HIGH,
-                    DataType.STOCK_BASIC: DataPriority.HIGH,
-                    DataType.INDEX_DAILY: DataPriority.MEDIUM,
-                    DataType.FUND_DATA: DataPriority.LOW,
-                    DataType.NEWS: DataPriority.MEDIUM,
-                    DataType.DRAGON_TIGER_LIST: DataPriority.HIGH,
-                },
+                data_requirements=_dt_requirements(
+                    {
+                        DataType.STOCK: DataPriority.HIGH,
+                        DataType.STOCK_BASIC: DataPriority.HIGH,
+                        DataType.INDEX_DAILY: DataPriority.MEDIUM,
+                        DataType.FUND_DATA: DataPriority.LOW,
+                        DataType.NEWS: DataPriority.MEDIUM,
+                        DataType.DRAGON_TIGER_LIST: DataPriority.HIGH,
+                    },
+                ),
             ),
             usage_pattern="Real-time analysis and daily report generation",
             access_frequency=DataFrequency.DAILY,
@@ -81,11 +89,13 @@ class ConsumerRegistryInitializer:
                 ),
                 required_fields=["datetime", "content", "title"],
                 optional_fields=["channels"],
-                data_requirements={
-                    DataType.NEWS: DataPriority.HIGH,
-                    DataType.STOCK: DataPriority.MEDIUM,
-                    DataType.INDEX_DAILY: DataPriority.MEDIUM,
-                },
+                data_requirements=_dt_requirements(
+                    {
+                        DataType.NEWS: DataPriority.HIGH,
+                        DataType.STOCK: DataPriority.MEDIUM,
+                        DataType.INDEX_DAILY: DataPriority.MEDIUM,
+                    },
+                ),
             ),
             usage_pattern="Real-time news analysis and sentiment scoring",
             access_frequency=DataFrequency.REAL_TIME,
@@ -109,13 +119,15 @@ class ConsumerRegistryInitializer:
                 ),
                 required_fields=["ts_code", "trade_date", "close", "pct_chg"],
                 optional_fields=["volume", "amount"],
-                data_requirements={
-                    DataType.STOCK: DataPriority.HIGH,
-                    DataType.STOCK_BASIC: DataPriority.MEDIUM,
-                    DataType.INDEX_DAILY: DataPriority.HIGH,
-                    DataType.FUND_DATA: DataPriority.MEDIUM,
-                    DataType.INSTITUTIONAL_FLOW: DataPriority.MEDIUM,
-                },
+                data_requirements=_dt_requirements(
+                    {
+                        DataType.STOCK: DataPriority.HIGH,
+                        DataType.STOCK_BASIC: DataPriority.MEDIUM,
+                        DataType.INDEX_DAILY: DataPriority.HIGH,
+                        DataType.FUND_DATA: DataPriority.MEDIUM,
+                        DataType.INSTITUTIONAL_FLOW: DataPriority.MEDIUM,
+                    },
+                ),
             ),
             usage_pattern="Risk assessment and portfolio monitoring",
             access_frequency=DataFrequency.DAILY,
@@ -138,12 +150,14 @@ class ConsumerRegistryInitializer:
                 ),
                 required_fields=["ts_code", "trade_date", "close"],
                 optional_fields=["open", "high", "low", "volume", "amount"],
-                data_requirements={
-                    DataType.STOCK: DataPriority.HIGH,
-                    DataType.INDEX_DAILY: DataPriority.HIGH,
-                    DataType.FUND_DATA: DataPriority.MEDIUM,
-                    DataType.NEWS: DataPriority.LOW,
-                },
+                data_requirements=_dt_requirements(
+                    {
+                        DataType.STOCK: DataPriority.HIGH,
+                        DataType.INDEX_DAILY: DataPriority.HIGH,
+                        DataType.FUND_DATA: DataPriority.MEDIUM,
+                        DataType.NEWS: DataPriority.LOW,
+                    },
+                ),
             ),
             usage_pattern="Real-time display and interactive queries",
             access_frequency=DataFrequency.REAL_TIME,
@@ -164,13 +178,15 @@ class ConsumerRegistryInitializer:
                 description="Core service component providing external data API interfaces",
                 required_fields=["ts_code", "trade_date", "close"],
                 optional_fields=["open", "high", "low", "volume", "amount", "pct_chg"],
-                data_requirements={
-                    DataType.STOCK: DataPriority.HIGH,
-                    DataType.STOCK_BASIC: DataPriority.HIGH,
-                    DataType.INDEX_DAILY: DataPriority.HIGH,
-                    DataType.FUND_DATA: DataPriority.MEDIUM,
-                    DataType.NEWS: DataPriority.MEDIUM,
-                },
+                data_requirements=_dt_requirements(
+                    {
+                        DataType.STOCK: DataPriority.HIGH,
+                        DataType.STOCK_BASIC: DataPriority.HIGH,
+                        DataType.INDEX_DAILY: DataPriority.HIGH,
+                        DataType.FUND_DATA: DataPriority.MEDIUM,
+                        DataType.NEWS: DataPriority.MEDIUM,
+                    },
+                ),
             ),
             usage_pattern="External API calls and data distribution",
             access_frequency=DataFrequency.REAL_TIME,
@@ -191,13 +207,15 @@ class ConsumerRegistryInitializer:
                 description="System component responsible for data backup and archiving",
                 required_fields=["ts_code", "trade_date"],
                 optional_fields=["close", "volume", "amount"],
-                data_requirements={
-                    DataType.STOCK: DataPriority.MEDIUM,
-                    DataType.STOCK_BASIC: DataPriority.MEDIUM,
-                    DataType.INDEX_DAILY: DataPriority.MEDIUM,
-                    DataType.FUND_DATA: DataPriority.MEDIUM,
-                    DataType.NEWS: DataPriority.LOW,
-                },
+                data_requirements=_dt_requirements(
+                    {
+                        DataType.STOCK: DataPriority.MEDIUM,
+                        DataType.STOCK_BASIC: DataPriority.MEDIUM,
+                        DataType.INDEX_DAILY: DataPriority.MEDIUM,
+                        DataType.FUND_DATA: DataPriority.MEDIUM,
+                        DataType.NEWS: DataPriority.LOW,
+                    },
+                ),
             ),
             usage_pattern="Scheduled backup and archiving",
             access_frequency=DataFrequency.DAILY,

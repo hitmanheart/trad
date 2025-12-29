@@ -21,23 +21,15 @@ data_manager = container.resolve(IDataManager)
 
 # 依赖注入模块初始化
 # 按字母顺序排列
+# 移除对service_factory的导入，避免循环依赖
+# from .service_factory import ServiceFactory
+# 使用 zinfra.interfaces，避免对 zcore 的依赖违规
+from zinfra.interfaces import IDataManager
+
 from .audit_container import AuditServiceContainer
 from .container import Container
 from .dependency_injection_container import get_container
 from .service_bootstrap import ServiceBootstrap
-
-# 移除对service_factory的导入，避免循环依赖
-# from .service_factory import ServiceFactory
-
-# 使用zinfra.interfaces避免对zcore的依赖违规
-try:
-    from zinfra.interfaces import IDataManager
-except ImportError:
-    # 创建占位符类以保持兼容性
-    class IDataManager:
-        pass
-
-    IDataManager = IDataManager
 
 __all__ = [
     "AuditServiceContainer",

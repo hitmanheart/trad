@@ -32,7 +32,9 @@ def sharpe_ratio(returns, risk_free_rate=0.0, periods=252):
 # Fallback for stable_baselines3 evaluate_policy
 _sb3_evaluate_policy: Callable[..., tuple[float, float]] | None = None
 try:
-    from stable_baselines3.common.evaluation import evaluate_policy as _sb3_evaluate_policy  # type: ignore[assignment]
+    from stable_baselines3.common.evaluation import (
+        evaluate_policy as _sb3_evaluate_policy,  # type: ignore[assignment]
+    )
 except ImportError:
     logger.warning(
         "stable_baselines3 not found. Using a lightweight fallback for policy evaluation.",

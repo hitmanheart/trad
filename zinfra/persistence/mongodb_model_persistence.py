@@ -5,7 +5,7 @@
 
 import pickle
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import gridfs
 from bson import ObjectId
@@ -72,7 +72,31 @@ class MongoDBModelPersistence(IModelPersistence):
 
         logger.info(f"MongoDBModelPersistence初始化完成: {database_name}.{collection_name}")
 
-    def _connect(self):
+    def _client_or_raise(self) -> MongoClient:
+        client = self._client
+        if client is None:
+            raise ModelPersistenceError("MongoDB client 未初始化（连接未建立或已关闭）")
+        return client
+
+    def _database_or_raise(self) -> Database:
+        database = self._database
+        if database is None:
+            raise ModelPersistenceError("MongoDB database 未初始化（连接未建立或已关闭）")
+        return database
+
+    def _collection_or_raise(self) -> Collection[Any]:
+        collection = self._collection
+        if collection is None:
+            raise ModelPersistenceError("MongoDB collection 未初始化（连接未建立或已关闭）")
+        return cast(Collection[Any], collection)
+
+    def _gridfs_or_raise(self) -> gridfs.GridFS:
+        fs = self._gridfs
+        if fs is None:
+            raise ModelPersistenceError("MongoDB GridFS 未初始化（连接未建立或已关闭）")
+        return fs
+
+    def _connect(self) -> None:
         """建立MongoDB连接"""
         try:
             self._client = MongoClient(self.connection_string)
@@ -81,27 +105,28 @@ class MongoDBModelPersistence(IModelPersistence):
             self._gridfs = gridfs.GridFS(self._database, collection=self.gridfs_bucket)
 
             # 测试连接
-            self._client.admin.command("ping")
+            self._client_or_raise().admin.command("ping")
             logger.info("MongoDB连接成功")
 
         except Exception as e:
             logger.error(f"MongoDB连接失败: {e}")
             raise ModelPersistenceError(f"MongoDB连接失败: {e}") from e
 
-    def _ensure_indexes(self):
+    def _ensure_indexes(self) -> None:
         """确保必要的索引存在"""
         try:
             # 为model_id创建唯一索引
-            self._collection.create_index("model_id", unique=True)
+            collection = self._collection_or_raise()
+            collection.create_index("model_id", unique=True)
 
             # 为常用查询字段创建索引
-            self._collection.create_index("model_type")
-            self._collection.create_index("saved_at")
-            self._collection.create_index("tags")
-            self._collection.create_index("version")
+            collection.create_index("model_type")
+            collection.create_index("saved_at")
+            collection.create_index("tags")
+            collection.create_index("version")
 
             # 复合索引
-            self._collection.create_index([("model_type", 1), ("saved_at", -1)])
+            collection.create_index([("model_type", 1), ("saved_at", -1)])
 
             logger.debug("MongoDB索引创建完成")
 
@@ -158,14 +183,14 @@ class MongoDBModelPersistence(IModelPersistence):
         model_data = self._serialize_model(model)
         model_size = len(model_data)
 
-        storage_info = {
+        storage_info: dict[str, Any] = {
             "size_bytes": model_size,
             "storage_type": "gridfs" if model_size > self.use_gridfs_threshold else "inline",
         }
 
         if model_size > self.use_gridfs_threshold:
             # 使用GridFS存储大文件
-            file_id = self._gridfs.put(
+            file_id = self._gridfs_or_raise().put(
                 model_data,
                 filename=f"{model_id}.pkl",
                 metadata={"model_id": model_id, "created_at": datetime.now()},
@@ -182,7 +207,7 @@ class MongoDBModelPersistence(IModelPersistence):
         if storage_info["storage_type"] == "gridfs":
             # 从GridFS读取
             file_id = ObjectId(storage_info["gridfs_id"])
-            grid_out = self._gridfs.get(file_id)
+            grid_out = self._gridfs_or_raise().get(file_id)
             return grid_out.read()
         # 从文档中读取
         return storage_info["data"]
@@ -217,24 +242,26 @@ class MongoDBModelPersistence(IModelPersistence):
 
             # 插入或更新文档
             try:
-                result = self._collection.insert_one(document)
+                collection = self._collection_or_raise()
+                result = collection.insert_one(document)
                 doc_id = str(result.inserted_id)
             except DuplicateKeyError:
                 # 模型已存在，更新
-                existing_doc = self._collection.find_one({"model_id": model_id})
+                collection = self._collection_or_raise()
+                existing_doc = collection.find_one({"model_id": model_id})
                 if existing_doc:
                     # 清理旧的GridFS文件
                     old_storage = existing_doc.get("storage_info", {})
                     if old_storage.get("storage_type") == "gridfs":
                         try:
-                            self._gridfs.delete(ObjectId(old_storage["gridfs_id"]))
+                            self._gridfs_or_raise().delete(ObjectId(old_storage["gridfs_id"]))
                         except Exception as e:
                             logger.warning(f"清理旧GridFS文件失败: {e}")
 
                 document["updated_at"] = datetime.now()
                 # 移除_id字段以避免更新immutable字段的错误
                 update_doc = {k: v for k, v in document.items() if k != "_id"}
-                self._collection.update_one({"model_id": model_id}, {"$set": update_doc})
+                collection.update_one({"model_id": model_id}, {"$set": update_doc})
                 doc_id = model_id
 
             logger.info(f"模型 {model_id} 保存成功到MongoDB")
@@ -251,7 +278,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
         try:
             # 获取文档
-            document = self._collection.find_one({"model_id": model_id})
+            document = self._collection_or_raise().find_one({"model_id": model_id})
             if not document:
                 raise ModelNotFoundError(f"模型 {model_id} 不存在")
 
@@ -275,7 +302,7 @@ class MongoDBModelPersistence(IModelPersistence):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
 
         try:
-            document = self._collection.find_one(
+            document = self._collection_or_raise().find_one(
                 {"model_id": model_id},
                 {"storage_info.data": 0},  # 排除大数据字段
             )
@@ -305,7 +332,7 @@ class MongoDBModelPersistence(IModelPersistence):
         try:
             update_doc = {"$set": {"metadata": metadata, "updated_at": datetime.now()}}
 
-            result = self._collection.update_one({"model_id": model_id}, update_doc)
+            result = self._collection_or_raise().update_one({"model_id": model_id}, update_doc)
 
             if result.modified_count == 0:
                 logger.warning(f"模型 {model_id} 元数据未发生变化")
@@ -318,7 +345,7 @@ class MongoDBModelPersistence(IModelPersistence):
     def exists(self, model_id: str) -> bool:
         """检查模型是否存在"""
         try:
-            count = self._collection.count_documents({"model_id": model_id})
+            count = self._collection_or_raise().count_documents({"model_id": model_id})
             return count > 0
         except Exception as e:
             logger.error(f"检查模型存在性失败: {e}")
@@ -331,19 +358,20 @@ class MongoDBModelPersistence(IModelPersistence):
 
         try:
             # 获取文档以清理GridFS文件
-            document = self._collection.find_one({"model_id": model_id})
+            collection = self._collection_or_raise()
+            document = collection.find_one({"model_id": model_id})
 
             # 清理GridFS文件
             if document:
                 storage_info = document.get("storage_info", {})
                 if storage_info.get("storage_type") == "gridfs":
                     try:
-                        self._gridfs.delete(ObjectId(storage_info["gridfs_id"]))
+                        self._gridfs_or_raise().delete(ObjectId(storage_info["gridfs_id"]))
                     except Exception as e:
                         logger.warning(f"清理GridFS文件失败: {e}")
 
             # 删除文档
-            result = self._collection.delete_one({"model_id": model_id})
+            result = collection.delete_one({"model_id": model_id})
 
             if result.deleted_count > 0:
                 logger.info(f"模型 {model_id} 删除成功")
@@ -377,7 +405,10 @@ class MongoDBModelPersistence(IModelPersistence):
                         query[f"metadata.{key}"] = value
 
             # 查询文档（排除大数据字段）
-            cursor = self._collection.find(query, {"storage_info.data": 0}).sort("saved_at", -1)
+            cursor = self._collection_or_raise().find(query, {"storage_info.data": 0}).sort(
+                "saved_at",
+                -1,
+            )
 
             models = {}
             for document in cursor:
@@ -407,7 +438,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
             pattern = f"^{re.escape(base_model_id)}"
 
-            cursor = self._collection.find(
+            cursor = self._collection_or_raise().find(
                 {"model_id": {"$regex": pattern}},
                 {"storage_info.data": 0},
             ).sort("saved_at", -1)

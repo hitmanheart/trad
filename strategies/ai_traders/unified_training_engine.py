@@ -21,6 +21,8 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 from torch import nn
 from torch.utils.data import DataLoader
 
+from share.contracts.training_contracts import TrainingResult
+
 # Migrated to share.types.training_types - 2024-12-19
 from share.types.training_types import ModelType
 from share.utils.trace_utils import generate_trace_id
@@ -28,6 +30,12 @@ from share.utils.trace_utils import generate_trace_id
 # Backward compatibility imports
 
 logger = logging.getLogger(__name__)
+
+# Supervised training data can be provided either as torch DataLoaders or as
+# pre-split pandas DataFrames (some legacy engines return (features, labels)).
+SupervisedTrainingData = (
+    tuple[DataLoader[Any], DataLoader[Any]] | tuple[pd.DataFrame, pd.DataFrame]
+)
 
 
 def _audit_log(event: str, *, trace_id: str, data: dict[str, Any] | None = None) -> None:
@@ -44,42 +52,27 @@ class TrainingMode(Enum):
     HYBRID = "hybrid"  # 混合模式
 
     @classmethod
-    def from_string(cls, value: str) -> "ModelType":
-        """从字符串创建ModelType实例
-
-        Args:
-            value: 模型类型字符串
-
-        Returns:
-            ModelType: 对应的枚举值
-
-        Raises:
-            ValueError: 当输入的字符串不匹配任何枚举值时
-
-        """
+    def from_string(cls, value: str) -> "TrainingMode":
+        """从字符串创建 TrainingMode 实例"""
         # 标准化输入：转小写并处理常见别名
         normalized_value = value.lower().strip()
 
-        # 直接匹配枚举值
-        for model_type in cls:
-            if model_type.value == normalized_value:
-                return model_type
-
-        # 处理常见别名
+        for mode in cls:
+            if mode.value == normalized_value:
+                return mode
         alias_mapping = {
-            "rl": cls.STABLE_BASELINES,  # 强化学习默认使用SB3
-            "reinforcement_learning": cls.STABLE_BASELINES,
-            "nn": cls.NEURAL_NETWORK,
-            "neural": cls.NEURAL_NETWORK,
-            "torch": cls.PYTORCH,
+            "rl": cls.REINFORCEMENT_LEARNING,
+            "reinforcement_learning": cls.REINFORCEMENT_LEARNING,
+            "sl": cls.SUPERVISED_LEARNING,
+            "supervised": cls.SUPERVISED_LEARNING,
+            "hybrid": cls.HYBRID,
         }
-
         if normalized_value in alias_mapping:
             return alias_mapping[normalized_value]
 
         # 如果都不匹配，抛出异常
         valid_values = [mt.value for mt in cls] + list(alias_mapping.keys())
-        raise ValueError(f"无效的模型类型: '{value}'. 有效值: {valid_values}")
+        raise ValueError(f"无效的训练模式: '{value}'. 有效值: {valid_values}")
 
 
 @dataclass
@@ -103,17 +96,6 @@ class TrainingConfig:
             self.custom_params = {}
 
 
-@dataclass
-class TrainingResult:
-    """训练结果"""
-
-    success: bool
-    model: BaseAlgorithm | nn.Module | None = None
-    metrics: dict[str, Any] = field(default_factory=dict)
-    history: dict[str, list[float]] = field(default_factory=dict)
-    model_path: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
-    error_message: str | None = None
 
 
 class UnifiedTrainingEngine(ABC):
@@ -203,7 +185,9 @@ class UnifiedTrainingEngine(ABC):
     # ==================== 数据准备接口 ====================
 
     @abstractmethod
-    def prepare_training_data(self, **kwargs) -> pd.DataFrame | tuple[DataLoader, DataLoader]:
+    def prepare_training_data(
+        self, **kwargs
+    ) -> pd.DataFrame | SupervisedTrainingData:
         """准备训练数据。
         对于强化学习模式，返回DataFrame用于构建环境。
         对于监督学习模式，返回(train_loader, val_loader)元组。
@@ -375,7 +359,7 @@ class UnifiedTrainingEngine(ABC):
             logger.error(error_msg, exc_info=True)
             return TrainingResult(success=False, error_message=error_msg)
 
-    def _train_sl(self, data: tuple[DataLoader, DataLoader], **kwargs) -> TrainingResult:
+    def _train_sl(self, data: SupervisedTrainingData, **kwargs) -> TrainingResult:
         """监督学习训练流程"""
         try:
             logger.info("执行监督学习训练")
@@ -456,8 +440,8 @@ class UnifiedTrainingEngine(ABC):
     @abstractmethod
     def _execute_sl_training(
         self,
-        train_loader: DataLoader,
-        val_loader: DataLoader,
+        train_loader: DataLoader[Any] | pd.DataFrame,
+        val_loader: DataLoader[Any] | pd.DataFrame,
         **kwargs,
     ) -> TrainingResult:
         """执行监督学习训练的抽象方法。
@@ -540,8 +524,9 @@ class UnifiedTrainingEngine(ABC):
                 checkpoint = torch.load(model_path, map_location=self.config.device)
                 if self.model is None:
                     self.model = self.create_model(**kwargs)
-                self.model.load_state_dict(checkpoint["model_state_dict"])
-                self.training_history = checkpoint.get("training_history", {})
+                if hasattr(self.model, "load_state_dict") and isinstance(checkpoint, dict):
+                    self.model.load_state_dict(checkpoint.get("model_state_dict", checkpoint))
+                self.training_history = checkpoint.get("training_history", {}) if isinstance(checkpoint, dict) else {}
             elif self.config.model_type == ModelType.STABLE_BASELINES:
                 # Stable-Baselines3模型
                 from stable_baselines3 import PPO
@@ -606,11 +591,11 @@ class UnifiedTrainingEngine(ABC):
         """
 
         service_name = getattr(self, "service_name", self.__class__.__name__)
-        health_info = {
+        health_info: dict[str, Any] = {
             "status": "healthy",
             "check_time": datetime.now().isoformat(),
             "service_name": service_name,
-            "details": {},
+            "details": {},  # type: ignore[dict-item]
         }
 
         try:
@@ -715,12 +700,14 @@ class UnifiedTrainingEngine(ABC):
         )
 
         # 基础参数
+        optimizer_name = str(getattr(config, "optimizer", "adam"))
+        loss_name = str(getattr(config, "loss_function", "mse"))
         sl_params = {
-            "optimizer": getattr(config, "optimizer", "adam"),
+            "optimizer": optimizer_name,
             "learning_rate": config.learning_rate,
             "batch_size": getattr(config, "batch_size", 32),
             "epochs": config.epochs,
-            "loss_function": getattr(config, "loss_function", "mse"),
+            "loss_function": loss_name,
             "early_stopping": getattr(config, "early_stopping", True),
             "patience": getattr(config, "patience", 10),
             "min_delta": getattr(config, "min_delta", 0.001),
@@ -732,20 +719,22 @@ class UnifiedTrainingEngine(ABC):
             sl_params.update(config.sl_params)
 
         # 优化器特定参数
-        if sl_params["optimizer"].lower() == "adam":
+        optimizer_lower = optimizer_name.lower()
+        if optimizer_lower == "adam":
             sl_params.setdefault("beta1", 0.9)
             sl_params.setdefault("beta2", 0.999)
             sl_params.setdefault("eps", 1e-8)
             sl_params.setdefault("weight_decay", 0.0)
-        elif sl_params["optimizer"].lower() == "sgd":
+        elif optimizer_lower == "sgd":
             sl_params.setdefault("momentum", 0.9)
             sl_params.setdefault("weight_decay", 0.0)
             sl_params.setdefault("nesterov", False)
 
         # 损失函数特定参数
-        if sl_params["loss_function"].lower() == "crossentropy":
+        loss_lower = loss_name.lower()
+        if loss_lower == "crossentropy":
             sl_params.setdefault("label_smoothing", 0.0)
-        elif sl_params["loss_function"].lower() == "bce":
+        elif loss_lower == "bce":
             sl_params.setdefault("pos_weight", None)
 
         # 获取角色特定参数

@@ -7,7 +7,9 @@ from __future__ import annotations
 from typing import Any
 
 try:
-    from strategies.ai_traders.trader_opportunistic import OpportunisticTrader as _RealOpportunisticTrader
+    from strategies.ai_traders.trader_opportunistic import (
+        OpportunisticTrader as _RealOpportunisticTrader,
+    )
 except Exception:
     _RealOpportunisticTrader = None
 

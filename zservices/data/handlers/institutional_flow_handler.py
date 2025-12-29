@@ -224,7 +224,7 @@ class InstitutionalFlowHandler:
             )
 
             # 转换为标准格式
-            gaps = {}
+            gaps: dict[str, list[tuple[str, str]]] = {}
             for gap in gap_result.gaps:
                 symbol = gap.symbol
                 if symbol not in gaps:

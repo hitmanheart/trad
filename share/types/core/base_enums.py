@@ -32,6 +32,7 @@ class TaskStatus(Enum):
     IDLE = "idle"  # 空闲状态（无任务）
     PENDING = "pending"  # 待执行（有任务但未开始）
     RUNNING = "running"
+    PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"

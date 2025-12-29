@@ -103,7 +103,7 @@ class TestFeatureBuilder:
         # Create sample fundamental data
         fundamental_data = pd.DataFrame(
             {
-                "timestamp": pd.date_range("2023-01-01", periods=50, freq="Q"),
+                "timestamp": pd.date_range("2023-01-01", periods=50, freq="QE"),
                 "pe_ratio": np.random.uniform(5, 30, 50),
                 "pb_ratio": np.random.uniform(0.5, 5, 50),
                 "dividend_yield": np.random.uniform(0, 0.1, 50),
@@ -145,7 +145,7 @@ class TestFeatureBuilder:
         # Create sample market data
         market_data = pd.DataFrame(
             {
-                "timestamp": pd.date_range("2023-01-01", periods=100, freq="H"),
+                "timestamp": pd.date_range("2023-01-01", periods=100, freq="h"),
                 "vix": np.random.uniform(10, 40, 100),
                 "volume": np.random.uniform(1000000, 10000000, 100),
                 "advancing_issues": np.random.randint(100, 500, 100),
@@ -348,7 +348,7 @@ class TestFeatureBuilder:
         all_features = pd.concat([technical_features, market_features], axis=1)
 
         # Step 4: Handle missing values
-        all_features = all_features.fillna(method="bfill").fillna(method="ffill")
+        all_features = all_features.bfill().ffill()
 
         # Step 5: Normalize features
         normalized_features = self._normalize_z_score(all_features)

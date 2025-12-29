@@ -4,20 +4,15 @@
 确保向后兼容性和架构一致性.
 """
 
+from __future__ import annotations
+
 from datetime import datetime
 from typing import Any
 
-try:
-    import pandas as pd
-except ImportError:
-    pd = None
+import pandas as pd
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-
-try:
-    from zinfra.interfaces.i_cache_manager import ICacheManager
-except ImportError:
-    ICacheManager = None
+from zinfra.interfaces.i_cache_manager import ICacheManager
 from zinfra.interfaces.i_data_manager import IDataManager
 from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
@@ -33,7 +28,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     def __init__(
         self,
         enhanced_manager: UnifiedDataManager | None = None,
-        cache_manager=None,
+        cache_manager: ICacheManager | None = None,
         validation_provider: Any = None,
         config_manager=None,
         **kwargs,
@@ -61,10 +56,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         else:
             # 通过DI容器获取UnifiedDataManager实例
             try:
-                from zinfra.di.service_locator import get_service_locator
+                from zinfra.di.service_locator import try_get_service
 
-                service_locator = get_service_locator()
-                self._enhanced_manager = service_locator.get_service("unified_data_manager")
+                resolved = try_get_service(UnifiedDataManager)
+                self._enhanced_manager = resolved or UnifiedDataManager(**kwargs)
             except Exception as e:
                 self.logger.warning(f"通过DI容器获取UnifiedDataManager失败: {e}")
                 self._enhanced_manager = UnifiedDataManager(**kwargs)
@@ -74,10 +69,9 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             self._cache_manager = cache_manager
         else:
             try:
-                from zinfra.di.service_locator import get_service_locator
+                from zinfra.di.service_locator import try_get_service
 
-                service_locator = get_service_locator()
-                self._cache_manager = service_locator.get_service("cache_manager")
+                self._cache_manager = try_get_service(ICacheManager)
             except Exception as e:
                 self.logger.warning(f"通过DI容器获取缓存管理器失败: {e}")
                 self._cache_manager = None
@@ -147,7 +141,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
     def get_data_range(self, symbol: str) -> dict[str, Any]:
         """获取数据时间范围"""
         try:
-            return self._enhanced_manager.get_data_range(symbol)
+            info = self._enhanced_manager.get_data_info(symbol)
+            if not info:
+                return {"status": "not_found", "symbol": symbol}
+            return {"status": "ok", **info}
         except Exception as e:
             self.logger.error(
                 f"获取数据范围失败: {e}",
@@ -250,8 +247,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if isinstance(end_date, datetime):
                 end_date = end_date.strftime("%Y-%m-%d")
 
-            # 使用现有数据加载器获取指数数据
-            return self._enhanced_manager.data_loader.load_index_data(
+            # 统一走底层 UnifiedDataManager（避免直接访问可空 data_loader）
+            return self._enhanced_manager.load_index_data(
                 symbol=index_code,
                 start_date=start_date,
                 end_date=end_date,
@@ -297,6 +294,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 if isinstance(fund_data, pd.DataFrame):
                     return fund_data
                 return fund_data
+            return None
         except Exception as e:
             self.logger.error(
                 f"获取财务数据失败: {e}",
@@ -459,9 +457,20 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 result = validation_service.validate_dataframe(data, data_type)
                 return result.is_valid if hasattr(result, "is_valid") else False
             # 如果没有验证服务, 进行基本验证
-            return self.validate_data_integrity(data)
+            return self._validate_dataframe_integrity(data)
         except Exception as e:
             self._logger.error(f"数据验证失败: {e}")
+            return False
+
+    def _validate_dataframe_integrity(self, data: pd.DataFrame) -> bool:
+        """对 DataFrame 做最小完整性校验（无统一验证服务时的兜底）。"""
+        try:
+            if data is None:
+                return False
+            if hasattr(data, "empty") and data.empty:
+                return False
+            return True
+        except Exception:
             return False
 
     def get_validation_service(self) -> Any:
@@ -496,11 +505,13 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
             return {"status": "error", "error": str(e)}
 
-    def clear_cache(self) -> bool:
+    def clear_cache(self, symbol: str | None = None, data_type: str | None = None) -> bool:
         """清空缓存"""
         try:
+            _ = symbol
+            _ = data_type
             if hasattr(self._enhanced_manager, "clear_cache"):
-                return self._enhanced_manager.clear_cache()
+                return bool(self._enhanced_manager.clear_cache())
             return True
         except Exception as e:
             self.logger.error(
@@ -560,7 +571,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 },
             )
             return {
-                "service_name": self.service_name,
+                "service_name": self.manager_name,
                 "status": "unhealthy",
                 "error": str(e),
                 "timestamp": datetime.now().isoformat(),
@@ -585,9 +596,6 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 "30min",
                 "60min",
             }:
-                if pd is None:
-                    raise RuntimeError("pandas 未安装，无法读取落盘数据")
-
                 import os
 
                 # 优先读取 store_data/save_data 落盘的文件（parquet 优先，csv 兜底）
@@ -606,12 +614,35 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                     return data if data is not None else pd.DataFrame()
                 return pd.DataFrame()
 
+            actual_start_date = start_date or "2020-01-01"
+            actual_end_date = end_date or datetime.now().strftime("%Y-%m-%d")
+
             if data_type == "stock":
-                return self.get_stock_data(symbol, start_date, end_date, fields)
+                data = self.get_stock_data(
+                    symbol=symbol,
+                    start_date=actual_start_date,
+                    end_date=actual_end_date,
+                    frequency="daily",
+                    fields=fields,
+                )
+                return data if data is not None else pd.DataFrame()
             if data_type == "index":
-                return self.get_index_data(symbol, start_date, end_date, fields)
+                data = self.get_index_data(
+                    index_code=symbol,
+                    start_date=actual_start_date,
+                    end_date=actual_end_date,
+                    frequency="daily",
+                    fields=fields,
+                )
+                return data if data is not None else pd.DataFrame()
             if data_type == "financial":
-                return self.get_financial_data(symbol, start_date, end_date, fields)
+                report_type = start_date or "annual"
+                data = self.get_financial_data(
+                    symbol=symbol,
+                    report_type=report_type,
+                    fields=fields,
+                )
+                return data if data is not None else pd.DataFrame()
             raise ValueError(f"不支持的数据类型: {data_type}")
         except Exception as e:
             self.logger.error(

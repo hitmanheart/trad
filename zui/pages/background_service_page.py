@@ -5,7 +5,7 @@
 """
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 import plotly.express as px
@@ -225,7 +225,7 @@ class BackgroundServicePage(BasePage):
             def format_service_name(s):
                 return f"{get_status_color(s['状态'])} **{s['服务名称']}**"
 
-            service_table_config = [
+            service_table_config: list[dict[str, Any]] = [
                 {"key": "服务名称", "width": 3, "format": format_service_name},
                 {"key": "状态", "width": 1, "format": lambda s: s["状态"]},
                 {"key": "CPU使用率", "width": 1, "format": lambda s: s["CPU使用率"]},
@@ -263,7 +263,10 @@ class BackgroundServicePage(BasePage):
                 {"width": 1, "content": "quick_actions"},
             ]
 
-            cols = st.columns([config["width"] for config in service_control_config])
+            service_control_widths: list[int] = [
+                cast(int, cfg["width"]) for cfg in service_control_config
+            ]
+            cols = st.columns(service_control_widths)
 
             with cols[0]:
                 # 服务选择
@@ -281,7 +284,7 @@ class BackgroundServicePage(BasePage):
                 selected_service = st.selectbox("选择服务", service_options)
 
                 # 服务操作按钮配置
-                service_action_config = [
+                service_action_config: list[dict[str, Any]] = [
                     {
                         "label": "▶️ 启动服务",
                         "type": "primary",
@@ -316,7 +319,7 @@ class BackgroundServicePage(BasePage):
 
                 if batch_services:
                     # 批量操作按钮配置
-                    batch_action_config = [
+                    batch_action_config: list[dict[str, Any]] = [
                         {
                             "label": "▶️ 批量启动",
                             "action": lambda: self._batch_start_services(batch_services),
@@ -417,7 +420,8 @@ class BackgroundServicePage(BasePage):
                 {"width": 1, "content": "memory_chart"},
             ]
 
-            chart_cols = st.columns([config["width"] for config in performance_charts_config])
+            chart_widths: list[int] = [cast(int, cfg["width"]) for cfg in performance_charts_config]
+            chart_cols = st.columns(chart_widths)
 
             with chart_cols[0]:
                 # CPU使用率趋势
@@ -530,7 +534,7 @@ class BackgroundServicePage(BasePage):
             st.subheader("📋 日志管理")
 
             # 日志过滤器配置
-            log_filter_config = [
+            log_filter_config: list[dict[str, Any]] = [
                 {
                     "label": "选择服务",
                     "options": [
@@ -628,7 +632,7 @@ class BackgroundServicePage(BasePage):
                 st.write(f"{level_color} **{log['时间']}** [{log['服务']}] {log['消息']}")
 
             # 日志操作配置
-            log_operation_config = [
+            log_operation_config: list[dict[str, Any]] = [
                 {"label": "📥 导出日志", "action": lambda: st.success("日志已导出到本地文件")},
                 {"label": "🧹 清理旧日志", "action": lambda: st.success("7天前的日志已清理")},
                 {"label": "🔄 刷新日志", "action": lambda: st.rerun()},

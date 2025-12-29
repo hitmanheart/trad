@@ -25,7 +25,10 @@ class EnhancedDataLoader(ABC):
     """
 
     def __init__(
-        self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
+        self,
+        name: str = "enhanced_data_loader",
+        config: dict[str, Any] | None = None,
+        logger: logging.Logger | None = None,
     ):
         """初始化增强数据加载器
 

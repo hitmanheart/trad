@@ -116,7 +116,7 @@ class AuditLogger:
         self._logger = logging.getLogger(logger_name)
         self._log_file = log_file
         self._max_records = max_records
-        self._records = []
+        self._records: list[AuditRecord] = []
 
         # 配置日志记录器
         self._setup_logger()
@@ -297,6 +297,55 @@ class AuditLogger:
             details=details,
         )
 
+    # ========== 迁移期兼容：历史调用形状收敛 ==========
+    def log_event(
+        self,
+        *,
+        trace_id: str,
+        stage: str,
+        event_type: str,
+        data: dict[str, Any] | None = None,
+    ) -> None:
+        """兼容接口：以 (stage, event_type, trace_id, data) 形式记录审计事件。"""
+        self.log(stage=stage, event=event_type, trace_id=trace_id, data=data)
+
+    def log_error(
+        self,
+        *,
+        trace_id: str,
+        stage: str,
+        error: str,
+        error_type: str | None = None,
+        data: dict[str, Any] | None = None,
+    ) -> None:
+        """兼容接口：以结构化方式记录错误审计事件。"""
+        merged: dict[str, Any] = {"error": error}
+        if error_type is not None:
+            merged["error_type"] = error_type
+        if data:
+            merged.update(data)
+        self.log(stage=stage, event="error", trace_id=trace_id, data=merged)
+
+    def log_metrics(
+        self,
+        *,
+        trace_id: str,
+        stage: str,
+        metrics: dict[str, float],
+    ) -> None:
+        """兼容接口：记录训练/评估指标。"""
+        self.log(stage=stage, event="metrics", trace_id=trace_id, data={"metrics": metrics})
+
+    def log_analysis(self, *, trace_id: str, stage: str, data: dict[str, Any]) -> None:
+        """兼容接口：记录分析类审计事件。"""
+        self.log(stage=stage, event="analysis", trace_id=trace_id, data=data)
+
+    def log_selection(self, data: dict[str, Any]) -> None:
+        """兼容接口：记录选股/筛选结果（旧代码可能只传一个 dict）。"""
+        trace_id = str(data.get("trace_id") or generate_trace_id())
+        stage = str(data.get("stage") or "selection")
+        self.log(stage=stage, event="selection", trace_id=trace_id, data=data)
+
     def error(
         self,
         stage: str,
@@ -401,6 +450,8 @@ class AuditLogger:
         exception: Exception,
         context: dict[str, Any] | None = None,
         trace_id: str | None = None,
+        *,
+        stage: str | None = None,
     ) -> str:
         """记录异常审计日志（返回trace_id）
 
@@ -408,10 +459,13 @@ class AuditLogger:
             exception: 异常对象
             context: 上下文信息，默认为None
             trace_id: 追踪ID，默认为None
+            stage: 可选阶段名（用于与 info/warning/error 的 stage 对齐）
 
         Returns:
             str: 追踪ID
         """
+        if stage is not None:
+            context = {**(context or {}), "stage": stage}
         if trace_id is None:
             trace_id = generate_trace_id()
 

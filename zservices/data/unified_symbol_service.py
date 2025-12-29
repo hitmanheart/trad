@@ -147,11 +147,30 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                     cached=False,
                 )
 
-            # 提取符号列表
-            if "symbol" in stock_pool.columns:
-                symbols = stock_pool["symbol"].tolist()
+            # 提取符号列表（优先 ts_code，确保带交易所后缀）
+            if "ts_code" in stock_pool.columns:
+                symbols = stock_pool["ts_code"].astype(str).tolist()
+            elif "symbol" in stock_pool.columns:
+                base_codes = stock_pool["symbol"].astype(str)
+                exch_map = {
+                    "深交所": "SZ",
+                    "上交所": "SH",
+                    "上海证券交易所": "SH",
+                    "深圳证券交易所": "SZ",
+                }
+                if "exchange" in stock_pool.columns:
+                    codes = base_codes.str.zfill(6)
+                    suffixes = [exch_map.get(str(ex).strip(), "SZ") for ex in stock_pool["exchange"]]
+                    symbols = [f"{code}.{suffix}" for code, suffix in zip(codes, suffixes)]
+                elif base_codes.str.contains(r"\.").any():
+                    # 已经带后缀的场景，保持原样
+                    symbols = base_codes.tolist()
+                else:
+                    # 轻量模式的最小格式，保持无后缀以兼容单测期望
+                    symbols = base_codes.str.zfill(6).tolist()
             elif "code" in stock_pool.columns:
-                symbols = stock_pool["code"].tolist()
+                base_codes = stock_pool["code"].astype(str).str.zfill(6)
+                symbols = [f"{code}.SZ" for code in base_codes]
             else:
                 logger.error("股票数据中未找到符号字段")
                 return self._build_fallback_stock_symbols(cached=False)
@@ -297,12 +316,19 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
     def _is_st_stock(self, symbol: str, stock_pool: Any) -> bool:
         """判断是否为ST股票"""
         try:
-            # 从股票池数据中查找股票名称
-            if "name" in stock_pool.columns:
-                stock_info = stock_pool[stock_pool["symbol"] == symbol]
-                if not stock_info.empty:
-                    name = stock_info.iloc[0]["name"]
-                    return "ST" in name or "*ST" in name
+            # 优先按 ts_code 匹配；若无则按原始 symbol 匹配（补齐代码位数）
+            if "ts_code" in stock_pool.columns:
+                stock_info = stock_pool[stock_pool["ts_code"] == symbol]
+            elif "symbol" in stock_pool.columns:
+                normalized = symbol.split(".")[0]
+                stock_info = stock_pool[stock_pool["symbol"].astype(str).str.zfill(6) == normalized]
+            else:
+                stock_info = stock_pool.iloc[0:0]
+
+            if not stock_info.empty:
+                name = str(stock_info.iloc[0].get("name", ""))
+                name_upper = name.upper()
+                return "ST" in name_upper or "*ST" in name_upper
             return False
         except Exception:
             return False

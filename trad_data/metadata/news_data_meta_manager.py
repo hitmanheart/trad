@@ -24,9 +24,9 @@ class NewsDataMetaManager(DataMetaManager):
     专门处理新闻数据的元信息管理功能。
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self) -> None:
         """初始化新闻数据元信息管理器"""
-        super()._initialize(data_type="news", **kwargs)
+        self._initialize_common(data_type="news")
 
         # 获取新闻数据配置
         config = DATA_TYPE_CONFIGS.get("news", {})
@@ -64,7 +64,7 @@ class NewsDataMetaManager(DataMetaManager):
             新闻数据文件路径列表
 
         """
-        data_files = []
+        data_files: list[Path] = []
 
         if not self.data_root.exists():
             self.logger.warning(f"新闻数据目录不存在: {self.data_root}")

@@ -42,7 +42,7 @@ class StockSelector:
     MoE模式下使用专家模型和门控网络进行智能选股
     """
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None, *, data_manager: Any | None = None):
         """初始化股票选择器
 
         Args:
@@ -57,12 +57,21 @@ class StockSelector:
 
         # 初始化分析器
         self.fundamental_analyzer = FundamentalAnalyzer()
+        # 技术指标计算器可选注入数据管理器（用于复用上层已加载的数据/缓存策略）。
+        # 不强制依赖具体接口，避免在选股模块引入跨层耦合；如果不兼容则退化为默认行为。
         self.tech_calculator = TechnicalIndicatorCalculator()
+        if data_manager is not None and hasattr(self.tech_calculator, "set_data_manager"):
+            try:
+                # TechnicalIndicatorCalculator.set_data_manager 期望 IDataManager；
+                # 这里允许上游传入 IUnifiedDataManager 等兼容实现，运行时由实现方兜底。
+                self.tech_calculator.set_data_manager(data_manager)  # type: ignore[arg-type]
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"技术指标计算器注入 data_manager 失败，将使用默认数据源: {exc}")
         self.market_judge = MarketEnvJudgeService()
 
         # MoE配置
         self.use_moe = self.config.get("use_moe", False) and MOE_AVAILABLE
-        self.moe_coordinator = None
+        self.moe_coordinator: Any | None = None
         self.moe_rollout_percentage = self.config.get(
             "moe_rollout_percentage",
             0.0,
@@ -81,7 +90,7 @@ class StockSelector:
                 logger.warning(f"审计日志初始化失败: {e}")
 
         # 股票池
-        self.stock_pool = None
+        self.stock_pool: list[str] | None = None
 
         # 选股历史和性能统计
         self.selection_history: list[dict[str, Any]] = []
@@ -224,6 +233,11 @@ class StockSelector:
 
         """
         try:
+            coordinator = self.moe_coordinator
+            if coordinator is None:
+                logger.warning(f"MoE协调器不可用，无法执行MoE选股 [trace_id={trace_id}]")
+                return []
+
             # 获取候选股票池
             candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
             if not candidate_stocks:
@@ -239,7 +253,7 @@ class StockSelector:
                     stock_data = self._prepare_stock_data(market_data, stock_code)
 
                     # 使用MoE协调器进行预测
-                    moe_decision = self.moe_coordinator.predict(
+                    moe_decision = coordinator.predict(
                         stock_data=stock_data,
                         trader_type=trader_type,
                         trace_id=f"{trace_id}_{stock_code}",
@@ -424,8 +438,16 @@ class StockSelector:
         except Exception as e:
             logger.error(f"审计日志记录失败 [trace_id={trace_id}]: {e}")
 
-    def _select_stable_stocks(self, market_env: dict[str, Any], trace_id: str = None) -> list[str]:
+    def _select_stable_stocks(
+        self,
+        market_env: dict[str, Any],
+        trace_id: str | None = None,
+    ) -> list[str]:
         """选择稳健型股票（增强版：使用综合财务分析）"""
+        if not self.stock_pool:
+            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+            return []
+
         try:
             selected_stocks = []
             stock_scores = []  # 用于排序
@@ -538,8 +560,16 @@ class StockSelector:
             logger.error(f"选择稳健型股票时发生错误 [trace_id={trace_id}]: {e}")
             return []
 
-    def _select_trend_stocks(self, market_env: dict[str, Any], trace_id: str = None) -> list[str]:
+    def _select_trend_stocks(
+        self,
+        market_env: dict[str, Any],
+        trace_id: str | None = None,
+    ) -> list[str]:
         """选择趋势型股票（增强版：使用综合财务分析+技术指标）"""
+        if not self.stock_pool:
+            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+            return []
+
         try:
             selected_stocks = []
             stock_scores = []  # 用于排序
@@ -737,7 +767,7 @@ class StockSelector:
         symbol: str,
         min_score: float = 60.0,
         min_rating: str = "C",
-        trace_id: str = None,
+        trace_id: str | None = None,
     ) -> dict[str, Any] | None:
         """综合财务筛选（使用FundamentalAnalyzer的comprehensive_analysis）
 
@@ -789,9 +819,13 @@ class StockSelector:
     def _select_opportunistic_stocks(
         self,
         market_env: dict[str, Any],
-        trace_id: str = None,
+        trace_id: str | None = None,
     ) -> list[str]:
         """选择机会型股票（增强版：使用综合财务分析）"""
+        if not self.stock_pool:
+            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+            return []
+
         try:
             selected_stocks = []
             stock_scores = []  # 用于排序
@@ -904,6 +938,10 @@ def generate_trace_id() -> str:
     return str(uuid.uuid4())[:8]
 
 
-def create_stock_selector(config: dict[str, Any] | None = None) -> StockSelector:
+def create_stock_selector(
+    config: dict[str, Any] | None = None,
+    *,
+    data_manager: Any | None = None,
+) -> StockSelector:
     """创建股票选择器实例的工厂函数"""
-    return StockSelector(config)
+    return StockSelector(config, data_manager=data_manager)

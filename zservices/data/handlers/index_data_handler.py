@@ -37,11 +37,11 @@ class IndexDataHandler:
         # 初始化依赖组件
         self.gap_analysis_service = gap_analysis_service or GapAnalysisService()
         # 验证框架将通过依赖注入获取
-        self.validation_framework: IValidationFramework = None
+        self.validation_framework: IValidationFramework | None = None
         self.universe_resolver = UniverseResolver()
 
         # 数据加载器（保留以兼容旧方法；新代码使用适配器）
-        self.data_loader = get_unified_data_manager_factory().get_instance().get_loader()
+        self.data_loader: Any | None = None
         self.download_service = download_service or UnifiedDataDownloadService()
 
         # 数据目录配置
@@ -54,7 +54,13 @@ class IndexDataHandler:
 
         self.logger.info("指数数据处理器初始化完成")
 
-    def download_data(self, symbols: list[str], start_date: datetime, end_date: datetime) -> dict[str, Any]:
+    async def download_data(
+        self,
+        symbols: list[str],
+        start_date: datetime,
+        end_date: datetime,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
         """下载指数数据
 
         Args:
@@ -69,7 +75,12 @@ class IndexDataHandler:
             self.logger.info(f"开始下载指数数据：{len(symbols)} 个标的，{start_date} 至 {end_date}")
 
             # 使用适配器下载数据
-            result = self.download_service.download_index_data(symbols, start_date, end_date)
+            result = await self.download_service.download_index_data(
+                symbols,
+                start_date,
+                end_date,
+                **kwargs,
+            )
 
             self.logger.info(f"指数数据下载完成: 成功 {result.get('success_count', 0)} 个")
             return result
@@ -107,10 +118,10 @@ class IndexDataHandler:
                 symbols=symbols,
                 start_date=start_date,
                 end_date=end_date,
-                data_type=self.data_type
+                data_type=self.data_type,
             )
 
-            return coverage_result
+            return coverage_result.to_dict()
 
         except Exception as e:
             self.logger.error(f"获取指数数据覆盖状态失败: {e}")
@@ -245,7 +256,8 @@ class IndexDataHandler:
                 "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }
 
-            # 添加每个指数的统计信息            index_summaries = {}
+            # 添加每个指数的统计信息
+            index_summaries: dict[str, dict[str, Any]] = {}
             for asset in major_indices:
                 index_summaries[asset.symbol] = self._get_symbol_data_summary(asset.symbol)
 
@@ -268,28 +280,36 @@ class IndexDataHandler:
             Dict[str, Any]: 验证结果
         """
         try:
-            validation_result = {"is_valid": True, "errors": [], "warnings": []}
+            errors: list[str] = []
+            warnings: list[str] = []
+            validation_result: dict[str, Any] = {
+                "is_valid": True,
+                "errors": errors,
+                "warnings": warnings,
+            }
 
             # 必需字段
             missing_fields = self.required_fields - set(data.columns)
             if missing_fields:
                 validation_result["is_valid"] = False
-                validation_result["errors"].append(f"缺少必需字段: {missing_fields}")
+                errors.append(f"缺少必需字段: {missing_fields}")
 
-            # 检查数据类型            numeric_fields = {"open", "high", "low", "close", "volume"}
+            # 检查数据类型
+            numeric_fields = {"open", "high", "low", "close", "volume"}
             for field in numeric_fields.intersection(data.columns):
                 if not pd.api.types.is_numeric_dtype(data[field]):
-                    validation_result["warnings"].append(f"字段 {field} 不是数值类型")
+                    warnings.append(f"字段 {field} 不是数值类型")
 
             # 检查数据量
             if data.empty:
                 validation_result["is_valid"] = False
-                validation_result["errors"].append("数据为空")
+                errors.append("数据为空")
 
-            # 价格合理性检查            if "high" in data.columns and "low" in data.columns:
+            # 价格合理性检查
+            if "high" in data.columns and "low" in data.columns:
                 invalid_price = data["high"] < data["low"]
                 if invalid_price.any():
-                    validation_result["warnings"].append(
+                    warnings.append(
                         f"发现 {invalid_price.sum()} 行最高价小于最低价"
                     )
 

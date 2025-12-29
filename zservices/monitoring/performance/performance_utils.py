@@ -8,7 +8,7 @@
 """
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
@@ -22,6 +22,16 @@ plt.rcParams["font.sans-serif"] = ["SimHei", "Arial Unicode MS", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
 
+def _coerce_returns_to_float_series(returns: pd.Series) -> "pd.Series[float]":
+    numeric = pd.to_numeric(returns, errors="coerce")
+    if isinstance(numeric, pd.Series):
+        series = numeric
+    else:
+        series = pd.Series(numeric, index=returns.index)
+    series = series.dropna()
+    return cast("pd.Series[float]", series.astype(float))
+
+
 def calculate_performance_metrics(returns: pd.Series) -> dict[str, float]:
     """
     计算性能指标
@@ -31,14 +41,19 @@ def calculate_performance_metrics(returns: pd.Series) -> dict[str, float]:
     Returns:
         性能指标字典
     """
-    if returns.empty:
+    numeric_returns = _coerce_returns_to_float_series(returns)
+    if numeric_returns.empty:
         return {}
-    metrics = {}
+    metrics: dict[str, float] = {}
     try:
         # 基础统计指标
-        metrics["total_return"] = (1 + returns).prod() - 1
-        metrics["annualized_return"] = (1 + returns.mean()) ** 252 - 1
-        metrics["volatility"] = returns.std() * np.sqrt(252)
+        prod_value = cast(float, (1 + numeric_returns).prod())
+        mean_value = cast(float, numeric_returns.mean())
+        std_value = cast(float, numeric_returns.std())
+
+        metrics["total_return"] = prod_value - 1.0
+        metrics["annualized_return"] = (1.0 + mean_value) ** 252 - 1.0
+        metrics["volatility"] = std_value * float(np.sqrt(252))
 
         # 夏普比率调整指标
         if metrics["volatility"] != 0:
@@ -47,16 +62,20 @@ def calculate_performance_metrics(returns: pd.Series) -> dict[str, float]:
             metrics["sharpe_ratio"] = 0.0
 
         # 最大回撤
-        cumulative_returns = (1 + returns).cumprod()
+        cumulative_returns = (1 + numeric_returns).cumprod()
         rolling_max = cumulative_returns.expanding().max()
         drawdown = (cumulative_returns - rolling_max) / rolling_max
-        metrics["max_drawdown"] = drawdown.min()
+        metrics["max_drawdown"] = cast(float, drawdown.min())
 
         # 胜率
-        metrics["win_rate"] = (returns > 0).sum() / len(returns) if len(returns) > 0 else 0
+        metrics["win_rate"] = (
+            float((numeric_returns > 0).sum() / len(numeric_returns))
+            if len(numeric_returns) > 0
+            else 0.0
+        )
 
         # VaR (5%分位数)
-        metrics["var_5pct"] = returns.quantile(0.05)
+        metrics["var_5pct"] = cast(float, numeric_returns.quantile(0.05))
 
     except Exception as e:
         logger.error(f"计算性能指标时出错: {e}")
@@ -163,7 +182,7 @@ def create_performance_report(
     Returns:
         性能报告字典
     """
-    report = {}
+    report: dict[str, Any] = {}
     try:
         # 策略性能指标
         strategy_metrics = calculate_performance_metrics(returns)
@@ -200,8 +219,8 @@ def calculate_beta(returns: pd.Series, benchmark_returns: pd.Series) -> float:
     try:
         if len(returns) != len(benchmark_returns) or len(returns) < 2:
             return 0.0
-        covariance = np.cov(returns, benchmark_returns)[0][1]
-        benchmark_variance = np.var(benchmark_returns)
+        covariance = float(np.cov(returns, benchmark_returns)[0][1])
+        benchmark_variance = float(np.var(benchmark_returns))
         if benchmark_variance == 0:
             return 0.0
         return covariance / benchmark_variance
@@ -223,10 +242,10 @@ def calculate_information_ratio(returns: pd.Series, benchmark_returns: pd.Series
         if len(returns) != len(benchmark_returns) or len(returns) < 2:
             return 0.0
         excess_returns = returns - benchmark_returns
-        tracking_error = excess_returns.std()
+        tracking_error = float(excess_returns.std())
         if tracking_error == 0:
             return 0.0
-        return excess_returns.mean() / tracking_error
+        return float(excess_returns.mean()) / tracking_error
     except Exception as e:
         logger.error(f"计算信息比率时出错: {e}")
         return 0.0
@@ -240,7 +259,7 @@ def analyze_periods(returns: pd.Series) -> dict[str, dict[str, float]]:
     Returns:
         各时间段性能指标
     """
-    periods = {}
+    periods: dict[str, dict[str, float]] = {}
     try:
         if returns.empty:
             return periods
@@ -272,7 +291,7 @@ def format_performance_metrics(metrics: dict[str, float]) -> dict[str, str]:
     Returns:
         格式化后的指标字典
     """
-    formatted = {}
+    formatted: dict[str, str] = {}
     percentage_metrics = [
         "total_return",
         "annualized_return",

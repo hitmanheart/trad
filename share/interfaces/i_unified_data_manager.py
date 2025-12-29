@@ -27,10 +27,15 @@ class IUnifiedDataManager(ABC):
     def get_stock_data(
         self,
         symbol: str,
-        start_date: str | datetime,
-        end_date: str | datetime,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
         frequency: str = "daily",
-        **kwargs,
+        source: str | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        with_indicators: bool = False,
+        indicator_configs: dict[str, Any] | None = None,
+        **kwargs: Any,
     ) -> pd.DataFrame | None:
         """获取股票数据
 
@@ -47,13 +52,31 @@ class IUnifiedDataManager(ABC):
         """
 
     @abstractmethod
+    def load_equity_market_data(
+        self,
+        *,
+        as_of_date: str,
+        universe: list[str],
+        **kwargs: Any,
+    ) -> dict[str, pd.DataFrame | None]:
+        """批量加载权益类行情快照（面向选股/评估等上层场景）。
+
+        语义：
+        - 以 as_of_date 作为快照日期（通常为交易日），对 universe 内股票批量获取当日/区间数据；
+        - 返回 {symbol: DataFrame|None}，调用方自行决定如何处理缺失数据。
+        """
+
+    @abstractmethod
     def get_index_data(
         self,
-        index_code: str,
-        start_date: str | datetime,
-        end_date: str | datetime,
+        symbol: str,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
         frequency: str = "daily",
-        **kwargs,
+        source: str | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        **kwargs: Any,
     ) -> pd.DataFrame | None:
         """获取指数数据
 
@@ -72,12 +95,15 @@ class IUnifiedDataManager(ABC):
     @abstractmethod
     def get_fund_data(
         self,
-        fund_code: str,
-        start_date: str | datetime,
-        end_date: str | datetime,
-        **kwargs,
-    ) -> pd.DataFrame | None:
-        """获取基金数据
+        symbol: str,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        source: str | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+        **kwargs: Any,
+    ) -> dict[str, Any] | None:
+        """获取资金数据（大单、融资融券、大宗交易、外资流向等）
 
         Args:
             fund_code: 基金代码
@@ -95,9 +121,9 @@ class IUnifiedDataManager(ABC):
         self,
         data: pd.DataFrame,
         symbol: str,
-        data_type: str,
-        frequency: str = "daily",
-        **kwargs,
+        data_type: str = "stock",
+        format: str = "parquet",
+        **kwargs: Any,
     ) -> bool:
         """保存数据
 
@@ -114,8 +140,8 @@ class IUnifiedDataManager(ABC):
         """
 
     @abstractmethod
-    def get_data_path(self, symbol: str, data_type: str, frequency: str = "daily") -> Path:
-        """获取数据文件路径
+    def get_data_path(self, data_kind: str, asset_type: str, data_type: str) -> Path:
+        """获取数据目录路径
 
         Args:
             symbol: 代码
@@ -168,8 +194,8 @@ class IUnifiedDataManager(ABC):
     def add_technical_indicators(
         self,
         data: pd.DataFrame,
-        indicators: list[str] | None = None,
-        **kwargs,
+        indicator_configs: dict[str, Any] | None = None,
+        **kwargs: Any,
     ) -> pd.DataFrame:
         """添加技术指标
 

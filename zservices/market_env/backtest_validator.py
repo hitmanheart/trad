@@ -16,7 +16,7 @@ import multiprocessing as mp
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -30,6 +30,24 @@ from zservices.market_env.accuracy_monitor import AccuracyRecord
 from zservices.market_env.model_management import ModelRegistry
 
 logger = logging.getLogger(__name__)
+
+
+class _ErrorPatternStats(TypedDict):
+    count: int
+    avg_confidence: float
+    confidences: list[float]
+
+
+class _CommonErrorEntry(TypedDict):
+    error_pattern: tuple[str, str, str]
+    count: int
+    avg_confidence: float
+    frequency: float
+
+
+class _HourlyRecord(TypedDict):
+    correct: bool
+    confidence: float
 
 
 @dataclass
@@ -259,10 +277,14 @@ class MarketEnvBacktestValidator:
                 {
                     "timestamp": date_range,
                     "actual_environment": np.random.choice(
-                        list(MarketEnvironment), len(date_range)
+                        np.array(list(MarketEnvironment), dtype=object), len(date_range)
                     ),
-                    "actual_trend": np.random.choice(list(TrendDirection), len(date_range)),
-                    "actual_volatility": np.random.choice(list(VolatilityState), len(date_range)),
+                    "actual_trend": np.random.choice(
+                        np.array(list(TrendDirection), dtype=object), len(date_range)
+                    ),
+                    "actual_volatility": np.random.choice(
+                        np.array(list(VolatilityState), dtype=object), len(date_range)
+                    ),
                     # 其他特征数据...
                 }
             )
@@ -487,7 +509,7 @@ class MarketEnvBacktestValidator:
             environment_accuracy=environment_accuracy,
             trend_accuracy=trend_accuracy,
             volatility_accuracy=volatility_accuracy,
-            accuracy_std=accuracy_std,
+            accuracy_std=float(accuracy_std),
             accuracy_confidence_interval=confidence_interval,
             daily_accuracy=daily_accuracies,
             weekly_accuracy=weekly_accuracy,
@@ -502,7 +524,7 @@ class MarketEnvBacktestValidator:
 
     def _calculate_daily_accuracies(self, records: list[AccuracyRecord]) -> dict[str, float]:
         """计算每日准确率"""
-        daily_data = {}
+        daily_data: dict[str, list[float]] = {}
         for record in records:
             date_key = record.timestamp.date().isoformat()
             if date_key not in daily_data:
@@ -515,11 +537,11 @@ class MarketEnvBacktestValidator:
             )
             daily_data[date_key].append(1.0 if correct else 0.0)
 
-        return {date: np.mean(accuracies) for date, accuracies in daily_data.items()}
+        return {date: float(np.mean(accuracies)) for date, accuracies in daily_data.items()}
 
     def _calculate_weekly_accuracies(self, records: list[AccuracyRecord]) -> dict[str, float]:
         """计算每周准确率"""
-        weekly_data = {}
+        weekly_data: dict[str, list[float]] = {}
         for record in records:
             # 获取周的开始日期
             week_start = record.timestamp.date() - timedelta(days=record.timestamp.weekday())
@@ -535,11 +557,11 @@ class MarketEnvBacktestValidator:
             )
             weekly_data[week_key].append(1.0 if correct else 0.0)
 
-        return {week: np.mean(accuracies) for week, accuracies in weekly_data.items()}
+        return {week: float(np.mean(accuracies)) for week, accuracies in weekly_data.items()}
 
     def _calculate_monthly_accuracies(self, records: list[AccuracyRecord]) -> dict[str, float]:
         """计算每月准确率"""
-        monthly_data = {}
+        monthly_data: dict[str, list[float]] = {}
         for record in records:
             month_key = record.timestamp.strftime("%Y-%m")
             if month_key not in monthly_data:
@@ -552,13 +574,13 @@ class MarketEnvBacktestValidator:
             )
             monthly_data[month_key].append(1.0 if correct else 0.0)
 
-        return {month: np.mean(accuracies) for month, accuracies in monthly_data.items()}
+        return {month: float(np.mean(accuracies)) for month, accuracies in monthly_data.items()}
 
     def _calculate_environment_performance(
         self, records: list[AccuracyRecord]
     ) -> dict[str, dict[str, float]]:
         """计算分环境性能"""
-        env_data = {}
+        env_data: dict[str, dict[str, float]] = {}
         for env in MarketEnvironment:
             env_records = [r for r in records if r.actual_environment == env]
             if env_records:
@@ -567,8 +589,8 @@ class MarketEnvBacktestValidator:
                 )
                 env_data[env.value] = {
                     "accuracy": env_correct / len(env_records),
-                    "count": len(env_records),
-                    "avg_confidence": np.mean([r.confidence for r in env_records]),
+                    "count": float(len(env_records)),
+                    "avg_confidence": float(np.mean([r.confidence for r in env_records])),
                 }
         return env_data
 
@@ -584,7 +606,7 @@ class MarketEnvBacktestValidator:
             "very_high": (0.9, 1.0),
         }
 
-        result = {}
+        result: dict[str, dict[str, float]] = {}
         for bucket_name, (min_conf, max_conf) in confidence_buckets.items():
             bucket_records = [r for r in records if min_conf <= r.confidence < max_conf]
 
@@ -601,8 +623,8 @@ class MarketEnvBacktestValidator:
 
                 result[bucket_name] = {
                     "accuracy": correct / len(bucket_records),
-                    "count": len(bucket_records),
-                    "avg_confidence": np.mean([r.confidence for r in bucket_records]),
+                    "count": float(len(bucket_records)),
+                    "avg_confidence": float(np.mean([r.confidence for r in bucket_records])),
                 }
 
         return result
@@ -611,10 +633,7 @@ class MarketEnvBacktestValidator:
         self, records: list[AccuracyRecord]
     ) -> dict[str, dict[str, int]]:
         """计算混淆矩阵"""
-        matrix = {}
-
-        # 环境混淆矩阵
-        env_matrix = {}
+        env_matrix: dict[str, dict[str, int]] = {}
         for actual_env in MarketEnvironment:
             env_matrix[actual_env.value] = {}
             for predicted_env in MarketEnvironment:
@@ -627,13 +646,11 @@ class MarketEnvBacktestValidator:
                     )
                 )
                 env_matrix[actual_env.value][predicted_env.value] = count
-
-        matrix["environment"] = env_matrix
-        return matrix
+        return env_matrix
 
     def _analyze_common_errors(self, records: list[AccuracyRecord]) -> list[dict[str, Any]]:
         """分析常见错误"""
-        error_patterns = {}
+        error_patterns: dict[tuple[str, str, str], _ErrorPatternStats] = {}
 
         for record in records:
             if (
@@ -655,12 +672,12 @@ class MarketEnvBacktestValidator:
                     }
 
                 error_patterns[error_key]["count"] += 1
-                error_patterns[error_key]["confidences"].append(record.confidence)
+                error_patterns[error_key]["confidences"].append(float(record.confidence))
 
         # 计算平均置信度并排序
-        common_errors = []
+        common_errors: list[_CommonErrorEntry] = []
         for error_key, data in error_patterns.items():
-            data["avg_confidence"] = np.mean(data["confidences"])
+            data["avg_confidence"] = float(np.mean(data["confidences"]))
             common_errors.append(
                 {
                     "error_pattern": error_key,
@@ -672,12 +689,12 @@ class MarketEnvBacktestValidator:
 
         # 按频率排序，返回前10个
         common_errors.sort(key=lambda x: x["count"], reverse=True)
-        return common_errors[:10]
+        return [dict(item) for item in common_errors[:10]]
 
     def _calculate_performance_trend(self, records: list[AccuracyRecord]) -> list[dict[str, Any]]:
         """计算性能趋势"""
         # 按小时分组
-        hourly_data = {}
+        hourly_data: dict[datetime, list[_HourlyRecord]] = {}
         for record in records:
             hour_key = record.timestamp.replace(minute=0, second=0, microsecond=0)
             if hour_key not in hourly_data:
@@ -688,12 +705,14 @@ class MarketEnvBacktestValidator:
                 and record.predicted_trend == record.actual_trend
                 and record.predicted_volatility == record.actual_volatility
             )
-            hourly_data[hour_key].append({"correct": correct, "confidence": record.confidence})
+            hourly_data[hour_key].append(
+                {"correct": correct, "confidence": float(record.confidence)}
+            )
 
-        trend_data = []
+        trend_data: list[dict[str, Any]] = []
         for hour, hour_records in sorted(hourly_data.items()):
-            accuracy = np.mean([r["correct"] for r in hour_records])
-            avg_confidence = np.mean([r["confidence"] for r in hour_records])
+            accuracy = float(np.mean([1.0 if r["correct"] else 0.0 for r in hour_records]))
+            avg_confidence = float(np.mean([r["confidence"] for r in hour_records]))
 
             trend_data.append(
                 {

@@ -6,9 +6,8 @@
 from typing import Any
 
 import pandas as pd
-from zcore.market_state.provider import MarketStateProvider
 
-from zcore.mapping.unified_mapper import UnifiedMapper
+from zcore.market_state import MarketStateProvider
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
@@ -21,10 +20,9 @@ class MarketEnvTrader(UnifiedBaseManager):
 
     def __init__(self, config: dict[str, Any] | None = None):
         """初始化市场环境交易员"""
-        super().__init__("market_env_trader", config)
+        super().__init__(name="market_env_trader", config=config)
 
         self.market_state_provider = MarketStateProvider()
-        self.unified_mapper = UnifiedMapper()
 
         self.logger.info("MarketEnvTrader适配器初始化完成")
 
@@ -39,13 +37,8 @@ class MarketEnvTrader(UnifiedBaseManager):
 
         """
         try:
-            # 使用市场状态提供器获取统一状态
-            unified_state = self.market_state_provider.get_current_state(market_data)
-
-            # 转换为市场环境枚举
-            market_env = self.unified_mapper.unified_to_marketenv(unified_state)
-
-            return market_env.value
+            details = self.market_state_provider.get_market_state_with_details(market_data)
+            return str(details.get("unified_state", "stable"))
 
         except Exception as e:
             self.logger.error(f"获取市场环境失败: {e}")

@@ -1,43 +1,102 @@
 from __future__ import annotations
 
 import importlib
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
 
 from zinfra.persistence.structures import MarketData, Portfolio
 
-# 使用importlib延迟导入zservices.orchestration.events以避免架构违规
-try:
-    events_module = importlib.import_module("zservices.orchestration.events")
-    OrderEvent = getattr(events_module, "OrderEvent", None)
-    SignalEvent = getattr(events_module, "SignalEvent", None)
-except ImportError:
-    # 降级处理：创建占位符类
-    class OrderEvent:
-        def __init__(
-            self,
-            strategy_tag=None,
-            symbol=None,
-            order_type=None,
-            quantity=None,
-            direction=None,
-            **kwargs,
-        ):
-            self.strategy_tag = strategy_tag
-            self.symbol = symbol
-            self.order_type = order_type
-            self.quantity = quantity
-            self.direction = direction
-            for k, v in kwargs.items():
-                setattr(self, k, v)
 
-    class SignalEvent:
-        def __init__(self, strategy_tag=None, signal_type=None, **kwargs):
-            self.strategy_tag = strategy_tag
-            self.signal_type = signal_type
-            for k, v in kwargs.items():
-                setattr(self, k, v)
+class OrderEventLike(Protocol):
+    strategy_tag: Any
+    symbol: Any
+    order_type: Any
+    quantity: Any
+    direction: Any
+    price: Any
+    order_id: Any
+    metadata: Any
+
+
+class SignalEventLike(Protocol):
+    strategy_tag: Any
+    symbol: Any
+    signal_type: Any
+
+
+def _load_event_class(module_name: str, attr: str) -> type[Any] | None:
+    try:
+        mod = importlib.import_module(module_name)
+    except Exception:
+        return None
+    obj = getattr(mod, attr, None)
+    return obj if isinstance(obj, type) else None
+
+
+_ORDER_EVENT_CLS: type[Any] | None = (
+    _load_event_class("zservices.orchestration.events", "OrderEvent")
+    or _load_event_class("zservices.events", "OrderEvent")
+)
+_SIGNAL_EVENT_CLS: type[Any] | None = (
+    _load_event_class("zservices.orchestration.events", "SignalEvent")
+    or _load_event_class("zservices.events", "SignalEvent")
+)
+
+
+class _FallbackOrderEvent:
+    def __init__(
+        self,
+        strategy_tag: Any = None,
+        symbol: Any = None,
+        order_type: Any = None,
+        quantity: Any = None,
+        direction: Any = None,
+        price: Any = None,
+        order_id: Any = None,
+        metadata: Any = None,
+        **kwargs: Any,
+    ):
+        self.strategy_tag = strategy_tag
+        self.symbol = symbol
+        self.order_type = order_type
+        self.quantity = quantity
+        self.direction = direction
+        self.price = price
+        self.order_id = order_id
+        self.metadata = metadata if metadata is not None else {}
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+
+class _FallbackSignalEvent:
+    def __init__(
+        self,
+        strategy_tag: Any = None,
+        symbol: Any = None,
+        signal_type: Any = None,
+        **kwargs: Any,
+    ):
+        self.strategy_tag = strategy_tag
+        self.symbol = symbol
+        self.signal_type = signal_type
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+
+def _new_order_event(**kwargs: Any) -> OrderEventLike:
+    if _ORDER_EVENT_CLS is not None:
+        return _ORDER_EVENT_CLS(**kwargs)
+    return _FallbackOrderEvent(**kwargs)
+
+
+def _is_order_event(obj: Any) -> bool:
+    return _ORDER_EVENT_CLS is not None and isinstance(obj, _ORDER_EVENT_CLS)
+
+
+def _is_signal_event(obj: Any) -> bool:
+    return _SIGNAL_EVENT_CLS is not None and isinstance(obj, _SIGNAL_EVENT_CLS)
 
 
 class AbstractPositionSizer:
@@ -52,17 +111,17 @@ class AbstractPositionSizer:
         portfolio: Portfolio,
         order_like,
         market_data: MarketData | None,
-    ) -> OrderEvent | None:
+    ) -> OrderEventLike | None:
         raise NotImplementedError
 
     # 工具: 将 SignalEvent 统一转为 OrderEvent 市价单 数量0, 方向继承信号类型
     @staticmethod
-    def _coerce_to_order(order_like) -> OrderEvent:
-        if isinstance(order_like, OrderEvent):
+    def _coerce_to_order(order_like) -> OrderEventLike:
+        if _is_order_event(order_like):
             return order_like
-        if isinstance(order_like, SignalEvent):
+        if _is_signal_event(order_like) or isinstance(order_like, _FallbackSignalEvent):
             direction = "BUY" if str(order_like.signal_type).upper() in {"BUY", "LONG"} else "SELL"
-            return OrderEvent(
+            return _new_order_event(
                 strategy_tag=order_like.strategy_tag,
                 symbol=order_like.symbol,
                 order_type="MARKET",
@@ -75,7 +134,7 @@ class AbstractPositionSizer:
         raise TypeError("order_like 必须为 OrderEvent 或 SignalEvent")
 
     @staticmethod
-    def _clone_with(order: OrderEvent, **changes) -> OrderEvent:
+    def _clone_with(order: OrderEventLike, **changes) -> OrderEventLike:
         """不使用 dataclasses.replace 在某些情况下克隆 OrderEvent, 适应字段变更.
 
         由于 OrderEvent 定义了自定义 __init__ 且父类包含 type 字段
@@ -92,7 +151,7 @@ class AbstractPositionSizer:
             except Exception:
                 timestamp = None
 
-        return OrderEvent(
+        return _new_order_event(
             strategy_tag=changes.get("strategy_tag", order.strategy_tag),
             symbol=changes.get("symbol", order.symbol),
             order_type=changes.get("order_type", order.order_type),
@@ -118,7 +177,7 @@ class FixedPositionSizer(AbstractPositionSizer):
         portfolio: Portfolio,
         order_like,
         market_data: MarketData | None,
-    ) -> OrderEvent | None:
+    ) -> OrderEventLike | None:
         order = self._coerce_to_order(order_like)
         if self.fixed_quantity <= 0:
             return self._clone_with(order, quantity=0)
@@ -255,13 +314,13 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         if market_data_assets is None:
             market_data_assets = assets
 
-        vols: list[float] = []
+        vols_list: list[float] = []
         for sym in market_data_assets:
             hist = market_data.get_history_for_symbol(sym, dt, self.lookback_days)
             vol = self._calculate_volatility(hist) if hist is not None else np.nan
-            vols.append(vol)
+            vols_list.append(vol)
 
-        vols = np.array(vols, dtype=float)
+        vols = np.array(vols_list, dtype=float)
         # 确保vols是numpy数组且不为空
         if len(vols) == 0:
             return np.array([])
@@ -290,13 +349,18 @@ class RiskParityPositionSizer(AbstractPositionSizer):
             hist = market_data.get_history_for_symbol(symbol, date, 1)
             if hist is None or hist.empty:
                 return None
+            value_any: Any
             if isinstance(hist, pd.DataFrame):
                 if self.price_field in hist.columns:
-                    return float(hist[self.price_field].iloc[-1])
+                    value_any = hist[self.price_field].iloc[-1]
+                    return float(value_any)
                 if "price" in hist.columns:
-                    return float(hist["price"].iloc[-1])
-                return float(hist.iloc[-1, 0])
-            return float(hist.iloc[-1])
+                    value_any = hist["price"].iloc[-1]
+                    return float(value_any)
+                value_any = hist.iloc[-1, 0]
+                return float(value_any)
+            value_any = hist.iloc[-1]
+            return float(value_any)
         except Exception:
             return None
 
@@ -305,7 +369,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         portfolio: Portfolio,
         order_like,
         market_data: MarketData | None,
-    ) -> OrderEvent | None:
+    ) -> OrderEventLike | None:
         """为单个订单计算头寸规模."""
         if market_data is None:
             return None

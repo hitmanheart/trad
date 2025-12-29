@@ -11,7 +11,7 @@
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, TypedDict, cast
 
 from config.unified_config import UnifiedConfigManager
 from zinfra.base.audit import generate_trace_id
@@ -19,6 +19,16 @@ from zinfra.base.audit import generate_trace_id
 # 延迟导入避免循环依赖
 # from zservices.data.data_operation_service import DataOperationService
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+
+
+class _OperationMetrics(TypedDict):
+    total_operations: int
+    successful_operations: int
+    failed_operations: int
+    last_operation_time: str | None
+    average_operation_time: float
+    total_operation_time: float
+    operations_by_type: dict[str, int]
 
 
 class DataOperationServiceAdapter(ServiceGovernanceBase):
@@ -68,7 +78,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         }
 
         # 操作性能监控指标
-        self._metrics = {
+        self._metrics: _OperationMetrics = {
             "total_operations": 0,
             "successful_operations": 0,
             "failed_operations": 0,
@@ -492,7 +502,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             self.audit_exception(exception=e, operation="stop_task_manager")
             raise
 
-    def _update_metrics(self, operation_type: str, success: bool, operation_time: float):
+    def _update_metrics(self, operation_type: str, success: bool, operation_time: float) -> None:
         """更新性能指标
 
         Args:
@@ -503,7 +513,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         """
         self._metrics["total_operations"] += 1
         self._metrics["last_operation_time"] = datetime.now().isoformat()
-        self._metrics["total_operation_time"] += operation_time
+        self._metrics["total_operation_time"] += float(operation_time)
 
         if success:
             self._metrics["successful_operations"] += 1
@@ -511,14 +521,13 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             self._metrics["failed_operations"] += 1
 
         # 更新操作类型统计
-        if operation_type in self._metrics["operations_by_type"]:
-            self._metrics["operations_by_type"][operation_type] += 1
+        self._metrics["operations_by_type"].setdefault(operation_type, 0)
+        self._metrics["operations_by_type"][operation_type] += 1
 
         # 计算平均操作时间
-        if self._metrics["total_operations"] > 0:
-            self._metrics["average_operation_time"] = (
-                self._metrics["total_operation_time"] / self._metrics["total_operations"]
-            )
+        total_ops = self._metrics["total_operations"]
+        if total_ops > 0:
+            self._metrics["average_operation_time"] = self._metrics["total_operation_time"] / total_ops
 
     def get_metrics(self) -> dict[str, Any]:
         """获取服务性能指标
@@ -527,7 +536,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             性能指标字典
 
         """
-        return self._metrics.copy()
+        return cast(dict[str, Any], self._metrics.copy())
 
     def shutdown(self):
         """关闭服务"""

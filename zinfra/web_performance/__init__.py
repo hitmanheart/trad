@@ -38,18 +38,19 @@ def get_unified_refresh_manager(config: dict[str, Any] | None = None) -> Any:
     return UnifiedRefreshManager(config=config)
 
 
-def get_unified_cache_engine(config: dict[str, Any] | None = None) -> Any:
-    """Return UnifiedCacheEngine instance (lazy import)."""
-    from .unified_cache_engine.unified_cache_engine import UnifiedCacheEngine
+def get_unified_cache_engine() -> Any:
+    """Return UnifiedCacheEngine singleton (lazy import)."""
+    from .unified_cache_engine.unified_cache_engine import (
+        get_unified_cache_engine as _get_unified_cache_engine,
+    )
 
-    return UnifiedCacheEngine(config=config)
+    return _get_unified_cache_engine()
 
 
-def get_unified_optimization_engine(config: dict[str, Any] | None = None) -> Any:
-    """Return UnifiedOptimizationEngine instance (lazy import).
+def get_unified_optimization_engine() -> Any:
+    """Return UnifiedOptimizationEngine singleton (lazy import)."""
+    from .optimization_engine.unified_optimization_engine import (
+        get_unified_optimization_engine as _get_unified_optimization_engine,
+    )
 
-    Note: This may require optional dependencies (e.g., UI libraries).
-    """
-    from .optimization_engine.unified_optimization_engine import UnifiedOptimizationEngine
-
-    return UnifiedOptimizationEngine(config=config)
+    return _get_unified_optimization_engine()

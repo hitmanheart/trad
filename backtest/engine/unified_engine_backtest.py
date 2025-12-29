@@ -18,9 +18,12 @@ import pandas as pd
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
 # 适配当前项目架构的导入路径
+_UNIFIED_COMPONENTS_AVAILABLE = False
 try:
     from strategies.ai_traders.model_persistence_manager import ModelPersistenceManager
-    from strategies.ai_traders.unified_training_coordinator import UnifiedTrainingCoordinator
+    from strategies.ai_traders.unified_training_coordinator import (
+        UnifiedTrainingCoordinator,
+    )
     from strategies.ai_traders.unified_training_engine import (
         TrainingConfig,
         UnifiedTrainingEngine,
@@ -31,13 +34,8 @@ try:
     )
 except ImportError as e:
     logging.warning(f"无法导入统一训练引擎组件: {e}")
-    # 提供兜底实现
-    UnifiedTrainingEngine = None
-    UnifiedTrainingCoordinator = None
-    UnifiedTrainingEvaluator = None
-    ModelPersistenceManager = None
-    TrainingConfig = None
-    EvaluationConfig = None
+else:
+    _UNIFIED_COMPONENTS_AVAILABLE = True
 
 # 配置日志
 logging.basicConfig(
@@ -61,12 +59,7 @@ class UnifiedEngineBacktester:
         os.makedirs(results_dir, exist_ok=True)
 
         # 检查依赖组件是否可用
-        if not all([
-            UnifiedTrainingEngine,
-            UnifiedTrainingCoordinator,
-            UnifiedTrainingEvaluator,
-            ModelPersistenceManager,
-        ]):
+        if not _UNIFIED_COMPONENTS_AVAILABLE:
             logger.warning("部分统一训练引擎组件不可用，回测功能可能受限")
             self.components_available = False
         else:
@@ -79,7 +72,7 @@ class UnifiedEngineBacktester:
             self.model_manager = "mock_model_manager"
 
         # 回测结果
-        self.backtest_results = {}
+        self.backtest_results: dict[str, Any] = {}
 
         logger.info("统一训练引擎回测器初始化完成 - 两层架构")
 
@@ -105,7 +98,7 @@ class UnifiedEngineBacktester:
         logger.info("开始综合回测")
 
         # 初始化回测摘要
-        backtest_summary = {
+        backtest_summary: dict[str, Any] = {
             "start_time": datetime.datetime.now(),
             "tests_run": 0,
             "tests_passed": 0,
@@ -157,7 +150,8 @@ class UnifiedEngineBacktester:
         ).total_seconds()
         backtest_summary["success_rate"] = (
             backtest_summary["tests_passed"] / backtest_summary["tests_run"]
-            if backtest_summary["tests_run"] > 0 else 0
+            if backtest_summary["tests_run"] > 0
+            else 0
         )
 
         # 生成建议
@@ -182,12 +176,7 @@ class UnifiedEngineBacktester:
             if engine is None:
                 return {"success": False, "error": "统一训练引擎初始化失败"}
 
-            # 测试基本配置（使用模拟配置）
-            if TrainingConfig:
-                try:
-                    pass  # 保留try块结构但移除未使用的变量
-                except Exception as e:
-                    logger.warning(f"无法创建真实配置，使用模拟配置: {e}")
+            # 配置创建在本脚本中使用模拟实现（不实例化真实配置对象）
 
             # 测试数据生成
             mock_data = self._generate_mock_training_data()
@@ -282,12 +271,7 @@ class UnifiedEngineBacktester:
             if evaluator is None:
                 return {"success": False, "error": "统一评估器初始化失败"}
 
-            # 测试评估配置（使用模拟配置）
-            if EvaluationConfig:
-                try:
-                    pass  # 保留try块结构但移除未使用的变量
-                except Exception as e:
-                    logger.warning(f"无法创建真实评估配置，使用模拟配置: {e}")
+            # 评估配置在本脚本中使用模拟实现（不实例化真实配置对象）
 
             return {
                 "success": True,
@@ -328,8 +312,10 @@ class UnifiedEngineBacktester:
             improvements = {}
             for metric in baseline_metrics:
                 improvement = (
-                    current_metrics[metric] - baseline_metrics[metric]
-                ) / baseline_metrics[metric] * 100
+                    (current_metrics[metric] - baseline_metrics[metric])
+                    / baseline_metrics[metric]
+                    * 100
+                )
                 improvements[metric] = improvement
 
             return {
@@ -404,22 +390,20 @@ class UnifiedEngineBacktester:
             # 生成模拟的市场数据
             np.random.seed(42)  # 固定随机种子以确保可重现性
 
+            open_prices = 100 + np.cumsum(np.random.randn(n_samples) * 0.5)
+            daily_ranges = np.abs(np.random.randn(n_samples) * 2)
+            high_prices = open_prices + daily_ranges
+            low_prices = open_prices - daily_ranges
+            close_prices = open_prices + (np.random.randn(n_samples) * 1)
+
             data = {
                 "date": dates,
-                "open": 100 + np.cumsum(np.random.randn(n_samples) * 0.5),
-                "high": 0,
-                "low": 0,
-                "close": 0,
+                "open": open_prices,
+                "high": high_prices,
+                "low": low_prices,
+                "close": close_prices,
                 "volume": np.random.randint(1000000, 10000000, n_samples),
             }
-
-            # 计算high, low, close
-            for i in range(n_samples):
-                base_price = data["open"][i]
-                daily_range = abs(np.random.randn() * 2)
-                data["high"][i] = base_price + daily_range
-                data["low"][i] = base_price - daily_range
-                data["close"][i] = base_price + np.random.randn() * 1
 
             df = pd.DataFrame(data)
             return df

@@ -150,7 +150,7 @@ class TrainingPipelineExecutor:
                 error_message=error_msg,
                 model=None,
                 metrics={},
-                training_history={},
+                history={},
             )
 
     def get_task_status(self, task_id: str) -> TrainingTaskResult | None:
@@ -195,7 +195,7 @@ class TrainingOrchestrator(ServiceGovernanceBase):
         trader_type: str,
         engine: UnifiedTrainingEngine,
         config: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> bool:
         """注册训练引擎
 
         Args:
@@ -295,7 +295,7 @@ class TrainingOrchestrator(ServiceGovernanceBase):
                 error_message=error_msg,
                 model=None,
                 metrics={},
-                training_history={},
+                history={},
             )
 
     async def execute_async_training(self, trader_type: str, **kwargs) -> TrainingResult:
@@ -312,6 +312,8 @@ class TrainingOrchestrator(ServiceGovernanceBase):
         for item in training_configs:
             if isinstance(item, dict):
                 trader_type = item.get("trader_type")
+                if not isinstance(trader_type, str) or not trader_type:
+                    raise ValueError("batch_training: trader_type must be a non-empty str")
                 cfg = item.get("config")
                 data = item.get("data")
                 extra = dict(item.get("kwargs") or {})
@@ -324,6 +326,8 @@ class TrainingOrchestrator(ServiceGovernanceBase):
 
             # Fallback for legacy config objects (best-effort)
             trader_type = getattr(item, "trader_type", None)
+            if not isinstance(trader_type, str) or not trader_type:
+                raise ValueError("batch_training: legacy item.trader_type must be a non-empty str")
             config_params = getattr(item, "config_params", None)
             kwargs = dict(config_params) if isinstance(config_params, dict) else {}
             results.append(self.execute_training_pipeline(trader_type, **kwargs))
@@ -352,7 +356,7 @@ class TrainingOrchestrator(ServiceGovernanceBase):
                 error_message=error_msg,
                 model=None,
                 metrics={},
-                training_history={},
+                history={},
             )
 
     def get_registered_engines(self) -> dict[str, UnifiedTrainingEngine]:

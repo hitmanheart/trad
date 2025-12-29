@@ -546,7 +546,40 @@ class CacheStrategyManager:
 
     def get_strategy(self, name: str) -> CacheStrategy | None:
         """获取缓存策略"""
-        return self._strategies.get(name)
+        with self._lock:
+            if name in self._strategies:
+                return self._strategies[name]
+
+            # 未命中的策略自动回退为 default 模板，保证调用方始终得到有效策略
+            base = self._strategies.get("default")
+            try:
+                if base:
+                    new_strategy = CacheStrategy(
+                        name=name,
+                        ttl_seconds=base.ttl_seconds,
+                        level=base.level,
+                        priority=base.priority,
+                        max_size=base.max_size,
+                        eviction_policy=base.eviction_policy,
+                        compression=base.compression,
+                        serialization=base.serialization,
+                        tags=[*base.tags, "auto-generated"],
+                        description=f"auto-generated from default for {name}",
+                    )
+                else:
+                    new_strategy = CacheStrategy(
+                        name=name,
+                        ttl_seconds=3600,
+                        level=CacheLevel.MEMORY_ONLY,
+                        priority=CachePriority.MEDIUM,
+                        max_size=1000,
+                    )
+                self._strategies[name] = new_strategy
+                self.logger.info(f"自动创建缓存策略: {name}")
+                return new_strategy
+            except Exception as exc:  # noqa: BLE001
+                self.logger.error(f"创建默认缓存策略失败 {name}: {exc}")
+                return None
 
     def list_strategies(self) -> list[str]:
         """列出所有策略名称"""

@@ -5,11 +5,19 @@ frequency, initial capital, and trading costs.
 """
 
 import logging
+from collections.abc import Callable
+from typing import Any, TypedDict
 
 import pandas as pd
 import streamlit as st
 
 logger = logging.getLogger(__name__)
+
+
+class _BacktestButtonConfig(TypedDict):
+    label: str
+    type: str
+    action: Callable[[], None]
 
 
 class BacktestParamsRenderer:
@@ -20,9 +28,9 @@ class BacktestParamsRenderer:
 
     def render(
         self,
-        start_backtest_callback: callable,
-        pause_backtest_callback: callable,
-        stop_backtest_callback: callable,
+        start_backtest_callback: Callable[[], None],
+        pause_backtest_callback: Callable[[], None],
+        stop_backtest_callback: Callable[[], None],
     ) -> None:
         """Render backtest parameters UI
 
@@ -66,26 +74,24 @@ class BacktestParamsRenderer:
 
     def _render_date_range(self) -> None:
         """Render date range selection"""
-        date_range_config = {
-            "num_columns": 2,
-            "components": [
-                {
-                    "type": "date_input",
-                    "label": "开始日期",
-                    "value": pd.to_datetime("2023-01-01"),
-                    "help": "回测开始日期",
-                },
-                {
-                    "type": "date_input",
-                    "label": "结束日期",
-                    "value": pd.to_datetime("2023-12-31"),
-                    "help": "回测结束日期",
-                },
-            ],
-        }
+        num_columns = 2
+        components: list[dict[str, Any]] = [
+            {
+                "type": "date_input",
+                "label": "开始日期",
+                "value": pd.to_datetime("2023-01-01"),
+                "help": "回测开始日期",
+            },
+            {
+                "type": "date_input",
+                "label": "结束日期",
+                "value": pd.to_datetime("2023-12-31"),
+                "help": "回测结束日期",
+            },
+        ]
 
-        date_cols = st.columns(date_range_config["num_columns"])
-        for idx, component in enumerate(date_range_config["components"]):
+        date_cols = st.columns(num_columns)
+        for idx, component in enumerate(components):
             with date_cols[idx]:
                 _ = st.date_input(
                     component["label"],
@@ -96,42 +102,40 @@ class BacktestParamsRenderer:
     def _render_trading_costs(self) -> None:
         """Render trading costs configuration"""
         with st.expander("💰 交易成本设置"):
-            cost_config = {
-                "num_columns": 2,
-                "components": [
-                    {
-                        "type": "number_input",
-                        "label": "佣金费率",
-                        "min_value": 0.0,
-                        "max_value": 0.1,
-                        "value": 0.001,
-                        "step": 0.0001,
-                        "help": "交易佣金费率",
-                    },
-                    {
-                        "type": "number_input",
-                        "label": "滑点",
-                        "min_value": 0.0,
-                        "max_value": 0.1,
-                        "value": 0.002,
-                        "step": 0.0001,
-                        "help": "交易滑点比例",
-                    },
-                    {
-                        "type": "number_input",
-                        "label": "税率",
-                        "min_value": 0.0,
-                        "max_value": 0.1,
-                        "value": 0.001,
-                        "step": 0.0001,
-                        "help": "交易税率",
-                    },
-                ],
-            }
+            num_columns = 2
+            components: list[dict[str, Any]] = [
+                {
+                    "type": "number_input",
+                    "label": "佣金费率",
+                    "min_value": 0.0,
+                    "max_value": 0.1,
+                    "value": 0.001,
+                    "step": 0.0001,
+                    "help": "交易佣金费率",
+                },
+                {
+                    "type": "number_input",
+                    "label": "滑点",
+                    "min_value": 0.0,
+                    "max_value": 0.1,
+                    "value": 0.002,
+                    "step": 0.0001,
+                    "help": "交易滑点比例",
+                },
+                {
+                    "type": "number_input",
+                    "label": "税率",
+                    "min_value": 0.0,
+                    "max_value": 0.1,
+                    "value": 0.001,
+                    "step": 0.0001,
+                    "help": "交易税率",
+                },
+            ]
 
-            cost_cols = st.columns(cost_config["num_columns"])
-            for idx, component in enumerate(cost_config["components"]):
-                col = cost_cols[idx % cost_config["num_columns"]]
+            cost_cols = st.columns(num_columns)
+            for idx, component in enumerate(components):
+                col = cost_cols[idx % num_columns]
                 with col:
                     _ = st.number_input(
                         component["label"],
@@ -144,34 +148,32 @@ class BacktestParamsRenderer:
 
     def _render_execution_controls(
         self,
-        start_callback: callable,
-        pause_callback: callable,
-        stop_callback: callable,
+        start_callback: Callable[[], None],
+        pause_callback: Callable[[], None],
+        stop_callback: Callable[[], None],
     ) -> None:
         """Render backtest execution controls"""
-        backtest_control_config = {
-            "num_columns": 3,
-            "buttons": [
-                {
-                    "label": "▶️ 开始回测",
-                    "type": "primary",
-                    "action": start_callback,
-                },
-                {
-                    "label": "⏸️ 暂停回测",
-                    "type": "secondary",
-                    "action": pause_callback,
-                },
-                {
-                    "label": "⏹️ 停止回测",
-                    "type": "secondary",
-                    "action": stop_callback,
-                },
-            ],
-        }
+        num_columns = 3
+        buttons: list[_BacktestButtonConfig] = [
+            {
+                "label": "▶️ 开始回测",
+                "type": "primary",
+                "action": start_callback,
+            },
+            {
+                "label": "⏸️ 暂停回测",
+                "type": "secondary",
+                "action": pause_callback,
+            },
+            {
+                "label": "⏹️ 停止回测",
+                "type": "secondary",
+                "action": stop_callback,
+            },
+        ]
 
-        control_cols = st.columns(backtest_control_config["num_columns"])
-        for idx, button_config in enumerate(backtest_control_config["buttons"]):
+        control_cols = st.columns(num_columns)
+        for idx, button_config in enumerate(buttons):
             with control_cols[idx]:
                 button_type = button_config.get("type")
                 if button_type == "primary":

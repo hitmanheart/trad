@@ -8,9 +8,12 @@ import hashlib
 import json
 import os
 import pickle
+from collections.abc import Callable
+from dataclasses import asdict, is_dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
+import numpy as np
 import pandas as pd
 
 from share.interfaces import ICacheManager, IDataManager, IIndicatorCalculator
@@ -30,7 +33,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
     def __init__(
         self,
-        base_calculator: IIndicatorCalculator | None = None,
+        base_calculator: TechnicalIndicatorCalculator | None = None,
         cache_manager: ICacheManager | None = None,
         cache_ttl: int = 3600,  # 缓存1小时
         enable_cache: bool = True,
@@ -44,13 +47,20 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             enable_cache: 是否启用缓存
 
         """
-        self._base_calculator = base_calculator or TechnicalIndicatorCalculator()
+        self._base_calculator: TechnicalIndicatorCalculator = (
+            base_calculator or TechnicalIndicatorCalculator()
+        )
         self._cache_manager = cache_manager
         self.cache_ttl = cache_ttl
         self.enable_cache = enable_cache
 
-        # 缓存统计
-        self._cache_stats = {"hits": 0, "misses": 0, "errors": 0, "total_requests": 0}
+        # 缓存统计（仅保存计数；比率在 get_cache_stats 动态计算）
+        self._cache_stats: dict[str, int] = {
+            "hits": 0,
+            "misses": 0,
+            "errors": 0,
+            "total_requests": 0,
+        }
 
         # 如果没有外部缓存管理器, 使用简单的文件缓存
         if self.enable_cache and not self._cache_manager:
@@ -70,6 +80,136 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         """设置数据管理器实例"""
         if hasattr(self._base_calculator, "set_data_manager"):
             self._base_calculator.set_data_manager(data_manager)
+
+    def calculate_sma(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        period: int,
+        **kwargs: Any,
+    ) -> pd.Series | np.ndarray:
+        return self._base_calculator.calculate_sma(data, period, **kwargs)
+
+    def calculate_ema(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        period: int,
+        alpha: float | None = None,
+        **kwargs: Any,
+    ) -> pd.Series | np.ndarray:
+        return self._base_calculator.calculate_ema(
+            data,
+            period,
+            alpha=alpha,
+            **kwargs,
+        )
+
+    def calculate_rsi(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        period: int = 14,
+        **kwargs: Any,
+    ) -> pd.Series | np.ndarray:
+        return self._base_calculator.calculate_rsi(data, period=period, **kwargs)
+
+    def calculate_macd(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        fast_period: int = 12,
+        slow_period: int = 26,
+        signal_period: int = 9,
+        **kwargs: Any,
+    ) -> dict[str, pd.Series | np.ndarray]:
+        return self._base_calculator.calculate_macd(
+            data,
+            fast_period=fast_period,
+            slow_period=slow_period,
+            signal_period=signal_period,
+            **kwargs,
+        )
+
+    def calculate_bollinger_bands(
+        self,
+        data: pd.Series | np.ndarray | list[float],
+        period: int = 20,
+        std_dev: float = 2.0,
+        **kwargs: Any,
+    ) -> dict[str, pd.Series | np.ndarray]:
+        return self._base_calculator.calculate_bollinger_bands(
+            data,
+            period=period,
+            std_dev=std_dev,
+            **kwargs,
+        )
+
+    def calculate_atr(
+        self,
+        high: pd.Series | np.ndarray | list[float],
+        low: pd.Series | np.ndarray | list[float],
+        close: pd.Series | np.ndarray | list[float],
+        period: int = 14,
+        **kwargs: Any,
+    ) -> pd.Series | np.ndarray:
+        return self._base_calculator.calculate_atr(
+            high,
+            low,
+            close,
+            period=period,
+            **kwargs,
+        )
+
+    def calculate_kdj(
+        self,
+        high: pd.Series | np.ndarray | list[float],
+        low: pd.Series | np.ndarray | list[float],
+        close: pd.Series | np.ndarray | list[float],
+        k_period: int = 9,
+        d_period: int = 3,
+        j_period: int = 3,
+        **kwargs: Any,
+    ) -> dict[str, pd.Series | np.ndarray]:
+        return self._base_calculator.calculate_kdj(
+            high,
+            low,
+            close,
+            k_period=k_period,
+            d_period=d_period,
+            j_period=j_period,
+            **kwargs,
+        )
+
+    def calculate_custom_indicator(
+        self,
+        indicator_name: str,
+        data: dict[str, Any],
+        params: dict[str, Any],
+        **kwargs: Any,
+    ) -> Any:
+        return self._base_calculator.calculate_custom_indicator(
+            indicator_name,
+            data=data,
+            params=params,
+            **kwargs,
+        )
+
+    def batch_calculate(
+        self,
+        indicators: list[str],
+        data: dict[str, Any],
+        params: dict[str, dict[str, Any]],
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return self._base_calculator.batch_calculate(
+            indicators,
+            data=data,
+            params=params,
+            **kwargs,
+        )
+
+    def get_supported_indicators(self) -> list[str]:
+        return self._base_calculator.get_supported_indicators()
+
+    def validate_data(self, data: Any, indicator_type: str = "stock") -> bool:
+        return self._base_calculator.validate_data(data, indicator_type=indicator_type)
 
     def calculate_single_indicator(
         self,
@@ -202,17 +342,18 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             if symbol:
                 # 清除特定股票的缓存
                 pattern = f"indicator:{symbol}:*"
-                self._cache_manager.delete_by_pattern(pattern)
+                self._cache_manager.clear(pattern)
             else:
                 # 清除所有指标缓存
                 pattern = "indicator:*"
-                self._cache_manager.delete_by_pattern(pattern)
+                self._cache_manager.clear(pattern)
         else:
             # 使用文件缓存的清理逻辑
             self._clear_file_cache(symbol)
 
         # 重置统计信息
-        self._cache_stats = {"hits": 0, "misses": 0, "errors": 0, "total_requests": 0}
+        for key in ("hits", "misses", "errors", "total_requests"):
+            self._cache_stats[key] = 0
 
     def calculate_indicator(
         self,
@@ -231,7 +372,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             包含指标列的DataFrame
 
         """
-        config = {"name": indicator_name, "parameters": params}
+        config = {"name": indicator_name, "params": params}
         return self.calculate_single_indicator(data, config)
 
     def calculate_indicators(
@@ -278,7 +419,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def register_indicator(
         self,
         name: str,
-        calculator_func: callable,
+        calculator_func: Callable[..., Any],
         description: str = "",
         default_params: dict[str, Any] | None = None,
     ) -> bool:
@@ -321,7 +462,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             缓存统计信息字典
 
         """
-        stats = self._cache_stats.copy()
+        stats: dict[str, Any] = dict(self._cache_stats)
 
         # 计算命中率
         total = stats["total_requests"]
@@ -336,8 +477,13 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
         # 添加缓存管理器统计信息
         if self._cache_manager:
-            cache_stats = self._cache_manager.get_stats()
-            stats.update(cache_stats)
+            cache_stats_any: Any = self._cache_manager.get_stats()
+            if is_dataclass(cache_stats_any):
+                stats["cache_manager_stats"] = asdict(cast(Any, cache_stats_any))
+            elif isinstance(cache_stats_any, dict):
+                stats["cache_manager_stats"] = cache_stats_any
+            else:
+                stats["cache_manager_stats"] = {"value": cache_stats_any}
 
         return stats
 
@@ -353,13 +499,16 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
         """
         # 使用数据的哈希值和配置参数生成缓存键
-        data_hash = hashlib.sha256(pd.util.hash_pandas_object(data, index=True).values).hexdigest()[
-            :16
-        ]
+        hashed = pd.util.hash_pandas_object(data, index=True).to_numpy()
+        data_hash = hashlib.sha256(hashed.tobytes()).hexdigest()[:16]
 
+        params = config.get("params")
+        if params is None:
+            params = config.get("parameters", {})
         config_str = json.dumps(
-            {"name": config["name"], "parameters": config.get("parameters", {})},
+            {"name": config["name"], "params": params},
             sort_keys=True,
+            default=str,
         )
 
         config_hash = hashlib.sha256(config_str.encode()).hexdigest()[:16]
@@ -379,8 +528,13 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         try:
             if self._cache_manager:
                 cached_data = self._cache_manager.get(cache_key)
-                if cached_data:
+                if cached_data is None:
+                    return None
+                if isinstance(cached_data, (bytes, bytearray)):
                     return pickle.loads(cached_data)
+                if isinstance(cached_data, pd.DataFrame):
+                    return cached_data
+                return None
             else:
                 return self._get_from_file_cache(cache_key)
         except Exception as e:
