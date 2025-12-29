@@ -76,9 +76,6 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "evolution_monitoring", "zui.pages.page_renders", "render_evolution_monitoring"
         )
         self._register_lazy_page(
-            "opponent_analyzer", "zui.pages.page_renders", "render_opponent_analyzer_dashboard"
-        )
-        self._register_lazy_page(
             "system_introspection", "zui.pages.page_renders", "render_system_introspection_page"
         )
         # 新增: 交易计划页面
@@ -91,8 +88,8 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
         Args:
             page_key: Page identifier key
-            module_path: Python module path (e.g., 'zui.pages.dashboard_page')
-            func_name: Function name to import (e.g., 'render_dashboard')
+            module_path: Python module path (e.g., 'zui.pages.page_renders')
+            func_name: Function name to import (e.g., 'render_system_overview')
         """
 
         def lazy_loader():
@@ -252,34 +249,43 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
     def get_available_pages(self) -> dict[str, Any]:
         """Get available pages"""
         return {
-            "data_management": {"title": "Data Management", "icon": "📊"},
-            "stock_pool_stats": {"title": "Stock Pool Stats", "icon": "📈"},
-            "news_policy_training": {"title": "News Policy Training", "icon": "📰"},
-            "backtest_training": {"title": "Backtest Training Center", "icon": "🔬"},
-            "system_overview": {"title": "System Overview", "icon": "🖥️"},
-            "background_service": {"title": "Background Service Management", "icon": "⚙️"},
-            "alert_center": {"title": "Alert Center", "icon": "🔔"},
-            "evolution_monitoring": {"title": "Evolution Monitoring Dashboard", "icon": "🧬"},
-            "opponent_analyzer": {"title": "Opponent Analyzer", "icon": "🎯"},
-            "system_introspection": {"title": "System Introspection", "icon": "🔍"},
-            "trading_plan": {"title": "Trading Plan", "icon": "📋"},
+            # 交易业务
+            "trading_plan": {"title": "交易计划", "icon": "📋", "category": "交易"},
+            # 数据
+            "data_management": {"title": "数据管理", "icon": "📊", "category": "数据"},
+            "stock_pool_stats": {"title": "股票池统计", "icon": "📈", "category": "数据"},
+            # 训练 / 分析
+            "news_policy_training": {"title": "新闻/政策训练", "icon": "📰", "category": "训练"},
+            "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "训练"},
+            "evolution_monitoring": {"title": "进化监控", "icon": "🧬", "category": "训练"},
+            # 系统工具
+            "system_overview": {"title": "系统概览", "icon": "🖥️", "category": "系统工具"},
+            "background_service": {"title": "后台服务", "icon": "⚙️", "category": "系统工具"},
+            "system_introspection": {"title": "系统内省", "icon": "🔍", "category": "系统工具"},
+            "alert_center": {"title": "告警中心", "icon": "🔔", "category": "系统工具"},
         }
 
     def render_navigation(self) -> None:
         """Render navigation"""
         available_pages = self.get_available_pages()
         with st.sidebar:
-            st.markdown("## Navigation")
-            for page_key, page_info in available_pages.items():
-                if st.button(
-                    f"{page_info['icon']} {page_info['title']}",
-                    key=f"nav_{page_key}",
-                    use_container_width=True,
-                    type="primary" if page_key == self.get_current_page() else "secondary",
-                ):
-                    self.set_current_page(page_key)
+            st.markdown("## 导航")
+            current = self.get_current_page()
+            categories_order = ["交易", "数据", "训练", "系统工具"]
+            for category in categories_order:
+                st.markdown(f"### {category}")
+                for page_key, page_info in available_pages.items():
+                    if page_info.get("category") != category:
+                        continue
+                    if st.button(
+                        f"{page_info['icon']} {page_info['title']}",
+                        key=f"nav_{page_key}",
+                        use_container_width=True,
+                        type="primary" if page_key == current else "secondary",
+                    ):
+                        self.set_current_page(page_key)
             st.markdown("---")
-            st.caption("Click to switch pages")
+            st.caption("点击切换页面")
 
     def set_current_page(self, page_key: str) -> None:
         """Set current page"""
@@ -292,12 +298,12 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
     def get_current_page(self) -> str:
         """Get current page"""
-        default_page = "data_management"
+        default_page = "trading_plan"
         requested = st.session_state.get("current_page", default_page)
         if requested in self._pages:
             return requested
 
-        # 兼容旧 session_state（例如历史保存了 "dashboard"）
+        # 兼容旧 session_state（例如历史保存了已删除的页面 key）
         st.session_state.current_page = default_page
         return default_page
 

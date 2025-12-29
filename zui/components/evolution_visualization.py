@@ -4,8 +4,6 @@
 支持多种图表类型和交互式展示。
 """
 
-import random
-from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np

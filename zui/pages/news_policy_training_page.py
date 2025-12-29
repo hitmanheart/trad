@@ -1,6 +1,5 @@
 from typing import Any, cast
 
-import pandas as pd
 import streamlit as st
 
 from zinfra.logging import get_logger

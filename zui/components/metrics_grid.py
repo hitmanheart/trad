@@ -203,7 +203,6 @@ class MetricsGrid:
 
         # Calculate deltas and prepare metrics data
         metrics_data: list[dict[str, Any]] = []
-        deltas: list[float | int | None] = []  # placeholder for comparison grid
         for current, previous in zip(current_metrics, previous_metrics, strict=False):
             current_value = current.get("value", 0)
             previous_value = previous.get("value", 0)

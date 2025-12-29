@@ -1,5 +1,5 @@
 [tool.ruff]
-line-length = 100
+line-length = 200
 target-version = "py310"
 fix = true
 exclude = [
@@ -44,7 +44,7 @@ exclude = [
 [tool.ruff.lint]
 # 选择要启用的规则
 select = ["E", "F", "B", "I", "UP"]
-ignore = ["F821"]                   # 忽略类型注解中的前向引用
+ignore = ["F821", "E402"]           # 忽略类型注解中的前向引用；临时忽略导入位置风格问题
 
 # 针对特定文件类型的忽略规则
 [tool.ruff.lint.per-file-ignores]

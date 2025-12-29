@@ -8,11 +8,9 @@
 - 增强版可视化功能（适应度趋势、部落对比、收敛分析、多样性追踪）
 """
 
-import pandas as pd
-import plotly.express as px
-import plotly.graph_objects as go
-import streamlit as st
 from typing import Any
+
+import streamlit as st
 
 from share.contracts.evolution_monitoring_contracts import (
     EvolutionTimeRange,
@@ -73,12 +71,42 @@ class EvolutionMonitoringPage(ZBasePage):
     def render_content(self) -> None:
         """渲染进化监控页面"""
         st.markdown("---")
+
+        # Readiness Gate Lite：依赖未就绪时只显示空态，避免误导
+        try:
+            from zui.components.readiness_gate import ReadinessCheck, render_readiness_gate
+
+            ok = render_readiness_gate(
+                [
+                    ReadinessCheck(
+                        name="evolution_monitor 已接入",
+                        ok=self.evolution_monitor is not None,
+                        hint="请先启动/注册 evolution_monitor",
+                    ),
+                    ReadinessCheck(
+                        name="增强可视化组件可用",
+                        ok=bool(self.visualization_enhanced),
+                        hint="需安装并可导入增强可视化组件",
+                    ),
+                ],
+                title="就绪检查",
+                expanded=True,
+                block_on_fail=True,
+            )
+            if not ok:
+                return
+        except Exception:
+            # 就绪检查本身失败时，不做演示兜底；保持原有防御逻辑
+            pass
+
         # 根据增强功能可用性选择渲染模式
         if self.enhanced_features_available and self.visualization_enhanced:
             self._render_enhanced_tabs()
-        else:
-            st.error("⚠️ 增强进化监控不可用，且已移除演示/模拟数据。请先启动/接入 evolution_monitor 与可视化组件。")
             return
+
+        st.warning("增强进化监控不可用（已移除演示/模拟数据）。")
+        st.caption("请先接入 evolution_monitor 与可视化组件后再使用此页面。")
+        return
 
     def _render_enhanced_tabs(self) -> None:
         """渲染增强版标签页"""
@@ -125,8 +153,8 @@ class EvolutionMonitoringPage(ZBasePage):
             self._render_trend_analysis()
 
     def _render_overview_dashboard(self) -> None:
-        """渲染概览仪表盘，使用现有数据源"""
-        st.subheader("📊 进化概览仪表盘")
+        """渲染概览面板，使用现有数据源（只展示真实可追溯信息）"""
+        st.subheader("📊 进化概览面板")
 
         if not self.evolution_monitor:
             st.error("⚠️ 进化监控器未初始化，无法展示进化数据。请先启动/接入 evolution_monitor。")
@@ -168,8 +196,8 @@ class EvolutionMonitoringPage(ZBasePage):
                 st.info("📈 进化趋势图需要历史数据支持")
 
         except Exception as e:
-            logger.error(f"概览仪表盘渲染失败: {e}")
-            st.error(f"概览仪表盘渲染失败: {e}")
+            logger.error(f"概览面板渲染失败: {e}")
+            st.error(f"概览面板渲染失败: {e}")
 
     def _render_fitness_trends(self) -> None:
         """渲染适应度趋势，集成现有监控数据"""

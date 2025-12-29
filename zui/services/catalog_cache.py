@@ -29,6 +29,15 @@ def get_catalog_ui_model(
     """Return catalog UI model leveraging shared cache."""
     if force_refresh:
         _load_catalog_ui_model.clear()
+        try:
+            service = get_catalog_ui_service()
+            return service.get_ui_data_model(
+                include_detailed_coverage=include_detailed,
+                force_refresh=True,
+                cache_key_suffix=cache_key_suffix,
+            )
+        except Exception:
+            return {}
 
     try:
         return _load_catalog_ui_model(include_detailed, cache_key_suffix)

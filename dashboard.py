@@ -1,9 +1,9 @@
-"""Streamlit 入口：简化且稳健的 Dashboard
+"""Web UI 入口（Streamlit）
 
 - 负责渲染导航与当前页面
 - 避免复杂路径与外部依赖导致的启动失败
 - 自动启动后台服务管理器
-- 性能监控和优化
+- 性能监控与优化
 """
 
 import logging
@@ -96,7 +96,7 @@ def initialize_services():
 
 def main() -> None:
     """应用主函数：渲染导航与当前页面（极简版）"""
-    st.set_page_config(page_title="量化交易仪表盘", page_icon="📊", layout="wide")
+    st.set_page_config(page_title="量化交易 Web UI（Streamlit）", page_icon="📊", layout="wide")
 
     # 静默启动后台服务（不阻塞UI）
     if not st.session_state.get("services_init_started", False):

@@ -9,7 +9,6 @@ import streamlit as st
 from share.types.ui_types import ComponentMetadata, RenderContext
 from zui.base.ui_base import BaseUIComponent
 from zui.services.catalog_cache import get_catalog_ui_model
-from zui.services.task_dispatcher import clear_task, get_task_status
 
 
 class DataOverviewComponent(BaseUIComponent):
@@ -110,84 +109,70 @@ class DataOverviewComponent(BaseUIComponent):
             return {"status": "error", "error": str(e)}
 
     def _render_catalog_data_overview(self):
-        """渲染基于Catalog的数据概览"""
-        # 添加强制刷新按钮和缓存控制（在打桩环境下提供占位列）
+        """渲染基于 Catalog 的数据概览（只读/真实数据版）"""
         col1, col2, col3 = self._safe_columns(3)
+
+        # Readiness Gate Lite：避免依赖不就绪时展示误导信息
+        try:
+            from pathlib import Path
+
+            from zui.components.readiness_gate import ReadinessCheck, render_readiness_gate
+            data_dir_ok = Path("/app/trad_data").exists()
+            _ = render_readiness_gate(
+                [ReadinessCheck(name="数据目录可访问", ok=data_dir_ok, hint="/app/trad_data")],
+                title="就绪检查",
+                expanded=False,
+                block_on_fail=False,
+            )
+        except Exception:
+            pass
 
         with col1:
             st.subheader("📊 数据状态总览")
 
         with col2:
             if st.button(
-                "🔄 强制刷新",
-                key="force_refresh_catalog",
-                help="强制刷新缓存数据",
+                "🔄 刷新目录快照",
+                key="refresh_catalog_snapshot",
+                help="会扫描数据目录生成快照（不生成演示数据）",
+                use_container_width=True,
             ):
-                # 清理缓存并强制刷新
                 try:
-                    catalog_ui_service = self.get_service("catalog_ui_service")
-                    if catalog_ui_service:
-                        catalog_ui_service.clear_all_cache()
-                    st.success("缓存已清理，正在重新加载数据...")
+                    _ = get_catalog_ui_model(include_detailed=True, force_refresh=True)
+                    st.success("目录快照已刷新")
                     st.rerun()
-                except Exception:
-                    # 清理已完成的基金下载任务
-                    fund_task_state = get_task_status("fund_download")
-                    if fund_task_state and fund_task_state.get("state") == "completed":
-                        clear_task("fund_download")
+                except Exception as e:
+                    st.error(f"刷新目录快照失败: {e}")
 
         with col3:
-            if st.button(
-                "📋 缓存信息",
-                key="show_cache_info",
-                help="查看当前缓存状态",
-            ):
-                try:
-                    catalog_ui_service = self.get_service("catalog_ui_service")
-                    if catalog_ui_service:
-                        cache_info = catalog_ui_service.get_cache_info()
+            st.button(
+                "📋 缓存信息（未启用）",
+                key="catalog_cache_info_disabled",
+                disabled=True,
+                help="当前仅展示真实快照；缓存详情暂未在 UI 层暴露",
+                use_container_width=True,
+            )
 
-                        with st.expander("缓存详情", expanded=True):
-                            st.json(cache_info)
-                except Exception as e:
-                    st.error(f"获取缓存信息失败: {e}")
+        # 未接入真实实现的刷新动作：直接禁用，避免误导
+        st.button(
+            "🔄 增量刷新（未接入）",
+            key="incremental_refresh_catalog_disabled",
+            disabled=True,
+            help="增量刷新未接入真实任务提交/队列，已禁用以避免误导",
+        )
+        st.button(
+            "🔄 全量刷新（未接入）",
+            key="full_refresh_catalog_disabled",
+            disabled=True,
+            help="全量刷新未接入真实任务提交/队列，已禁用以避免误导",
+        )
 
-        # 增量刷新按钮
-        if st.button(
-            "🔄 增量刷新",
-            key="incremental_refresh_catalog",
-            help="触发增量数据刷新",
-        ):
-            try:
-                # 这里应该调用增量刷新逻辑
-                # 例如：trigger_incremental_refresh()
-
-                # 临时显示成功消息
-                st.success("已触发刷新，请查看数据更新")
-            except Exception:
-                st.error("触发增量刷新失败，请检查后台服务")
-
-        # 全量刷新按钮
-        if st.button("🔄 全量刷新", key="full_refresh_catalog", help="触发全量数据刷新"):
-            try:
-                # 这里应该调用全量刷新逻辑
-                # 例如：trigger_full_refresh()
-
-                # 临时显示成功消息
-                st.success("已触发全量刷新，请查看数据更新")
-            except Exception:
-                st.error("触发全量刷新失败，请检查导航服务")
-
-        # 获取统一的数据模型（支持强制刷新）
-        data_model = get_catalog_ui_model(include_detailed=True)
-
-        # 使用展示组件渲染完整页面
+        # 渲染目录快照摘要（真实数据优先；不可用则空态）
         try:
             catalog_display = self.get_service("catalog_display")
-            if catalog_display and hasattr(catalog_display, "render_dashboard"):
-                catalog_display.render_dashboard(data_model)
-            # 如果没有render_dashboard方法，则使用render_complete_status_dashboard
-            elif catalog_display and hasattr(catalog_display, "render_complete_status_dashboard"):
-                catalog_display.render_complete_status_dashboard(data_model)
+            if catalog_display and hasattr(catalog_display, "render"):
+                catalog_display.render()
+            else:
+                st.info("catalog_display 未注入：无法展示目录快照（不提供演示/模拟数据兜底）。")
         except Exception as e:
-            st.error(f"Catalog数据概览渲染失败: {e}")
+            st.error(f"数据概览渲染失败: {e}")

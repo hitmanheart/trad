@@ -241,8 +241,9 @@ class EvolutionVisualizationEnhanced:
             if fitness.empty:
                 return
 
-            variance = float(fitness.var())
-            improvement = float(fitness.iloc[-1] - fitness.iloc[0]) if len(fitness) >= 2 else 0.0
+            fitness_values = fitness.to_numpy(dtype=float)
+            variance = float(np.var(fitness_values))
+            improvement = float(fitness_values[-1] - fitness_values[0]) if fitness_values.size >= 2 else 0.0
             convergence_score = self._calculate_convergence_score(fitness.tolist())
 
             with cols[0]:
@@ -470,7 +471,7 @@ class EvolutionVisualizationEnhanced:
             fig.update_layout(
                 height=800,
                 showlegend=True,
-                title_text="收敛分析仪表盘",
+                title_text="收敛分析面板",
             )
 
             st.plotly_chart(fig, use_container_width=True)
@@ -484,7 +485,7 @@ class EvolutionVisualizationEnhanced:
         return fig
 
     def render_diversity_tracking(
-        self, generations: int = 50, diversity_metrics: list[str] = None
+        self, generations: int = 50, diversity_metrics: list[str] | None = None
     ) -> go.Figure:
         """渲染多样性追踪
 
@@ -547,7 +548,7 @@ class EvolutionVisualizationEnhanced:
         return fig
 
     def render_generation_comparison(
-        self, generation_list: list[int], comparison_metrics: list[str] = None
+        self, generation_list: list[int], comparison_metrics: list[str] | None = None
     ) -> go.Figure:
         """渲染代际对比分析
 
@@ -652,7 +653,12 @@ class EvolutionVisualizationEnhanced:
                 perf = self.evolution_monitor.get_tribe_performance()
                 if isinstance(perf, pd.DataFrame):
                     kpi_dict = perf.to_dict("records")
-                    return {record.get("trader_type"): record for record in kpi_dict}
+                    result: dict[str, Any] = {}
+                    for record in kpi_dict:
+                        key = record.get("trader_type")
+                        if isinstance(key, str) and key:
+                            result[key] = record
+                    return result
 
             if not hasattr(self.evolution_monitor, "tribe_kpis"):
                 return {}
@@ -891,7 +897,10 @@ class EvolutionVisualizationEnhanced:
 
     def _add_convergence_indicator(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
         try:
-            series = pd.to_numeric(data.get("convergence_score"), errors="coerce").dropna()
+            raw = data.get("convergence_score")
+            if raw is None:
+                return
+            series = pd.to_numeric(raw, errors="coerce").dropna()
             latest = float(series.iloc[-1]) if not series.empty else 0.0
             fig.add_trace(
                 go.Indicator(
@@ -910,7 +919,10 @@ class EvolutionVisualizationEnhanced:
         try:
             if data is None or data.empty:
                 return
-            series = pd.to_numeric(data.get("convergence_score"), errors="coerce").dropna()
+            raw = data.get("convergence_score")
+            if raw is None:
+                return
+            series = pd.to_numeric(raw, errors="coerce").dropna()
             if series.empty:
                 return
             latest = float(series.iloc[-1])

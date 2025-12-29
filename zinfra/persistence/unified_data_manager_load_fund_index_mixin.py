@@ -1,16 +1,7 @@
 """
-文件路径：zinfra/persistence/unified_data_manager_load_mixin.py
-文件名：unified_data_manager_load_mixin.py
-主要职责：UnifiedDataManager 的拆分实现（从 unified_data_manager.py 超大文件拆分，保持语义不变）。
-"""
-
-
-"""统一数据管理器
-整合UnifiedDataManager和BacktestDataManager的功能, 提供:
-1. 统一的数据加载和保存接口
-2. 智能缓存管理
-3. 技术指标集
-4. 数据预处理和验证
+文件路径：zinfra/persistence/unified_data_manager_load_fund_index_mixin.py
+文件名：unified_data_manager_load_fund_index_mixin.py
+主要职责：UnifiedDataManager 的 fund/index 相关加载与保存能力（从 unified_data_manager.py 超大文件拆分，保持语义不变）。
 """
 
 import os
@@ -41,6 +32,14 @@ def _normalize_date_arg(value: str | datetime | None) -> str | None:
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d")
     return value
+
+
+_FUND_DATA_EXPECTED_KEYS: tuple[str, ...] = (
+    "margin",
+    "block_trade",
+    "moneyflow",
+    "hsgt_flow",
+)
 
 
 class StockDataLoader:
@@ -236,12 +235,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             # 数据质量检查
             if isinstance(fund_data, dict):
                 # 检查是否包含预期的数据类型（使用TushareLoader实际返回的键名）
-                expected_keys = ["margin", "block_trade", "moneyflow", "hsgt_flow"]
-                available_keys = [
-                    key
-                    for key in expected_keys
-                    if key in fund_data and fund_data[key] is not None and not fund_data[key].empty
-                ]
+                available_keys = self._get_available_fund_data_keys(fund_data)
 
                 if not available_keys:
                     self.logger.warning(f"资金数据为空或格式不正确: {symbol}")
@@ -266,6 +260,16 @@ class UnifiedDataManagerLoadFundIndexMixin:
         except Exception as e:
             self.logger.error(f"获取资金数据失败 {symbol}: {e}")
             return None
+
+    def _get_available_fund_data_keys(self, fund_data: dict[str, Any]) -> list[str]:
+        available_keys: list[str] = []
+        for key in _FUND_DATA_EXPECTED_KEYS:
+            df = fund_data.get(key)
+            if df is None:
+                continue
+            if isinstance(df, pd.DataFrame) and not getattr(df, "empty", True):
+                available_keys.append(key)
+        return available_keys
 
     def get_fund_data_batch(
         self,

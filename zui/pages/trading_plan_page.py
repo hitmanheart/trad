@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import streamlit as st
@@ -339,7 +339,7 @@ class TradingPlanPage(ZBasePage):
 
         return portfolio
 
-    def _generate_and_display_plan(self, plan_date: datetime.date, portfolio: dict[str, Any]):
+    def _generate_and_display_plan(self, plan_date: date, portfolio: dict[str, Any]):
         """生成并显示交易计划
 
         Args:
@@ -509,7 +509,7 @@ class TradingPlanPage(ZBasePage):
         return action_map.get(market_env, "谨慎观望")
 
     def _generate_trading_signals(
-        self, plan_date: datetime.date, portfolio: dict[str, Any]
+        self, plan_date: date, portfolio: dict[str, Any]
     ) -> dict[str, Any]:
         """生成交易信号
 
@@ -685,7 +685,9 @@ class TradingPlanPage(ZBasePage):
         # 导出功能
         self._render_export_options(full_plan)
 
-    def _group_orders_by_action(self, orders: list[dict[str, Any]]) -> dict[str, list]:
+    def _group_orders_by_action(
+        self, orders: list[dict[str, Any]]
+    ) -> dict[str, list[dict[str, Any]]]:
         """按操作类型分组订单
 
         Args:
@@ -694,7 +696,7 @@ class TradingPlanPage(ZBasePage):
         Returns:
             按操作类型分组的订单字典
         """
-        grouped = {
+        grouped: dict[str, list[dict[str, Any]]] = {
             "CLEAR": [],
             "REDUCE": [],
             "ADD": [],

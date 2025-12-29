@@ -115,20 +115,6 @@ def render_evolution_monitoring() -> None:
     page = st.session_state[cache_key]
     page.render()
 
-
-def render_opponent_analyzer_dashboard() -> None:
-    """渲染对手分析仪表盘页面"""
-    from zui.pages.opponent_analyzer_dashboard import OpponentAnalyzerDashboard
-
-    cache_key = "page_instance_opponent_analyzer"
-    if cache_key not in st.session_state:
-        logger.info("初始化对手分析仪表盘页面实例")
-        st.session_state[cache_key] = OpponentAnalyzerDashboard()
-
-    page = st.session_state[cache_key]
-    page.render()
-
-
 def render_system_introspection_page() -> None:
     """渲染系统内省页面"""
     from zui.pages.system_introspection_page import SystemIntrospectionPage

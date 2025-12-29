@@ -1,7 +1,5 @@
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypedDict
 
-import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -26,26 +24,20 @@ else:
         from zservices.services.background_service_manager import BackgroundServiceManager
     except Exception:  # noqa: BLE001
         get_service_factory = None  # type: ignore[assignment]
-
+        # 不提供任何演示/模拟系统状态数据：仅保留最小占位类型，避免 UI 启动失败。
         class ServiceOrchestrator:  # type: ignore[no-redef]
             def __init__(self, *args: object, **kwargs: object) -> None:
                 pass
 
-            def get_orchestration_status(self) -> dict[str, dict[str, object]]:
-                return {
-                    "data_service": {"healthy": True, "last_update": "2024-01-15 10:30:45"},
-                    "trading_engine": {"healthy": True, "last_update": "2024-01-15 10:30:40"},
-                    "strategy_executor": {"healthy": True, "last_update": "2024-01-15 10:30:35"},
-                    "risk_manager": {
-                        "healthy": False,
-                        "error": "Connection timeout",
-                        "last_update": "2024-01-15 10:15:22",
-                    },
-                }
+            def get_orchestration_status(self) -> dict[str, object]:
+                return {}
 
         class BackgroundServiceManager:  # type: ignore[no-redef]
             def __init__(self, *args: object, **kwargs: object) -> None:
                 pass
+
+            def get_all_services_status(self) -> dict[str, object]:
+                return {}
 
 
 logger = get_logger(__name__)
@@ -291,102 +283,18 @@ class SystemOverviewPage(ZBasePage):
 
 
     def _render_system_config(self) -> None:
-        """渲染系统配置标签页"""
-        st.subheader("⚙️ 系统配置")
-
-        # 系统配置选项配置
-        system_config_layout: list[_ColumnLayout] = [
-            {"width": 1, "content": "basic_config"},
-            {"width": 1, "content": "security_config"},
-        ]
-
-        config_cols = st.columns([int(config["width"]) for config in system_config_layout])
-
-        with config_cols[0]:
-            st.subheader("🔧 基础配置")
-
-            # 系统语言
-            st.selectbox("系统语言", ["中文", "English"], index=0)
-
-            # 时区设置
-            st.selectbox(
-                "时区",
-                ["Asia/Shanghai", "UTC", "America/New_York"],
-                index=0,
-            )
-
-            # 日志级别
-            st.selectbox(
-                "日志级别",
-                ["DEBUG", "INFO", "WARNING", "ERROR"],
-                index=1,
-            )
-
-            # 自动保存间隔
-            st.slider(
-                "自动保存间隔(分钟)",
-                min_value=1,
-                max_value=60,
-                value=5,
-            )
-
-        with config_cols[1]:
-            st.subheader("🔐 安全配置")
-
-            # 会话超时
-            st.slider(
-                "会话超时(小时)",
-                min_value=1,
-                max_value=24,
-                value=8,
-            )
-
-            # 密码策略
-            st.selectbox(
-                "密码策略",
-                ["简单", "中等", "复杂"],
-                index=1,
-            )
-
-            # 访问控制
-            st.checkbox("启用访问控制", value=True)
-
-            # API限流
-            st.number_input(
-                "API请求限制(次/分钟)",
-                min_value=10,
-                max_value=1000,
-                value=100,
-            )
-
-        # 数据库配置
-        st.subheader("🗄️ 数据库配置")
-        col1, col2 = st.columns(2)
-        with col1:
-            st.text_input("数据库主机", "localhost", key="db_host")
-            st.number_input("数据库端口", min_value=1, max_value=65535, value=5432, key="db_port")
-            st.text_input("数据库名称", "trading_system", key="db_name")
-
-        # 保存配置按钮
-        if st.button("💾 保存系统配置", type="primary"):
-            st.success("系统配置已保存")
-
-    def _start_all_services(self) -> None:
-        """启动所有服务"""
-        # 这里应该调用真实的服务启动逻辑
-        st.success("▶️ 所有服务启动命令已发送")
-        self.logger.info("用户请求启动所有服务")
-
-    def _pause_all_services(self) -> None:
-        """暂停所有服务"""
-        # 这里应该调用真实的服务暂停逻辑
-        st.success("⏸️ 所有服务暂停命令已发送")
-        self.logger.info("用户请求暂停所有服务")
-
-    def _restart_core_services(self) -> None:
-        """重启核心服务"""
-        # 这里应该调用真实的核心服务重启逻辑
-        st.success("🔄 核心服务重启命令已发送")
+        """渲染系统配置标签页（只读，不提供伪配置/伪保存）。"""
+        st.subheader("⚙️ 系统配置（只读）")
+        st.info("该页面不提供伪配置项/伪保存按钮。关键配置以 SSOT 模块与运行环境为准。")
+        st.markdown(
+            """
+- Mongo：`zinfra.config.mongo_settings`
+- Redis：`zinfra.config.redis_settings`
+- 路径（data_dir 等）：`zinfra.config.path_settings`
+- 组合根（DI 装配）：`bootstrap_app_services.py`
+"""
+        )
+        st.caption("如需修改环境变量，请编辑 `.env` 或部署环境的环境变量；本页不在 UI 层直接写配置。")
 
     def _render_metrics_grid(
         self,
@@ -407,6 +315,10 @@ class SystemOverviewPage(ZBasePage):
         cols = st.columns(num_columns)
         for i, metric in enumerate(metrics_data):
             with cols[i % num_columns]:
+                if not isinstance(metric, dict):
+                    self.logger.warning("metrics_data entry is not a dict: %r", metric)
+                    st.error("指标数据格式错误：期望 dict。")
+                    continue
                 delta = metric.get("delta", "")
                 st.metric(
                     label=metric["label"],

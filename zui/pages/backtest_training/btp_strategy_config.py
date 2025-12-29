@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 # mypy: ignore-errors
 from collections.abc import Callable
 

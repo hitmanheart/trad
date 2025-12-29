@@ -72,7 +72,7 @@ class SystemIntrospectionPage(ZBasePage):
 
         # 页脚
         st.markdown("---")
-        st.caption("系统内省仪表盘")
+        st.caption("系统内省面板")
 
     def _render_ai_roles_tab(self) -> None:
         """渲染AI角色清单标签页"""

@@ -5,22 +5,28 @@
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 # 导入服务模块
+_unified_status_query_service: "UnifiedStatusQueryService | None"
 try:
     from zui.services.unified_status_query_service import (
-        unified_status_query_service as _unified_status_query_service,
+        unified_status_query_service as _imported_unified_status_query_service,
     )
 except ImportError:
-    _unified_status_query_service = None
+    _imported_unified_status_query_service = None
 
+_unified_status_query_service = _imported_unified_status_query_service
+
+_get_unified_data_status_service: Any | None
 try:
     from zservices.data.unified_data_status_service import (
-        get_unified_data_status_service as _get_unified_data_status_service,
+        get_unified_data_status_service as _imported_unified_data_status_service,
     )
 except ImportError:
-    _get_unified_data_status_service = None
+    _imported_unified_data_status_service = None
+
+_get_unified_data_status_service = _imported_unified_data_status_service
 
 if TYPE_CHECKING:
     from zservices.data.unified_data_status_service import UnifiedDataStatusService
@@ -28,7 +34,7 @@ if TYPE_CHECKING:
 
 unified_status_query_service: "UnifiedStatusQueryService | None" = _unified_status_query_service
 unified_data_status_service: "UnifiedDataStatusService | None" = (
-    _get_unified_data_status_service() if _get_unified_data_status_service else None
+    _get_unified_data_status_service() if _get_unified_data_status_service is not None else None
 )
 
 
@@ -145,8 +151,7 @@ class DownloadMixin:
         # 刷新数据状态服务缓存
         try:
             if unified_data_status_service is not None:
-                unified_data_status_service.invalidate_all_caches()
-                results.append(True)
+                results.append(bool(unified_data_status_service.clear_cache()))
             else:
                 self._download_logger.warning("统一数据状态服务不可用")
                 results.append(False)

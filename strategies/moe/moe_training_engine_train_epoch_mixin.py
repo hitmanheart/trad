@@ -141,7 +141,7 @@ class MoETrainingEngineTrainEpochMixin:
 
                 # 7. 指标计算
                 with torch.no_grad():
-                    gating_metrics = self._compute_gating_metrics(gating_outputs, expert_selections)
+                    gating_metrics = self._compute_gating_metrics(gating_probs, targets)
                     expert_metrics = self._compute_expert_metrics(expert_outputs, targets)
                     joint_metrics = self._compute_joint_metrics(
                         joint_outputs,
@@ -157,65 +157,21 @@ class MoETrainingEngineTrainEpochMixin:
 
                 # 更新累积指标
                 gating_accum = cast(dict[str, float], epoch_metrics["gating_metrics"])
-                for key, value in gating_metrics.items():
-                    if key not in gating_accum:
-                        gating_accum[key] = 0.0
-                    gating_accum[key] += float(value)
+                self._accumulate_dict_metrics(gating_accum, cast(dict[str, float], gating_metrics))
 
                 # expert_metrics 是 TypedDict（含 list/int/float 混合值），这里仅累积 float 指标
                 expert_accum = cast(dict[str, float], epoch_metrics["expert_metrics"])
-                expert_accum["avg_expert_accuracy"] = float(
-                    expert_accum.get("avg_expert_accuracy", 0.0)
-                ) + float(
-                    expert_metrics["avg_expert_accuracy"],
-                )
-                expert_accum["avg_expert_loss"] = float(
-                    expert_accum.get("avg_expert_loss", 0.0)
-                ) + float(
-                    expert_metrics["avg_expert_loss"],
-                )
-                expert_accum["expert_diversity"] = float(
-                    expert_accum.get("expert_diversity", 0.0)
-                ) + float(
-                    expert_metrics["expert_diversity"],
-                )
-                expert_accum["expert_performance_gap"] = float(
-                    expert_accum.get("expert_performance_gap", 0.0),
-                ) + float(expert_metrics["expert_performance_gap"])
+                self._accumulate_expert_float_metrics(expert_accum, expert_metrics)
 
                 joint_accum = cast(dict[str, float], epoch_metrics["joint_metrics"])
-                for key, value in joint_metrics.items():
-                    if key not in joint_accum:
-                        joint_accum[key] = 0.0
-                    joint_accum[key] += float(value)
+                self._accumulate_dict_metrics(joint_accum, cast(dict[str, float], joint_metrics))
 
             except Exception as e:
                 logger.error(f"训练批次{batch_idx}失败: {e}")
                 continue
 
         # 计算平均指标
-        if epoch_metrics["batch_count"] > 0:
-            epoch_metrics["train_loss"] /= epoch_metrics["batch_count"]
-            epoch_metrics["train_accuracy"] /= epoch_metrics["batch_count"]
-
-            # 平均门控指标
-            for key in epoch_metrics["gating_metrics"]:
-                epoch_metrics["gating_metrics"][key] /= epoch_metrics["batch_count"]
-
-            # 平均专家指标
-            for key, value in epoch_metrics["expert_metrics"].items():
-                if isinstance(value, dict):
-                    for sub_key in value:
-                        epoch_metrics["expert_metrics"][key][sub_key] = (
-                            epoch_metrics["expert_metrics"][key][sub_key]
-                            / epoch_metrics["batch_count"]
-                        )
-                else:
-                    epoch_metrics["expert_metrics"][key] /= epoch_metrics["batch_count"]
-
-            # 平均联合指标
-            for key in epoch_metrics["joint_metrics"]:
-                epoch_metrics["joint_metrics"][key] /= epoch_metrics["batch_count"]
+        self._finalize_epoch_avg_metrics(epoch_metrics)
 
         logger.info(
             f"Epoch {epoch} 训练完成 - Loss: {epoch_metrics['train_loss']:.4f}, "
@@ -261,7 +217,10 @@ class MoETrainingEngineTrainEpochMixin:
 
         """
         # 设置评估模式
-        self.gating_network.eval()
+        if not hasattr(self, "gating_network") or self.gating_network is None:
+            raise RuntimeError("gating_network 未初始化，无法进行联合验证")
+        gating_network = cast(GatingNetwork, self.gating_network)
+        gating_network.eval()
         for expert in self.expert_models.values():
             expert.eval()
 
@@ -284,8 +243,8 @@ class MoETrainingEngineTrainEpochMixin:
                     batch_size = inputs.size(0)
 
                     # 门控网络预测
-                    gating_weights = self.gating_network(inputs)
-                    expert_selections = torch.argmax(gating_weights, dim=-1)
+                    gating_weights = gating_network(inputs)
+                    gating_probs = F.softmax(gating_weights, dim=-1)
 
                     # 专家模型预测
                     expert_outputs: dict[str, torch.Tensor] = {}
@@ -297,7 +256,7 @@ class MoETrainingEngineTrainEpochMixin:
 
                     # 计算损失
                     joint_loss = self.criterion(joint_outputs, targets)
-                    load_balancing_loss = self._compute_load_balancing_loss(gating_weights)
+                    load_balancing_loss = self._compute_load_balancing_loss(gating_probs)
                     load_balance_weight = float(getattr(self.config, "load_balancing_weight", 0.01))
                     total_batch_loss = joint_loss + load_balance_weight * load_balancing_loss
 
@@ -306,7 +265,7 @@ class MoETrainingEngineTrainEpochMixin:
                     total_samples += batch_size
 
                     # 计算各类指标
-                    gating_metrics = self._compute_gating_metrics(gating_weights, expert_selections)
+                    gating_metrics = self._compute_gating_metrics(gating_probs, targets)
                     expert_metrics = self._compute_expert_metrics(expert_outputs, targets)
                     joint_metrics = self._compute_joint_metrics(
                         joint_outputs,
@@ -316,42 +275,26 @@ class MoETrainingEngineTrainEpochMixin:
                     )
 
                     # 累积指标
-                    for key, value in gating_metrics.items():
-                        if key not in total_gating_metrics:
-                            total_gating_metrics[key] = 0.0
-                        total_gating_metrics[key] += value * batch_size
-
-                    if "avg_expert_accuracy" not in total_expert_metrics:
-                        total_expert_metrics["avg_expert_accuracy"] = 0.0
-                    total_expert_metrics["avg_expert_accuracy"] += (
-                        float(expert_metrics["avg_expert_accuracy"]) * batch_size
+                    self._accumulate_weighted_metrics(
+                        total_gating_metrics,
+                        cast(dict[str, float], gating_metrics),
+                        weight=batch_size,
                     )
-
-                    if "avg_expert_loss" not in total_expert_metrics:
-                        total_expert_metrics["avg_expert_loss"] = 0.0
-                    total_expert_metrics["avg_expert_loss"] += (
-                        float(expert_metrics["avg_expert_loss"]) * batch_size
+                    self._accumulate_weighted_metrics(
+                        total_expert_metrics,
+                        {
+                            "avg_expert_accuracy": float(expert_metrics["avg_expert_accuracy"]),
+                            "avg_expert_loss": float(expert_metrics["avg_expert_loss"]),
+                            "expert_diversity": float(expert_metrics["expert_diversity"]),
+                            "expert_performance_gap": float(expert_metrics["expert_performance_gap"]),
+                        },
+                        weight=batch_size,
                     )
-
-                    if "expert_diversity" not in total_expert_metrics:
-                        total_expert_metrics["expert_diversity"] = 0.0
-                    total_expert_metrics["expert_diversity"] += (
-                        float(expert_metrics["expert_diversity"]) * batch_size
+                    self._accumulate_weighted_metrics(
+                        total_joint_metrics,
+                        cast(dict[str, float], joint_metrics),
+                        weight=batch_size,
                     )
-
-                    if "expert_performance_gap" not in total_expert_metrics:
-                        total_expert_metrics["expert_performance_gap"] = 0.0
-                    total_expert_metrics["expert_performance_gap"] += (
-                        float(
-                            expert_metrics["expert_performance_gap"],
-                        )
-                        * batch_size
-                    )
-
-                    for key, value in joint_metrics.items():
-                        if key not in total_joint_metrics:
-                            total_joint_metrics[key] = 0.0
-                        total_joint_metrics[key] += value * batch_size
 
                     # 保存预测结果
                     all_predictions.append(joint_outputs.cpu())

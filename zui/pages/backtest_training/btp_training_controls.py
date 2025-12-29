@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 from collections.abc import Callable
 from typing import Any
 

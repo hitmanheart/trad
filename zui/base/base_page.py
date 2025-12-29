@@ -15,14 +15,11 @@ import streamlit as st
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
-
 try:
     from zinfra.web_performance import get_web_performance_manager
-except ImportError as e:
+except ImportError:
     def get_web_performance_manager():
-        raise RuntimeError("zinfra.web_performance 不可用，无法启用刷新管理") from e
-
-
+        raise RuntimeError("zinfra.web_performance 不可用，无法启用刷新管理")
 from zui.utils.router import get_router
 
 
@@ -37,7 +34,12 @@ class BasePage(UnifiedBaseManager, ABC):
     - 错误处理
     """
 
-    def __init__(self, page_name: str, title: str = None, config_manager=None):
+    def __init__(
+        self,
+        page_name: str | None = None,
+        title: str | None = None,
+        config_manager: Any | None = None,
+    ):
         """初始化页面
 
         Args:
@@ -46,9 +48,10 @@ class BasePage(UnifiedBaseManager, ABC):
             config_manager: 配置管理器
 
         """
-        super().__init__(page_name, config_manager)
-        self.page_name = page_name
-        self.title = title or page_name
+        resolved_page_name = page_name or self.__class__.__name__
+        super().__init__(resolved_page_name, config_manager)
+        self.page_name = resolved_page_name
+        self.title = title or resolved_page_name
 
         # 安全初始化web_performance_manager和refresh_manager
         try:
@@ -150,6 +153,9 @@ class BasePage(UnifiedBaseManager, ABC):
         cols = st.columns(num_columns)
 
         for idx, metric_data in enumerate(metrics_data):
+            if not isinstance(metric_data, dict):
+                st.error("指标数据格式错误：期望 dict。")
+                continue
             col = cols[idx % num_columns]
             with col:
                 label = metric_data.get("label", "")
@@ -192,7 +198,7 @@ class BasePage(UnifiedBaseManager, ABC):
         if f"{self.page_name}_page_state" in st.session_state:
             st.session_state[f"{self.page_name}_page_state"].update(updates)
 
-    def navigate_to(self, route: str, params: dict[str, Any] = None):
+    def navigate_to(self, route: str, params: dict[str, Any] | None = None) -> None:
         """导航到指定路由
 
         Args:
@@ -200,7 +206,10 @@ class BasePage(UnifiedBaseManager, ABC):
             params: 导航参数
 
         """
-        self.router.navigate_to(route, params)
+        if params:
+            self.router.navigate_to(route, **params)
+        else:
+            self.router.navigate_to(route)
 
         # 更新导航历史
         page_state = self.get_page_state()
