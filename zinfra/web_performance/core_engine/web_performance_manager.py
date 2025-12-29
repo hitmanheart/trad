@@ -221,9 +221,9 @@ class WebPerformanceManager(IWebPerformanceManager):
                     if hasattr(self._cache_manager, "optimize_cache"):
                         try:
                             # 检查optimize_cache是否是异步方法
-                            result = self._cache_manager.optimize_cache()
-                            if asyncio.iscoroutine(result):
-                                await result
+                            cache_opt_result = self._cache_manager.optimize_cache()
+                            if asyncio.iscoroutine(cache_opt_result):
+                                await cache_opt_result
                         except Exception:
                             pass  # 忽略优化错误
                     self.logger.debug("执行定期缓存清理")
@@ -460,9 +460,9 @@ class WebPerformanceManager(IWebPerformanceManager):
             if self._cache_manager:
                 if hasattr(self._cache_manager, "optimize_cache"):
                     try:
-                        result = self._cache_manager.optimize_cache()
-                        if asyncio.iscoroutine(result):
-                            await result
+                        cache_opt_result = self._cache_manager.optimize_cache()
+                        if asyncio.iscoroutine(cache_opt_result):
+                            await cache_opt_result
                         optimization_results.append("缓存优化完成")
                     except Exception as e:
                         self.logger.warning(f"缓存优化失败: {e}")
@@ -483,16 +483,16 @@ class WebPerformanceManager(IWebPerformanceManager):
 
                 for opt_type in optimization_types:
                     try:
-                        result = self._optimizer.optimize(opt_type)
-                        if result.success:
+                        opt_result = self._optimizer.optimize(opt_type)
+                        if opt_result.success:
                             optimization_results.append(
                                 f"{opt_type.value}优化完成，改进 "
-                                f"{result.performance_improvement:.2%}"
+                                f"{opt_result.performance_improvement:.2%}"
                             )
                         else:
                             self.logger.warning(
                                 f"{opt_type.value}优化失败: "
-                                f"{getattr(result, 'error_message', None) or '未知错误'}"
+                                f"{getattr(opt_result, 'error_message', None) or '未知错误'}"
                             )
                     except Exception as e:
                         self.logger.error(f"{opt_type.value}优化异常: {e}")

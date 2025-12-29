@@ -187,7 +187,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         use_parallel: bool = True,
         use_parallel_feature: bool = True,
         **kwargs,
-    ) -> pd.DataFrame | tuple[DataLoader, DataLoader]:
+) -> pd.DataFrame | tuple[DataLoader, DataLoader] | tuple[tuple[DataLoader, DataLoader], pd.DataFrame]:
         """准备训练数据（任务8优化版）
 
         根据训练模式返回不同格式的数据：
@@ -806,8 +806,8 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
 
     def _execute_sl_training(
         self,
-        train_loader: DataLoader,
-        val_loader: DataLoader,
+        train_loader: DataLoader[Any] | pd.DataFrame,
+        val_loader: DataLoader[Any] | pd.DataFrame,
         **kwargs,
     ) -> TrainingResult:
         """执行监督学习训练
@@ -815,6 +815,10 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
         训练Transformer模型进行资金流向预测
         """
         logger.info("开始监督学习训练")
+
+        # 兼容：上层可能直接传入 DataFrame（满足 UnifiedTrainingEngine 契约）
+        if isinstance(train_loader, pd.DataFrame) and isinstance(val_loader, pd.DataFrame):
+            train_loader, val_loader = self._prepare_supervised_data(train_loader)
 
         if self.transformer_model is None:
             return TrainingResult(success=False, error_message="Transformer模型未初始化")
@@ -1002,7 +1006,7 @@ class FundDataTrainingEngine(UnifiedTrainingEngine):
             return {"error": "模型未训练"}
 
         # 基础评估指标
-        base_metrics = super().evaluate_model_performance(test_data, **kwargs)
+        base_metrics: dict[str, Any] = {}
 
         # 资金行为特有指标
         fund_specific_metrics = {

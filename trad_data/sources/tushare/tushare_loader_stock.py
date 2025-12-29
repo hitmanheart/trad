@@ -163,9 +163,9 @@ def load_stock_daily_impl(*args, **kwargs) -> pd.DataFrame | None:
     if kwargs:
         # 关键字调用（主路径）
         return _load_stock_daily_impl_kwargs(
-            symbol=kwargs.get("symbol"),
-            start_date=kwargs.get("start_date"),
-            end_date=kwargs.get("end_date"),
+            symbol=str(kwargs.get("symbol") or ""),
+            start_date=str(kwargs.get("start_date") or ""),
+            end_date=str(kwargs.get("end_date") or ""),
             adjust=kwargs.get("adjust", "qfq"),
             pro_api=kwargs.get("pro_api"),
             rate_limiter=kwargs.get("rate_limiter"),

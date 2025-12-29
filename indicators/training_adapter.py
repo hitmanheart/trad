@@ -89,9 +89,17 @@ class TechnicalIndicators:
         prices: pd.Series,
         period: int = 20,
         std_dev: float = 2.0,
+        *,
+        window: int | None = None,
+        num_std: float | None = None,
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """计算布林带指标"""
         try:
+            if window is not None:
+                period = int(window)
+            if num_std is not None:
+                std_dev = float(num_std)
+
             # 构造DataFrame格式以适配indicators系统
             data = pd.DataFrame({"close": prices})
             num_std_value = float(std_dev)

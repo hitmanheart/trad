@@ -1,0 +1,549 @@
+"""
+文件路径：zservices/market_env/market_env_judge_service_heavy_mixin.py
+文件名：market_env_judge_service_heavy_mixin.py
+主要职责：MarketEnvJudgeService 的重型方法同层拆分（超大文件治理）。
+
+说明：仅做结构治理，不改业务语义；对外 import surface 仍由 market_env_judge_service.py 提供。
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pandas as pd
+
+from share.contracts.market_env_contracts import (
+    MarketEnvJudgeInputContract,
+    MarketEnvJudgeOutputContract,
+    TraderAdaptationContract,
+)
+from share.types.market_environment_types import (
+    ConceptHeatInfo,
+    FeatureCacheConfig,
+    MarketEnvironment as ShareMarketEnvironment,
+    MarketStateFeatures,
+    TraderType,
+    TrendDirection,
+    UnifiedMarketFeatures,
+    VolatilityState,
+)
+from zcore.market_env.feature_engineering import (
+    FeatureConfig,
+    MarketFeatureEngineer,
+    UnifiedMarketFeatureEngineer,
+)
+from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig, ModelMetrics
+
+logger = logging.getLogger(__name__)
+
+
+class MarketEnvJudgeServiceHeavyMixin:
+    # Type-only contract for the composed service (avoid mypy attr-defined noise).
+    config: Any
+    unified_feature_engineer: Any
+    feature_engineer: Any
+    _is_model_loaded: bool
+
+    if TYPE_CHECKING:
+        def is_model_trained(self) -> bool: ...
+        def extract_market_features(
+            self,
+            index_data: pd.DataFrame,
+            concept_data: pd.DataFrame | None = ...,
+            macro_data: pd.DataFrame | None = ...,
+            industry_data: pd.DataFrame | None = ...,
+        ) -> Any: ...
+        def _convert_features_for_model(self, features: Any) -> Any: ...
+        def _predict_with_model(self, features: Any) -> dict[str, Any]: ...
+        def _fallback_prediction(self, features: Any) -> dict[str, Any]: ...
+        def _normalize_probability_distribution(
+            self, distribution: Any, *, preferred_env: Any | None = None
+        ) -> dict[str, float]: ...
+        def _get_default_output(self, timestamp: datetime) -> dict[str, Any]: ...
+        def _calculate_performance_expectation(self, environment: Any) -> float: ...
+        def _assess_risk_level(self, environment: Any) -> str: ...
+        def _recommend_position_size(self, environment: Any) -> float: ...
+        def _features_to_dict(self, features: Any) -> dict[str, Any]: ...
+
+    def judge_market_state(
+        self,
+        index_data: pd.DataFrame,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
+        timestamp: datetime | None = None,
+    ) -> MarketEnvJudgeOutputContract:
+        """判断市场状态，支持多维度数据融合分析
+
+        Args:
+            index_data: 指数数据
+            concept_data: 概念板块数据
+            macro_data: 宏观数据
+            industry_data: 行业数据
+            timestamp: 时间戳
+
+        Returns:
+            市场环境评分结果
+
+        """
+        start_time = time.time()
+
+        try:
+            # 1. 特征提取
+            features = self.extract_market_features(
+                index_data, concept_data, macro_data, industry_data
+            )
+
+            # 2. 环境预测
+            if self._is_model_loaded and self.is_model_trained():
+                try:
+                    # 尝试使用机器学习模型预测
+                    if isinstance(features, UnifiedMarketFeatures):
+                        # 转换为模型所需的特征格式
+                        model_features = self._convert_features_for_model(features)
+                        prediction_result = self._predict_with_model(model_features)
+                    else:
+                        prediction_result = self._predict_with_model(features)
+                except Exception as ml_error:
+                    logger.warning(f"ML模型预测失败，使用回退方案: {ml_error}")
+                    # 回退到规则基础预测
+                    if isinstance(features, UnifiedMarketFeatures):
+                        model_features = self._convert_features_for_model(features)
+                        prediction_result = self._fallback_prediction(model_features)
+                    else:
+                        prediction_result = self._fallback_prediction(features)
+            else:
+                # 使用规则基础预测
+                if isinstance(features, UnifiedMarketFeatures):
+                    model_features = self._convert_features_for_model(features)
+                    prediction_result = self._fallback_prediction(model_features)
+                else:
+                    prediction_result = self._fallback_prediction(features)
+
+            # 3. 构建输出契约
+            processing_time_ms = (time.time() - start_time) * 1000.0
+            probability_distribution = self._normalize_probability_distribution(
+                prediction_result.get("probability_distribution"),
+                preferred_env=prediction_result.get("environment"),
+            )
+
+            return MarketEnvJudgeOutputContract(
+                environment=prediction_result["environment"],
+                confidence=float(prediction_result["confidence"]),
+                probability_distribution=probability_distribution,
+                volatility_state=prediction_result["volatility_state"],
+                trend_direction=prediction_result["trend_direction"],
+                trend_strength=float(prediction_result["trend_strength"]),
+                timestamp=timestamp or datetime.now(),
+                processing_time_ms=float(processing_time_ms),
+                model_version=getattr(self.config, "model_version", None),
+            )
+
+        except Exception as e:
+            logger.error(f"市场状态判断失败: {e}")
+            # 返回默认结果
+            default_result = self._get_default_output(timestamp or datetime.now())
+            return MarketEnvJudgeOutputContract(
+                environment=default_result["environment"],
+                confidence=float(default_result["confidence"]),
+                probability_distribution=default_result["probability_distribution"],
+                volatility_state=default_result["volatility_state"],
+                trend_direction=default_result["trend_direction"],
+                trend_strength=float(default_result["trend_strength"]),
+                timestamp=timestamp or datetime.now(),
+                processing_time_ms=float((time.time() - start_time) * 1000.0),
+                model_version=getattr(self.config, "model_version", None),
+            )
+
+    def get_trader_environment_score(
+        self,
+        trader_type: TraderType,
+        environment: ShareMarketEnvironment | None = None,
+        market_state: ShareMarketEnvironment | None = None,
+        timestamp: datetime | None = None,
+    ) -> TraderAdaptationContract:
+        """获取交易员环境适应性评分
+
+        Args:
+            trader_type: 交易员类型
+            environment: 市场环境（可选，不提供则使用当前环境）
+            market_state: 兼容旧参数名（等价于 environment）
+            timestamp: 时间戳
+
+        Returns:
+            交易员环境适应性评分
+
+        """
+        # 使用正确的MarketEnvironment枚举
+        neutral_env = ShareMarketEnvironment.NEUTRAL
+        effective_env = environment or neutral_env
+        market_state_contract: MarketEnvJudgeOutputContract | None = None
+
+        # 兼容传入 MarketEnvJudgeOutputContract 或枚举
+        if isinstance(market_state, MarketEnvJudgeOutputContract):
+            effective_env = market_state.environment
+            normalized_prob = self._normalize_probability_distribution(
+                market_state.probability_distribution, preferred_env=effective_env
+            )
+            market_state_contract = MarketEnvJudgeOutputContract(
+                environment=effective_env,
+                confidence=market_state.confidence,
+                probability_distribution=normalized_prob,
+                volatility_state=market_state.volatility_state,
+                trend_direction=market_state.trend_direction,
+                trend_strength=market_state.trend_strength,
+                timestamp=market_state.timestamp or timestamp or datetime.now(),
+                features=market_state.features,
+                model_version=market_state.model_version,
+                processing_time_ms=market_state.processing_time_ms,
+            )
+        elif isinstance(market_state, ShareMarketEnvironment):
+            effective_env = market_state
+
+        try:
+            # 创建/复用市场状态契约以保持兼容性
+            if market_state_contract is None:
+                probability_distribution = {
+                    env: (1.0 if env == effective_env else 0.0) for env in ShareMarketEnvironment
+                }
+                market_state_contract = MarketEnvJudgeOutputContract(
+                    environment=effective_env,
+                    confidence=0.8,
+                    probability_distribution=probability_distribution,
+                    volatility_state=VolatilityState.MEDIUM,
+                    trend_direction=TrendDirection.SIDEWAYS,
+                    trend_strength=0.0,
+                    timestamp=timestamp or datetime.now(),
+                )
+
+            # 计算适应性评估
+            adaptation_score = self._calculate_trader_adaptation(trader_type, market_state_contract)
+
+            # 计算预期表现
+            performance_expectation = self._calculate_performance_expectation(
+                trader_type, market_state_contract, adaptation_score
+            )
+
+            # 评估风险等级
+            risk_level = self._assess_risk_level(market_state_contract)
+
+            # 建议仓位
+            recommended_position = self._recommend_position_size(
+                trader_type, market_state_contract, adaptation_score
+            )
+
+            # 转换为TraderEnvironmentAdaptation类型以符合接口
+            return TraderAdaptationContract(
+                trader_type=trader_type,
+                environment=market_state_contract.environment,
+                adaptation_score=adaptation_score,
+                performance_expectation=performance_expectation,
+                risk_level=risk_level,
+                recommended_position_size=recommended_position,
+                timestamp=market_state_contract.timestamp or datetime.now(),
+            )
+
+        except Exception as e:
+            logger.error(f"交易员适应性评分失败: {e}")
+            # 返回默认结果
+            return TraderAdaptationContract(
+                trader_type=trader_type,
+                environment=environment or neutral_env,
+                adaptation_score=0.5,
+                performance_expectation=0.0,
+                risk_level="medium",
+                recommended_position_size=0.5,
+                timestamp=timestamp or datetime.now(),
+            )
+
+    def extract_market_features(
+        self,
+        index_data: pd.DataFrame,
+        concept_data: pd.DataFrame | None = None,
+        macro_data: pd.DataFrame | None = None,
+        industry_data: pd.DataFrame | None = None,
+        timestamp: datetime | None = None,
+    ) -> MarketStateFeatures:
+        """提取市场状态特征，支持多维度数据融合
+
+        Args:
+            index_data: 指数数据
+            concept_data: 概念板块数据
+            macro_data: 宏观数据
+            industry_data: 行业数据
+            timestamp: 时间戳
+
+        Returns:
+            市场状态特征
+
+        """
+        try:
+            if self.config.use_unified_features and self.unified_feature_engineer:
+                # 使用统一特征仓库
+                unified_features = self.unified_feature_engineer.extract_unified_features(
+                    index_data=index_data,
+                    concept_data=concept_data,
+                    macro_data=macro_data,
+                    industry_data=industry_data,
+                    timestamp=timestamp,
+                )
+
+                # 转换为MarketStateFeatures以保持接口兼容性
+                market_features = MarketStateFeatures()
+                # 复制可用的特征
+                if unified_features.technical_indicators:
+                    # 复制技术指标中的RSI和MACD
+                    market_features.rsi = unified_features.technical_indicators.get("rsi")
+                    market_features.macd = unified_features.technical_indicators.get("macd")
+                    market_features.bollinger_position = unified_features.technical_indicators.get(
+                        "bollinger_position"
+                    )
+
+                if unified_features.volatility_metrics:
+                    market_features.parkinson_volatility = unified_features.volatility_metrics.get(
+                        "parkinson_volatility"
+                    )
+                    market_features.realized_volatility = unified_features.volatility_metrics.get(
+                        "realized_volatility"
+                    )
+
+                if unified_features.volume_metrics:
+                    market_features.volume_ratio = unified_features.volume_metrics.get(
+                        "volume_ratio"
+                    )
+                    # 确保volume_trend是字符串类型
+                    volume_trend_value = unified_features.volume_metrics.get("volume_trend")
+                    market_features.volume_trend = (
+                        str(volume_trend_value) if volume_trend_value is not None else None
+                    )
+
+                if unified_features.concept_heat_metrics:
+                    market_features.concept_heat_avg = unified_features.concept_heat_metrics.get(
+                        "concept_heat_avg"
+                    )
+                    # 确保hot_concept_count是整数类型
+                    hot_concept_count_value = unified_features.concept_heat_metrics.get(
+                        "hot_concept_count"
+                    )
+                    market_features.hot_concept_count = (
+                        int(hot_concept_count_value)
+                        if hot_concept_count_value is not None
+                        else None
+                    )
+
+                # 复制市场广度特征
+                market_features.advance_decline_ratio = unified_features.technical_indicators.get(
+                    "advance_decline_ratio"
+                )
+                market_features.new_high_low_ratio = unified_features.technical_indicators.get(
+                    "new_high_low_ratio"
+                )
+
+                return market_features
+            elif self.feature_engineer:
+                # 使用传统特征工程
+                return self.feature_engineer.extract_all_features(
+                    index_data, concept_data, macro_data, industry_data
+                )
+            else:
+                # 返回空的特征对象
+                return MarketStateFeatures()
+
+        except Exception as e:
+            logger.warning(f"特征提取失败: {e}")
+            return MarketStateFeatures()
+
+    def get_environment_features(self, data: pd.DataFrame, window: int = 20) -> dict[str, float]:
+        """提取环境特征
+
+        Args:
+            data: 输入数据
+            window: 窗口大小
+
+        Returns:
+            特征字典
+        """
+        features: dict[str, float] = {}
+
+        if data.empty:
+            return features
+
+        try:
+            # 提取价格数据
+            if "close" in data.columns:
+                # 安全地处理数据类型转换
+                close_series = pd.to_numeric(data["close"], errors="coerce")
+                # 使用numpy函数处理
+                close_prices = np.array(close_series)
+                # 过滤掉NaN值
+                close_prices = close_prices[~np.isnan(close_prices)]
+
+                if len(close_prices) >= 2:
+                    # 计算收益率
+                    if len(close_prices) > window:
+                        # 使用安全的数组操作
+                        recent_prices = close_prices[-window:]
+                        if len(recent_prices) > 1:
+                            price_changes = np.diff(recent_prices)
+                            returns = np.divide(
+                                price_changes,
+                                recent_prices[:-1],
+                                out=np.zeros_like(price_changes),
+                                where=recent_prices[:-1] != 0,
+                            )
+                            features["trend_return"] = (
+                                float(np.mean(returns)) if len(returns) > 0 else 0.0
+                            )
+                    else:
+                        features["trend_return"] = 0.0
+
+            # 提取成交量数据
+            if "volume" in data.columns:
+                # 安全地处理数据类型转换
+                volume_series = pd.to_numeric(data["volume"], errors="coerce")
+                # 使用numpy函数处理
+                volumes = np.array(volume_series)
+                # 过滤掉NaN值
+                volumes = volumes[~np.isnan(volumes)]
+
+                if len(volumes) >= window:
+                    # 计算平均成交量
+                    recent_volumes = volumes[-window:]
+                    if len(recent_volumes) > 0:
+                        avg_volume = np.mean(recent_volumes)
+                        features["avg_volume"] = float(avg_volume)
+                else:
+                    features["avg_volume"] = 0.0
+
+            # 计算波动率（使用简单实现）
+            if "trend_return" in features:
+                features["volatility"] = abs(features["trend_return"])
+
+        except Exception as e:
+            logger.warning(f"特征提取失败: {e}")
+
+        return features
+
+    def _fallback_prediction(self, features: MarketStateFeatures) -> dict[str, Any]:
+        """回退预测策略"""
+        logger.warning("使用回退预测策略")
+
+        # 基于技术指标的简单规则
+        # 确保tech_indicators已定义
+        tech_indicators = getattr(features, "technical_indicators", {})
+        vol_metrics = getattr(features, "volatility_metrics", {})
+
+        # 判断趋势
+        trend_direction = TrendDirection.SIDEWAYS
+        trend_strength = 0.0
+
+        if "ma_cross_signal" in tech_indicators:
+            if tech_indicators["ma_cross_signal"] > 0:
+                trend_direction = TrendDirection.UPWARD
+                trend_strength = min(abs(tech_indicators.get("ma_divergence", 0)) * 10, 1.0)
+            elif tech_indicators["ma_cross_signal"] < 0:
+                trend_direction = TrendDirection.DOWNWARD
+                trend_strength = min(abs(tech_indicators.get("ma_divergence", 0)) * 10, 1.0)
+
+        # 判断波动性
+        volatility_state = VolatilityState.MEDIUM
+
+        if "historical_volatility" in vol_metrics:
+            vol = vol_metrics["historical_volatility"]
+            if vol > 0.3:
+                volatility_state = VolatilityState.HIGH
+            elif vol < 0.1:
+                volatility_state = VolatilityState.LOW
+
+        # 判断市场环境
+        environment = ShareMarketEnvironment.NEUTRAL
+        if trend_direction == TrendDirection.UPWARD and volatility_state != VolatilityState.HIGH:
+            environment = ShareMarketEnvironment.TREND_UP
+        elif (
+            trend_direction == TrendDirection.DOWNWARD and volatility_state != VolatilityState.HIGH
+        ):
+            environment = ShareMarketEnvironment.TREND_DOWN
+        elif volatility_state == VolatilityState.HIGH:
+            environment = ShareMarketEnvironment.HIGH_VOLATILITY
+
+        # 构建概率分布
+        probability_distribution = self._normalize_probability_distribution(
+            {environment: 1.0},
+            preferred_env=environment,
+        )
+
+        return {
+            "environment": environment,
+            "confidence": self.config.fallback_confidence_threshold,
+            "probability_distribution": probability_distribution,
+            "volatility_state": volatility_state,
+            "trend_direction": trend_direction,
+            "trend_strength": trend_strength,
+            "features": self._features_to_dict(features),
+            "processing_time_ms": 0.0,
+        }
+
+    def _calculate_trader_adaptation(
+        self,
+        trader_type: TraderType,
+        market_state: MarketEnvJudgeOutputContract,
+    ) -> float:
+        """计算交易员适应性评分"""
+
+        # 交易员类型与市场环境的适应性矩阵
+        adaptation_matrix = {
+            TraderType.TREND_FOLLOWER: {
+                ShareMarketEnvironment.TREND_UP: 0.9,
+                ShareMarketEnvironment.TREND_DOWN: 0.9,
+                ShareMarketEnvironment.HIGH_VOLATILITY: 0.3,
+                ShareMarketEnvironment.RANGE_BOUND: 0.4,
+                ShareMarketEnvironment.NEUTRAL: 0.5,
+            },
+            TraderType.MEAN_REVERTER: {
+                ShareMarketEnvironment.TREND_UP: 0.3,
+                ShareMarketEnvironment.TREND_DOWN: 0.3,
+                ShareMarketEnvironment.HIGH_VOLATILITY: 0.7,
+                ShareMarketEnvironment.RANGE_BOUND: 0.9,
+                ShareMarketEnvironment.NEUTRAL: 0.6,
+            },
+            TraderType.MOMENTUM: {
+                ShareMarketEnvironment.TREND_UP: 0.8,
+                ShareMarketEnvironment.TREND_DOWN: 0.8,
+                ShareMarketEnvironment.HIGH_VOLATILITY: 0.9,
+                ShareMarketEnvironment.RANGE_BOUND: 0.2,
+                ShareMarketEnvironment.NEUTRAL: 0.4,
+            },
+            TraderType.CONTRARIAN: {
+                ShareMarketEnvironment.TREND_UP: 0.4,
+                ShareMarketEnvironment.TREND_DOWN: 0.4,
+                ShareMarketEnvironment.HIGH_VOLATILITY: 0.8,
+                ShareMarketEnvironment.RANGE_BOUND: 0.7,
+                ShareMarketEnvironment.NEUTRAL: 0.6,
+            },
+            TraderType.SWING: {
+                ShareMarketEnvironment.TREND_UP: 0.7,
+                ShareMarketEnvironment.TREND_DOWN: 0.7,
+                ShareMarketEnvironment.HIGH_VOLATILITY: 0.6,
+                ShareMarketEnvironment.RANGE_BOUND: 0.7,
+                ShareMarketEnvironment.NEUTRAL: 0.8,
+            },
+        }
+
+        base_score = adaptation_matrix.get(trader_type, {}).get(market_state.environment, 0.5)
+
+        # 根据置信度调整
+        confidence_adjustment = (market_state.confidence - 0.5) * 0.2
+
+        # 根据波动性调整
+        volatility_adjustment = 0.0
+        if market_state.volatility_state == VolatilityState.HIGH:
+            volatility_adjustment = -0.1 if trader_type in [TraderType.TREND_FOLLOWER] else 0.1
+
+        final_score = base_score + confidence_adjustment + volatility_adjustment
+
+        return max(0.0, min(1.0, final_score))

@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from unittest.mock import Mock
 
 import pandas as pd
@@ -30,7 +30,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from strategies.ai_traders.unified_training_engine import TrainingResult, UnifiedTrainingEngine
+from strategies.ai_traders.unified_training_engine import TrainingConfig, TrainingResult, UnifiedTrainingEngine
 
 from .expert_models import ExpertModelFactory
 from .gating_network import GatingNetwork
@@ -46,6 +46,23 @@ logger = logging.getLogger(__name__)
 from .moe_training_types import MoETrainingConfig, MoETrainingData, MoETrainingResult
 
 class MoETrainingEngineTrainEpochMixin:
+    # Type-only contract for the composed engine (avoid mypy attr-defined noise).
+    config: TrainingConfig
+    expert_models: dict[str, nn.Module]
+    gating_network: GatingNetwork | None
+    best_metrics: dict[str, float]
+    criterion: Any
+
+    if TYPE_CHECKING:
+        _compute_gating_metrics: Any
+        _compute_expert_metrics: Any
+        _compute_joint_metrics: Any
+        _compute_load_balancing_loss: Any
+        _accumulate_dict_metrics: Any
+        _accumulate_expert_float_metrics: Any
+        _accumulate_weighted_metrics: Any
+        _finalize_epoch_avg_metrics: Any
+
     def _setup_joint_optimizers(self) -> dict[str, torch.optim.Optimizer]:
         """设置联合训练优化器"""
         optimizers: dict[str, torch.optim.Optimizer] = {}
@@ -117,6 +134,8 @@ class MoETrainingEngineTrainEpochMixin:
                     num_experts = len(self.expert_models)
                     expert_selections = torch.randint(0, num_experts, (features.size(0),))
                     gating_outputs = torch.randn(features.size(0), num_experts)
+
+                gating_probs = torch.softmax(gating_outputs, dim=-1)
 
                 # 2. 专家模型预测
                 expert_outputs = {}
@@ -225,9 +244,9 @@ class MoETrainingEngineTrainEpochMixin:
             expert.eval()
 
         # 初始化累积指标
-        total_gating_metrics = {}
-        total_expert_metrics = {}
-        total_joint_metrics = {}
+        total_gating_metrics: dict[str, float] = {}
+        total_expert_metrics: dict[str, float] = {}
+        total_joint_metrics: dict[str, float] = {}
         total_loss = 0.0
         total_samples = 0
 

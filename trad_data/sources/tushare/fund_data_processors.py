@@ -460,7 +460,7 @@ class FundDataProcessorFactory:
             raise ValueError(f"Unsupported data type: {data_type}")
 
         processor_class = cls._processors[data_type]
-        return processor_class(pro_api, rate_limiter, max_attempts)
+        return processor_class(pro_api, rate_limiter, max_attempts)  # type: ignore[abstract]
 
     @classmethod
     def get_supported_types(cls) -> list[str]:

@@ -30,7 +30,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from strategies.ai_traders.unified_training_engine import TrainingResult, UnifiedTrainingEngine
+from strategies.ai_traders.unified_training_engine import TrainingConfig, TrainingResult, UnifiedTrainingEngine
 
 from .expert_models import ExpertModelFactory
 from .gating_network import GatingNetwork
@@ -44,6 +44,17 @@ logger = logging.getLogger(__name__)
 
 
 from .moe_training_types import MoETrainingConfig, MoETrainingData, MoETrainingResult
+
+class _ExpertMetrics(TypedDict):
+    expert_accuracies: list[float]
+    expert_losses: list[float]
+    avg_expert_accuracy: float
+    avg_expert_loss: float
+    expert_diversity: float
+    expert_utilization: list[float]
+    best_expert_idx: int
+    worst_expert_idx: int
+    expert_performance_gap: float
 
 class MoETrainingEngineTrainMetricsMixin:
     def _compute_gating_metrics(

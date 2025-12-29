@@ -29,7 +29,13 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from strategies.ai_traders.unified_training_engine import TrainingResult, UnifiedTrainingEngine
+from share.types.training_types import ModelType
+from strategies.ai_traders.unified_training_engine import (
+    TrainingConfig,
+    TrainingMode,
+    TrainingResult,
+    UnifiedTrainingEngine,
+)
 
 from .expert_models import ExpertModelFactory
 from .gating_network import GatingNetwork
@@ -55,8 +61,12 @@ class _ExpertMetrics(TypedDict):
 
 
 @dataclass
-class MoETrainingConfig:
+class MoETrainingConfig(TrainingConfig):
     """MoE训练配置"""
+
+    # UnifiedTrainingEngine SSOT contract fields (provide defaults for MoE).
+    mode: TrainingMode = TrainingMode.SUPERVISED_LEARNING
+    model_type: ModelType = ModelType.PYTORCH
 
     # 兼容字段：契约测试会传入 algorithm（不影响既有训练逻辑）
     algorithm: Any | None = None

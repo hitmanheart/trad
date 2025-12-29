@@ -80,8 +80,10 @@ class RefreshScheduler:
         self.running_tasks: dict[str, RefreshTask] = {}
         self.completed_tasks: dict[str, RefreshTask] = {}
 
-        executor_args = {"max_workers": self.max_workers, "thread_name_prefix": "RefreshScheduler"}
-        self.executor = ThreadPoolExecutor(**executor_args)
+        self.executor = ThreadPoolExecutor(
+            max_workers=self.max_workers,
+            thread_name_prefix="RefreshScheduler",
+        )
 
         self.is_running = False
         self.scheduler_thread: threading.Thread | None = None

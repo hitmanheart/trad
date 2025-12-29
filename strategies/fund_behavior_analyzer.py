@@ -196,13 +196,12 @@ class FundBehaviorAnalyzer:
 
             # 使用配置化时间窗口计算开始日期
             try:
-                from config.time_window_config import calculate_date_range
+                from config.time_window_config import DataTypeCategory, TimeWindowType, calculate_date_range
 
-                start_date_dt, _ = calculate_date_range("fund_behavior_analysis", trigger_date)
-                start_date = (
-                    start_date_dt.strftime("%Y-%m-%d")
-                    if start_date_dt
-                    else (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
+                start_date, _ = calculate_date_range(
+                    window_type=TimeWindowType.STRATEGY,
+                    data_type=DataTypeCategory.FUND_DATA,
+                    end_date=trigger_date,
                 )
                 logger.debug(f"使用配置化时间窗口: {start_date} - {trigger_date}")
             except Exception as e:

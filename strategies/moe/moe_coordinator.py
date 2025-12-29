@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -25,6 +25,7 @@ from .expert_models import (
     create_expert_ensemble,
     get_expert_predictions,
 )
+from .interfaces import ActionType, IExpertModel
 from .gating_network import GatingDecision, GatingNetwork, create_gating_network
 from .moe_metrics_collector import get_moe_metrics_collector
 
@@ -92,6 +93,16 @@ class MoEDecision:
     # 调试信息
     debug_info: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def action(self) -> int:
+        """向后兼容别名：旧调用方使用 decision.action。"""
+        return self.final_action
+
+    @property
+    def confidence(self) -> float:
+        """向后兼容别名：旧调用方使用 decision.confidence。"""
+        return self.final_confidence
+
 
 @dataclass
 class MoEPerformanceMetrics:
@@ -140,7 +151,7 @@ class MoECoordinator:
         self,
         config: dict[str, Any] | None = None,
         gating_network: GatingNetwork | None = None,
-        experts: dict[str, BaseExpert] | None = None,
+        experts: dict[str, BaseExpert | IExpertModel] | None = None,
         enable_audit: bool = True,
         config_manager: Any | None = None,
     ):
@@ -173,7 +184,10 @@ class MoECoordinator:
 
         # 初始化组件
         self.gating_network = gating_network or create_gating_network(self.config.get("gating", {}))
-        self.experts = experts or create_expert_ensemble(self.config.get("experts", {}))
+        self.experts: dict[str, BaseExpert | IExpertModel] = cast(
+            dict[str, BaseExpert | IExpertModel],
+            experts or create_expert_ensemble(self.config.get("experts", {})),
+        )
 
         # 运行模式
         self.current_mode = MoEMode(self.config.get("mode", "full_moe"))
@@ -395,6 +409,39 @@ class MoECoordinator:
         hash_value = hash(trace_id) % 100
         return hash_value < self.rollout_percentage
 
+    @staticmethod
+    def _normalize_action_to_int(action: int | ActionType | str) -> int:
+        """将多种动作表示收敛为 0/1/2（三态：hold/buy/sell）。"""
+        if isinstance(action, int):
+            return action if action in (0, 1, 2) else 0
+
+        action_str = action.value if isinstance(action, ActionType) else str(action)
+        action_str = action_str.lower().strip()
+        if action_str in {"buy", "strong_buy", "1"}:
+            return 1
+        if action_str in {"sell", "strong_sell", "2"}:
+            return 2
+        return 0
+
+    def _predict_with_expert(
+        self,
+        expert: BaseExpert | IExpertModel,
+        market_data: pd.DataFrame,
+        market_env: dict[str, Any],
+        stock_features: dict[str, Any],
+        trace_id: str,
+    ) -> ExpertPrediction:
+        if isinstance(expert, BaseExpert):
+            return expert.predict(market_data, market_env, stock_features, trace_id)
+
+        features = {
+            "data": market_data,
+            "market_env": market_env,
+            "stock_features": stock_features,
+            "trace_id": trace_id,
+        }
+        return expert.predict(features)
+
     def _full_moe_decision(
         self,
         gating_decision: GatingDecision,
@@ -491,10 +538,10 @@ class MoECoordinator:
             final_weights = {expert_name: 1.0}
 
             return MoEDecision(
-                final_action=pred.action,
-                final_confidence=pred.confidence,
-                expected_return=pred.expected_return,
-                risk_score=pred.risk_score,
+                final_action=self._normalize_action_to_int(pred.action),
+                final_confidence=float(pred.confidence),
+                expected_return=float(pred.expected_return),
+                risk_score=float(pred.risk_score),
                 gating_decision=gating_decision,
                 expert_predictions=expert_predictions,
                 final_weights=final_weights,
@@ -527,16 +574,16 @@ class MoECoordinator:
         final_weights = {name: equal_weight for name in valid_experts}
 
         # 计算平均结果
-        actions = [pred.action for pred in expert_predictions.values()]
-        confidences = [pred.confidence for pred in expert_predictions.values()]
-        returns = [pred.expected_return for pred in expert_predictions.values()]
-        risks = [pred.risk_score for pred in expert_predictions.values()]
+        actions = [self._normalize_action_to_int(pred.action) for pred in expert_predictions.values()]
+        confidences = [float(pred.confidence) for pred in expert_predictions.values()]
+        returns = [float(pred.expected_return) for pred in expert_predictions.values()]
+        risks = [float(pred.risk_score) for pred in expert_predictions.values()]
 
         # 最终动作通过投票决定
         final_action = self._vote_for_action(actions)
-        final_confidence = np.mean(confidences)
-        expected_return = np.mean(returns)
-        risk_score = np.mean(risks)
+        final_confidence = float(np.mean(confidences))
+        expected_return = float(np.mean(returns))
+        risk_score = float(np.mean(risks))
 
         # 计算多样性和共识评分
         diversity_score = self._calculate_diversity_score(expert_predictions)
@@ -622,7 +669,7 @@ class MoECoordinator:
             return 0  # 默认持有
 
         # 简单多数投票
-        action_counts = {0: 0, 1: 0, 2: 0}
+        action_counts: dict[int, int] = {0: 0, 1: 0, 2: 0}
         for action in actions:
             action_counts[action] += 1
 
@@ -647,7 +694,7 @@ class MoECoordinator:
         actions = [pred.action for pred in predictions.values()]
 
         # 计算最常见动作的比例
-        action_counts = {}
+        action_counts: dict[ActionType | str, int] = {}
         for action in actions:
             action_counts[action] = action_counts.get(action, 0) + 1
 
@@ -669,7 +716,7 @@ class MoECoordinator:
         fallback_expert_name = "stable"
         if fallback_expert_name in self.experts:
             expert = self.experts[fallback_expert_name]
-            prediction = expert.predict(market_data, market_env, stock_features, trace_id)
+            prediction = self._predict_with_expert(expert, market_data, market_env, stock_features, trace_id)
 
             # 创建虚拟门控决策
             dummy_gating = GatingDecision(
@@ -683,10 +730,10 @@ class MoECoordinator:
             )
 
             return MoEDecision(
-                final_action=prediction.action,
-                final_confidence=prediction.confidence,
-                expected_return=prediction.expected_return,
-                risk_score=prediction.risk_score,
+                final_action=self._normalize_action_to_int(prediction.action),
+                final_confidence=float(prediction.confidence),
+                expected_return=float(prediction.expected_return),
+                risk_score=float(prediction.risk_score),
                 gating_decision=dummy_gating,
                 expert_predictions={fallback_expert_name: prediction},
                 final_weights={fallback_expert_name: 1.0},
@@ -810,9 +857,9 @@ class MoECoordinator:
         avg_risk = np.mean([d.risk_score for d in self.decision_history])
 
         # 模式使用统计
-        mode_counts = {}
+        mode_counts: dict[MoEMode, int] = {}
         for decision in self.decision_history:
-            mode = decision.mode_used.value
+            mode = decision.mode_used
             mode_counts[mode] = mode_counts.get(mode, 0) + 1
 
         # 专家使用统计
@@ -856,7 +903,11 @@ class MoECoordinator:
         expert_stats = {}
 
         for expert_name, expert in self.experts.items():
-            stats = expert.get_performance_summary()
+            if isinstance(expert, BaseExpert):
+                stats = expert.get_performance_summary()
+            else:
+                get_summary = getattr(expert, "get_performance_summary", None)
+                stats = get_summary() if callable(get_summary) else {}
             expert_stats[expert_name] = stats
 
         return expert_stats
@@ -908,13 +959,21 @@ class MoECoordinator:
         return test_results
 
 
-def create_moe_coordinator(config: dict[str, Any] | None = None) -> MoECoordinator:
-    config_manager = None
+def create_moe_coordinator(
+    config: dict[str, Any] | None = None,
+    *,
+    gating_network: GatingNetwork | None = None,
+    experts: dict[str, BaseExpert | IExpertModel] | None = None,
+    config_manager: Any | None = None,
+) -> MoECoordinator:
     """
     创建MoE协调器的工厂函数
 
     Args:
         config: 可选的配置字典
+        gating_network: 可选的门控网络实例（用于持久化恢复/测试注入）
+        experts: 可选的专家字典（用于持久化恢复/测试注入）
+        config_manager: 可选的配置管理器（用于测试 patch / 统一配置读取）
 
     Returns:
         MoE协调器实例
@@ -922,7 +981,8 @@ def create_moe_coordinator(config: dict[str, Any] | None = None) -> MoECoordinat
     if config is None:
         # Prefer unified config manager if available (testable via patch).
         try:
-            config_manager = get_unified_config()
+            if config_manager is None:
+                config_manager = get_unified_config()
             get_cfg = getattr(config_manager, "get_config", None)
             if callable(get_cfg):
                 try:
@@ -932,7 +992,12 @@ def create_moe_coordinator(config: dict[str, Any] | None = None) -> MoECoordinat
         except Exception:
             config = None
 
-    return MoECoordinator(config, config_manager=config_manager)
+    return MoECoordinator(
+        config,
+        gating_network=gating_network,
+        experts=experts,
+        config_manager=config_manager,
+    )
 
 
 # 便捷函数
@@ -988,6 +1053,10 @@ def run_moe_ab_test(
         coordinator = create_moe_coordinator()
 
     if test_modes is None:
-        test_modes = [MoEMode.FULL_MOE, MoEMode.ENSEMBLE, MoEMode.ADAPTIVE]
+        test_modes = [
+            cast(MoEMode, MoEMode.FULL_MOE),
+            cast(MoEMode, MoEMode.ENSEMBLE),
+            cast(MoEMode, MoEMode.ADAPTIVE),
+        ]
 
     return coordinator.run_ab_test(market_data, market_env, stock_features, test_modes, trace_id)

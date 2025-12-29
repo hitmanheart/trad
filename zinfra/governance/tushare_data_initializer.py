@@ -32,6 +32,11 @@ class TushareDataInitializer:
         self._governance_manager = governance_manager
         self._registry_definitions = self._build_registry_definitions()
 
+    @property
+    def governance_manager(self) -> DataGovernanceManager:
+        """对外暴露的 governance_manager（SSOT：内部字段为 _governance_manager）。"""
+        return self._governance_manager
+
     def _build_registry_definitions(self) -> dict[DataType, DataRegistryEntry]:
         """构建预定义的注册表定义"""
         definitions = {}

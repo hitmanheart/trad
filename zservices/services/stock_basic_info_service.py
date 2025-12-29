@@ -49,9 +49,12 @@ class DataLoader:
     def get_stock_basic(self, exchange: str = "", list_status: str = "L") -> pd.DataFrame:
         """获取股票基础信息表（优先 tushare，失败回退 baostock）。"""
         try:
+            from config import get_tushare_config
+            from trad_data.sources.tushare.tushare_config import TushareConfig
             from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-            tushare_loader = TushareLoader()
+            cfg = TushareConfig.from_unified_config({"tushare": get_tushare_config()})
+            tushare_loader = TushareLoader(cfg)
             stock_basic = tushare_loader.load_stock_basic(
                 exchange=exchange,
                 list_status=list_status,
@@ -66,12 +69,12 @@ class DataLoader:
             from trad_data.sources.baostock.baostock_loader import BaostockLoader
 
             baostock_loader = BaostockLoader()
-            stock_basic = baostock_loader.load_stock_basic(
+            stock_basic_df = baostock_loader.load_stock_basic(
                 exchange=exchange,
                 list_status=list_status,
             )
-            if stock_basic is not None and not stock_basic.empty:
-                return stock_basic
+            if stock_basic_df is not None and not stock_basic_df.empty:
+                return stock_basic_df
         except Exception:
             pass
 
@@ -225,14 +228,13 @@ class StockBasicInfoService(IStockBasicInfoService):
 
         return self._metrics
 
-    def validate_data_consistency(self) -> dict[str, Any]:
+    def validate_data_consistency(self) -> bool:
         """"""
         try:
-            return {"status": "success", "message": ""}
-
+            return True
         except Exception as e:
             self.logger.error(f": {e}")
-            return {"status": "error", "message": f": {e}"}
+            return False
 
     def _get_from_cache(self, cache_key: str) -> pd.DataFrame | None:
         """"""
@@ -259,10 +261,14 @@ class StockBasicInfoService(IStockBasicInfoService):
     ) -> pd.DataFrame | None:
         """"""
         try:
+            stock_basic: pd.DataFrame | None
             # Tushare
+            from config import get_tushare_config
+            from trad_data.sources.tushare.tushare_config import TushareConfig
             from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-            tushare_loader = TushareLoader()
+            cfg = TushareConfig.from_unified_config({"tushare": get_tushare_config()})
+            tushare_loader = TushareLoader(cfg)
             stock_basic = tushare_loader.load_stock_basic(
                 exchange=exchange,
                 list_status=list_status,

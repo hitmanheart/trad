@@ -30,7 +30,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from strategies.ai_traders.unified_training_engine import TrainingResult, UnifiedTrainingEngine
+from strategies.ai_traders.unified_training_engine import TrainingConfig, TrainingResult, UnifiedTrainingEngine
 
 from .expert_models import ExpertModelFactory
 from .gating_network import GatingNetwork
@@ -46,6 +46,11 @@ logger = logging.getLogger(__name__)
 from .moe_training_types import MoETrainingConfig, MoETrainingData, MoETrainingResult
 
 class MoETrainingEngineBuildMixin:
+    # 组合类会提供/消费这些属性；此处仅用于 mypy 契约对齐，不改变运行时语义。
+    config: TrainingConfig
+    moe_config: Any | None
+    trader_id: str
+
     def _get_gating_config(self) -> dict[str, Any]:
         return {
             "gating_hidden_dims": getattr(self.config, "gating_hidden_dims", []),

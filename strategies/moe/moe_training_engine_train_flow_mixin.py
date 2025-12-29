@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from unittest.mock import Mock
 
 import pandas as pd
@@ -30,7 +30,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from strategies.ai_traders.unified_training_engine import TrainingResult, UnifiedTrainingEngine
+from strategies.ai_traders.unified_training_engine import TrainingConfig, TrainingResult, UnifiedTrainingEngine
 
 from .expert_models import ExpertModelFactory
 from .gating_network import GatingNetwork
@@ -46,6 +46,43 @@ logger = logging.getLogger(__name__)
 from .moe_training_types import MoETrainingConfig, MoETrainingData, MoETrainingResult
 
 class MoETrainingEngineTrainFlowMixin:
+    # Type-only contract for the composed engine (avoid mypy attr-defined noise).
+    config: TrainingConfig
+    moe_training_history: list[dict[str, Any]]
+
+    if TYPE_CHECKING:
+        def prepare_training_data_extended(self, **kwargs: Any) -> MoETrainingData: ...
+        def _flatten_training_data(self, data: MoETrainingData) -> pd.DataFrame: ...
+        def _prepare_data_loaders(
+            self, training_df: pd.DataFrame, validation_data: pd.DataFrame | None = None
+        ) -> tuple[DataLoader[Any], DataLoader[Any]]: ...
+        def _setup_joint_optimizers(self) -> dict[str, Any]: ...
+        def _train_joint_epoch(
+            self,
+            train_loader: DataLoader[Any],
+            optimizers: dict[str, Any],
+            epoch: int,
+        ) -> dict[str, float]: ...
+        def _validate_joint_epoch(self, val_loader: DataLoader[Any], epoch: int) -> dict[str, float]: ...
+        def _is_best_model(self, val_metrics: dict[str, float]) -> bool: ...
+        def _save_best_models(self) -> None: ...
+        def _get_model_paths(self) -> dict[str, str]: ...
+        def _merge_staged_results(
+            self, expert_result: MoETrainingResult, gating_result: MoETrainingResult
+        ) -> MoETrainingResult: ...
+        def _create_expert_models(self) -> dict[str, nn.Module]: ...
+        def _save_expert_models(self, experts: list[nn.Module]) -> dict[str, str]: ...
+        def _load_expert_models(self) -> list[nn.Module]: ...
+        def _create_gating_network(self) -> GatingNetwork: ...
+        def _compute_load_balancing_loss(self, gating_probs: torch.Tensor) -> torch.Tensor: ...
+        def _save_gating_network(self, gating_network: GatingNetwork) -> str: ...
+        def _validate_gating_network(
+            self,
+            gating_network: GatingNetwork,
+            experts: list[nn.Module],
+            val_loader: DataLoader[Any],
+        ) -> dict[str, float]: ...
+
     def train(self, **kwargs: Any) -> TrainingResult:
         """按统一训练引擎契约执行训练并返回 TrainingResult。
 
@@ -360,14 +397,18 @@ class MoETrainingEngineTrainFlowMixin:
             gating_network = self._create_gating_network()
 
             # 设置门控优化器
+            gating_lr = float(getattr(self.config, 'gating_learning_rate', getattr(self.config, 'learning_rate', 0.001)))
+            gating_weight_decay = float(getattr(self.config, 'weight_decay', 0.0))
+            gating_epochs = int(getattr(self.config, 'gating_epochs', getattr(self.config, 'epochs', 1)))
+
             gating_optimizer = torch.optim.Adam(
                 gating_network.parameters(),
-                lr=self.config.gating_learning_rate,
-                weight_decay=self.config.weight_decay,
+                lr=gating_lr,
+                weight_decay=gating_weight_decay,
             )
 
             # 训练门控网络
-            for epoch in range(self.config.gating_epochs):
+            for epoch in range(gating_epochs):
                 epoch_loss = 0.0
                 num_batches = 0
 
@@ -409,10 +450,14 @@ class MoETrainingEngineTrainFlowMixin:
                     # 计算损失
                     prediction_loss = F.cross_entropy(moe_output, targets)
                     load_balance_loss = self._compute_load_balancing_loss(gating_probs)
-                    total_loss = (
-                        prediction_loss + self.config.load_balance_weight * load_balance_loss
+                    load_balance_weight = float(
+                        getattr(
+                            self.config,
+                            'load_balance_weight',
+                            getattr(self.config, 'load_balancing_weight', 0.01),
+                        )
                     )
-
+                    total_loss = prediction_loss + load_balance_weight * load_balance_loss
                     # 反向传播
                     total_loss.backward()
                     gating_optimizer.step()

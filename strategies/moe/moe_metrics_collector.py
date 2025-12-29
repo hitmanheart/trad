@@ -6,7 +6,7 @@
 
 import json
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from threading import Lock
 from typing import Any
@@ -36,23 +36,17 @@ class MoEMetrics:
     cpu_usage_percent: float = 0.0
 
     # 专家预测相关
-    expert_predictions: dict[str, float] = None
+    expert_predictions: dict[str, Any] = field(default_factory=dict)
     consensus_score: float = 0.0
     diversity_score: float = 0.0
 
     # 错误统计
     error_count: int = 0
-    error_details: list[str] = None
+    error_details: list[str] = field(default_factory=list)
 
     # 业务指标
     moe_mode_used: str = ""
     fallback_triggered: bool = False
-
-    def __post_init__(self):
-        if self.expert_predictions is None:
-            self.expert_predictions = {}
-        if self.error_details is None:
-            self.error_details = []
 
 
 class MoEMetricsCollector:
@@ -62,7 +56,7 @@ class MoEMetricsCollector:
     支持实时监控和历史数据分析。
     """
 
-    def __init__(self, config: dict[str, Any] = None):
+    def __init__(self, config: dict[str, Any] | None = None):
         self.config = config or {}
         self._metrics_buffer: list[MoEMetrics] = []
         self._buffer_lock = Lock()
@@ -73,7 +67,7 @@ class MoEMetricsCollector:
         self.enable_real_time_analysis = self.config.get("enable_real_time_analysis", True)
 
         # 统计缓存
-        self._stats_cache = {}
+        self._stats_cache: dict[str, Any] = {}
         self._last_flush_time = datetime.now()
 
         logger.info(f"MoE指标采集器初始化完成，缓冲区大小: {self.buffer_size}")
@@ -101,12 +95,12 @@ class MoEMetricsCollector:
         self,
         context: dict[str, Any],
         selected_stocks: list[str],
-        expert_predictions: dict[str, float],
+        expert_predictions: dict[str, Any],
         moe_mode: str,
         consensus_score: float = 0.0,
         diversity_score: float = 0.0,
         fallback_triggered: bool = False,
-        error_details: list[str] = None,
+        error_details: list[str] | None = None,
     ) -> None:
         """记录选股完成指标
 
@@ -272,8 +266,8 @@ class MoEMetricsCollector:
         comparison = {}
 
         # 响应时间对比
-        current_response_time = current_df["response_time_ms"].mean()
-        baseline_response_time = baseline_metrics["response_time_ms"].mean()
+        current_response_time: float = float(current_df["response_time_ms"].mean())
+        baseline_response_time: float = float(baseline_metrics["response_time_ms"].mean())
         comparison["response_time"] = {
             "current": current_response_time,
             "baseline": baseline_response_time,
@@ -283,8 +277,8 @@ class MoEMetricsCollector:
         }
 
         # 准确率对比
-        current_accuracy = current_df["accuracy_score"].mean()
-        baseline_accuracy = baseline_metrics.get("accuracy", pd.Series()).mean()
+        current_accuracy: float = float(current_df["accuracy_score"].mean())
+        baseline_accuracy: float = float(baseline_metrics.get("accuracy", pd.Series(dtype=float)).mean())
         comparison["accuracy"] = {
             "current": current_accuracy,
             "baseline": baseline_accuracy,
@@ -292,10 +286,10 @@ class MoEMetricsCollector:
         }
 
         # 错误率对比
-        current_error_rate = current_df["error_count"].sum() / len(current_df)
-        baseline_error_rate = baseline_metrics.get("error_count", pd.Series()).sum() / len(
-            baseline_metrics
-        )
+        current_error_rate: float = float(current_df["error_count"].sum()) / float(len(current_df))
+        baseline_error_rate: float = float(
+            baseline_metrics.get("error_count", pd.Series(dtype=float)).sum()
+        ) / float(len(baseline_metrics))
         comparison["error_rate"] = {
             "current": current_error_rate,
             "baseline": baseline_error_rate,
@@ -303,8 +297,10 @@ class MoEMetricsCollector:
         }
 
         # 一致性得分对比
-        current_consensus = current_df["consensus_score"].mean()
-        baseline_consensus = baseline_metrics.get("consensus_score", pd.Series()).mean()
+        current_consensus: float = float(current_df["consensus_score"].mean())
+        baseline_consensus: float = float(
+            baseline_metrics.get("consensus_score", pd.Series(dtype=float)).mean()
+        )
         comparison["consensus_score"] = {
             "current": current_consensus,
             "baseline": baseline_consensus,
@@ -370,7 +366,7 @@ class MoEMetricsCollector:
 _global_metrics_collector: MoEMetricsCollector | None = None
 
 
-def get_moe_metrics_collector(config: dict[str, Any] = None) -> MoEMetricsCollector:
+def get_moe_metrics_collector(config: dict[str, Any] | None = None) -> MoEMetricsCollector:
     """获取全局MoE指标采集器实例"""
     global _global_metrics_collector
 

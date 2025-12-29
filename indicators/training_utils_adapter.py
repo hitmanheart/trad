@@ -121,64 +121,97 @@ class FeatureEngineering:
 
     @staticmethod
     def create_rolling_features(
-        data: pd.DataFrame,
-        columns: list[str],
-        windows: list[int],
+        data: pd.DataFrame | pd.Series,
+        columns: list[str] | None = None,
+        windows: list[int] | None = None,
         functions: list[str] | None = None,
+        *,
+        features: list[str] | None = None,
     ) -> pd.DataFrame:
-        """创建滚动窗口特征
+        """创建滚动窗口特征（兼容旧接口）。
 
-        Args:
-            data: 原始数据
-            columns: 需要创建滚动特征的列
-            windows: 滚动窗口大小列表
-            functions: 聚合函数列表，默认为['mean', 'std']
-
-        Returns:
-            包含滚动特征的数据框
-
+        - DataFrame 模式：data + columns + windows (+ functions)
+        - Series 模式（旧调用方）：data(Series) + windows (+ features/functions)
+          返回仅包含滚动特征的 DataFrame，列名采用旧口径：ma_{w}/std_{w}/sum_{w} 等。
         """
         try:
-            if functions is None:
-                functions = ["mean", "std"]
+            if windows is None:
+                windows = [5, 10, 20]
 
-            result_data = data.copy()
+            effective_functions = functions if functions is not None else features
+            if effective_functions is None:
+                effective_functions = ["mean", "std"]
 
+            # 旧口径：Series 输入，返回滚动特征 DataFrame
+            if isinstance(data, pd.Series):
+                s = data
+                result = pd.DataFrame(index=s.index)
+                for window in windows:
+                    for func in effective_functions:
+                        if func == "mean":
+                            result[f"ma_{window}"] = s.rolling(window=window).mean().fillna(0)
+                        elif func == "std":
+                            result[f"std_{window}"] = s.rolling(window=window).std().fillna(0)
+                        elif func == "sum":
+                            result[f"sum_{window}"] = s.rolling(window=window).sum().fillna(0)
+                        elif func == "min":
+                            result[f"min_{window}"] = s.rolling(window=window).min().fillna(0)
+                        elif func == "max":
+                            result[f"max_{window}"] = s.rolling(window=window).max().fillna(0)
+                        else:
+                            # 未支持的 func：跳过（保持兼容，不抛异常）
+                            continue
+                return result
+
+            # DataFrame 模式（新口径）
+            df = data
+            if columns is None:
+                raise ValueError("columns is required when data is a DataFrame")
+
+            result_data = df.copy()
             for col in columns:
-                if col not in data.columns:
+                if col not in df.columns:
                     logger.warning(f"列 {col} 不存在，跳过")
                     continue
-
                 for window in windows:
-                    for func in functions:
+                    for func in effective_functions:
                         feature_name = f"{col}_rolling_{window}_{func}"
                         if func == "mean":
-                            # 测试期望用 0 填充 NaN 值
-                            result_data[feature_name] = (
-                                data[col].rolling(window=window).mean().fillna(0)
-                            )
+                            result_data[feature_name] = df[col].rolling(window=window).mean().fillna(0)
                         elif func == "std":
-                            result_data[feature_name] = (
-                                data[col].rolling(window=window).std().fillna(0)
-                            )
-                        elif func == "min":
-                            result_data[feature_name] = (
-                                data[col].rolling(window=window).min().fillna(0)
-                            )
-                        elif func == "max":
-                            result_data[feature_name] = (
-                                data[col].rolling(window=window).max().fillna(0)
-                            )
+                            result_data[feature_name] = df[col].rolling(window=window).std().fillna(0)
                         elif func == "sum":
-                            result_data[feature_name] = (
-                                data[col].rolling(window=window).sum().fillna(0)
-                            )
-
+                            result_data[feature_name] = df[col].rolling(window=window).sum().fillna(0)
+                        elif func == "min":
+                            result_data[feature_name] = df[col].rolling(window=window).min().fillna(0)
+                        elif func == "max":
+                            result_data[feature_name] = df[col].rolling(window=window).max().fillna(0)
+                        else:
+                            continue
             return result_data
-
         except Exception as e:
             logger.error(f"创建滚动特征失败: {e}")
-            return data.copy()
+            return data.to_frame() if isinstance(data, pd.Series) else data.copy()
+
+    @staticmethod
+    def create_ratio_features(
+        data: pd.DataFrame,
+        numerator_cols: list[str],
+        denominator_cols: list[str],
+        suffix: str = "ratio",
+    ) -> pd.DataFrame:
+        """创建比率特征（用于训练域/策略域的轻量特征工程）。"""
+        result = pd.DataFrame(index=data.index)
+        for num in numerator_cols:
+            if num not in data.columns:
+                continue
+            for den in denominator_cols:
+                if den not in data.columns:
+                    continue
+                denom = data[den].replace(0, np.nan)
+                series = (data[num] / denom).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+                result[f"{num}_{den}_{suffix}"] = series
+        return result
 
     @staticmethod
     def create_interaction_features(

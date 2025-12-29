@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from unittest.mock import Mock
 
 import pandas as pd
@@ -30,7 +30,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from strategies.ai_traders.unified_training_engine import TrainingResult, UnifiedTrainingEngine
+from strategies.ai_traders.unified_training_engine import TrainingConfig, TrainingResult, UnifiedTrainingEngine
 
 from .expert_models import ExpertModelFactory
 from .gating_network import GatingNetwork
@@ -46,6 +46,20 @@ logger = logging.getLogger(__name__)
 from .moe_training_types import MoETrainingConfig, MoETrainingData, MoETrainingResult
 
 class MoETrainingEnginePersistenceMixin:
+    # 组合类会提供/消费这些属性；此处仅用于 mypy 契约对齐，不改变运行时语义。
+    config: TrainingConfig
+    trader_id: str
+    persistence: MoEModelPersistenceExtension | None
+    moe_training_history: list[dict[str, Any]]
+    gating_network: GatingNetwork | None
+    moe_config: Any | None
+    moe_coordinator: MoECoordinator | None
+
+    if TYPE_CHECKING:
+        def _create_persistence(self) -> MoEModelPersistenceExtension: ...
+        def _create_expert_models(self) -> dict[str, nn.Module]: ...
+        def create_model(self, **kwargs: Any) -> Any: ...
+
     def _save_expert_models(self, experts: list[nn.Module]) -> dict[str, str]:
         """保存专家模型 - 使用统一持久化系统"""
         expert_paths = {}

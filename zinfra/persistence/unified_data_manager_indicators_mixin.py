@@ -18,6 +18,10 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
 import pandas as pd
 
@@ -94,6 +98,38 @@ class FundDataLoader:
 
 
 class UnifiedDataManagerIndicatorsMixin:
+    # Type-only contract for mixin composition (avoid mypy attr-defined noise).
+    logger: Any
+    base_path: Path
+
+    if TYPE_CHECKING:
+        def load_stock_data(
+            self,
+            symbol: str,
+            start_date: str | None = ...,
+            end_date: str | None = ...,
+            frequency: str = ...,
+            source: str | None = ...,
+            use_cache: bool = ...,
+            force_refresh: bool = ...,
+            **kwargs: Any,
+        ) -> pd.DataFrame | None: ...
+
+        def load_index_data(
+            self,
+            symbol: str,
+            start_date: str | None = ...,
+            end_date: str | None = ...,
+            frequency: str = ...,
+            source: str | None = ...,
+            use_cache: bool = ...,
+            force_refresh: bool = ...,
+            **kwargs: Any,
+        ) -> pd.DataFrame | None: ...
+
+        def _ensure_series(self, value: Any) -> pd.Series: ...
+        def _get_indicator_calculator(self) -> Any: ...
+
     def get_stock_data(
         self,
         symbol: str,

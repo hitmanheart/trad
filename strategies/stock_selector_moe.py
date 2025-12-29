@@ -131,6 +131,41 @@ class StockSelector:
             self.moe_coordinator = None
             self.use_moe = False
 
+    def _get_basic_technical_indicators(self, symbol: str) -> dict[str, Any]:
+        """获取轻量技术指标（用于选股过滤）。
+
+        说明：
+        - 该方法是对 TechnicalIndicatorCalculator 契约变更后的薄适配；
+        - 若未注入 data_manager 或数据不可用，则抛异常让调用方走降级/跳过路径。
+        """
+        from datetime import datetime, timedelta
+
+        import pandas as pd
+        from indicators import TechnicalIndicators
+
+        data_manager = getattr(self.tech_calculator, "data_manager", None)
+        if data_manager is None:
+            raise RuntimeError("TechnicalIndicatorCalculator.data_manager 未设置")
+
+        end_date = datetime.now().strftime("%Y-%m-%d")
+        start_date = (datetime.now() - timedelta(days=200)).strftime("%Y-%m-%d")
+        df = data_manager.get_stock_data(symbol, start_date=start_date, end_date=end_date)  # type: ignore[arg-type]
+        if not isinstance(df, pd.DataFrame) or df.empty or "close" not in df.columns:
+            raise RuntimeError(f"无法获取 {symbol} 的有效行情数据")
+
+        close = df["close"].astype(float)
+        rsi_series = TechnicalIndicators.calculate_rsi(close, period=14)
+        rsi = float(rsi_series.iloc[-1]) if not rsi_series.empty else 50.0
+
+        _macd_line, signal_line, _hist = TechnicalIndicators.calculate_macd(close)
+        macd_signal = float(signal_line.iloc[-1]) if not signal_line.empty else 0.0
+
+        ma20 = close.rolling(window=20).mean()
+        ma60 = close.rolling(window=60).mean()
+        ma_trend = "up" if (not ma20.empty and not ma60.empty and ma20.iloc[-1] > ma60.iloc[-1]) else "neutral"
+
+        return {"rsi": rsi, "macd_signal": macd_signal, "ma_trend": ma_trend}
+
     def set_stock_pool(self, stock_pool: list[str]):
         """设置股票池
 
@@ -598,7 +633,7 @@ class StockSelector:
 
                     # 获取技术指标
                     try:
-                        indicators = self.tech_calculator.calculate_indicators(symbol)
+                        indicators = self._get_basic_technical_indicators(symbol)
 
                         # 趋势型技术筛选：上升趋势+动量指标
                         rsi = indicators.get("rsi", 50)

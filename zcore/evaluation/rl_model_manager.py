@@ -23,14 +23,15 @@ from zcore.evaluation.rl_feature_extractors import get_feature_extractor_class
 logger = logging.getLogger(__name__)
 
 # 检查stable_baselines3依赖
+SB3BaseAlgorithm: type[Any]
 try:
     from stable_baselines3 import A2C, DQN, PPO, SAC, TD3
-    from stable_baselines3.common.base_class import BaseAlgorithm
+    from stable_baselines3.common.base_class import BaseAlgorithm as SB3BaseAlgorithm
 
     HAS_SB3_SUPPORT = True
 
     # 算法映射
-    ALGORITHM_MAP = {
+    ALGORITHM_MAP: dict[RLAlgorithmType, type[Any]] = {
         RLAlgorithmType.PPO: PPO,
         RLAlgorithmType.A2C: A2C,
         RLAlgorithmType.SAC: SAC,
@@ -40,7 +41,7 @@ try:
 
 except ImportError:
     HAS_SB3_SUPPORT = False
-    BaseAlgorithm = object
+    SB3BaseAlgorithm = object
     ALGORITHM_MAP = {}
     logger.warning("stable_baselines3未安装，RL模型功能将受限")
 
@@ -74,7 +75,7 @@ class RLModelManager:
         """
         try:
             # 如果已经是SB3模型，直接返回
-            if HAS_SB3_SUPPORT and isinstance(model, BaseAlgorithm):
+            if HAS_SB3_SUPPORT and isinstance(model, SB3BaseAlgorithm):
                 self.logger.info("模型已是SB3格式，无需适配")
                 return model
 
@@ -153,16 +154,16 @@ class RLModelManager:
         save_path.parent.mkdir(parents=True, exist_ok=True)
 
         try:
-            if HAS_SB3_SUPPORT and isinstance(model, BaseAlgorithm):
+            if HAS_SB3_SUPPORT and isinstance(model, SB3BaseAlgorithm):
                 # SB3模型保存
                 model.save(str(save_path.with_suffix(".zip")))
 
                 # 保存元数据
                 if config:
                     metadata = {
-                        "algorithm_type": config.algorithm_type.value,
-                        "model_params": config.model_params,
-                        "training_params": config.training_params,
+                        "algorithm_type": getattr(getattr(config, "algorithm_type", None) or getattr(config, "algorithm", None), "value", None),
+                        "model_params": getattr(config, "model_params", getattr(config, "algorithm_kwargs", {})),
+                        "training_params": getattr(config, "training_params", getattr(config, "train_params", {})),
                         "save_timestamp": pd.Timestamp.now().isoformat(),
                     }
 
@@ -198,12 +199,23 @@ class RLModelManager:
             return self._create_mock_model(config)
 
         try:
-            algorithm_class = ALGORITHM_MAP.get(config.algorithm_type)
+            algorithm_type = getattr(config, "algorithm_type", None) or getattr(config, "algorithm", None)
+            algorithm_class = ALGORITHM_MAP.get(algorithm_type)
             if not algorithm_class:
-                raise ValueError(f"不支持的算法类型: {config.algorithm_type}")
+                raise ValueError(f"不支持的算法类型: {algorithm_type}")
 
             # 准备模型参数
-            model_kwargs = config.model_params.copy()
+            model_kwargs: dict[str, Any] = {}
+            model_params = getattr(config, "model_params", None)
+            if isinstance(model_params, dict):
+                model_kwargs.update(model_params)
+            else:
+                model_kwargs.update(getattr(config, "algorithm_kwargs", {}))
+                model_kwargs.setdefault("policy", getattr(config, "policy", "MlpPolicy"))
+                model_kwargs.setdefault("learning_rate", getattr(config, "learning_rate", 3e-4))
+                policy_kwargs = getattr(config, "policy_kwargs", None)
+                if isinstance(policy_kwargs, dict) and policy_kwargs:
+                    model_kwargs.setdefault("policy_kwargs", policy_kwargs)
 
             # 创建模型
             if env is not None:
@@ -212,7 +224,8 @@ class RLModelManager:
                 # 如果没有环境，创建占位模型
                 model = self._create_mock_model(config)
 
-            self.logger.info(f"成功创建{config.algorithm_type.value}模型")
+            algo_name = getattr(algorithm_type, "value", str(algorithm_type))
+            self.logger.info(f"成功创建{algo_name}模型")
             return model
 
         except Exception as e:
@@ -224,8 +237,8 @@ class RLModelManager:
         # 尝试从配置或元数据推断算法类型
         algorithm_type = None
 
-        if config and config.algorithm_type:
-            algorithm_type = config.algorithm_type
+        if config and (getattr(config, "algorithm_type", None) or getattr(config, "algorithm", None)):
+            algorithm_type = getattr(config, "algorithm_type", None) or getattr(config, "algorithm", None)
         else:
             # 尝试从元数据文件读取
             metadata_path = model_path.with_suffix(".json")
@@ -399,11 +412,11 @@ class RLModelManager:
         """
         info = {
             "model_type": type(model).__name__,
-            "is_sb3_model": HAS_SB3_SUPPORT and isinstance(model, BaseAlgorithm),
+            "is_sb3_model": HAS_SB3_SUPPORT and isinstance(model, SB3BaseAlgorithm),
             "is_mock_model": isinstance(model, MockRLModel),
         }
 
-        if HAS_SB3_SUPPORT and isinstance(model, BaseAlgorithm):
+        if HAS_SB3_SUPPORT and isinstance(model, SB3BaseAlgorithm):
             info.update(
                 {
                     "algorithm": model.__class__.__name__,

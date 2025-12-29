@@ -740,7 +740,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         keys_to_clear = [
             k
             for k in st.session_state.keys()
-            if k.startswith("lazy_load_") or k.startswith("component_") or k.startswith("debounce_")
+            if isinstance(k, str) and (k.startswith("lazy_load_") or k.startswith("component_") or k.startswith("debounce_"))
         ]
         for key in keys_to_clear:
             del st.session_state[key]

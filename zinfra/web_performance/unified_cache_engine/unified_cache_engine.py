@@ -333,6 +333,7 @@ class UnifiedCacheEngine:
             self._backends[cache_name] = {}
 
         if level not in self._backends[cache_name]:
+            backend: CacheBackend
             if level == CacheLevel.MEMORY:
                 backend = MemoryCacheBackend(f"{cache_name}_memory")
             elif level in [CacheLevel.PERSISTENT, CacheLevel.SESSION]:

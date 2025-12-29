@@ -30,7 +30,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from strategies.ai_traders.unified_training_engine import TrainingResult, UnifiedTrainingEngine
+from strategies.ai_traders.unified_training_engine import TrainingConfig, TrainingResult, UnifiedTrainingEngine
 
 from .expert_models import ExpertModelFactory
 from .gating_network import GatingNetwork
@@ -46,6 +46,12 @@ logger = logging.getLogger(__name__)
 from .moe_training_types import MoETrainingConfig, MoETrainingData, MoETrainingResult
 
 class MoETrainingEngineLifecycleMixin:
+    # 组合类会提供/消费这些属性；此处仅用于 mypy 契约对齐，不改变运行时语义。
+    config_manager: Any | None
+    data_manager: Any | None
+    model_manager: Any | None
+    last_training_time: str | None
+
     def start_training(self) -> bool:
         if getattr(self, "is_training", False):
             return False
@@ -68,7 +74,8 @@ class MoETrainingEngineLifecycleMixin:
             try:
                 from strategies.ai_traders import role_training_engines
 
-                role_training_engines.logger.error("MoE training failed: %s", e)
+                role_logger = getattr(role_training_engines, "logger", logger)
+                role_logger.error("MoE training failed: %s", e)
             except Exception:
                 logger.error("MoE training failed: %s", e)
             self.is_training = False

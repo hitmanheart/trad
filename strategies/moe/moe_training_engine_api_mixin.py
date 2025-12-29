@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from unittest.mock import Mock
 
 import pandas as pd
@@ -30,7 +30,7 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from strategies.ai_traders.unified_training_engine import TrainingResult, UnifiedTrainingEngine
+from strategies.ai_traders.unified_training_engine import TrainingConfig, TrainingResult, UnifiedTrainingEngine
 
 from .expert_models import ExpertModelFactory
 from .gating_network import GatingNetwork
@@ -45,10 +45,37 @@ logger = logging.getLogger(__name__)
 
 from .moe_training_types import MoETrainingConfig, MoETrainingData, MoETrainingResult
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from stable_baselines3.common.base_class import BaseAlgorithm
+
 class MoETrainingEngineApiMixin:
+    # 组合类会提供/消费这些属性；此处仅用于 mypy 契约对齐，不改变运行时语义。
+    config: TrainingConfig
+    moe_config: Any | None
+    trader_id: str
+    last_training_time: str | None
+    gating_network: GatingNetwork | None
+
+    if TYPE_CHECKING:
+        logger: Any
+        model: BaseAlgorithm | nn.Module | None
+        training_history: dict[str, list[float]]
+        is_trained: bool
+        _progress_callback: Callable[[dict[str, Any]], None] | None
+
+        def prepare_training_data_extended(self, **kwargs: Any) -> MoETrainingData: ...
+        def _flatten_training_data(self, data: MoETrainingData) -> pd.DataFrame: ...
+        def _validate_config(self) -> None: ...
+        def _create_expert_models(self) -> dict[str, nn.Module]: ...
+        def _create_gating_network(self) -> GatingNetwork: ...
+        def _create_moe_coordinator(self) -> Any: ...
+        def _create_metrics_collector(self) -> Any: ...
+        def _create_data_pipeline(self) -> Any: ...
+        def train(self, **kwargs: Any) -> TrainingResult: ...
     def __init__(
         self,
-        config: Any | None = None,
+        config: MoETrainingConfig | None = None,
         moe_config: Any | None = None,
         trader_id: str | None = None,
         expert_models: dict[str, nn.Module] | ExpertModelFactory | None = None,
@@ -76,7 +103,7 @@ class MoETrainingEngineApiMixin:
             self._progress_callback = None
 
             # 兼容：保留 config 属性（不参与该模式的训练逻辑）
-            self.config = config
+            self.config = config or MoETrainingConfig()
             self.trader_id = trader_id or ""
             self.moe_config = moe_config
             return
@@ -251,5 +278,9 @@ class MoETrainingEngineApiMixin:
             raise
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
-        """Concrete override to satisfy abstract contract; delegates to base implementation."""
-        return super()._create_rl_environment(data, **kwargs)
+        """Concrete override to satisfy abstract contract; delegates to UnifiedTrainingEngine."""
+        return UnifiedTrainingEngine._create_rl_environment(
+            cast(UnifiedTrainingEngine, self),
+            data,
+            **kwargs,
+        )

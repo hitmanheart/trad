@@ -13,7 +13,7 @@
 
 from dataclasses import asdict, dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 from strategies.ai_traders.model_persistence_manager import (
     ModelMetadata,
@@ -283,7 +283,7 @@ class MoEModelPersistenceExtension:
             gating_metadata = base_metadata.training_config.get("gating_metadata", {})
 
             logger.info(f"门控网络加载成功: {model_id}")
-            return gating_network, gating_metadata
+            return cast(GatingNetwork, gating_network), cast(dict[str, Any], gating_metadata)
 
         except Exception as e:
             error_msg = f"门控网络加载失败: {model_id}, 错误: {e}"
@@ -531,7 +531,7 @@ class MoEModelPersistenceExtension:
             model_class=MoECoordinator,
             device=device,
         )
-        return coordinator
+        return cast(MoECoordinator, coordinator)
 
     def _load_separated_coordinator(
         self,
@@ -550,14 +550,14 @@ class MoEModelPersistenceExtension:
             raise ModelPersistenceError("分离存储模式下门控网络路径缺失")
 
         # 加载专家模型
-        experts = {}
+        experts: dict[str, Any] = {}
         if moe_metadata.expert_model_paths:
             for expert_name, expert_path in moe_metadata.expert_model_paths.items():
                 expert_model, _ = self.base_manager.load_model(
                     model_id=expert_path,
                     device=device,
                 )
-                experts[expert_name] = expert_model
+                experts[expert_name] = cast(Any, expert_model)
         else:
             raise ModelPersistenceError("分离存储模式下专家模型路径缺失")
 
@@ -566,11 +566,12 @@ class MoEModelPersistenceExtension:
 
         # 创建新的协调器实例
         from strategies.moe.moe_coordinator import create_moe_coordinator
+        from strategies.moe.expert_models import BaseExpert, IExpertModel
 
         coordinator = create_moe_coordinator(
-            config=coordinator_config.get("config", {}),
+            config=cast(dict[str, Any], coordinator_config).get("config", {}),
             gating_network=gating_network,
-            experts=experts,
+            experts=cast(dict[str, BaseExpert | IExpertModel], experts),
         )
 
         return coordinator
