@@ -324,15 +324,16 @@ class DataFieldMapper:
             映射统计信息字典
         """
         supported_sources = self.get_supported_sources()
-        stats = {
+        mappings: dict[str, dict[str, int]] = {}
+        stats: dict[str, Any] = {
             "supported_sources": len(supported_sources),
             "sources": supported_sources,
-            "mappings": {},
+            "mappings": mappings,
         }
 
         for source in supported_sources:
             mapping = self.get_data_source_mapping(source)
-            stats["mappings"][source] = {"field_count": len(mapping)}
+            mappings[source] = {"field_count": len(mapping)}
 
         return stats
 

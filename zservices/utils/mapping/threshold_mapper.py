@@ -184,6 +184,33 @@ class ThresholdMapper:
             logger.error(f"阈值映射过程中发生错误: {e}")
             return config.base_thresholds.copy()
 
+    def batch_map_thresholds(
+        self,
+        environments: list[dict[str, float]],
+        strategy: str = "default",
+    ) -> list[dict[str, float]]:
+        """批量映射阈值（同一策略）"""
+        return [self.map_environment_to_threshold(env, strategy) for env in environments]
+
+    def get_supported_strategies(self) -> list[str]:
+        """返回支持的阈值映射策略列表"""
+        return list(self._mapping_configs.keys())
+
+    def validate_environment_indicators(self, env_indicators: dict[str, float]) -> dict[str, object]:
+        """验证环境指标的基本口径（仅做轻量校验，不改业务语义）"""
+        invalid: list[str] = []
+        for k, v in env_indicators.items():
+            try:
+                float(v)
+            except Exception:
+                invalid.append(str(k))
+
+        return {
+            "valid": len(invalid) == 0,
+            "invalid_keys": invalid,
+            "count": len(env_indicators),
+        }
+
     def _calculate_adjusted_threshold(
         self,
         threshold_name: str,
