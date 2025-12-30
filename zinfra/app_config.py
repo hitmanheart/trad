@@ -36,7 +36,7 @@ class AppConfig:
     """
 
     def __init__(self, container: Container | None = None):
-        self._container = container or Container()
+        self._container = container or Container.get_instance()
         self._initialized = False
 
     def initialize(self, config: dict | None = None) -> None:

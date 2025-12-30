@@ -28,7 +28,7 @@ from zinfra.interfaces import IDataManager
 
 from .audit_container import AuditServiceContainer
 from .container import Container
-from .dependency_injection_container import get_container
+from .bootstrap import get_container
 from .service_bootstrap import ServiceBootstrap
 
 __all__ = [

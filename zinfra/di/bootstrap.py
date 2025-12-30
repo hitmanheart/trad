@@ -22,7 +22,7 @@ def bootstrap_container() -> Container:
     global _global_container
 
     if _global_container is None:
-        _global_container = Container()
+        _global_container = Container.get_instance()
 
     return _global_container
 
@@ -47,7 +47,7 @@ def reset_container() -> None:
     global _global_container, _container_cache
 
     if _global_container is not None:
-        _global_container.clear()
+        _global_container.clear_instance()
         _global_container = None
 
     _container_cache.clear()

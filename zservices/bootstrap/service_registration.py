@@ -94,3 +94,40 @@ class ZServicesRegistration:
             scope=LifecycleScope.SINGLETON,
             allow_override=True,
         )
+
+        # ---- Web UI 交易计划页依赖（仅真实能力；缺失则返回 None，由 UI 空态处理） ----
+        def create_planner():
+            try:
+                from strategies.planner import Planner
+
+                return Planner()
+            except Exception:
+                return None
+
+        self.container.register(
+            "planner",
+            create_planner,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )
+
+        def create_market_env_judge():
+            try:
+                from zservices.market_env.market_env_factory import create_market_env_judge
+
+                config_manager = None
+                try:
+                    config_manager = self.container.resolve("IConfigManager")
+                except Exception:
+                    config_manager = None
+
+                return create_market_env_judge(config_manager=config_manager)
+            except Exception:
+                return None
+
+        self.container.register(
+            "market_env_judge",
+            create_market_env_judge,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )

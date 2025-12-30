@@ -286,6 +286,10 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("🔎 版本信息")
         git = get_git_info()
         runtime = get_runtime_info()
+        if not isinstance(git, dict):
+            git = {}
+        if not isinstance(runtime, dict):
+            runtime = {}
         st.table(
             pd.DataFrame(
                 [

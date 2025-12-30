@@ -4,8 +4,8 @@
 
 from typing import TypeVar
 
-# 导入正确的容器类
-from .dependency_injection_container import Container, get_container
+from zinfra.di.bootstrap import get_container
+from zinfra.di.container import Container
 
 T = TypeVar("T")
 
@@ -37,8 +37,11 @@ class ServiceLocator:
             # 如果导入失败，设置为None
             self._cache_manager = None
 
-    def _get_service_key(self, service_type: type, name: str | None = None) -> str:
+    def _get_service_key(self, service_type: type | str, name: str | None = None) -> str:
         """获取服务键"""
+        if isinstance(service_type, str):
+            return f"{service_type}:{name or ''}"
+
         # 处理Union类型和其他特殊类型
         if hasattr(service_type, "__qualname__"):
             return f"{service_type.__module__}.{service_type.__qualname__}:{name or ''}"
@@ -63,15 +66,7 @@ class ServiceLocator:
         Returns:
             服务实例
         """
-        # 如果是字符串类型，需要特殊处理
-        if isinstance(service_type, str):
-            # 对于字符串类型的服务名称，我们可能需要使用容器的其他方法
-            # 这里我们假设容器有相应的方法来处理字符串类型
-            # 由于dependency_injection_container.Container不直接支持字符串类型，
-            # 我们需要找到一个合适的解决方案
-            raise NotImplementedError("字符串类型的服务名称暂不支持")
-        else:
-            return self._container.resolve(service_type, name)
+        return self._container.resolve(service_type, name)
 
     def try_get(self, service_type: type[T] | str, name: str | None = None) -> T | None:
         """尝试获取服务实例

@@ -1146,3 +1146,25 @@
   - `zservices/governance/service_orchestrator_heavy_mixin.py`：补齐 TYPE_CHECKING 合同与关键属性注解，定点 mypy 清零（原 24 errors）。
   - `trad_data/sources/tushare/tushare_loader_heavy_mixin.py`：补齐 TYPE_CHECKING 合同与关键属性注解，定点 mypy 清零（原 21 errors）。
   - 验证：`python -m py_compile` + `mypy --follow-imports=skip` 两文件均通过。
+
+- 2025-12-30（Batch41：全量 mypy 基线刷新）
+  - 全量 mypy（全仓扫描）：Found 1207 errors in 322 files（checked 1418），日志：`/tmp/mypy_full_after_batch11.log`。
+  - Top files（errors / file，前 8）：
+    - strategies/strategy_evaluator_selector.py: 15
+    - scripts/download_real_data_single_mode.py: 14
+    - backtest/engine/backtest_engine.py: 14
+    - zservices/validation/data_validation_service_impl.py: 14
+    - zui/pages/news_policy_training_page.py: 14
+    - strategies/opponent_analyzer.py: 14
+    - trad_data/stock_pool_manager.py: 14
+    - config/time_window_config.py: 13
+  - Top 错误码（次数，前 8）：
+    - attr-defined: 276
+    - assignment: 204
+    - arg-type: 147
+    - var-annotated: 105
+    - unused-ignore: 83
+    - override: 52
+    - operator: 50
+    - call-arg: 40
+  - 下一批建议（仍按同构簇）：优先 `strategies/strategy_evaluator_selector.py` + `zservices/validation/data_validation_service_impl.py` 两个高频点；并并行清理全仓 `unused-ignore`（高确定性、低风险）。
