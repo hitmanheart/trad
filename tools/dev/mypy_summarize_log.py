@@ -9,7 +9,6 @@ import re
 from collections import Counter
 from pathlib import Path
 
-
 FILE_RE = re.compile(r"^(?P<file>[^:]+):(?P<line>\d+):\s+(?P<kind>error|note):")
 CODE_RE = re.compile(r"\[(?P<code>[a-z0-9\-]+)\]\s*$")
 

@@ -290,42 +290,75 @@ class BayesianABPolicy(BaseCanaryPolicy):
             from scipy.stats import t
         except ImportError:
             # 如果scipy不可用，使用简化的方法
-            champ_returns = pd.to_numeric(champion_performance["returns"], errors="coerce").dropna()
-            chall_returns = pd.to_numeric(challenger_performance["returns"], errors="coerce").dropna()
+            champ_returns = (
+                pd.to_numeric(champion_performance["returns"], errors="coerce")
+                .dropna()
+                .astype("float64")
+            )
+            chall_returns = (
+                pd.to_numeric(challenger_performance["returns"], errors="coerce")
+                .dropna()
+                .astype("float64")
+            )
 
             if champ_returns.empty or chall_returns.empty:
                 return {"prob_challenger_is_better": 0.5, "expected_lift": 0.0}
 
-            mean_c, var_c, n_c = cast(float, champ_returns.mean()), cast(float, champ_returns.var()), int(len(champ_returns))
-            mean_ch, var_ch, n_ch = cast(float, chall_returns.mean()), cast(float, chall_returns.var()), int(len(chall_returns))
+            mean_c_fallback: float = float(champ_returns.mean())
+            var_c_fallback: float = float(champ_returns.var())
+            n_c_fallback: int = int(len(champ_returns))
+
+            mean_ch_fallback: float = float(chall_returns.mean())
+            var_ch_fallback: float = float(chall_returns.var())
+            n_ch_fallback: int = int(len(chall_returns))
 
             # 简化版贝叶斯估计
-            df = n_c + n_ch - 2
-            pooled_var = ((n_c - 1) * var_c + (n_ch - 1) * var_ch) / df
-            se_diff = (pooled_var * (1 / n_c + 1 / n_ch)) ** 0.5
+            df = n_c_fallback + n_ch_fallback - 2
+            pooled_var = (
+                (n_c_fallback - 1) * var_c_fallback
+                + (n_ch_fallback - 1) * var_ch_fallback
+            ) / df
+            se_diff = (pooled_var * (1 / n_c_fallback + 1 / n_ch_fallback)) ** 0.5
 
             if se_diff == 0:
-                prob_better = 0.5 if mean_ch > mean_c else 0.0
+                prob_better = 0.5 if mean_ch_fallback > mean_c_fallback else 0.0
             else:
                 # 使用正态分布近似
                 from math import erf, sqrt
 
-                z_score = (mean_ch - mean_c) / se_diff
+                z_score = (mean_ch_fallback - mean_c_fallback) / se_diff
                 prob_better = 0.5 * (1 + erf(z_score / sqrt(2)))
 
-            expected_lift = (mean_ch - mean_c) / abs(mean_c) if mean_c != 0 else 0.0
+            expected_lift = (
+                (mean_ch_fallback - mean_c_fallback) / abs(mean_c_fallback)
+                if mean_c_fallback != 0
+                else 0.0
+            )
 
             return {"prob_challenger_is_better": prob_better, "expected_lift": expected_lift}
 
-        champ_returns = pd.to_numeric(champion_performance["returns"], errors="coerce").dropna()
-        chall_returns = pd.to_numeric(challenger_performance["returns"], errors="coerce").dropna()
+        champ_returns = (
+            pd.to_numeric(champion_performance["returns"], errors="coerce")
+            .dropna()
+            .astype("float64")
+        )
+        chall_returns = (
+            pd.to_numeric(challenger_performance["returns"], errors="coerce")
+            .dropna()
+            .astype("float64")
+        )
 
         if champ_returns.empty or chall_returns.empty:
             return {"prob_challenger_is_better": 0.5, "expected_lift": 0.0}
 
         # 使用t分布作为先验,因为它对小样本更稳定
-        mean_c, var_c, n_c = cast(float, champ_returns.mean()), cast(float, champ_returns.var()), int(len(champ_returns))
-        mean_ch, var_ch, n_ch = cast(float, chall_returns.mean()), cast(float, chall_returns.var()), int(len(chall_returns))
+        mean_c: float = float(champ_returns.mean())
+        var_c: float = float(champ_returns.var())
+        n_c: int = int(len(champ_returns))
+
+        mean_ch: float = float(chall_returns.mean())
+        var_ch: float = float(chall_returns.var())
+        n_ch: int = int(len(chall_returns))
 
         # 计算挑战者优于冠军的概率
         # 这是一个简单的估计,实际应用中可能需要更复杂的MCMC模拟

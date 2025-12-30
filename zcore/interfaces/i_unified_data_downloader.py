@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
-from zcore.interfaces import DataTypeEnum, DownloadMode
+from zcore.interfaces.i_data_download_service import DataTypeEnum, DownloadMode
 
 
 class IUnifiedDataDownloader(ABC):

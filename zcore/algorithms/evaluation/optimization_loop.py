@@ -27,9 +27,9 @@ class OptimizationLoop:
         self.model_manager = model_manager
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         # 优化状态
-        self.best_params = None
+        self.best_params: dict[str, Any] | None = None
         self.best_score = float("-inf")  # 使用float而不是np.inf
-        self.optimization_history = []
+        self.optimization_history: list[dict[str, Any]] = []
         self.logger.info("OptimizationLoop 初始化完成")
 
     def grid_search(

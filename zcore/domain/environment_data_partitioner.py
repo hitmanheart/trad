@@ -343,7 +343,7 @@ class EnvironmentDataPartitioner:
             return {}
 
     def load_environment_partitions(
-        self, trader_type: TraderType, timestamp: str = None
+        self, trader_type: TraderType, timestamp: str | None = None
     ) -> dict[MarketEnvironment, pd.DataFrame]:
         """加载环境分区
 
@@ -688,7 +688,11 @@ class EnvironmentDataPartitioner:
 
         return self._partition_cache[cache_key]
 
-    def cleanup_expired_partitions(self, trader_type: TraderType, days_to_keep: int = None) -> int:
+    def cleanup_expired_partitions(
+        self,
+        trader_type: TraderType,
+        days_to_keep: int | None = None,
+    ) -> int:
         """清理过期分区数据
 
         Args:
