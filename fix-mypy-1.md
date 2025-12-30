@@ -2,6 +2,9 @@
 
 ## Progress Log (append-only; mirrors "进展日志")
 
+- 2025-12-30 (Batch45: zcore reward mechanism typing)
+  - `zcore/algorithms/evaluation/enhanced_reward_mechanism.py`: stabilize numeric returns (`float(...)` around numpy results) and relax `timestamp` to `Any` to keep pandas/datetime dual runtime behavior.
+
 - 2025-12-30 (Batch44: zcore contract + no_implicit_optional + typing hygiene)
   - zcore governance: `zcore/rules/governance/canary_policy.py` narrows returns to numeric + fixes `no-redef`/`var-annotated` via fallback-scoped vars (keeps semantics).
   - zcore interfaces: `zcore/interfaces/i_unified_data_downloader.py` imports `DataTypeEnum/DownloadMode` from SSOT module (avoid package-level attr-defined).

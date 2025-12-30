@@ -74,7 +74,7 @@ class EnhancedRewardMechanism:
         try:
             import pandas as pd
 
-            timestamp = pd.Timestamp.now()
+            timestamp: Any = pd.Timestamp.now()
         except Exception:
             from datetime import datetime
 
@@ -221,7 +221,7 @@ class EnhancedRewardMechanism:
                 try:
                     import numpy as np
 
-                    volatility = np.std(returns)
+                    volatility = float(np.std(returns))
                     # 将波动率映射到0-1区间
                     risk_factor = min(volatility / 0.5, 1.0)  # 假设50%波动率为高风险
                     return risk_factor
@@ -251,7 +251,7 @@ class EnhancedRewardMechanism:
 
                     recent_returns = returns[-10:]  # 最近10个收益
                     if len(recent_returns) > 1:
-                        trend = np.mean(np.diff(recent_returns))
+                        trend = float(np.mean(np.diff(recent_returns)))
                         # 正趋势给予奖励,负趋势给予惩罚
                         return trend * 0.1  # 调整系数
                 except Exception:
@@ -290,7 +290,7 @@ class EnhancedRewardMechanism:
         try:
             import pandas as pd
 
-            timestamp = pd.Timestamp.now()
+            timestamp: Any = pd.Timestamp.now()
         except Exception:
             from datetime import datetime
 
