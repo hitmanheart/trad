@@ -1,5 +1,9 @@
+from __future__ import annotations
+
 import logging
 from typing import Any
+
+import pandas as pd
 
 from share.types.business_types import TraderType
 from zservices.autogen.evaluator import StrategyEvaluator as Evaluator
@@ -95,7 +99,7 @@ class AutogenService:
             for trader_type in TraderType:
                 current_mutation_rate = self.get_current_mutation_rate(trader_type)
                 evaluated_population = self._evolve_one_generation(
-                    trader_type, {}, crossover_rate, current_mutation_rate
+                    trader_type, None, crossover_rate, current_mutation_rate
                 )
                 all_evaluated_populations[trader_type] = evaluated_population
                 fitnesses = [
@@ -148,7 +152,7 @@ class AutogenService:
     def _evolve_one_generation(
         self,
         trader_type: TraderType,
-        market_env_history: dict,
+        market_env_history: pd.DataFrame | None,
         crossover_rate: float,
         mutation_rate: float,
     ) -> list[tuple[Any, dict[str, Any]]]:
@@ -172,7 +176,7 @@ class AutogenService:
                 )
                 # 调试信息：打印evaluation的结果
                 if isinstance(evaluation, dict):
-                    eval_keys = list(evaluation.keys())
+                    eval_keys = ",".join(sorted([str(k) for k in evaluation.keys()]))
                 else:
                     eval_keys = "Not a dict"
                 print(f"DEBUG: evaluation keys: {eval_keys}")

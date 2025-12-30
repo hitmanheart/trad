@@ -106,18 +106,18 @@ class UnifiedMapper:
             # 处理字典输入
             if source is None:
                 raise ValueError("当data_input为字典时，必须指定source参数")
-            results = {}
+            mapped_dict: dict[str, pd.DataFrame] = {}
             for key, df in data_input.items():
                 mapped_df = self.map_data_fields(df, source, mapping_type)
-                results[key] = mapped_df
-            return results
+                mapped_dict[key] = mapped_df
+            return mapped_dict
 
         # 处理元组列表输入
-        results = []
+        mapped_list: list[pd.DataFrame] = []
         for df, df_source in data_input:
             mapped_df = self.map_data_fields(df, df_source, mapping_type)
-            results.append(mapped_df)
-        return results
+            mapped_list.append(mapped_df)
+        return mapped_list
 
     def map_akshare_fields(self, df: pd.DataFrame) -> pd.DataFrame:
         """映射AKShare字段(向后兼容)"""
@@ -384,30 +384,30 @@ class UnifiedMapper:
             环境指标字典
 
         """
-        indicators = {}
+        indicators: dict[str, float] = {}
 
         # 计算波动率（如果有价格数据）
         if "close" in df.columns:
             returns = df["close"].pct_change().dropna()
             if len(returns) > 0:
-                indicators["volatility"] = returns.std()
+                indicators["volatility"] = float(returns.std())
 
         # 计算趋势强度
         if "close" in df.columns and len(df) > 1:
             price_change = (df["close"].iloc[-1] - df["close"].iloc[0]) / df["close"].iloc[0]
-            indicators["trend_strength"] = abs(price_change)
+            indicators["trend_strength"] = float(abs(price_change))
 
         # 计算成交量比
         if "volume" in df.columns:
             avg_volume = df["volume"].mean()
             if avg_volume > 0:
                 current_volume = df["volume"].iloc[-1] if len(df) > 0 else avg_volume
-                indicators["volume_ratio"] = current_volume / avg_volume
+                indicators["volume_ratio"] = float(current_volume / avg_volume)
 
         # 计算动量
         if "close" in df.columns and len(df) > 5:
             momentum = (df["close"].iloc[-1] - df["close"].iloc[-5]) / df["close"].iloc[-5]
-            indicators["momentum"] = momentum
+            indicators["momentum"] = float(momentum)
 
         return indicators
 
@@ -452,7 +452,7 @@ class UnifiedMapper:
 
     def reload_config(self) -> None:
         """重新加载配置"""
-        self.config_manager.reload_config()
+        self.config_manager.reload_configs()
         logger.info("统一映射管理器配置已重新加载")
 
 

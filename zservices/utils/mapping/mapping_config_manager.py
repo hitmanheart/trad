@@ -318,6 +318,14 @@ class MappingConfigManager:
         self._load_all_configs()
         logger.info("映射配置已重新加载")
 
+    def reload_config(self) -> None:
+        """向后兼容：旧接口名 reload_config -> reload_configs"""
+        self.reload_configs()
+
+    def get_config_names(self) -> list[str]:
+        """返回已加载的配置名称列表（只读视图）"""
+        return list(self._configs.keys())
+
     def has_config(self, config_name: str) -> bool:
         """检查配置是否存在
 
