@@ -495,12 +495,15 @@ class StockPoolManager(UnifiedBaseManager):
         details = {"loss_threshold_years": int(loss_threshold)}
         error = ""
         depends_on = ["data_loader.get_financial_reports"]
+        has_method = bool(getattr(self.data_loader, "get_financial_reports", None)) if self.data_loader else False
         if not enabled:
             skip_reason = "disabled by config (loss_threshold<=0)"
         elif lightweight:
             skip_reason = "lightweight mode"
         elif not self.data_loader:
             skip_reason = "data_loader is None"
+        elif not has_method:
+            skip_reason = "data_loader missing get_financial_reports"
         else:
             executed = True
             losing_stocks: list[str] = []
@@ -556,12 +559,15 @@ class StockPoolManager(UnifiedBaseManager):
         details = {"float_cap_threshold_yi": float(float_cap_threshold)}
         error = ""
         depends_on = ["data_loader.get_market_cap"]
+        has_method = bool(getattr(self.data_loader, "get_market_cap", None)) if self.data_loader else False
         if not enabled:
             skip_reason = "disabled by config (float_cap_threshold<=0)"
         elif lightweight:
             skip_reason = "lightweight mode"
         elif not self.data_loader:
             skip_reason = "data_loader is None"
+        elif not has_method:
+            skip_reason = "data_loader missing get_market_cap"
         else:
             executed = True
             try:
@@ -605,12 +611,15 @@ class StockPoolManager(UnifiedBaseManager):
         details = {"avg_volume_threshold_wan": float(avg_volume_threshold)}
         error = ""
         depends_on = ["data_loader.get_daily_data(amount)"]
+        has_method = bool(getattr(self.data_loader, "get_daily_data", None)) if self.data_loader else False
         if not enabled:
             skip_reason = "disabled by config (avg_volume_threshold<=0)"
         elif lightweight:
             skip_reason = "lightweight mode"
         elif not self.data_loader:
             skip_reason = "data_loader is None"
+        elif not has_method:
+            skip_reason = "data_loader missing get_daily_data"
         else:
             executed = True
             low_volume_stocks: list[str] = []
@@ -663,12 +672,15 @@ class StockPoolManager(UnifiedBaseManager):
         details = {"price_threshold_yuan": float(price_threshold)}
         error = ""
         depends_on = ["data_loader.get_latest_prices(close)"]
+        has_method = bool(getattr(self.data_loader, "get_latest_prices", None)) if self.data_loader else False
         if not enabled:
             skip_reason = "disabled by config (price_threshold<=0)"
         elif lightweight:
             skip_reason = "lightweight mode"
         elif not self.data_loader:
             skip_reason = "data_loader is None"
+        elif not has_method:
+            skip_reason = "data_loader missing get_latest_prices"
         else:
             executed = True
             try:

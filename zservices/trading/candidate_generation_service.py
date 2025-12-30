@@ -45,6 +45,22 @@ def generate_candidates_by_trader(
     if "symbol" not in work.columns:
         work = work.reset_index().rename(columns={"index": "symbol"})
 
+    # 关键契约：必须尊重 request.universe_symbols（SSOT 输入），先做交集过滤再排序/TopN。
+    universe_symbols = list(getattr(request, "universe_symbols", []) or [])
+    if universe_symbols:
+        allowed_full = {str(s) for s in universe_symbols}
+        allowed_base = {str(s).split(".")[0].zfill(6) for s in universe_symbols}
+
+        work_sym = work["symbol"].astype(str)
+        work_base = work_sym.str.split(".").str[0].str.zfill(6)
+        mask = work_sym.isin(allowed_full) | work_base.isin(allowed_base)
+        before_rows = int(len(work))
+        work = work[mask]
+        after_rows = int(len(work))
+    else:
+        before_rows = int(len(work))
+        after_rows = int(len(work))
+
     if score_field not in work.columns:
         score_field = (
             "amount"
@@ -96,7 +112,14 @@ def generate_candidates_by_trader(
         base_trade_date=getattr(request, "as_of_date", None),
         candidate_symbols_by_trader=candidate_symbols_by_trader,
         candidate_scores_by_trader=candidate_scores_by_trader,
-        diagnostics={"config": cfg},
+        diagnostics={
+            "config": cfg,
+            "universe_filter": {
+                "input_universe_count": int(len(universe_symbols)),
+                "stock_pool_rows_before": int(before_rows),
+                "stock_pool_rows_after": int(after_rows),
+            },
+        },
     )
 
 

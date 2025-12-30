@@ -167,6 +167,7 @@ def _try_run_candidate_generation(
     logger: Any,
     as_of_date: str,
     universe: list[str],
+    stock_pool_lightweight: bool,
     normalized_trader_types: list[str],
     generate_candidates_by_trader: Any,
     write_candidate_generation_snapshot: Any,
@@ -181,7 +182,7 @@ def _try_run_candidate_generation(
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not spm.is_initialized:
             spm.initialize()
-        stock_pool = spm.get_stock_pool()
+        stock_pool = spm.get_stock_pool(lightweight=bool(stock_pool_lightweight))
 
         env_tag = task.metadata.get("stock_selector_env_tag") or "global"
         cg_registry = get_candidate_generation_config_registry(bootstrap=True)
@@ -483,25 +484,54 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
 
         normalized_trader_types, primary_trader_type = _normalize_trader_types(task.metadata)
 
-        # 先构造一次“默认请求”以获取 SSOT universe（用于 fallback / 交集约束）
-        base_request = build_stock_selection_request(
-            trader_type=primary_trader_type,
-            as_of_date=as_of_date,
-            risk_profile=risk_profile,
-            market_context=None,
-            symbol_config=None,
-            universe=None,
-            trace_id=trace_id,
-        )
+        # SSOT universe：通过 UnifiedSymbolService 获取股票池符号。
+        # 生产约束：禁止使用 fallback 假数据（若触发则 fail-fast）。
+        from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
+        from zservices.data.unified_symbol_service import UnifiedSymbolService
 
-        if not base_request.universe:
-            msg = "选股请求的股票池为空，无法执行智能选股"
+        symbol_service = UnifiedSymbolService()
+        if hasattr(symbol_service, "is_initialized") and not symbol_service.is_initialized:
+            symbol_service.initialize()
+
+        # “完整模式优先”：先尝试完整过滤后的股票池；若为空则回退轻量模式。
+        preferred_cfg = SymbolServiceConfig(
+            source=SymbolSource.STOCK_POOL_MANAGER,
+            filter_st_stocks=True,
+            lightweight_mode=False,
+            config_manager=None,
+        )
+        res = symbol_service.get_stock_symbols(preferred_cfg)
+        universe = list(res.symbols or [])
+        universe_source = "stock_pool_full"
+        stock_pool_lightweight = False
+
+        if not universe:
+            fallback_cfg = SymbolServiceConfig(
+                source=SymbolSource.STOCK_POOL_MANAGER,
+                filter_st_stocks=True,
+                lightweight_mode=True,
+                config_manager=None,
+            )
+            res = symbol_service.get_stock_symbols(fallback_cfg)
+            universe = list(res.symbols or [])
+            universe_source = "stock_pool_lightweight"
+            stock_pool_lightweight = True
+
+        if not universe:
+            msg = "SSOT 股票池为空，无法执行智能选股"
             task.error_message = msg
             logger.error(f"[{trace_id}] {msg}")
             return False
 
-        universe_source = "ssot"
-        universe = list(base_request.universe)
+        if str(res.source or "").lower() == "fallback":
+            msg = "SSOT 股票池返回 fallback（疑似假数据），已拒绝继续执行"
+            task.error_message = msg
+            logger.error(f"[{trace_id}] {msg}")
+            return False
+
+        task.metadata["universe_source"] = universe_source
+        task.metadata["universe_count"] = int(len(universe))
+        task.metadata["universe_lightweight_mode"] = bool(stock_pool_lightweight)
 
         # Layer-1：候选预收敛（Candidate Generation，按 trader_type 产出候选集合）
         cg_outputs = _try_run_candidate_generation(
@@ -511,6 +541,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             logger=logger,
             as_of_date=as_of_date,
             universe=universe,
+            stock_pool_lightweight=stock_pool_lightweight,
             normalized_trader_types=normalized_trader_types,
             generate_candidates_by_trader=generate_candidates_by_trader,
             write_candidate_generation_snapshot=write_candidate_generation_snapshot,

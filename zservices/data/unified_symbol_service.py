@@ -134,7 +134,11 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                     logger.warning(f"轻量模式获取股票池失败，使用默认符号: {exc}")
                     return self._build_fallback_stock_symbols(cached=cached)
             else:
-                stock_pool = stock_pool_manager.get_all_stocks_full()
+                try:
+                    stock_pool = stock_pool_manager.get_stock_pool(lightweight=False)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(f"完整模式获取股票池失败，将回退到轻量模式: {exc}")
+                    stock_pool = stock_pool_manager.get_stock_pool(lightweight=True)
 
             if stock_pool is None or stock_pool.empty:
                 logger.warning("获得的股票池为空")
