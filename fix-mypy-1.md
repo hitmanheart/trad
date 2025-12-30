@@ -2,6 +2,16 @@
 
 ## Progress Log (append-only; mirrors "进展日志")
 
+- 2025-12-30 (Batch44: zcore contract + no_implicit_optional + typing hygiene)
+  - zcore governance: `zcore/rules/governance/canary_policy.py` narrows returns to numeric + fixes `no-redef`/`var-annotated` via fallback-scoped vars (keeps semantics).
+  - zcore interfaces: `zcore/interfaces/i_unified_data_downloader.py` imports `DataTypeEnum/DownloadMode` from SSOT module (avoid package-level attr-defined).
+  - zcore algorithms: `zcore/algorithms/evaluation/optimization_loop.py` annotates `best_params` and `optimization_history`.
+  - zcore domain: `zcore/domain/environment_data_partitioner.py` fixes `no_implicit_optional` signatures.
+  - zcore indicators: `zcore/algorithms/indicators/indicator_provider.py` adds `_calculate_indicator_group(...)` helper to stabilize return types.
+  - zcore evaluation: `zcore/evaluation/ssot_evaluator.py` placeholder adds `get_analysis_results()` and removes mypy type-rebind error (keeps runtime behavior).
+  - zcore market_state: `zcore/rules/market_state/__init__.py` exports `MarketStateConfig/UnifiedMarketStateInterface` (fix stale names).
+  - Ops note: full mypy on Windows bind mount may hang in D-state; use `--cache-dir /tmp/.mypy_cache --follow-imports=skip` + per-dir scans for stable batching.
+
 - 2025-12-30 (Batch43: contract + typing + test alignment)
   - Typing: `news/loaders/eastmoney_news_loader.py`, `zui/services/unified_status_query_service.py`, `strategies/double_layer_arbitration.py`, `zinfra/di/service_locator.py`
   - Contract: `zservices/data/gap_analysis_service.py` adds `get_calendar_service()` legacy shim for healthcheck/tests monkeypatch surface

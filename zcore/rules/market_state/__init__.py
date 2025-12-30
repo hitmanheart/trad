@@ -5,12 +5,12 @@
 
 from ..mapping.unified_mapper import UnifiedMapper, UnifiedMarketState
 from .state_provider import MarketStateProvider
-from .unified_interface import MarketEnvConfig, UnifiedMarketEnvInterface
+from .unified_interface import MarketStateConfig, UnifiedMarketStateInterface
 
 __all__ = [
-    "MarketEnvConfig",
+    "MarketStateConfig",
     "MarketStateProvider",
     "UnifiedMapper",
-    "UnifiedMarketEnvInterface",
+    "UnifiedMarketStateInterface",
     "UnifiedMarketState",
 ]
