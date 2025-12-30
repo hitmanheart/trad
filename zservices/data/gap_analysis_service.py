@@ -10,18 +10,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from zinfra.exceptions import BusinessLogicError
+from share.types import DataType as GapDataType
 from zinfra.base.audit import generate_trace_id
+from zinfra.exceptions import BusinessLogicError
 
-from zservices.data.gap_analysis.audit import audit_logger
-from zservices.data.gap_analysis.defaults import (
+from .gap_analysis.audit import audit_logger
+from .gap_analysis.defaults import (
     DEFAULT_ESTIMATION_PARAMS,
     DEFAULT_GATE_THRESHOLDS,
     _clone_default_estimation_params,
     _clone_default_gate_thresholds,
 )
-from zservices.data.gap_analysis.service import GapAnalysisService
-from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
+from .gap_analysis.service import GapAnalysisService
+from .gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
 
 
 def calculate_date_range(
@@ -58,6 +59,7 @@ __all__ = [
     "DEFAULT_ESTIMATION_PARAMS",
     "DEFAULT_GATE_THRESHOLDS",
     "GateDecision",
+    "GapDataType",
     "GapAnalysisResult",
     "GapAnalysisService",
     "GapInfo",

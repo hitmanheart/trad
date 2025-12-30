@@ -354,7 +354,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
     try:
         import datetime
 
-        from scripts.ai.generate_trading_plan_from_trader import (
+        from zservices.trading.trading_plan_generation_service import (
             generate_trading_plan_for_date,
         )
 

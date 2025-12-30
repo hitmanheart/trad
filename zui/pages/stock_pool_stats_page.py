@@ -1,12 +1,17 @@
-"""股票池统计页面（真实数据版）
+"""文件路径: zui/pages/stock_pool_stats_page.py
+文件名: stock_pool_stats_page.py
+主要功能/职责: Web UI 页面 - 展示基础股票池（Universe）与当日选股候选落盘事实（只读、无假数据）。
 
-目标：
-- 仅展示可追溯的真实数据；不提供演示/模拟/硬编码业务数据。
-- 当真实数据不可用时，显式提示并返回空态。
+口径（强制）：
+- 本页面展示的是“选股/交易会参与的基础标的清单（Universe）”，不是“已下载行情数据的股票集合”；
+- 仅展示可追溯的真实数据；不提供演示/模拟/硬编码业务数据；
+- 当真实数据不可用时，显式提示并返回空态（不猜测）。
 """
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -16,17 +21,17 @@ from zui.base import BasePage
 
 
 class StockPoolStatsPage(BasePage):
-    """股票池统计页面"""
+    """基础股票池（Universe）页面（真实数据）"""
 
     def __init__(self, metadata: dict[str, Any] | None = None):
-        super().__init__(page_name="stock_pool_stats", title="股票池统计")
+        super().__init__(page_name="stock_pool_stats", title="基础股票池（Universe）")
         self.metadata = metadata or {}
 
     def _get_default_config(self) -> dict[str, Any]:
         return {
             "page_name": "stock_pool_stats",
-            "page_title": "股票池统计",
-            "description": "股票池数据统计和分析（仅真实数据）",
+            "page_title": "基础股票池（Universe）",
+            "description": "展示选股/交易会参与的基础标的清单（Universe）与当日选股候选落盘事实（仅真实数据）",
             "version": "1.0.0",
         }
 
@@ -55,7 +60,7 @@ class StockPoolStatsPage(BasePage):
         return
 
     def _get_stock_pool_df(self, *, force_refresh: bool = False) -> pd.DataFrame:
-        """获取股票池 DataFrame（真实数据）。"""
+        """获取 Universe DataFrame（真实数据）。"""
         try:
             from trad_data.stock_pool_factory import get_configured_stock_pool_manager
 
@@ -64,40 +69,147 @@ class StockPoolStatsPage(BasePage):
                 try:
                     return spm.update_stock_pool(lightweight=True)
                 except Exception:
-                    # If update is unavailable, fall back to get_stock_pool
+                    # update_stock_pool 不可用时，回退到 get_stock_pool
                     pass
             return spm.get_stock_pool(lightweight=True)
         except Exception:
             return pd.DataFrame()
 
+    def _try_load_json(self, path: Path) -> dict[str, Any] | None:
+        try:
+            if not path.exists():
+                return None
+            with path.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    def _load_candidate_generation_snapshot(self) -> dict[str, Any] | None:
+        """读取 CandidateGeneration 落盘快照（只读真实事实）。"""
+        root = Path("runtime_data")
+        primary = root / "candidate_symbols_by_trader.json"
+        data = self._try_load_json(primary)
+        if data:
+            data["_snapshot_path"] = str(primary)
+            return data
+
+        history_dir = root / "candidate_history"
+        if not history_dir.exists():
+            return None
+
+        try:
+            candidates = sorted(
+                [p for p in history_dir.glob("*_candidate_symbols_by_trader*.json") if p.is_file()],
+                key=lambda p: p.name,
+                reverse=True,
+            )
+            for p in candidates:
+                data = self._try_load_json(p)
+                if data:
+                    data["_snapshot_path"] = str(p)
+                    return data
+        except Exception:
+            return None
+        return None
+
+    def _load_candidate_generation_shadow_snapshot(self) -> dict[str, Any] | None:
+        """读取 CandidateGeneration shadow 落盘快照（只读真实事实）。"""
+        root = Path("runtime_data") / "candidate_shadow"
+        shadow = root / "candidate_symbols_by_trader.json"
+        data = self._try_load_json(shadow)
+        if data:
+            data["_snapshot_path"] = str(shadow)
+        return data
+
+    def _render_candidate_snapshot(self, snapshot: dict[str, Any], *, title: str) -> None:
+        st.subheader(title)
+        snapshot_path = snapshot.get("_snapshot_path")
+        if snapshot_path:
+            st.caption(f"snapshot_path: `{snapshot_path}`")
+
+        request = snapshot.get("request") if isinstance(snapshot.get("request"), dict) else {}
+        as_of_date = request.get("as_of_date") or snapshot.get("base_trade_date") or "unknown"
+        st.write(f"trade_date/as_of_date: `{as_of_date}`")
+
+        universe_symbols = (
+            request.get("universe_symbols") if isinstance(request.get("universe_symbols"), list) else []
+        )
+        st.metric("候选生成输入 Universe 数量（request.universe_symbols）", str(len(universe_symbols)))
+
+        by_trader = (
+            snapshot.get("candidate_symbols_by_trader")
+            if isinstance(snapshot.get("candidate_symbols_by_trader"), dict)
+            else {}
+        )
+        if not by_trader:
+            st.info("快照中未包含 `candidate_symbols_by_trader`（可能当日未启用候选预收敛）。")
+            return
+
+        rows: list[dict[str, Any]] = []
+        merged: list[str] = []
+        seen: set[str] = set()
+        for trader_type, symbols in sorted(by_trader.items(), key=lambda x: str(x[0])):
+            syms = symbols if isinstance(symbols, list) else []
+            rows.append({"trader_type": str(trader_type), "candidate_count": int(len(syms))})
+            for s in syms:
+                ss = str(s)
+                if ss not in seen:
+                    seen.add(ss)
+                    merged.append(ss)
+
+        st.metric("合并去重后的候选集合数量（按 trader 合并）", str(len(merged)))
+        st.dataframe(pd.DataFrame(rows), use_container_width=True)
+
+        st.subheader("候选集合预览（合并去重）")
+        st.dataframe(pd.DataFrame({"symbol": merged[:200]}), use_container_width=True)
+
     def render_content(self) -> None:
         st.markdown("---")
-        st.subheader("📈 股票池统计")
+        st.subheader("基础股票池（Universe）")
 
         col1, col2 = st.columns([1, 2])
         with col1:
-            force_refresh = st.button("🔄 刷新股票池", use_container_width=True)
+            force_refresh = st.button("🔄 刷新 Universe", use_container_width=True)
         with col2:
-            st.caption("仅展示真实数据；已移除演示/模拟/硬编码业务数据")
+            st.caption("口径：Universe ≠ 已下载行情集合；本页仅展示真实数据。")
+
+        with st.expander("口径说明（避免误读）", expanded=False):
+            st.markdown(
+                "- **Universe/基础股票池**：系统用于选股与交易逻辑的基础标的候选集合。\n"
+                "- **不等于**：本地已下载行情数据的股票集合。\n"
+                "- 若要展示“已下载覆盖率”，必须基于可审计的 SSOT/manifest；否则本页不会猜测。"
+            )
 
         df = self._get_stock_pool_df(force_refresh=force_refresh)
         if df is None or getattr(df, "empty", True):
-            st.warning("暂无可用股票池数据。请先完成数据准备/下载，并确保 StockPoolManager 可用。")
-            return
+            st.warning("暂无可用 Universe 数据（StockPoolManager 返回空）。")
+            st.stop()
 
-        # Basic metrics
-        total = int(len(df))
-        st.metric("股票数量", str(total))
+        st.metric("Universe 标的数量", str(int(len(df))))
 
-        # Show key columns if present
         preferred_cols = [c for c in ["ts_code", "symbol", "name", "exchange", "market"] if c in df.columns]
         if not preferred_cols:
-            st.info("股票池数据缺少常用字段（ts_code/symbol/name/exchange/market），仅展示原始表格。")
+            st.info("Universe 数据缺少常用字段（ts_code/symbol/name/exchange/market），仅展示原始表格。")
             st.dataframe(df.head(200), use_container_width=True)
-            return
+        else:
+            st.subheader("Universe 预览")
+            st.dataframe(df[preferred_cols].head(200), use_container_width=True)
 
-        st.subheader("📋 股票池预览")
-        st.dataframe(df[preferred_cols].head(200), use_container_width=True)
+        st.markdown("---")
+        st.subheader("当日实际参与选股（落盘事实）")
+        st.caption("来源：每日工作流 CandidateGeneration 的落盘快照；若未生成则为空态（不猜测）。")
+
+        snapshot = self._load_candidate_generation_snapshot()
+        if snapshot:
+            self._render_candidate_snapshot(snapshot, title="CandidateGeneration（生产快照）")
+        else:
+            st.info("未找到 CandidateGeneration 落盘快照：`runtime_data/candidate_symbols_by_trader.json`。")
+
+        shadow = self._load_candidate_generation_shadow_snapshot()
+        if shadow:
+            with st.expander("Shadow 候选快照（如果启用）", expanded=False):
+                self._render_candidate_snapshot(shadow, title="CandidateGeneration（shadow）")
 
 
 def render_stock_pool_stats() -> None:

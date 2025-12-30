@@ -26,12 +26,12 @@ def render_data_management() -> None:
 
 
 def render_stock_pool_stats() -> None:
-    """渲染股票池统计页面"""
+    """渲染基础股票池（Universe）页面"""
     from zui.pages.stock_pool_stats_page import StockPoolStatsPage
 
     cache_key = "page_instance_stock_pool_stats"
     if cache_key not in st.session_state:
-        logger.info("初始化股票池统计页面实例")
+        logger.info("初始化基础股票池（Universe）页面实例")
         st.session_state[cache_key] = StockPoolStatsPage()
 
     page = st.session_state[cache_key]

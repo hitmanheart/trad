@@ -2,6 +2,13 @@
 
 ## Progress Log (append-only; mirrors "进展日志")
 
+- 2025-12-30 (Batch42: P0/P1 cleanup)
+  - P0: removed mypy `unused-ignore` (83 hits / 44 files). Tool: `tools/dev/fix_unused_ignores.py`
+  - P1: fixed `strategies/strategy_evaluator_selector.py`, `strategies/opponent_analyzer.py`, `scripts/download_real_data_single_mode.py`, `trad_data/stock_pool_manager.py`, `docker_data/data/data_interface.py`, `config/time_window_config.py`
+  - Tooling: added `tools/dev/mypy_summarize_log.py`
+  - Config: added `files = ...` in `mypy.ini` to reduce full-scan file-discovery I/O (still covers all code dirs)
+  - Baseline after P0: `Found 1122 errors in 292 files` (log: `/tmp/mypy_full_after_p0.log`)
+
 - 2025-12-29 (MoE cluster: engine/coordinator contract alignment)
   - Fix SyntaxError in `strategies/moe/moe_training_engine_train_flow_mixin.py` (try/except indentation).
   - Align `_compute_gating_metrics(gating_probs)` and ensure `softmax` in `train_epoch_mixin` paths.

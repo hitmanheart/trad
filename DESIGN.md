@@ -136,9 +136,30 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 - Trader/Planner 的职责（禁止越界）
   - Trader 不得依赖“隐式门禁/口头约定”；必须以落盘事实与契约为唯一依据；
   - Planner 不得在 UI/脚本层发明新门禁规则绕开 Gate 契约。
-- 失效策略（强约束）
+ - 失效策略（强约束）
   - 禁止静默降级：门禁依赖缺失/导入失败必须被健康检查与测试捕获；
   - 对生产链路的影响必须可被回归验证（单测/集成/容器健康检查至少其一）。
+
+11.2 日常闭环的“信号/计划”统一入口（强约束）
+
+目标：把每日工作流的关键产物（signals / trading_plan）收敛到稳定契约与唯一入口，避免调度器
+硬依赖某个 `strategies/*` 或 `scripts/*` 的“临时实现文件”而导致闭环不可验证、不可演进。
+
+- 信号生成（Signals）
+  - canonical：`zservices/trading/signal_generation_service.py`
+  - 允许的迁移 shim：`strategies/opponent_signal_generator.py`
+    - 仅允许：re-export / alias / 纯委托（不得新增业务规则、不得静默吞错）
+    - 移除窗口：必须记录在当前 active fix 文档（例如 `fix-gate.md`）并给出验证命令
+  - 输出契约（最小稳定口径）：CSV/DF 至少包含 `symbol` 与 `position_size`（供治理与下游
+    兼容使用），其余字段可扩展但不得破坏既有字段含义。
+
+- 交易计划生成（Trading Plan）
+  - canonical：`zservices/trading/trading_plan_generation_service.py`
+  - 允许的迁移 shim：`scripts/ai/generate_trading_plan_from_trader.py`
+  - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）
+  - 输出契约（最小稳定口径）：在 `output_dir` 内生成 `trading_plan_{trader_type}.json`
+    或 `trading_plan_default.json`，并保证 `trading_plan.status` 取值受控（例如 `ok` /
+    `no_signals` / `risk_blocked` / `error`）。
 
 
 12\. 架构契约（Import Linter）
