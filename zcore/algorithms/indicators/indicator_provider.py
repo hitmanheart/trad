@@ -6,7 +6,7 @@
 
 import json
 import os
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 from zcore.interfaces.i_data_manager import IDataManager
@@ -104,14 +104,28 @@ class IndicatorProvider:
         configs = self.get_preset(preset_name)
         if configs is None:
             raise ValueError(f"预设'{preset_name}'不存在")
+        return self._calculate_indicator_group(data, configs)
+
+    def _calculate_indicator_group(
+        self,
+        data: pd.DataFrame,
+        configs: list[dict[str, Any]],
+    ) -> dict[str, pd.DataFrame]:
         if hasattr(self._calculator, "calculate_multiple_indicators"):
-            return self._calculator.calculate_multiple_indicators(data, configs)
-        # 如果没有calculate_multiple_indicators方法，逐个计算
-        results = {}
+            return cast(
+                dict[str, pd.DataFrame],
+                self._calculator.calculate_multiple_indicators(data, configs),
+            )
+
+        results: dict[str, pd.DataFrame] = {}
         for config in configs:
             if hasattr(self._calculator, "calculate_single_indicator"):
-                result = self._calculator.calculate_single_indicator(data, config)
-                results[config["name"]] = result
+                name = str(config.get("name"))
+                result = cast(
+                    pd.DataFrame,
+                    self._calculator.calculate_single_indicator(data, config),
+                )
+                results[name] = result
         return results
 
     def calculate_trend_indicators(self, data: pd.DataFrame) -> dict[str, pd.DataFrame]:
@@ -124,22 +138,14 @@ class IndicatorProvider:
             趋势指标计算结果
 
         """
-        trend_configs = [
+        trend_configs: list[dict[str, Any]] = [
             {"name": "sma", "parameters": {"period": 5}},
             {"name": "sma", "parameters": {"period": 10}},
             {"name": "sma", "parameters": {"period": 20}},
             {"name": "sma", "parameters": {"period": 60}},
             {"name": "macd", "parameters": {}},
         ]
-        if hasattr(self._calculator, "calculate_multiple_indicators"):
-            return self._calculator.calculate_multiple_indicators(data, trend_configs)
-        # 如果没有calculate_multiple_indicators方法，逐个计算
-        results = {}
-        for config in trend_configs:
-            if hasattr(self._calculator, "calculate_single_indicator"):
-                result = self._calculator.calculate_single_indicator(data, config)
-                results[config["name"]] = result
-        return results
+        return self._calculate_indicator_group(data, trend_configs)
 
     def calculate_momentum_indicators(self, data: pd.DataFrame) -> dict[str, pd.DataFrame]:
         """计算动量类指标
@@ -151,20 +157,12 @@ class IndicatorProvider:
             动量指标计算结果
 
         """
-        momentum_configs = [
+        momentum_configs: list[dict[str, Any]] = [
             {"name": "rsi", "parameters": {"period": 14}},
             {"name": "momentum", "parameters": {"period": 10}},
             {"name": "roc", "parameters": {"period": 12}},
         ]
-        if hasattr(self._calculator, "calculate_multiple_indicators"):
-            return self._calculator.calculate_multiple_indicators(data, momentum_configs)
-        # 如果没有calculate_multiple_indicators方法，逐个计算
-        results = {}
-        for config in momentum_configs:
-            if hasattr(self._calculator, "calculate_single_indicator"):
-                result = self._calculator.calculate_single_indicator(data, config)
-                results[config["name"]] = result
-        return results
+        return self._calculate_indicator_group(data, momentum_configs)
 
     def calculate_volatility_indicators(self, data: pd.DataFrame) -> dict[str, pd.DataFrame]:
         """计算波动率类指标
@@ -176,20 +174,12 @@ class IndicatorProvider:
             波动率指标计算结果
 
         """
-        volatility_configs = [
+        volatility_configs: list[dict[str, Any]] = [
             {"name": "bb", "parameters": {"period": 20, "std_dev": 2}},
             {"name": "atr", "parameters": {"period": 14}},
             {"name": "volatility", "parameters": {"period": 20}},
         ]
-        if hasattr(self._calculator, "calculate_multiple_indicators"):
-            return self._calculator.calculate_multiple_indicators(data, volatility_configs)
-        # 如果没有calculate_multiple_indicators方法，逐个计算
-        results = {}
-        for config in volatility_configs:
-            if hasattr(self._calculator, "calculate_single_indicator"):
-                result = self._calculator.calculate_single_indicator(data, config)
-                results[config["name"]] = result
-        return results
+        return self._calculate_indicator_group(data, volatility_configs)
 
     def calculate_volume_indicators(self, data: pd.DataFrame) -> dict[str, pd.DataFrame]:
         """计算成交量类指标
@@ -201,18 +191,10 @@ class IndicatorProvider:
             成交量指标计算结果
 
         """
-        volume_configs = [
+        volume_configs: list[dict[str, Any]] = [
             {"name": "obv", "parameters": {}},
         ]
-        if hasattr(self._calculator, "calculate_multiple_indicators"):
-            return self._calculator.calculate_multiple_indicators(data, volume_configs)
-        # 如果没有calculate_multiple_indicators方法，逐个计算
-        results = {}
-        for config in volume_configs:
-            if hasattr(self._calculator, "calculate_single_indicator"):
-                result = self._calculator.calculate_single_indicator(data, config)
-                results[config["name"]] = result
-        return results
+        return self._calculate_indicator_group(data, volume_configs)
 
     def calculate_all_categories(self, data: pd.DataFrame) -> dict[str, dict[str, pd.DataFrame]]:
         """计算所有类别的指标
