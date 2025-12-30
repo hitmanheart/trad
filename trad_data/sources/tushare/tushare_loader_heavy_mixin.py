@@ -16,7 +16,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
 
 import pandas as pd
@@ -109,6 +109,22 @@ class UnifiedMapper:
 
 
 class TushareLoaderHeavyMixin:
+    # Type-only contract for composed class (implemented by TushareLoader).
+    mapper: UnifiedMapper
+    rate_limit_retry_count: int
+    pro: Any
+    pro_api: Any
+
+    if TYPE_CHECKING:
+        def _to_ts_symbol(self, symbol: str) -> str: ...
+        def _wait_rate_limit(self) -> None: ...
+        def _handle_rate_limit_error(
+            self,
+            attempt: int,
+            max_attempts: int,
+            error_msg: str,
+        ) -> bool: ...
+
     def load_stock_minute(
         self,
         symbol: str,

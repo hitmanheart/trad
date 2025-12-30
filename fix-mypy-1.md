@@ -1141,3 +1141,8 @@
     - `python -m py_compile zui/components/evolution_visualization_enhanced_heavy_mixin.py` 通过。
     - `mypy --follow-imports=skip zui/components/evolution_visualization_enhanced_heavy_mixin.py` -> 0 errors。
     - `mypy --follow-imports=skip zui/components/evolution_visualization_enhanced.py` -> 0 errors（仅有 annotation-unchecked notes）。
+
+- 2025-12-30（Batch40：Governance/Tushare 重型 mixin 同构簇收敛）
+  - `zservices/governance/service_orchestrator_heavy_mixin.py`：补齐 TYPE_CHECKING 合同与关键属性注解，定点 mypy 清零（原 24 errors）。
+  - `trad_data/sources/tushare/tushare_loader_heavy_mixin.py`：补齐 TYPE_CHECKING 合同与关键属性注解，定点 mypy 清零（原 21 errors）。
+  - 验证：`python -m py_compile` + `mypy --follow-imports=skip` 两文件均通过。

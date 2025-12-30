@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from threading import Event, Lock, Thread
-from typing import Any, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict
 
 from config.unified_config import UnifiedConfigManager
 from zinfra.base.audit import audit_logger, generate_trace_id
@@ -94,6 +94,27 @@ class OrchestrationConfig:
 
 
 class ServiceOrchestratorHeavyMixin:
+    # Type-only contract for composed class (implemented by ServiceOrchestrator).
+    config: OrchestrationConfig
+    logger: logging.Logger
+    _lock: Lock
+    _task_queue: deque[OrchestrationTask]
+    _running_tasks: dict[str, OrchestrationTask]
+    _completed_tasks: list[OrchestrationTask]
+    _orchestration_metrics: OrchestrationMetrics
+    _dependency_graph: dict[str, set[str]]
+    _reverse_dependency_graph: dict[str, set[str]]
+    _service_start_order: list[str]
+
+    if TYPE_CHECKING:
+        def _generate_task_id(self) -> str: ...
+        def _are_dependencies_satisfied(self, task: OrchestrationTask) -> bool: ...
+        def _execute_task(self, task: OrchestrationTask) -> None: ...
+        def _get_service_dependencies(self, service_name: str) -> list[str]: ...
+        def _start_service_impl(self, service_name: str) -> bool: ...
+        def _stop_service_impl(self, service_name: str, force: bool = False) -> bool: ...
+        def _restart_service_impl(self, service_name: str) -> bool: ...
+
     def _calculate_start_order(self):
         """计算服务启动顺序（拓扑排序）"""
         # 使用Kahn算法进行拓扑排序
