@@ -8,6 +8,9 @@ from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     _normalize_trader_types,
     _resolve_top_k,
 )
+from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
+    _build_trade_gate_post_signal_paths,
+)
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _aggregate_orders,
     _build_plan_inputs_default,
@@ -58,6 +61,23 @@ def test_normalize_max_candidates_by_trader_respects_default_max() -> None:
     res = _normalize_max_candidates_by_trader({"max_candidate_symbols": 600})
     assert res["stable"] == 600
     assert res["explorer"] == 600
+
+
+def test_trade_gate_post_signal_paths_are_stable() -> None:
+    paths = _build_trade_gate_post_signal_paths(
+        output_dir="runtime_data/daily_signals",
+        workflow_id="wf1",
+        as_of_date="2025-01-01",
+    )
+    assert str(paths["runtime_latest"]).replace("\\", "/").endswith(
+        "runtime_data/daily_signals/wf1_trade_gate_post_signal.json"
+    )
+    assert str(paths["runtime_history"]).replace("\\", "/").endswith(
+        "runtime_data/daily_signals/trade_gate_post_signal_history/2025-01-01_wf1_trade_gate_post_signal.json"
+    )
+    assert str(paths["cache_latest"]).replace("\\", "/").endswith(
+        "cache/runtime_data/daily_signals/wf1_trade_gate_post_signal.json"
+    )
 
 
 def test_resolve_trader_type_label_prefers_metadata() -> None:

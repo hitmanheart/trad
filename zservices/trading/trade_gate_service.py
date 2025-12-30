@@ -32,7 +32,14 @@ class TradeGateService:
         self.gate_version_id = str(gate_version_id)
 
     def decide(
-        self, *, as_of_date: str, trader_type: str, selected_symbols: list[str]
+        self,
+        *,
+        as_of_date: str,
+        trader_type: str,
+        selected_symbols: list[str],
+        signals_summary: dict[str, Any] | None = None,
+        trace_id: str | None = None,
+        workflow_id: str | None = None,
     ) -> dict[str, Any]:
         if not as_of_date:
             raise ValueError("as_of_date is required")
@@ -40,16 +47,26 @@ class TradeGateService:
             raise ValueError("trader_type is required")
         if not isinstance(selected_symbols, list):
             raise ValueError("selected_symbols must be a list")
+        if signals_summary is not None and not isinstance(signals_summary, dict):
+            raise ValueError("signals_summary must be a dict if provided")
+
+        evidence: dict[str, Any] = {
+            "as_of_date": str(as_of_date),
+            "trader_type": str(trader_type),
+            "selected_count": len(selected_symbols),
+        }
+        if trace_id:
+            evidence["trace_id"] = str(trace_id)
+        if workflow_id:
+            evidence["workflow_id"] = str(workflow_id)
+        if signals_summary is not None:
+            evidence["signals_summary"] = dict(signals_summary)
 
         decision = TradeGateDecision(
             trade_enabled=True,
             decision="PASS",
             reason="gate_v0 emits decision facts only (no behavior change)",
-            evidence={
-                "as_of_date": str(as_of_date),
-                "trader_type": str(trader_type),
-                "selected_count": len(selected_symbols),
-            },
+            evidence=evidence,
             gate_version_id=self.gate_version_id,
         )
         return decision.to_dict()

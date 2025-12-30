@@ -50,6 +50,41 @@ logger = logging.getLogger(__name__)
 
 
 
+def _build_trade_gate_post_signal_paths(
+    *,
+    output_dir: str,
+    workflow_id: str,
+    as_of_date: str,
+) -> dict[str, Path]:
+    safe_workflow_id = workflow_id or "daily_workflow"
+    filename = f"{safe_workflow_id}_trade_gate_post_signal.json"
+    history_filename = f"{as_of_date}_{safe_workflow_id}_trade_gate_post_signal.json"
+
+    out_dir = Path(output_dir)
+    runtime_latest = out_dir / filename
+    runtime_history = out_dir / "trade_gate_post_signal_history" / history_filename
+
+    if out_dir.is_absolute():
+        return {
+            "runtime_latest": runtime_latest,
+            "runtime_history": runtime_history,
+        }
+
+    cache_latest = Path("cache") / out_dir / filename
+    cache_history = (
+        Path("cache")
+        / out_dir
+        / "trade_gate_post_signal_history"
+        / history_filename
+    )
+    return {
+        "runtime_latest": runtime_latest,
+        "runtime_history": runtime_history,
+        "cache_latest": cache_latest,
+        "cache_history": cache_history,
+    }
+
+
 class DataUpdateSchedulerSelectionMixin:
     if TYPE_CHECKING:
         completed_tasks: dict[str, Any]
@@ -159,14 +194,14 @@ class DataUpdateSchedulerSelectionMixin:
         """执行交易信号生成任务。
 
         当前版本：
-        - 使用 OpponentSignalGenerator 基于已选股票生成交易信号；
+        - 使用 canonical 信号生成服务基于已选股票生成交易信号；
         - 将信号写入配置路径（CSV 文件）；
         - 在 metadata 中记录输出文件路径与信号数量。
         """
         try:
             import os
 
-            from strategies.opponent_signal_generator import OpponentSignalGenerator
+            from zservices.trading.signal_generation_service import generate_signals_dataframe
 
             logger.info(f"[{trace_id}] 开始交易信号生成任务...")
 
@@ -210,11 +245,13 @@ class DataUpdateSchedulerSelectionMixin:
                 }
                 return False
 
-            generator = OpponentSignalGenerator()
-            signals_df = generator.generate_signals(selected_symbols, analysis_date=as_of_date)
+            signals_df = generate_signals_dataframe(
+                selected_symbols=selected_symbols,
+                analysis_date=as_of_date,
+            )
 
             if signals_df.empty:
-                msg = "OpponentSignalGenerator 未生成任何信号（多数情况下表示依赖数据/模块失败）"
+                msg = "信号生成服务未生成任何信号（多数情况下表示依赖数据/模块失败）"
                 logger.error(f"[{trace_id}] {msg}")
                 task.error_message = "empty_signals"
                 task.metadata["signal_generation"] = {"generated": False, "reason": "empty_signals"}
@@ -262,7 +299,10 @@ class DataUpdateSchedulerSelectionMixin:
                 for tr_type, symbols in symbols_by_trader.items():
                     if not symbols:
                         continue
-                    df = generator.generate_signals(symbols, analysis_date=as_of_date)
+                    df = generate_signals_dataframe(
+                        selected_symbols=symbols,
+                        analysis_date=as_of_date,
+                    )
                     if df.empty:
                         continue
                     per_path, per_governed = self._write_signal_files(
@@ -296,6 +336,94 @@ class DataUpdateSchedulerSelectionMixin:
                 meta["signal_generation_by_trader"] = signal_by_trader
 
             task.metadata["signal_generation"] = meta
+
+            # TradeGate v1 preview（post-signal）：输出证据事实，不改变交易行为
+            try:
+                from zservices.trading.trade_gate_service import TradeGateService
+
+                workflow_id_str = str(workflow_id or "daily_workflow")
+                gate_paths = _build_trade_gate_post_signal_paths(
+                    output_dir=str(output_dir),
+                    workflow_id=workflow_id_str,
+                    as_of_date=str(as_of_date),
+                )
+
+                pos = (
+                    signals_df["position_size"].astype("float64")
+                    if "position_size" in signals_df.columns
+                    else None
+                )
+                gross_exposure = float(pos.abs().sum()) if pos is not None else None
+                max_abs_position = float(pos.abs().max()) if pos is not None else None
+
+                signals_summary: dict[str, Any] = {
+                    "as_of_date": str(as_of_date),
+                    "workflow_id": workflow_id_str,
+                    "signal_count": int(len(signals_df)),
+                    "unique_symbols": int(signals_df["symbol"].nunique())
+                    if "symbol" in signals_df.columns
+                    else int(len(selected_symbols)),
+                    "gross_exposure": gross_exposure,
+                    "max_abs_position_size": max_abs_position,
+                    "artifacts": {
+                        "signals_csv": str(output_path),
+                        "signals_governed_csv": str(governed_output_path)
+                        if governed_output_path is not None
+                        else None,
+                    },
+                }
+                if gov_grade is not None and gov_cap is not None and governed_output_path is not None:
+                    signals_summary["governance"] = {
+                        "grade": str(gov_grade),
+                        "cap_factor": float(gov_cap),
+                        "governed_output_path": str(governed_output_path),
+                    }
+
+                service = TradeGateService(gate_version_id="gate_v1_preview")
+                decision = service.decide(
+                    as_of_date=str(as_of_date),
+                    trader_type=str(task.metadata.get("primary_trader_type") or "default"),
+                    selected_symbols=list(selected_symbols),
+                    signals_summary=signals_summary,
+                    trace_id=str(trace_id),
+                    workflow_id=workflow_id_str,
+                )
+
+                payload = self._json_safe(
+                    {
+                        "trade_gate_post_signal": decision,
+                        "signals_summary": signals_summary,
+                    }
+                )
+                self._write_json(gate_paths["runtime_latest"], payload)
+                self._write_json(gate_paths["runtime_history"], payload)
+                if "cache_latest" in gate_paths:
+                    self._write_json(gate_paths["cache_latest"], payload)
+                if "cache_history" in gate_paths:
+                    self._write_json(gate_paths["cache_history"], payload)
+
+                task.metadata["trade_gate_post_signal"] = {
+                    "generated": True,
+                    "gate_version_id": "gate_v1_preview",
+                    "output_path": str(gate_paths["runtime_latest"]).replace("\\", "/"),
+                    "history_path": str(gate_paths["runtime_history"]).replace("\\", "/"),
+                    "cache_output_path": str(gate_paths.get("cache_latest", "")).replace("\\", "/")
+                    if "cache_latest" in gate_paths
+                    else None,
+                    "cache_history_path": str(gate_paths.get("cache_history", "")).replace("\\", "/")
+                    if "cache_history" in gate_paths
+                    else None,
+                }
+            except Exception as exc:  # pragma: no cover - 防御性兜底（但禁止静默）
+                logger.warning(
+                    f"[{trace_id}] 写入 trade_gate_post_signal 预览事实失败: {exc}",
+                    exc_info=True,
+                )
+                task.metadata["trade_gate_post_signal"] = {
+                    "generated": False,
+                    "gate_version_id": "gate_v1_preview",
+                    "error": str(exc),
+                }
 
             logger.info(
                 f"[{trace_id}] 交易信号生成完成: count={len(signals_df)}, path={output_path}"
