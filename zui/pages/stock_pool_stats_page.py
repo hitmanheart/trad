@@ -3,9 +3,9 @@
 主要功能/职责: Web UI 页面 - 展示基础股票池（Universe）的来源与筛选口径，并展示当日选股候选落盘事实。
 
 口径（强制）：
-- 本页面展示的是“选股/交易链路会参与的基础标的候选集合（Universe）”，不是“已下载行情数据的股票集合”；
-- 仅展示可追溯的真实数据；不提供演示/模拟/硬编码业务数据；
-- 对“完整模式股票池”不做隐式重计算：默认只读缓存；只有用户显式点击按钮才尝试构建（可能慢/依赖外部数据能力）。
+- Universe/基础股票池：选股链路会参与的基础候选集合（不是“已下载行情数据的股票集合”）。
+- 仅展示可追溯的真实数据；不提供演示/模拟/硬编码业务数据。
+- 完整模式股票池：默认只读缓存；仅在用户显式点击按钮时尝试构建/更新（可能慢、依赖更多数据能力）。
 """
 
 from __future__ import annotations
@@ -115,7 +115,7 @@ class StockPoolStatsPage(BasePage):
             return pd.DataFrame()
 
     def _get_stock_pool_context(self) -> dict[str, Any]:
-        """获取基础股票池（Universe）的来源/配置上下文（只读，失败返回空）。"""
+        """获取基础股票池（Universe）的来源/配置上下文（只读）。"""
         ctx: dict[str, Any] = {}
 
         try:
@@ -135,6 +135,15 @@ class StockPoolStatsPage(BasePage):
                 cfg = getattr(spm, "_config", {})
             if isinstance(cfg, dict):
                 ctx["stock_pool_config"] = dict(cfg.get("stock_pool") or {})
+
+            data_loader = getattr(spm, "data_loader", None)
+            ctx["data_loader_ready"] = data_loader is not None
+            ctx["data_loader_methods"] = {
+                "get_financial_reports": bool(getattr(data_loader, "get_financial_reports", None)) if data_loader else False,
+                "get_market_cap": bool(getattr(data_loader, "get_market_cap", None)) if data_loader else False,
+                "get_daily_data": bool(getattr(data_loader, "get_daily_data", None)) if data_loader else False,
+                "get_latest_prices": bool(getattr(data_loader, "get_latest_prices", None)) if data_loader else False,
+            }
 
         return ctx
 
@@ -225,10 +234,19 @@ class StockPoolStatsPage(BasePage):
         st.subheader("候选集合预览（合并去重）")
         st.dataframe(pd.DataFrame({"symbol": merged[:200]}), use_container_width=True)
 
+    def _is_same_pool(self, a: pd.DataFrame, b: pd.DataFrame) -> bool:
+        if a is None or b is None or a.empty or b.empty:
+            return False
+        if len(a) != len(b):
+            return False
+        col = "symbol" if "symbol" in a.columns and "symbol" in b.columns else None
+        if col is None:
+            return False
+        return set(a[col].astype(str).tolist()) == set(b[col].astype(str).tolist())
+
     def render_content(self) -> None:
         st.markdown("---")
         st.subheader("基础股票池（Universe）")
-
         st.caption("口径：Universe ≠ 已下载行情集合；本页仅展示真实数据。")
 
         ctx = self._get_stock_pool_context()
@@ -244,19 +262,19 @@ class StockPoolStatsPage(BasePage):
             build_full = st.button("🧱 尝试构建完整模式（可能慢）", use_container_width=True)
 
         if refresh_light:
-            df_light = self._build_or_update_stock_pool_df(lightweight=True)
-        else:
-            df_light = self._try_get_cached_stock_pool_df(lightweight=True)
-
-        if df_light is None or df_light.empty:
-            # 轻量模式默认允许自动构建（相对快且不依赖大量历史数据）
-            df_light = self._build_or_update_stock_pool_df(lightweight=True)
-
+            st.session_state["sp_light_df"] = self._build_or_update_stock_pool_df(lightweight=True)
+        if "sp_light_df" not in st.session_state:
+            st.session_state["sp_light_df"] = self._try_get_cached_stock_pool_df(lightweight=True)
+        if st.session_state["sp_light_df"] is None or getattr(st.session_state["sp_light_df"], "empty", True):
+            st.session_state["sp_light_df"] = self._build_or_update_stock_pool_df(lightweight=True)
 
         if build_full:
-            df_full = self._build_or_update_stock_pool_df(lightweight=False)
-        else:
-            df_full = self._try_get_cached_stock_pool_df(lightweight=False)
+            st.session_state["sp_full_df"] = self._build_or_update_stock_pool_df(lightweight=False)
+        if "sp_full_df" not in st.session_state:
+            st.session_state["sp_full_df"] = self._try_get_cached_stock_pool_df(lightweight=False)
+
+        df_light: pd.DataFrame = st.session_state.get("sp_light_df") or pd.DataFrame()
+        df_full: pd.DataFrame = st.session_state.get("sp_full_df") or pd.DataFrame()
 
         light_count = int(len(df_light)) if df_light is not None and not df_light.empty else 0
         full_count = int(len(df_full)) if df_full is not None and not df_full.empty else 0
@@ -265,10 +283,22 @@ class StockPoolStatsPage(BasePage):
         with c1:
             st.metric("轻量模式股票池数量", str(light_count))
         with c2:
-            if full_count > 0:
-                st.metric("完整模式股票池数量", str(full_count))
-            else:
-                st.metric("完整模式股票池数量", "未生成/缓存为空")
+            st.metric("完整模式股票池数量", str(full_count) if full_count > 0 else "未生成/缓存为空")
+
+        if full_count > 0 and self._is_same_pool(df_light, df_full):
+            st.warning(
+                "完整模式结果与轻量模式完全一致。通常原因：\n"
+                "- 完整模式依赖的数据能力不可用/缺字段，导致额外过滤被跳过；\n"
+                "- 或阈值配置为 0/未启用；\n"
+                "- 或数据源返回数据不足（例如市值/最新价为空）。\n"
+                "建议先查看下方“数据能力诊断”与 stock_pool 配置。"
+            )
+
+        st.markdown("### 数据能力诊断（影响完整模式过滤是否生效）")
+        st.markdown(f"- **data_loader 是否可用**：`{bool(ctx.get('data_loader_ready'))}`")
+        methods = ctx.get("data_loader_methods") if isinstance(ctx.get("data_loader_methods"), dict) else {}
+        if methods:
+            st.markdown(f"- **data_loader 方法可用性（只读）**：`{methods}`")
 
         st.markdown("### 来源说明")
         if sources:
@@ -278,14 +308,13 @@ class StockPoolStatsPage(BasePage):
             st.markdown("- **基础标的信息数据源优先级（stock_basic）**：未知（未读取到 source_priority 配置）")
 
         st.markdown("### 筛选条件")
-
-        with st.expander("轻量模式筛选条件（当前选股链路默认更可能依赖它）", expanded=False):
+        with st.expander("轻量模式筛选条件", expanded=False):
             st.markdown(
                 "- ST/*ST：`st_threshold=True` 时生效（优先 `is_st==0`；缺字段则按 `name` 包含 ST/*ST 推断）\n"
                 "- 退市风险：`delisting_risk=True` 且存在 `delist_date` 字段时生效（仅保留 `delist_date` 为空的标的）"
             )
 
-        with st.expander("完整模式筛选条件（需要更多数据能力；本页默认不隐式计算）", expanded=False):
+        with st.expander("完整模式筛选条件", expanded=False):
             st.markdown(
                 "- 轻量模式全部过滤 + 额外过滤（需要数据支持）：\n"
                 "  - 连续亏损：`loss_threshold`（需要财务数据）\n"
@@ -307,15 +336,22 @@ class StockPoolStatsPage(BasePage):
             shown = {k: sp_cfg.get(k) for k in key_order if k in sp_cfg}
             st.markdown(f"- **当前 stock_pool 配置（只读）**：`{shown}`")
 
-        st.markdown("### Universe 预览")
-        if df_light is None or df_light.empty:
-            st.warning("轻量模式股票池为空：请先确保 StockPoolManager 可用，并具备基础标的信息来源。")
-        else:
-            preferred_cols = [c for c in ["ts_code", "symbol", "name", "exchange", "market"] if c in df_light.columns]
-            if not preferred_cols:
-                st.dataframe(df_light.head(200), use_container_width=True)
+        st.markdown("### 股票池预览")
+        tabs = st.tabs(["轻量模式预览", "完整模式预览"])
+
+        with tabs[0]:
+            if df_light is None or df_light.empty:
+                st.warning("轻量模式股票池为空：请先确保 StockPoolManager 可用，并具备基础标的信息来源。")
             else:
-                st.dataframe(df_light[preferred_cols].head(200), use_container_width=True)
+                preferred_cols = [c for c in ["ts_code", "symbol", "name", "exchange", "market"] if c in df_light.columns]
+                st.dataframe((df_light[preferred_cols] if preferred_cols else df_light).head(200), use_container_width=True)
+
+        with tabs[1]:
+            if df_full is None or df_full.empty:
+                st.info("完整模式股票池当前为空（未生成或缓存为空）。点击上方“尝试构建完整模式”按钮后再看。")
+            else:
+                preferred_cols = [c for c in ["ts_code", "symbol", "name", "exchange", "market"] if c in df_full.columns]
+                st.dataframe((df_full[preferred_cols] if preferred_cols else df_full).head(200), use_container_width=True)
 
         st.markdown("---")
         st.subheader("当日实际参与选股（落盘事实）")

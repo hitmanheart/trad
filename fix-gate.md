@@ -1,4 +1,8 @@
 # fix-gate.md
+
+## 风控现状（要点）
+- 风控：Planner/RiskManager/仲裁器
+- TradeGate v0：仅事实输出（PASS）
 # 文件路径：fix-gate.md
 # 主要职责：沉淀 TradeGate（交易门禁）长期统一治理方案（调研证据 + 契约 + 分阶段实施清单），用于后续无歧义落地。
 
