@@ -27,8 +27,8 @@ data_manager = container.resolve(IDataManager)
 from zinfra.interfaces import IDataManager
 
 from .audit_container import AuditServiceContainer
-from .container import Container
 from .bootstrap import get_container
+from .container import Container
 from .service_bootstrap import ServiceBootstrap
 
 __all__ = [
