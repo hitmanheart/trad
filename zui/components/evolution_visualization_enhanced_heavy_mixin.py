@@ -10,7 +10,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+import logging
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -24,6 +25,46 @@ from share.types.business_types import TraderType
 
 
 class EvolutionVisualizationEnhancedHeavyMixin:
+    # Type-only contract for composed class (implemented by EvolutionVisualizationEnhanced).
+    evolution_monitor: Any | None
+    logger: logging.Logger
+    color_palette: dict[TraderType, str]
+    chart_config: dict[str, Any]
+
+    if TYPE_CHECKING:
+        def _refresh_streamlit_module(self) -> Any: ...
+
+        def _get_fitness_trend_data(
+            self,
+            trader_types: list[TraderType],
+            time_range: EvolutionTimeRange,
+        ) -> pd.DataFrame: ...
+
+        def _smooth_data(self, data: Any, window: int = 5) -> Any: ...
+        def _show_fitness_statistics(self, trend_data: pd.DataFrame, trader_types: list[TraderType]) -> None: ...
+
+        def _add_convergence_curve(self, fig: go.Figure, df: pd.DataFrame, *, row: int, col: int) -> None: ...
+        def _add_variance_curve(self, fig: go.Figure, df: pd.DataFrame, *, row: int, col: int) -> None: ...
+        def _add_improvement_rate(self, fig: go.Figure, df: pd.DataFrame, *, row: int, col: int) -> None: ...
+        def _add_convergence_indicator(self, fig: go.Figure, df: pd.DataFrame, *, row: int, col: int) -> None: ...
+        def _show_convergence_diagnosis(self, df: pd.DataFrame) -> None: ...
+        def _calculate_improvement_rate(self, window_fitness: list[float]) -> float: ...
+        def _calculate_convergence_score(self, window_fitness: list[float]) -> float: ...
+
+        def _get_diversity_data(self, generations: int, diversity_metrics: list[str]) -> pd.DataFrame: ...
+        def _render_diversity_heatmap(self, df: pd.DataFrame) -> None: ...
+        def _show_diversity_statistics(self, df: pd.DataFrame, diversity_metrics: list[str]) -> None: ...
+
+        def _get_generation_comparison_data(
+            self,
+            generation_list: list[int],
+            comparison_metrics: list[str],
+        ) -> pd.DataFrame: ...
+
+        def _render_metrics_comparison(self, df: pd.DataFrame, comparison_metrics: list[str]) -> None: ...
+        def _render_distribution_comparison(self, df: pd.DataFrame, generation_list: list[int]) -> None: ...
+        def _render_evolution_trajectory(self, df: pd.DataFrame, generation_list: list[int]) -> None: ...
+
     def render_fitness_trend(
         self,
         time_range: EvolutionTimeRange | None = None,
@@ -40,7 +81,8 @@ class EvolutionVisualizationEnhancedHeavyMixin:
         """
         fig = go.Figure()
         trader_types = trader_types or list(TraderType)
-        time_range = time_range or EvolutionTimeRange(start_generation=0, end_generation=100)
+        time_range = time_range or EvolutionTimeRange.LAST_100_GENERATIONS
+        st: Any | None = None
         try:
             st = self._refresh_streamlit_module()
             st.subheader("🎯 适应度趋势分析")
@@ -124,7 +166,8 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
         except Exception as e:
             self.logger.error(f"渲染适应度趋势图失败: {e}")
-            st.error(f"渲染适应度趋势图失败: {e}")
+            if st is not None:
+                st.error(f"渲染适应度趋势图失败: {e}")
         return fig
 
     def render_convergence_analysis(
@@ -146,6 +189,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 [{"secondary_y": False}, {"secondary_y": False}],
             ],
         )
+        st: Any | None = None
         try:
             st = self._refresh_streamlit_module()
             st.subheader("📈 收敛分析")
@@ -186,7 +230,8 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
         except Exception as e:
             self.logger.error(f"渲染收敛分析失败: {e}")
-            st.error(f"渲染收敛分析失败: {e}")
+            if st is not None:
+                st.error(f"渲染收敛分析失败: {e}")
         return fig
 
     def render_diversity_tracking(
@@ -200,6 +245,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
         """
         fig = go.Figure()
+        st: Any | None = None
         try:
             st = self._refresh_streamlit_module()
             st.subheader("🌈 多样性追踪")
@@ -249,7 +295,8 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
         except Exception as e:
             self.logger.error(f"渲染多样性追踪失败: {e}")
-            st.error(f"渲染多样性追踪失败: {e}")
+            if st is not None:
+                st.error(f"渲染多样性追踪失败: {e}")
         return fig
 
     def render_generation_comparison(
@@ -263,6 +310,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
         """
         fig = go.Figure()
+        st: Any | None = None
         try:
             st = self._refresh_streamlit_module()
             st.subheader("⚖️ 代际对比分析")
@@ -298,7 +346,8 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
         except Exception as e:
             self.logger.error(f"渲染代际对比分析失败: {e}")
-            st.error(f"渲染代际对比分析失败: {e}")
+            if st is not None:
+                st.error(f"渲染代际对比分析失败: {e}")
         return fig
 
     def _get_tribe_kpi_data(
@@ -307,8 +356,12 @@ class EvolutionVisualizationEnhancedHeavyMixin:
     ) -> dict[str, Any]:
         """获取部落KPI数据"""
         try:
-            if hasattr(self.evolution_monitor, "get_tribe_performance"):
-                perf = self.evolution_monitor.get_tribe_performance()
+            monitor = self.evolution_monitor
+            if monitor is None:
+                return {}
+
+            if hasattr(monitor, "get_tribe_performance"):
+                perf = monitor.get_tribe_performance()
                 if isinstance(perf, pd.DataFrame):
                     kpi_dict = perf.to_dict("records")
                     result: dict[str, Any] = {}
@@ -318,20 +371,20 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                             result[key] = record
                     return result
 
-            if not hasattr(self.evolution_monitor, "tribe_kpis"):
+            if not hasattr(monitor, "tribe_kpis"):
                 return {}
 
             # 如果有DataFrame格式的KPI数据
-            if hasattr(self.evolution_monitor.tribe_kpis, "to_dict"):
-                kpi_dict = self.evolution_monitor.tribe_kpis.to_dict("records")
+            if hasattr(monitor.tribe_kpis, "to_dict"):
+                kpi_dict = monitor.tribe_kpis.to_dict("records")
                 return {record["trader_type"]: record for record in kpi_dict}
 
             # 否则从performance_archive计算KPI
             kpi_data = {}
             for trader_type in TraderType:
                 type_key = trader_type.value
-                if type_key in self.evolution_monitor.performance_archive:
-                    type_data = self.evolution_monitor.performance_archive[type_key]
+                if type_key in monitor.performance_archive:
+                    type_data = monitor.performance_archive[type_key]
 
                     # 计算KPI指标
                     all_fitness = []
@@ -378,8 +431,12 @@ class EvolutionVisualizationEnhancedHeavyMixin:
     ) -> pd.DataFrame:
         """获取收敛分析数据"""
         try:
-            if hasattr(self.evolution_monitor, "get_fitness_history"):
-                data = self.evolution_monitor.get_fitness_history()
+            monitor = self.evolution_monitor
+            if monitor is None:
+                return pd.DataFrame()
+
+            if hasattr(monitor, "get_fitness_history"):
+                data = monitor.get_fitness_history()
                 if isinstance(data, pd.DataFrame):
                     return data.copy()
 
@@ -388,13 +445,13 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             convergence_records = []
 
             # 示例实现 - 需要根据实际数据结构调整
-            if hasattr(self.evolution_monitor, "performance_archive"):
+            if hasattr(monitor, "performance_archive"):
                 target_types = [trader_type] if trader_type else list(TraderType)
 
                 for t_type in target_types:
                     type_key = t_type.value
-                    if type_key in self.evolution_monitor.performance_archive:
-                        type_data = self.evolution_monitor.performance_archive[type_key]
+                    if type_key in monitor.performance_archive:
+                        type_data = monitor.performance_archive[type_key]
 
                         # 计算滑动窗口统计
                         generations = sorted(type_data.keys())

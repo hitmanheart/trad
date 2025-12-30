@@ -1122,3 +1122,22 @@
   - 下一批推荐（同构簇优先级）：
     - P1/B1：优先清 `override`/`call-arg` 集中点（loader/service 的接口签名与调用方对齐）。
     - P2/B2：在 TOP heavy_mixin 文件中优先清 `attr-defined/assignment/arg-type`（多为拆分后 contract 漂移与局部变量类型不稳）。
+
+- 2025-12-30（Batch39：zui 可视化重型 mixin 同构簇收敛（高确定性））
+  - 目标：优先清 Top file `zui/components/evolution_visualization_enhanced_heavy_mixin.py` 的 mypy 错误（不改业务语义）。
+  - Anti-Split 调研（关键词 -> 命中）
+    - `EvolutionTimeRange` -> `share/contracts/evolution_monitoring_contracts.py`
+    - `EvolutionVisualizationEnhancedHeavyMixin` -> `zui/components/evolution_visualization_enhanced_heavy_mixin.py`
+    - `EvolutionVisualizationEnhanced` -> `zui/components/evolution_visualization_enhanced.py`
+    - `_get_fitness_trend_data` -> `zui/components/evolution_visualization_enhanced.py`
+    - `_apply_time_range_filter` -> `zui/components/evolution_visualization_enhanced.py`
+  - 关键修复点（长期/统一/干净）
+    - `EvolutionTimeRange` 契约对齐：默认 time_range 改为 `EvolutionTimeRange.LAST_100_GENERATIONS`（避免 mypy 对 Enum 自定义 `__call__` 误判，也符合 `_apply_time_range_filter` 的真实支持范围）。
+    - mixin 合同收敛：在 `EvolutionVisualizationEnhancedHeavyMixin` 内新增 type-only contract（`TYPE_CHECKING` stubs + 关键属性注解），消除拆分后 `attr-defined` 同构噪声；不引入新逻辑。
+    - 语法治理：修复历史缩进漂移导致的 `IndentationError`（except/return 块对齐），确保文件可被 mypy 全量扫描。
+    - UI 健壮性：`st` 变量在异常分支可能未定义，统一改为 `st: Any | None = None` + 条件调用（避免二次异常，不改变业务输出）。
+    - Optional 收敛：`evolution_monitor` 在 helper 内部用 `monitor = self.evolution_monitor` + `None` 早退消除 `union-attr`，保持原有空态语义。
+  - 定点验证
+    - `python -m py_compile zui/components/evolution_visualization_enhanced_heavy_mixin.py` 通过。
+    - `mypy --follow-imports=skip zui/components/evolution_visualization_enhanced_heavy_mixin.py` -> 0 errors。
+    - `mypy --follow-imports=skip zui/components/evolution_visualization_enhanced.py` -> 0 errors（仅有 annotation-unchecked notes）。
