@@ -219,7 +219,9 @@ class UnifiedDataMetaManager(DataMetaManager):
             data_dir: 数据目录路径
             **kwargs: 其他配置参数
         """
-        self.data_type = data_type
+        # 注意：父类 DataMetaManager 以 `self.data_type: str` 作为运行时事实源（路径/日志等）。
+        # 本类额外维护枚举态 data_type，避免把 str 当作 DataType 使用而产生真实业务缺陷。
+        self.data_type_enum: DataType = data_type
         self._quality_metrics: DataQualityMetrics | None = None
         self._unified_gaps: list[UnifiedDataGap] = []
 
@@ -235,7 +237,7 @@ class UnifiedDataMetaManager(DataMetaManager):
     def _setup_type_specific_config(self):
         """设置数据类型特定配置"""
         # 股票数据特定配置
-        if DataType.is_stock_related(self.data_type):
+        if DataType.is_stock_related(self.data_type_enum):
             self.config.update(
                 {
                     "expected_trading_days_per_year": 250,
@@ -246,7 +248,7 @@ class UnifiedDataMetaManager(DataMetaManager):
             )
 
         # 基金数据特定配置
-        elif DataType.is_fund_related(self.data_type):
+        elif DataType.is_fund_related(self.data_type_enum):
             self.config.update(
                 {
                     "expected_trading_days_per_year": 250,
@@ -257,7 +259,7 @@ class UnifiedDataMetaManager(DataMetaManager):
             )
 
         # 指数数据特定配置
-        elif DataType.is_index_related(self.data_type):
+        elif DataType.is_index_related(self.data_type_enum):
             self.config.update(
                 {
                     "expected_trading_days_per_year": 250,
@@ -382,17 +384,17 @@ class UnifiedDataMetaManager(DataMetaManager):
             List[UnifiedDataGap]: 统一格式的数据缺口分析
         """
         try:
-            gaps = []
+            gaps: list[UnifiedDataGap] = []
 
             # 获取元数据
             metadata = self.get_metadata()
 
             # 对于数据类型的特定缺口分析逻辑
-            if DataType.is_stock_related(self.data_type):
+            if DataType.is_stock_related(self.data_type_enum):
                 gaps.extend(self._analyze_stock_gaps(metadata, symbols, date_range))
-            elif DataType.is_fund_related(self.data_type):
+            elif DataType.is_fund_related(self.data_type_enum):
                 gaps.extend(self._analyze_fund_gaps(metadata, symbols, date_range))
-            elif DataType.is_index_related(self.data_type):
+            elif DataType.is_index_related(self.data_type_enum):
                 gaps.extend(self._analyze_index_gaps(metadata, symbols, date_range))
 
             self._unified_gaps = gaps
@@ -418,7 +420,7 @@ class UnifiedDataMetaManager(DataMetaManager):
         Returns:
             List[UnifiedDataGap]: 股票数据缺口列表
         """
-        gaps = []
+        gaps: list[UnifiedDataGap] = []
 
         # 股票数据特定的缺口分析逻辑
         # 这里可以实现基于交易日历的缺口检查
@@ -442,7 +444,7 @@ class UnifiedDataMetaManager(DataMetaManager):
         Returns:
             List[UnifiedDataGap]: 基金数据缺口列表
         """
-        gaps = []
+        gaps: list[UnifiedDataGap] = []
 
         # 基金数据特定的缺口分析逻辑
         # 考虑基金净值更新频率等特点
@@ -465,7 +467,7 @@ class UnifiedDataMetaManager(DataMetaManager):
         Returns:
             List[UnifiedDataGap]: 指数数据缺口列表
         """
-        gaps = []
+        gaps: list[UnifiedDataGap] = []
 
         # 指数数据特定的缺口分析逻辑
         # 指数数据通常比较稳定，重点检查连续性
@@ -504,7 +506,7 @@ class UnifiedDataMetaManager(DataMetaManager):
                 stage="error_status_handling",
                 event="error_analysis_completed",
                 data={
-                    "data_type": self.data_type.value,
+                    "data_type": self.data_type_enum.value,
                     "total_errors": len(error_issues),
                     "error_patterns": error_analysis,
                     "repair_suggestions_count": len(repair_suggestions),
@@ -525,7 +527,7 @@ class UnifiedDataMetaManager(DataMetaManager):
             audit_logger.log(
                 stage="error_status_handling",
                 event="error_handling_failed",
-                data={"data_type": self.data_type.value, "error": str(e)},
+                data={"data_type": self.data_type_enum.value, "error": str(e)},
                 trace_id=trace_id,
             )
             return {
@@ -647,7 +649,7 @@ class UnifiedDataMetaManager(DataMetaManager):
         extended_stats = {
             **base_stats,
             "unified_architecture": {
-                "data_type": self.data_type.value,
+                "data_type": self.data_type_enum.value,
                 "quality_metrics": {
                     "status_level": quality_metrics.status_level.value,
                     "quality_score": quality_metrics.quality_score,
@@ -669,9 +671,9 @@ class UnifiedDataMetaManager(DataMetaManager):
                     ),
                 },
                 "type_specific_config": {
-                    "is_stock_related": DataType.is_stock_related(self.data_type),
-                    "is_fund_related": DataType.is_fund_related(self.data_type),
-                    "is_index_related": DataType.is_index_related(self.data_type),
+                    "is_stock_related": DataType.is_stock_related(self.data_type_enum),
+                    "is_fund_related": DataType.is_fund_related(self.data_type_enum),
+                    "is_index_related": DataType.is_index_related(self.data_type_enum),
                     "supports_realtime_update": self.config.get("supports_realtime_update", False),
                 },
             },

@@ -2303,7 +2303,7 @@ data_manager.batch_merge(files_to_merge)
 - 绝不在代码中硬编码绝对路径（测试临时文件除外），所有路径通过配置或相对路径传入。
 - 不在日志中输出敏感信息（如数据库密码）。
 - 所有新增依赖已在 requirements.txt 声明：pymongo、redis。
-- 执行前置：首次运行建议通过 tools/check_services.py 或 dashboard 健康检查确保 Mongo 与 Redis 正常。
+- 执行前置：首次运行建议通过 tools/check_services.py 或 Web UI 健康检查确保 Mongo 与 Redis 正常。
 
 ________________________________________
 0.3 数据质量基线治理【✅ 生产级完成，超越设计预期】

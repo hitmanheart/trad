@@ -30,7 +30,8 @@ class ModelVersion:
     config_hash: str
     created_at: datetime
     training_data_hash: str
-    performance_metrics: dict[str, float]
+    # 运行时会混合存放：核心指标（float）+ 配置快照（dict）等；类型上用 Any 收敛为真实语义。
+    performance_metrics: dict[str, Any]
     model_size_mb: float
     description: str = ""
     tags: list[str] = field(default_factory=list)
@@ -472,7 +473,7 @@ class ModelManager:
 
         try:
             # 重建配置
-            config_data = version.performance_metrics.get("config", {})
+            config_data: Any = version.performance_metrics.get("config", {})
             if isinstance(config_data, dict):
                 config = ModelConfig(**config_data)
             else:

@@ -92,11 +92,13 @@ def _format_int(value: int | None, with_sign: bool = False, suffix: str = "") ->
 # -----------------------------
 
 
-def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) -> DashboardMetrics:
+def get_dashboard_metrics(
+    provider: Callable[[], dict[str, Any]] | None = None,
+) -> DashboardMetrics:
     """获取仪表板指标
 
     - 支持通过 provider 注入数据，如未提供则尝试从默认文件读取，否则返回空
-    - 返回 DashboardMetrics UI 通过 .to_display() 获取展示文本
+    - 返回 DashboardMetrics，UI 通过 .to_display() 获取展示文本
     """
     trace_id = generate_trace_id()
     try:
@@ -108,30 +110,39 @@ def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) 
             metrics_csv = ui_root / "dashboard_metrics.csv"
             metrics_json = ui_root / "dashboard_metrics.json"
             data = {}
+
             if metrics_csv.exists():
                 try:
                     df = pd.read_csv(metrics_csv)
                     if not df.empty:
-                        # 约定首行包含最新指标
-                        data = df.iloc[0].to_dict()
+                        # 约定首行包含最新指标；pandas 可能返回 Hashable key，这里统一为 str key。
+                        row_dict = df.iloc[0].to_dict()
+                        data = {str(k): v for k, v in row_dict.items()}
                 except Exception as e:
                     audit_logger.log(
-                        "ui_data_adapter",
-                        {"trace_id": trace_id, "stage": "metrics_csv_read", "error": str(e)},
+                        stage="ui_data_adapter",
+                        event="metrics_csv_read",
                         trace_id=trace_id,
+                        data={"error": str(e)},
                     )
             elif metrics_json.exists():
                 try:
                     import json
 
                     with metrics_json.open(encoding="utf-8") as f:
-                        data = json.load(f)
+                        raw = json.load(f)
+                        if isinstance(raw, dict):
+                            data = {str(k): v for k, v in raw.items()}
+                        else:
+                            data = {}
                 except Exception as e:
                     audit_logger.log(
-                        "ui_data_adapter",
-                        {"trace_id": trace_id, "stage": "metrics_json_read", "error": str(e)},
+                        stage="ui_data_adapter",
+                        event="metrics_json_read",
                         trace_id=trace_id,
+                        data={"error": str(e)},
                     )
+
         metrics = DashboardMetrics(
             today_return_pct=_safe_float(data.get("today_return_pct")),
             today_return_delta_pct=_safe_float(data.get("today_return_delta_pct")),
@@ -145,14 +156,16 @@ def get_dashboard_metrics(provider: Callable[[], dict[str, Any]] | None = None) 
         return metrics
     except Exception as e:
         audit_logger.log(
-            "ui_data_adapter",
-            {"trace_id": trace_id, "stage": "metrics", "error": str(e)},
+            stage="ui_data_adapter",
+            event="metrics",
             trace_id=trace_id,
+            data={"error": str(e)},
         )
         return DashboardMetrics()
 
 
-@error_handler
+
+@error_handler()
 def get_stock_pool_overview(
     fetcher: Callable[[], pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
@@ -181,7 +194,7 @@ def get_stock_pool_overview(
     return pd.DataFrame(columns=columns)
 
 
-@error_handler
+@error_handler()
 def get_recent_trades(
     fetcher: Callable[[], pd.DataFrame] | None = None,
 ) -> pd.DataFrame:

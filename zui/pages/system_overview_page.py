@@ -1,30 +1,42 @@
-from typing import TYPE_CHECKING, Any, TypedDict
+"""\
+文件路径：zui/pages/system_overview_page.py
+文件名：system_overview_page.py
+主要功能/职责：系统概览页（只展示可追溯的真实运行时信息与落盘事实；缺失则空态；禁止演示/模拟/硬编码指标）。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import streamlit as st
 
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
+from zui.services.system_tools_data_service import (
+    get_active_connections_count,
+    get_background_services_status,
+    get_data_update_history_entries,
+    get_data_update_schedule_config,
+    get_git_info,
+    get_runtime_info,
+    get_system_resource_snapshot,
+)
 
-
-class _ColumnLayout(TypedDict):
-    width: int
-    content: str
+logger = get_logger(__name__)
 
 
 if TYPE_CHECKING:
     from zservices.governance.service_factory import get_service_factory
     from zservices.governance.service_orchestrator import ServiceOrchestrator
-    from zservices.services.background_service_manager import BackgroundServiceManager
 else:
-    # 运行时：允许依赖缺失，提供最小 stub，确保 UI 可启动。
     try:
         from zservices.governance.service_factory import get_service_factory
         from zservices.governance.service_orchestrator import ServiceOrchestrator
-        from zservices.services.background_service_manager import BackgroundServiceManager
     except Exception:  # noqa: BLE001
         get_service_factory = None  # type: ignore[assignment]
-        # 不提供任何演示/模拟系统状态数据：仅保留最小占位类型，避免 UI 启动失败。
+
         class ServiceOrchestrator:  # type: ignore[no-redef]
             def __init__(self, *args: object, **kwargs: object) -> None:
                 pass
@@ -32,303 +44,337 @@ else:
             def get_orchestration_status(self) -> dict[str, object]:
                 return {}
 
-        class BackgroundServiceManager:  # type: ignore[no-redef]
-            def __init__(self, *args: object, **kwargs: object) -> None:
-                pass
-
-            def get_all_services_status(self) -> dict[str, object]:
-                return {}
-
-
-logger = get_logger(__name__)
-
 
 class SystemOverviewPage(ZBasePage):
-    """系统概览页面"""
+    """系统概览页面（真实信息优先）。"""
 
     def __init__(self) -> None:
-        """初始化系统概览页面"""
         super().__init__(page_name="system_overview", title="🖥️ 系统概览")
 
-        # 初始化系统状态服务
-        self.service_orchestrator: ServiceOrchestrator | None
-        self.service_manager: BackgroundServiceManager | None
+        self.service_orchestrator: ServiceOrchestrator | None = None
         try:
-            # ServiceOrchestrator 真实签名需要 service_factory；用全局工厂注入，避免 UI 层 new 具体依赖。
-            if get_service_factory is None:  # pragma: no cover - fallback 分支
-                # 未接入真实 service_factory 时不提供演示/模拟 orchestrator
-                self.service_orchestrator = None
-            else:
+            if get_service_factory is not None:
                 self.service_orchestrator = ServiceOrchestrator(
                     service_factory=get_service_factory(),
                 )
-
-            try:
-                self.service_manager = BackgroundServiceManager()
-            except Exception:
-                self.service_manager = None
         except Exception as e:
-            self.logger.error(f"初始化系统状态服务失败: {e}")
+            logger.error(f"初始化 ServiceOrchestrator 失败: {e}")
             self.service_orchestrator = None
-            self.service_manager = None
 
-    # UnifiedBaseManager抽象方法实现
+    # UnifiedBaseManager 抽象方法实现
     def _initialize_impl(self) -> None:
-        """初始化实现"""
         pass
 
     def _start_impl(self) -> None:
-        """启动实现"""
         pass
 
     def _stop_impl(self) -> None:
-        """停止实现"""
         pass
 
     def render_content(self) -> None:
-        """渲染系统概览主界面"""
         st.markdown("---")
 
-        # 创建标签页，使用较短的标签名称
-        tab_labels = [
-            "📊 系统状态",
-            "📈 资源监控",
-            "⏰ 定时任务",
-            "🔧 服务管理",
-            "⚙️ 系统配置",
-        ]
+        tabs = st.tabs(["📊 系统状态", "📈 资源监控", "⏰ 定时任务", "🔧 服务管理", "⚙️ 系统配置"])
 
-        # 创建标签页
-        tabs = st.tabs(tab_labels)
-
-        # 系统状态标签页
         with tabs[0]:
             self._render_system_status()
 
-        # 资源监控标签页
         with tabs[1]:
             self._render_resource_monitoring()
 
-        # 定时任务标签页
         with tabs[2]:
             self._render_scheduled_tasks()
 
-        # 服务管理标签页
         with tabs[3]:
             self._render_service_management()
 
-        # 系统配置标签页
         with tabs[4]:
             self._render_system_config()
 
     def _render_system_status(self) -> None:
-        """渲染系统状态标签页"""
         st.subheader("📊 系统状态")
 
-        # 获取系统状态
-        all_status = None
-        if self.service_orchestrator:
+        runtime = get_runtime_info()
+        conn_count = get_active_connections_count()
+
+        uptime_text = "N/A"
+        try:
+            started = runtime.get("process_create_time_utc")
+            if isinstance(started, str) and started:
+                dt = datetime.fromisoformat(started)
+                now = datetime.now(tz=timezone.utc)
+                delta = now - dt
+                seconds = int(delta.total_seconds())
+                uptime_text = _format_uptime(seconds)
+        except Exception:
+            pass
+
+        module_status_text = "未接入"
+        all_status: object | None = None
+        if self.service_orchestrator is not None:
             try:
                 all_status = self.service_orchestrator.get_orchestration_status()
             except Exception as e:
-                self.logger.error(f"获取系统状态失败: {e}")
+                logger.error(f"获取编排状态失败: {e}")
                 all_status = None
 
-        # 系统运行状态 - 使用数据驱动的指标网格
-        status_text = "未知"
-        uptime = "N/A"
-        active_connections = "N/A"
-
-        # Module health summary (supports dict[str, dict] and dict[str, bool])
-        def _is_healthy(raw_status: object) -> bool:
-            if isinstance(raw_status, bool):
-                return raw_status
-            if isinstance(raw_status, dict):
-                return bool(raw_status.get("healthy", False))
-            return False
-
+        healthy_modules = 0
+        total_modules = 0
         if isinstance(all_status, dict) and all_status:
-            healthy_modules = sum(1 for status in all_status.values() if _is_healthy(status))
-            total_modules = len(all_status)
-            module_status = f"{healthy_modules}/{total_modules}"
-        else:
-            module_status = "0/0"
+            for v in all_status.values():
+                total_modules += 1
+                if _is_healthy(v):
+                    healthy_modules += 1
+            module_status_text = f"{healthy_modules}/{total_modules}"
 
-        # 定义系统状态指标数据
-        system_status_data = [
+        services = get_background_services_status()
+        running = sum(1 for s in services if str(s.get("status", "")).lower() == "running")
+        error = sum(1 for s in services if str(s.get("status", "")).lower() == "error")
+        stopped = sum(1 for s in services if str(s.get("status", "")).lower() == "stopped")
+
+        overall = "未知"
+        if total_modules > 0:
+            overall = "健康" if healthy_modules == total_modules else "部分异常"
+        elif services:
+            overall = "异常" if error > 0 else "运行中"
+        else:
+            overall = "未接入"
+
+        metrics = [
+            {"label": "系统状态", "value": overall, "help": "基于模块健康与后台服务状态的汇总"},
+            {"label": "运行时间", "value": uptime_text, "help": "进程启动到当前的时长（UTC）"},
+            {"label": "模块状态", "value": module_status_text, "help": "健康模块数量/总模块数量"},
+            {"label": "活跃连接", "value": str(conn_count) if conn_count is not None else "N/A", "help": "当前 inet 连接数（采集失败则 N/A）"},
+        ]
+        _render_metrics_grid(metrics, num_columns=4)
+
+        st.divider()
+        st.subheader("🔧 后台服务汇总")
+        st.write(f"运行中：{running}｜停止：{stopped}｜异常：{error}｜总数：{len(services)}")
+
+        if services:
+            df = pd.DataFrame(services)
+            preferred = [
+                "service_id",
+                "display_name",
+                "status",
+                "service_type",
+                "restart_count",
+                "last_start_time",
+                "last_stop_time",
+                "auto_start",
+                "restart_policy",
+                "error_message",
+            ]
+            cols = [c for c in preferred if c in df.columns]
+            st.dataframe(df[cols], use_container_width=True)
+        else:
+            st.info("暂无后台服务状态（未注册 default_services 或服务管理器不可用）。")
+
+        st.divider()
+        st.subheader("📋 模块详细状态")
+        if isinstance(all_status, dict) and all_status:
+            for module_name, status_info in all_status.items():
+                _render_module_status(str(module_name), status_info)
+        else:
+            st.info("暂无模块状态信息（ServiceOrchestrator 未接入或返回空）。")
+
+    def _render_resource_monitoring(self) -> None:
+        st.subheader("📈 资源监控（真实快照）")
+
+        snap = get_system_resource_snapshot(disk_path="/app")
+        st.caption(f"采集时间（UTC）：{snap.collected_at.replace(microsecond=0).isoformat()}")
+
+        rows = [
+            {"指标": "CPU(%)", "值": snap.cpu_percent},
+            {"指标": "内存(%)", "值": snap.memory_percent},
             {
-                "label": "系统状态",
-                "value": status_text,
-                "help": "系统整体运行状态",
-            },
-            {
-                "label": "运行时间",
-                "value": uptime,
-                "help": "系统连续运行时长",
-            },
-            {
-                "label": "模块状态",
-                "value": module_status,
-                "help": "健康模块数量/总模块数量",
-            },
-            {
-                "label": "活跃连接",
-                "value": str(active_connections),
-                "help": "当前活跃的网络连接数",
+                "指标": "LoadAvg(1/5/15)",
+                "值": None
+                if snap.loadavg_1 is None
+                else f"{snap.loadavg_1:.2f}/{snap.loadavg_5:.2f}/{snap.loadavg_15:.2f}",
             },
         ]
+        if snap.memory_total_bytes is not None and snap.memory_available_bytes is not None:
+            rows.append(
+                {
+                    "指标": "内存(可用/总)",
+                    "值": f"{snap.memory_available_bytes/(1024**3):.2f}GB / {snap.memory_total_bytes/(1024**3):.2f}GB",
+                }
+            )
+        if snap.disk_total_bytes is not None and snap.disk_used_bytes is not None and snap.disk_free_bytes is not None:
+            rows.append(
+                {
+                    "指标": "磁盘(/app)",
+                    "值": f"{snap.disk_used_bytes/(1024**3):.2f}GB 已用 / {snap.disk_total_bytes/(1024**3):.2f}GB 总 (free {snap.disk_free_bytes/(1024**3):.2f}GB)",
+                }
+            )
 
-        # 使用数据驱动的指标网格渲染
-        self._render_metrics_grid(
-            title=None,  # 不需要标题，因为已在上级容器中
-            metrics_data=system_status_data,
-            num_columns=4,
-        )
+        st.table(pd.DataFrame(rows))
+        st.info("说明：该页仅展示可从系统实时采集到的资源信息；不展示任何随机/模拟曲线。")
 
-        # 模块详细状态
-        if isinstance(all_status, dict) and all_status:
-            st.subheader("📋 模块详细状态")
-            for module_name, status_info in all_status.items():
-                self._render_module_status(module_name, status_info)
-        else:
-            st.info("暂无模块状态信息")
-
-    def _render_module_status(self, module_name: str, status_info: object) -> None:
-        """渲染单个模块状态
-
-        Args:
-            module_name: 模块名称
-            status_info: 状态信息字典
-
-        """
-        with st.expander(f"📦 {module_name}", expanded=False):
-            healthy = False
-            if isinstance(status_info, bool):
-                healthy = status_info
-            elif isinstance(status_info, dict):
-                healthy = bool(status_info.get("healthy", False))
-            status_icon = "✅" if healthy else "❌"
-            st.write(f"**状态:** {status_icon} {'健康' if healthy else '异常'}")
-
-            if isinstance(status_info, dict) and "error" in status_info:
-                st.error(f"**错误:** {status_info['error']}")
-
-            last_update = "未知"
-            if isinstance(status_info, dict):
-                last_update = str(status_info.get("last_update", "未知"))
-            st.write(f"**最后更新:** {last_update}")
-
-            # 如果有额外信息，显示它们
-            if isinstance(status_info, dict):
-                for key, value in status_info.items():
-                    if key not in ["healthy", "error", "last_update"]:
-                        st.write(f"**{key}:** {value}")
-    def _render_resource_monitoring(self) -> None:
-        """渲染资源监控标签页
-
-        注意：已移除演示/模拟资源曲线与硬编码指标。
-        """
-        st.subheader("📈 资源监控")
-        st.info("当前未接入真实资源监控采集链路（已移除演示/模拟数据）。")
-        return
     def _render_scheduled_tasks(self) -> None:
-        """渲染定时任务标签页
-
-        注意：已移除演示/模拟调度器状态与伪保存按钮。
-        """
         st.subheader("⏰ 定时任务")
-        st.info("定时任务配置未接入真实调度器/配置SSOT（已移除演示/模拟数据）。")
-        st.caption("如需管理定时任务，请通过后台服务管理页或真实调度器接口接入。")
-        return
+        st.caption("说明：此处展示“配置事实（cron）”与“落盘历史（json）”；不伪造调度器运行状态。")
+
+        schedule = get_data_update_schedule_config()
+        if schedule:
+            df = pd.DataFrame([{"task": k, "cron": v} for k, v in schedule.items()])
+            st.dataframe(df, use_container_width=True)
+        else:
+            st.info("暂无 cron 配置（DataUpdateScheduler defaults 不可用或为空）。")
+
+        st.divider()
+        st.subheader("🧾 最近任务历史（落盘）")
+        history = get_data_update_history_entries(limit=30)
+        if history:
+            dfh = pd.DataFrame(history)
+            show_cols = [c for c in ["_file", "task_type", "status", "created_at", "started_at", "completed_at", "error", "error_message"] if c in dfh.columns]
+            st.dataframe(dfh[show_cols], use_container_width=True)
+        else:
+            st.info("暂无任务历史文件。")
+
     def _render_service_management(self) -> None:
-        """渲染服务管理标签页（真实状态优先）
-
-        注意：已移除演示/模拟服务列表。
-        """
         st.subheader("🔧 服务管理")
+        st.info("该页为概览视图；更完整的操作请使用“后台服务”页面。")
 
-        sm = getattr(self, "service_manager", None)
-        if sm is None or not hasattr(sm, "get_all_services_status"):
-            st.info("后台服务管理器不可用，暂无可展示的服务状态。")
+        services = get_background_services_status()
+        if not services:
+            st.info("暂无后台服务状态。")
             return
-
-        try:
-            status_map = sm.get_all_services_status()
-        except Exception as e:
-            st.error(f"获取服务状态失败: {e!s}")
-            return
-
-        if not isinstance(status_map, dict) or not status_map:
-            st.info("暂无服务状态数据。")
-            return
-
-        rows = []
-        for service_id, info in status_map.items():
-            if isinstance(info, dict):
-                rows.append({
-                    "service_id": service_id,
-                    "display_name": info.get("display_name") or service_id,
-                    "status": info.get("status") or "unknown",
-                    "restart_count": info.get("restart_count"),
-                    "error_message": info.get("error_message"),
-                })
-        if not rows:
-            st.info("暂无可展示的服务条目。")
-            return
-
-        df = pd.DataFrame(rows)
+        df = pd.DataFrame(services)
         st.dataframe(df, use_container_width=True)
-        return
-
-
 
     def _render_system_config(self) -> None:
-        """渲染系统配置标签页（只读，不提供伪配置/伪保存）。"""
         st.subheader("⚙️ 系统配置（只读）")
-        st.info("该页面不提供伪配置项/伪保存按钮。关键配置以 SSOT 模块与运行环境为准。")
-        st.markdown(
-            """
-- Mongo：`zinfra.config.mongo_settings`
-- Redis：`zinfra.config.redis_settings`
-- 路径（data_dir 等）：`zinfra.config.path_settings`
-- 组合根（DI 装配）：`bootstrap_app_services.py`
-"""
-        )
-        st.caption("如需修改环境变量，请编辑 `.env` 或部署环境的环境变量；本页不在 UI 层直接写配置。")
+        st.caption("说明：UI 不写配置；关键配置以 SSOT 模块与运行环境为准。")
 
-    def _render_metrics_grid(
-        self,
-        title: str | None,
-        metrics_data: list[dict[str, Any]],
-        num_columns: int = 3,
-    ) -> None:
-        """渲染指标网格
+        # SSOT 解析（只展示可公开的关键字段；不展示密码等敏感信息）
+        try:
+            from zinfra.config import mongo_settings, path_settings, redis_settings
 
-        Args:
-            title: 网格标题（可选）
-            metrics_data: 指标数据列表，每个元素包含 label, value, delta, help
-            num_columns: 列数（默认 3，与 BasePage 契约一致）
-        """
-        if title:
-            st.subheader(title)
+            data_dir = path_settings.resolve_data_dir()
+            mongo_uri = mongo_settings.resolve_mongo_uri()
+            redis_host = redis_settings.resolve_redis_host()
+            redis_port = redis_settings.resolve_redis_port()
+            redis_db = redis_settings.resolve_redis_db()
 
-        cols = st.columns(num_columns)
-        for i, metric in enumerate(metrics_data):
-            with cols[i % num_columns]:
-                if not isinstance(metric, dict):
-                    self.logger.warning("metrics_data entry is not a dict: %r", metric)
-                    st.error("指标数据格式错误：期望 dict。")
-                    continue
-                delta = metric.get("delta", "")
-                st.metric(
-                    label=metric["label"],
-                    value=metric["value"],
-                    delta=delta if delta else None,
-                    help=metric.get("help", ""),
+            st.markdown(
+                """
++- Mongo：`zinfra.config.mongo_settings`
++- Redis：`zinfra.config.redis_settings`
++- 路径（data_dir 等）：`zinfra.config.path_settings`
++- 组合根（DI 装配）：`bootstrap_app_services.py`
++"""
+            )
+
+            st.table(
+                pd.DataFrame(
+                    [
+                        {"key": "data_dir", "value": data_dir},
+                        {"key": "mongo_uri", "value": _redact_uri(mongo_uri)},
+                        {"key": "redis_host", "value": redis_host},
+                        {"key": "redis_port", "value": redis_port},
+                        {"key": "redis_db", "value": redis_db},
+                    ]
                 )
+            )
+        except Exception as e:
+            st.warning(f"SSOT 配置读取失败：{e!s}")
+
+        st.divider()
+        st.subheader("🔎 版本信息")
+        git = get_git_info()
+        runtime = get_runtime_info()
+        st.table(
+            pd.DataFrame(
+                [
+                    {"key": "git_ref", "value": git.get("ref")},
+                    {"key": "git_commit", "value": git.get("commit")},
+                    {"key": "python", "value": runtime.get("python_version")},
+                    {"key": "platform", "value": runtime.get("platform")},
+                    {"key": "pid", "value": runtime.get("pid")},
+                ]
+            )
+        )
+
+
+def _is_healthy(raw_status: object) -> bool:
+    if isinstance(raw_status, bool):
+        return raw_status
+    if isinstance(raw_status, dict):
+        return bool(raw_status.get("healthy", False))
+    return False
+
+
+def _render_module_status(module_name: str, status_info: object) -> None:
+    with st.expander(f"📦 {module_name}", expanded=False):
+        healthy = _is_healthy(status_info)
+        status_icon = "✅" if healthy else "❌"
+        st.write(f"**状态:** {status_icon} {'健康' if healthy else '异常'}")
+
+        if isinstance(status_info, dict) and "error" in status_info:
+            st.error(f"**错误:** {status_info['error']}")
+
+        last_update = "未知"
+        if isinstance(status_info, dict):
+            last_update = str(status_info.get("last_update", "未知"))
+        st.write(f"**最后更新:** {last_update}")
+
+        if isinstance(status_info, dict):
+            for key, value in status_info.items():
+                if key not in ["healthy", "error", "last_update"]:
+                    st.write(f"**{key}:** {value}")
+
+
+def _render_metrics_grid(metrics_data: list[dict[str, Any]], *, num_columns: int) -> None:
+    cols = st.columns(num_columns)
+    for i, metric in enumerate(metrics_data):
+        with cols[i % num_columns]:
+            delta = metric.get("delta")
+            st.metric(
+                label=str(metric.get("label", "")),
+                value=str(metric.get("value", "")),
+                delta=str(delta) if delta not in (None, "") else None,
+                help=str(metric.get("help", "")),
+            )
+
+
+def _format_uptime(seconds: int) -> str:
+    if seconds < 0:
+        return "N/A"
+    if seconds < 60:
+        return f"{seconds}秒"
+    if seconds < 3600:
+        m, s = divmod(seconds, 60)
+        return f"{m}分{s}秒"
+    if seconds < 86400:
+        h, rem = divmod(seconds, 3600)
+        m = rem // 60
+        return f"{h}小时{m}分钟"
+    d, rem = divmod(seconds, 86400)
+    h = rem // 3600
+    return f"{d}天{h}小时"
+
+
+def _redact_uri(uri: str) -> str:
+    # 仅做轻量脱敏：如果 uri 包含用户名/密码形式 user:pass@ 则掩码 pass
+    if "@" not in uri or "://" not in uri:
+        return uri
+    try:
+        scheme, rest = uri.split("://", 1)
+        if "@" not in rest or ":" not in rest.split("@", 1)[0]:
+            return uri
+        userinfo, hostpart = rest.split("@", 1)
+        user, _pwd = userinfo.split(":", 1)
+        return f"{scheme}://{user}:***@{hostpart}"
+    except Exception:
+        return uri
 
 
 def render_system_overview() -> None:
-    """兼容旧入口的系统概览渲染函数"""
     page = SystemOverviewPage()
     page.render()
+
+
+__all__ = ["SystemOverviewPage", "render_system_overview"]

@@ -117,6 +117,19 @@ class AccuracyReport:
     accuracy_trend: list[dict[str, Any]]
     confidence_distribution: dict[str, int]
 
+    @property
+    def accuracy_metrics(self) -> dict[str, float]:
+        """向后兼容别名：AutoRollback 等旧调用方使用 report.accuracy_metrics。"""
+        return {
+            "overall_accuracy": float(self.overall_accuracy),
+            "environment_accuracy": float(self.environment_accuracy),
+            "trend_accuracy": float(self.trend_accuracy),
+            "volatility_accuracy": float(self.volatility_accuracy),
+            "avg_confidence": float(self.avg_confidence),
+            "high_confidence_accuracy": float(self.high_confidence_accuracy),
+            "low_confidence_rate": float(self.low_confidence_rate),
+        }
+
 
 class MarketEnvAccuracyMonitor:
     """MarketEnvJudge 准确性监控器"""
@@ -139,9 +152,9 @@ class MarketEnvAccuracyMonitor:
         self.auto_rollback_threshold = self.config.get("auto_rollback_threshold", 0.6)
 
         # 数据存储
-        self.accuracy_records = deque(maxlen=self.window_size)
-        self.prediction_cache = {}
-        self.model_performance_history = defaultdict(list)
+        self.accuracy_records: deque[AccuracyRecord] = deque(maxlen=self.window_size)
+        self.prediction_cache: dict[str, dict[str, Any]] = {}
+        self.model_performance_history: defaultdict[str, list[Any]] = defaultdict(list)
 
         # 状态管理
         self.is_monitoring = False
@@ -150,7 +163,7 @@ class MarketEnvAccuracyMonitor:
         self.lock = threading.Lock()
 
         # 告警状态
-        self.alert_cooldown = {}  # 告警冷却期管理
+        self.alert_cooldown: dict[str, datetime] = {}  # 告警冷却期管理
         logger.info("MarketEnvAccuracyMonitor 初始化完成")
 
     def start_monitoring(self) -> None:
@@ -670,7 +683,7 @@ class MarketEnvAccuracyMonitor:
 
     def _calculate_confidence_distribution(self, records: list[AccuracyRecord]) -> dict[str, int]:
         """计算置信度分布"""
-        distribution = defaultdict(int)
+        distribution: defaultdict[str, int] = defaultdict(int)
         for record in records:
             bucket = self._get_confidence_bucket(record.confidence)
             distribution[bucket] += 1

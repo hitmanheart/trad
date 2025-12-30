@@ -1,177 +1,179 @@
-"""系统内省Web界面
-
-提供系统能力查询的可视化界面
+"""\
+文件路径：zui/pages/system_introspection_page.py
+文件名：system_introspection_page.py
+主要功能/职责：系统内省页（面向开发/自用的系统工具页；仅展示可追溯的真实运行时信息与落盘事实；禁止演示/模拟/硬编码内容）。
 """
 
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
 import streamlit as st
 
-from zcore.introspection import SystemIntrospector
+from zinfra.logging import get_logger
 from zui.base import ZBasePage
+from zui.services.system_tools_data_service import (
+    get_background_services_status,
+    get_data_update_history_entries,
+    get_data_update_schedule_config,
+    get_git_info,
+    get_runtime_info,
+)
+
+logger = get_logger(__name__)
 
 
 class SystemIntrospectionPage(ZBasePage):
-    """系统内省页面类"""
+    """系统内省页面（真实信息优先）。"""
 
     def __init__(self) -> None:
-        """初始化系统内省页面"""
         super().__init__(page_name="system_introspection", title="🔍 系统内省")
-        self.introspector = None
 
-    # UnifiedBaseManager抽象方法实现
+    # UnifiedBaseManager 抽象方法实现
     def _initialize_impl(self) -> None:
-        """初始化实现"""
-        try:
-            self.introspector = SystemIntrospector()
-        except Exception as e:
-            print(f"Failed to initialize SystemIntrospector: {e}")
+        pass
 
     def _start_impl(self) -> None:
-        """启动实现"""
         pass
 
     def _stop_impl(self) -> None:
-        """停止实现"""
         pass
 
     def render_content(self) -> None:
-        """渲染系统内省页面"""
         st.markdown("---")
 
-        # 确保初始化
-        if not self.introspector:
-            try:
-                self.introspector = SystemIntrospector()
-            except Exception as e:
-                st.error(f"❌ 无法初始化系统内省服务: {e}")
-                return
+        tab_env, tab_services, tab_config = st.tabs(["🧾 环境/版本", "⚙️ 服务/任务", "🧩 配置/目录"])
 
-        # 创建标签页
-        tab1, tab2, tab3, tab4, tab5 = st.tabs(
-            ["AI角色清单", "数据消费关系", "进化能力", "数据覆盖", "系统健康"]
+        with tab_env:
+            self._render_env_tab()
+
+        with tab_services:
+            self._render_services_tab()
+
+        with tab_config:
+            self._render_config_tab()
+
+        st.markdown("---")
+        st.caption("系统内省页：仅展示真实可追溯信息；缺失则明确空态。")
+
+    def _render_env_tab(self) -> None:
+        st.subheader("🧾 环境 / 版本")
+
+        runtime = get_runtime_info()
+        git = get_git_info()
+
+        st.table(
+            pd.DataFrame(
+                [
+                    {"key": "git_ref", "value": git.get("ref")},
+                    {"key": "git_commit", "value": git.get("commit")},
+                    {"key": "python", "value": runtime.get("python_version")},
+                    {"key": "platform", "value": runtime.get("platform")},
+                    {"key": "pid", "value": runtime.get("pid")},
+                    {"key": "cwd", "value": runtime.get("cwd")},
+                    {"key": "now_utc", "value": runtime.get("now_utc")},
+                    {"key": "process_create_time_utc", "value": runtime.get("process_create_time_utc")},
+                    {"key": "process_num_threads", "value": runtime.get("process_num_threads")},
+                ]
+            )
         )
 
-        # Tab 1: AI角色清单
-        with tab1:
-            self._render_ai_roles_tab()
+    def _render_services_tab(self) -> None:
+        st.subheader("⚙️ 服务 / 任务")
 
-        # Tab 2: 数据消费关系
-        with tab2:
-            self._render_data_consumption_tab()
-
-        # Tab 3: 进化能力
-        with tab3:
-            self._render_evolution_capabilities_tab()
-
-        # Tab 4: 数据覆盖
-        with tab4:
-            self._render_data_coverage_tab()
-
-        # Tab 5: 系统健康
-        with tab5:
-            self._render_system_health_tab()
-
-        # 页脚
-        st.markdown("---")
-        st.caption("系统内省面板")
-
-    def _render_ai_roles_tab(self) -> None:
-        """渲染AI角色清单标签页"""
-        st.header("🤖 AI角色清单")
-        roles_data = self.introspector.get_registered_ai_roles()
-
-        col1, col2 = st.columns(2)
-        with col1:
-            st.metric("AI角色数量", roles_data["total_count"])
-        with col2:
-            st.metric("系统组件", len(roles_data["system_components"]))
-
-        st.subheader("AI交易角色")
-        for role in roles_data["ai_roles"]:
-            with st.expander(f"**{role['name']}** ({role['type']})"):
-                st.write(f"**描述**: {role['description']}")
-                st.write(f"**状态**: {role['status']}")
-                st.write(f"**功能特性**: {', '.join(role['features'])}")
-
-        st.subheader("系统组件")
-        for comp in roles_data["system_components"]:
-            st.write(f"- **{comp['name']}**: {comp['description']}")
-
-    def _render_data_consumption_tab(self) -> None:
-        """渲染数据消费关系标签页"""
-        st.header("📊 数据消费关系")
-        consumption_data = self.introspector.get_data_consumption_map()
-
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("数据类型", consumption_data["data_types"])
-        with col2:
-            st.metric("消费者", consumption_data["consumers"])
-        with col3:
-            st.metric("状态", consumption_data["coverage_status"])
-
-        if consumption_data.get("relationships"):
-            st.subheader("消费关系详情")
-            st.json(consumption_data["relationships"])
+        st.markdown("#### 后台服务")
+        services = get_background_services_status()
+        if services:
+            df = pd.DataFrame(services)
+            preferred = [
+                "service_id",
+                "display_name",
+                "status",
+                "service_type",
+                "restart_count",
+                "last_start_time",
+                "last_stop_time",
+                "auto_start",
+                "restart_policy",
+                "error_message",
+            ]
+            cols = [c for c in preferred if c in df.columns]
+            st.dataframe(df[cols], use_container_width=True)
         else:
-            st.info("💡 数据治理系统需要初始化后才能显示详细关系")
+            st.info("暂无后台服务状态（可能未注册 default_services 或服务管理器不可用）。")
 
-    def _render_evolution_capabilities_tab(self) -> None:
-        """渲染进化能力标签页"""
-        st.header("🧬 进化能力")
-        evolution_data = self.introspector.get_evolution_capabilities()
+        st.divider()
+        st.markdown("#### DataUpdateScheduler（配置与落盘历史）")
+        st.caption("说明：此处只展示 cron 配置与 data_update_history 目录中的落盘记录；不伪造“正在运行/已执行”。")
 
-        st.metric("进化状态", evolution_data["evolution_status"])
-
-        st.subheader("可用框架")
-        for framework in evolution_data["frameworks"]:
-            with st.expander(f"**{framework['name']}** - {framework['type']}"):
-                st.write(f"**状态**: {framework['status']}")
-                st.write(f"**能力**: {', '.join(framework['capabilities'])}")
-
-    def _render_data_coverage_tab(self) -> None:
-        """渲染数据覆盖标签页"""
-        st.header("📁 数据覆盖状态")
-        coverage_data = self.introspector.get_data_coverage_status()
-
-        if coverage_data["status"] == "success":
-            st.success("✅ 数据服务运行正常")
-            if coverage_data.get("coverage"):
-                st.json(coverage_data["coverage"])
+        schedule = get_data_update_schedule_config()
+        if schedule:
+            st.dataframe(pd.DataFrame([{"task": k, "cron": v} for k, v in schedule.items()]), use_container_width=True)
         else:
-            st.error(f"❌ 数据服务异常: {coverage_data.get('error', 'Unknown')}")
+            st.info("暂无 cron 配置。")
 
-    def _render_system_health_tab(self) -> None:
-        """渲染系统健康标签页"""
-        st.header("💚 系统健康报告")
-        health_data = self.introspector.get_system_health_report()
+        history = get_data_update_history_entries(limit=50)
+        if history:
+            dfh = pd.DataFrame(history)
+            show_cols = [c for c in ["_file", "task_type", "status", "created_at", "started_at", "completed_at", "error", "error_message"] if c in dfh.columns]
+            st.dataframe(dfh[show_cols], use_container_width=True)
+        else:
+            st.info("暂无任务历史文件。")
 
-        # 总体状态
-        status_color = "green" if health_data["overall_status"] == "healthy" else "orange"
-        st.markdown(f"### 总体状态: :{status_color}[{health_data['overall_status'].upper()}]")
+    def _render_config_tab(self) -> None:
+        st.subheader("🧩 配置 / 目录")
 
-        # 组件健康
-        st.subheader("组件健康状态")
-        for comp in health_data["components"]:
-            col1, col2, col3 = st.columns([2, 2, 4])
-            with col1:
-                icon = "✅" if comp["health"] == "ok" else "⚠️"
-                st.write(f"{icon} {comp['name']}")
-            with col2:
-                st.write(comp["health"])
-            with col3:
-                status_text = comp.get("error", comp["status"])
-                st.write(status_text)
+        # SSOT 解析（只展示关键字段；不展示敏感信息）
+        try:
+            from zinfra.config import mongo_settings, path_settings, redis_settings
+
+            data_dir = path_settings.resolve_data_dir()
+            mongo_uri = mongo_settings.resolve_mongo_uri()
+            redis_host = redis_settings.resolve_redis_host()
+            redis_port = redis_settings.resolve_redis_port()
+            redis_db = redis_settings.resolve_redis_db()
+
+            st.table(
+                pd.DataFrame(
+                    [
+                        {"key": "data_dir", "value": data_dir},
+                        {"key": "mongo_uri", "value": _redact_uri(mongo_uri)},
+                        {"key": "redis_host", "value": redis_host},
+                        {"key": "redis_port", "value": redis_port},
+                        {"key": "redis_db", "value": redis_db},
+                    ]
+                )
+            )
+        except Exception as e:
+            st.warning(f"SSOT 配置读取失败：{e!s}")
+
+        st.divider()
+        st.markdown("#### 目录巡检")
+        for label, path in [("/app", Path("/app")), ("/app/trad_data", Path("/app/trad_data")), ("/app/data_cache", Path("/app/data_cache")), ("/app/runtime_data", Path("/app/runtime_data"))]:
+            if path.exists():
+                st.write(f"- ✅ {label}: exists")
+            else:
+                st.write(f"- ❌ {label}: missing")
 
 
-def render_system_introspection_page():
-    """渲染系统内省页面（向后兼容）"""
+def _redact_uri(uri: str) -> str:
+    if "@" not in uri or "://" not in uri:
+        return uri
+    try:
+        scheme, rest = uri.split("://", 1)
+        if "@" not in rest or ":" not in rest.split("@", 1)[0]:
+            return uri
+        userinfo, hostpart = rest.split("@", 1)
+        user, _pwd = userinfo.split(":", 1)
+        return f"{scheme}://{user}:***@{hostpart}"
+    except Exception:
+        return uri
+
+
+def render_system_introspection_page() -> None:
     page = SystemIntrospectionPage()
     page.render()
 
 
-# 导出类和函数供其他模块使用
 __all__ = ["SystemIntrospectionPage", "render_system_introspection_page"]
-
-
-if __name__ == "__main__":
-    render_system_introspection_page()

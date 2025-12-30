@@ -26,6 +26,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         self._pages: dict[str, Callable[[], Any]] = {}
         self._current_page: str | None = None
         self._sub_components: dict[str, list[SubPageComponent]] = {}
+        self._lazy_loaded: set[str] = set()
         self._initialize_pages()
 
     def _create_instance(self, **kwargs) -> Callable[[], Any]:
@@ -113,7 +114,6 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
         # Store the lazy loader, not the actual function
         self._pages[page_key] = lazy_loader
-        self._lazy_loaded = self._lazy_loaded if hasattr(self, "_lazy_loaded") else set()
         logger.debug(f"Registered lazy page: {page_key}")
 
     def _register_optional_page(
@@ -324,9 +324,6 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
             page_entry = self._pages[current_page]
 
-            # Initialize lazy loaded set
-            if not hasattr(self, "_lazy_loaded"):
-                self._lazy_loaded = set()
 
             # Lazy load page on first access
             if current_page not in self._lazy_loaded:

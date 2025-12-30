@@ -194,3 +194,8 @@ class ServiceRegistry:
             服务注册器实例
         """
         return cls()
+
+
+def create_service_registry() -> ServiceRegistry:
+    """模块级兼容入口：保持 `zinfra.registry.create_service_registry` 的稳定 import surface。"""
+    return ServiceRegistry.create_service_registry()

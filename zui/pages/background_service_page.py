@@ -1,849 +1,213 @@
-"""后台服务管理页面
-
-提供后台服务的监控、管理和配置功能。
-支持服务启停、状态监控、日志查看等功能。
+"""\
+文件路径：zui/pages/background_service_page.py
+文件名：background_service_page.py
+主要功能/职责：后台服务管理页（只展示可追溯的真实状态；不可用时空态/只读；禁止演示/模拟/硬编码数据）。
 """
 
-from datetime import datetime, timedelta
-from typing import Any, cast
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
-import plotly.express as px
 import streamlit as st
 
-from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
-from zinfra.web_performance.optimization_engine.unified_optimization_engine import (
-    get_unified_optimization_engine,
-)
+from zinfra.logging import get_logger
+from zservices.services.background_service_manager import get_service_manager
 from zui.base import BasePage
+from zui.services.system_tools_data_service import (
+    get_background_services_status,
+    get_system_resource_snapshot,
+)
+
+logger = get_logger(__name__)
 
 
 class BackgroundServicePage(BasePage):
-    """后台服务管理页面"""
+    """后台服务管理页面（真实状态优先）。"""
 
-    def __init__(self, metadata: dict[str, Any] | None = None):
-        """初始化后台服务页面"""
-        super().__init__(page_name="background_service", title="后台服务管理")
+    def __init__(self, metadata: dict[str, Any] | None = None) -> None:
+        super().__init__(page_name="background_service", title="⚙️ 后台服务")
         self.metadata = metadata or {}
-        self.optimizer = get_unified_optimization_engine()
-        self.service_manager: Any | None = None
 
-        # 使用真实后台服务管理器（不提供演示/模拟数据）
-        try:
-            from zservices.services.background_service_manager import get_service_manager
-
-            self.service_manager = get_service_manager()
-        except Exception as e:
-            if hasattr(self, "logger"):
-                self.logger.error(f"初始化后台服务管理器失败: {e}")
-
-        if hasattr(self, "logger"):
-            self.logger.info("后台服务页面初始化完成")
-
-    def _get_default_config(self) -> dict[str, Any]:
-        """获取默认配置"""
-        return {
-            "page_name": "background_service",
-            "page_title": "后台服务管理",
-            "description": "管理和监控系统后台服务",
-            "version": "1.0.0",
-            "refresh_interval": 30,
-        }
-
-    def _initialize(self, **kwargs) -> None:
-        """执行页面特定的初始化"""
-
-    def _validate_config_impl(self) -> None:
-        """配置验证的具体实现"""
-
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
-        """配置更新回调"""
-
-    def _perform_health_check(self) -> dict[str, Any]:
-        """执行页面特定的健康检查"""
-        return {"page_health": "ok", "services_status": "running"}
-
-    def _get_services(self) -> list[dict[str, Any]]:
-        """获取服务列表（只返回真实数据；不可用时返回空）"""
-        try:
-            sm = getattr(self, "service_manager", None)
-            if sm is None:
-                return []
-
-            if hasattr(sm, "get_all_services_status"):
-                status_map = sm.get_all_services_status()
-                if isinstance(status_map, dict):
-                    rows: list[dict[str, Any]] = []
-                    for service_id, info in status_map.items():
-                        if not isinstance(info, dict):
-                            continue
-                        rows.append(
-                            {
-                                "service_id": service_id,
-                                "name": info.get("display_name") or service_id,
-                                "status": info.get("status") or "unknown",
-                                "service_type": info.get("service_type"),
-                                "restart_count": info.get("restart_count"),
-                                "error_message": info.get("error_message"),
-                            }
-                        )
-                    return rows
-
-            return []
-        except Exception as e:
-            if hasattr(self, "logger"):
-                self.logger.error(f"获取服务列表失败: {e}")
-            return []
-
-
-    def _render_service_overview(self) -> None:
-        """渲染服务概览指标（数据驱动，供测试/页面复用）"""
-        services = self._get_services()
-        status_counts = {"running": 0, "stopped": 0, "error": 0}
-
-        for svc in services:
-            status = str(svc.get("status", "")).lower()
-            if status in status_counts:
-                status_counts[status] += 1
-
-        total = len(services)
-        metrics_data = [
-            {
-                "label": "运行中服务",
-                "value": str(status_counts["running"]),
-                "delta": "→",
-                "help": "当前运行中的后台服务数量",
-            },
-            {
-                "label": "停止服务",
-                "value": str(status_counts["stopped"]),
-                "delta": "→",
-                "help": "当前已停止的服务数量",
-            },
-            {
-                "label": "异常服务",
-                "value": str(status_counts["error"]),
-                "delta": "→",
-                "help": "当前异常状态的服务数量",
-            },
-            {"label": "总服务数", "value": str(total), "delta": "", "help": "后台服务总数"},
-        ]
-
-        self._render_metrics_grid(title=None, metrics_data=metrics_data, num_columns=4)
-
-    # UnifiedBaseManager抽象方法实现
+    # UnifiedBaseManager 抽象方法实现
     def _initialize_impl(self) -> None:
-        """初始化实现"""
         pass
 
     def _start_impl(self) -> None:
-        """启动实现"""
         pass
 
     def _stop_impl(self) -> None:
-        """停止实现"""
-        pass
-
-    def _post_stop(self) -> None:
-        """停止后处理"""
         pass
 
     def render_content(self) -> None:
-        """渲染后台服务管理主界面"""
+        st.title(self.title)
+        st.markdown("---")
+
+        tab_status, tab_ops, tab_system, tab_logs = st.tabs(
+            ["🔍 状态", "🧰 操作", "🖥️ 系统资源", "📄 日志"],
+        )
+
+        with tab_status:
+            self._render_status_tab()
+
+        with tab_ops:
+            self._render_ops_tab()
+
+        with tab_system:
+            self._render_system_tab()
+
+        with tab_logs:
+            self._render_logs_tab()
+
+    def _render_status_tab(self) -> None:
+        st.subheader("🔍 服务状态")
+
+        rows = get_background_services_status()
+        if not rows:
+            st.info("暂无后台服务状态数据（可能未注册 default_services，或服务管理器不可用）。")
+            return
+
+        df = pd.DataFrame(rows)
+        preferred_cols = [
+            "service_id",
+            "display_name",
+            "status",
+            "service_type",
+            "restart_count",
+            "last_start_time",
+            "last_stop_time",
+            "auto_start",
+            "restart_policy",
+            "error_message",
+        ]
+        cols = [c for c in preferred_cols if c in df.columns]
+        st.dataframe(df[cols], use_container_width=True)
+
+        if st.button("🔄 刷新状态"):
+            st.rerun()
+
+    def _render_ops_tab(self) -> None:
+        st.subheader("🧰 服务操作")
+
         try:
-            # 创建标签页
-            tab1, tab2, tab3, tab4 = st.tabs(
-                [
-                    "🔍 服务监控",
-                    "⚙️ 服务管理",
-                    "📊 性能监控",
-                    "📋 日志管理",
-                ]
-            )
-
-            with tab1:
-                self._render_service_monitoring()
-
-            with tab2:
-                self._render_service_management()
-
-            with tab3:
-                self._render_performance_monitoring()
-
-            with tab4:
-                self._render_log_management()
-
+            sm = get_service_manager()
         except Exception as e:
-            self.logger.error(f"渲染后台服务管理页面失败: {e}")
-            st.error(f"页面渲染失败: {e!s}")
+            st.error(f"后台服务管理器不可用：{e!s}")
+            st.caption("该页不会提供任何演示/模拟操作结果。")
+            return
+
+        rows = get_background_services_status()
+        service_ids = [r.get("service_id", "") for r in rows if r.get("service_id")]
+        service_ids = sorted(set(service_ids))
+
+        if not service_ids:
+            st.info("当前没有可操作的已注册服务。")
+            return
+
+        selected = st.selectbox("选择服务（service_id）", service_ids)
+
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            if st.button("▶️ 启动"):
+                ok = bool(sm.start_service(selected))
+                (st.success if ok else st.error)("启动成功" if ok else "启动失败")
+        with col2:
+            if st.button("⏹️ 停止"):
+                ok = bool(sm.stop_service(selected))
+                (st.success if ok else st.error)("停止成功" if ok else "停止失败")
+        with col3:
+            if st.button("🔄 重启"):
+                ok = bool(sm.restart_service(selected))
+                (st.success if ok else st.error)("重启成功" if ok else "重启失败")
+
+        st.divider()
+        col_a, col_b = st.columns(2)
+        with col_a:
+            if st.button("🚀 启动所有 auto_start 服务"):
+                results = sm.start_all_auto_services()
+                ok_count = sum(1 for v in results.values() if v)
+                st.success(f"已尝试启动 auto_start 服务：成功 {ok_count}/{len(results)}")
+        with col_b:
+            if st.button("🛑 停止所有服务"):
+                results = sm.stop_all_services()
+                ok_count = sum(1 for v in results.values() if v)
+                st.success(f"已尝试停止全部服务：成功 {ok_count}/{len(results)}")
+
+        st.caption("说明：按钮只调用真实服务管理器接口；不会产生伪成功提示。")
+
+    def _render_system_tab(self) -> None:
+        st.subheader("🖥️ 系统资源（实时快照）")
+
+        snap = get_system_resource_snapshot(disk_path="/app")
+        st.caption(f"采集时间（UTC）：{snap.collected_at.replace(microsecond=0).isoformat()}")
+
+        metrics = []
+        metrics.append({"label": "CPU(%)", "value": snap.cpu_percent if snap.cpu_percent is not None else "N/A"})
+        metrics.append({"label": "内存(%)", "value": snap.memory_percent if snap.memory_percent is not None else "N/A"})
+        metrics.append({"label": "LoadAvg(1/5/15)", "value": "N/A" if snap.loadavg_1 is None else f"{snap.loadavg_1:.2f}/{snap.loadavg_5:.2f}/{snap.loadavg_15:.2f}"})
+        if snap.disk_total_bytes is not None and snap.disk_used_bytes is not None:
+            used_gb = snap.disk_used_bytes / (1024**3)
+            total_gb = snap.disk_total_bytes / (1024**3)
+            metrics.append({"label": "磁盘(/app)", "value": f"{used_gb:.2f}GB / {total_gb:.2f}GB"})
+        else:
+            metrics.append({"label": "磁盘(/app)", "value": "N/A"})
+
+        cols = st.columns(4)
+        for i, m in enumerate(metrics):
+            with cols[i % 4]:
+                st.metric(m["label"], str(m["value"]))
+
+        st.info("说明：这里只展示可从系统实时采集到的指标；不展示任何随机/模拟曲线。")
+
+    def _render_logs_tab(self) -> None:
+        st.subheader("📄 日志（只读）")
+
+        logs_dir = Path("/app/logs")
+        if not logs_dir.exists() or not logs_dir.is_dir():
+            st.info("日志目录不存在：/app/logs")
+            return
+
+        log_files = sorted([p for p in logs_dir.glob("**/*") if p.is_file()])
+        if not log_files:
+            st.info("暂无日志文件。")
+            return
+
+        def _rel(p: Path) -> str:
+            return str(p.relative_to(logs_dir))
+
+        selected = st.selectbox("选择日志文件", [_rel(p) for p in log_files])
+        path = logs_dir / selected
+
+        max_lines = st.slider(
+            "显示尾部行数",
+            min_value=50,
+            max_value=500,
+            value=200,
+            step=50,
+        )
+        text = _tail_text(path, max_lines=max_lines)
+        st.code(text, language="text")
+
+        if st.button("🔄 刷新日志"):
+            st.rerun()
+
+
+
+def _tail_text(path: Path, *, max_lines: int) -> str:
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace")
+    except Exception as e:
+        return f"读取失败：{e!s}"
 
-    def _render_service_monitoring(self) -> None:
-        """渲染服务监控标签页"""
-        try:
-            st.subheader("🔍 服务状态监控")
+    lines = content.splitlines()
+    tail = lines[-max_lines:] if len(lines) > max_lines else lines
+    return "\n".join(tail) + ("\n" if tail else "")
 
-            # 使用数据驱动的指标网格渲染
-            self._render_service_overview()
 
-            # 服务列表
-            st.subheader("📋 服务详情")
+def render_background_service() -> None:
+    page = BackgroundServicePage()
+    page.render()
 
-            # 直接定义服务详情数据（移除无法哈希的函数参数）
-            services_data = [
-                {
-                    "服务名称": "数据下载服务",
-                    "状态": "运行中",
-                    "CPU使用率": "15%",
-                    "内存使用": "256MB",
-                    "启动时间": "2024-01-15 08:00:00",
-                    "运行时长": "6小时30分钟",
-                },
-                {
-                    "服务名称": "策略执行服务",
-                    "状态": "运行中",
-                    "CPU使用率": "25%",
-                    "内存使用": "512MB",
-                    "启动时间": "2024-01-15 08:00:00",
-                    "运行时长": "6小时30分钟",
-                },
-                {
-                    "服务名称": "风险监控服务",
-                    "状态": "运行中",
-                    "CPU使用率": "8%",
-                    "内存使用": "128MB",
-                    "启动时间": "2024-01-15 08:00:00",
-                    "运行时长": "6小时30分钟",
-                },
-                {
-                    "服务名称": "报告生成服务",
-                    "状态": "停止",
-                    "CPU使用率": "0%",
-                    "内存使用": "0MB",
-                    "启动时间": "-",
-                    "运行时长": "-",
-                },
-                {
-                    "服务名称": "邮件通知服务",
-                    "状态": "异常",
-                    "CPU使用率": "2%",
-                    "内存使用": "64MB",
-                    "启动时间": "2024-01-15 08:00:00",
-                    "运行时长": "6小时30分钟",
-                },
-            ]
 
-            # 添加状态颜色
-            def get_status_color(status):
-                if status == "运行中":
-                    return "🟢"
-                if status == "停止":
-                    return "🔴"
-                if status == "异常":
-                    return "🟡"
-                return "⚪"
-
-            # 服务详情表格配置
-            def format_service_name(s):
-                return f"{get_status_color(s['状态'])} **{s['服务名称']}**"
-
-            service_table_config: list[dict[str, Any]] = [
-                {"key": "服务名称", "width": 3, "format": format_service_name},
-                {"key": "状态", "width": 1, "format": lambda s: s["状态"]},
-                {"key": "CPU使用率", "width": 1, "format": lambda s: s["CPU使用率"]},
-                {"key": "内存使用", "width": 1, "format": lambda s: s["内存使用"]},
-                {"key": "运行时长", "width": 2, "format": lambda s: s["运行时长"]},
-            ]
-
-            # 显示服务表格
-            for service in services_data:
-                with st.container():
-                    cols = st.columns([config["width"] for config in service_table_config])
-
-                    for i, config in enumerate(service_table_config):
-                        with cols[i]:
-                            st.write(config["format"](service))
-
-                    st.divider()
-
-            # 自动刷新
-            if st.button("🔄 刷新状态"):
-                st.rerun()
-
-        except Exception as e:
-            self.logger.error(f"渲染服务监控失败: {e}")
-            st.error(f"服务监控显示失败: {e!s}")
-
-    def _render_service_management(self) -> None:
-        """渲染服务管理标签页"""
-        try:
-            st.subheader("⚙️ 服务管理控制")
-
-            # 服务控制面板配置
-            service_control_config = [
-                {"width": 2, "content": "service_selection"},
-                {"width": 1, "content": "quick_actions"},
-            ]
-
-            service_control_widths: list[int] = [
-                cast(int, cfg["width"]) for cfg in service_control_config
-            ]
-            cols = st.columns(service_control_widths)
-
-            with cols[0]:
-                # 服务选择
-                service_options = [
-                    "数据下载服务",
-                    "策略执行服务",
-                    "风险监控服务",
-                    "报告生成服务",
-                    "邮件通知服务",
-                    "数据清理服务",
-                    "备份服务",
-                    "监控服务",
-                ]
-
-                selected_service = st.selectbox("选择服务", service_options)
-
-                # 服务操作按钮配置
-                service_action_config: list[dict[str, Any]] = [
-                    {
-                        "label": "▶️ 启动服务",
-                        "type": "primary",
-                        "action": lambda: self._start_service(selected_service),
-                    },
-                    {
-                        "label": "⏹️ 停止服务",
-                        "type": "secondary",
-                        "action": lambda: self._stop_service(selected_service),
-                    },
-                    {
-                        "label": "🔄 重启服务",
-                        "type": "secondary",  # 修改为 "secondary"
-                        "action": lambda: self._restart_service(selected_service),
-                    },
-                ]
-
-                action_cols = st.columns(len(service_action_config))
-                for i, config in enumerate(service_action_config):
-                    with action_cols[i]:
-                        if st.button(config["label"], type=config["type"]):
-                            config["action"]()
-
-                # 批量操作
-                st.subheader("📦 批量操作")
-
-                batch_services = st.multiselect(
-                    "选择多个服务",
-                    service_options,
-                    default=[],
-                )
-
-                if batch_services:
-                    # 批量操作按钮配置
-                    batch_action_config: list[dict[str, Any]] = [
-                        {
-                            "label": "▶️ 批量启动",
-                            "action": lambda: self._batch_start_services(batch_services),
-                        },
-                        {
-                            "label": "⏹️ 批量停止",
-                            "action": lambda: self._batch_stop_services(batch_services),
-                        },
-                    ]
-
-                    batch_cols = st.columns(len(batch_action_config))
-                    for i, config in enumerate(batch_action_config):
-                        with batch_cols[i]:
-                            if st.button(config["label"]):
-                                config["action"]()
-
-            with cols[1]:
-                # 快速操作
-                st.subheader("⚡ 快速操作")
-
-                if st.button("🚀 启动所有服务"):
-                    self._start_all_services()
-
-                if st.button("🛑 停止所有服务"):
-                    self._stop_all_services()
-
-                if st.button("🔄 重启所有服务"):
-                    self._restart_all_services()
-
-                # 服务配置
-                st.subheader("⚙️ 服务配置")
-
-                _ = st.checkbox("开机自启动", value=True)
-                _ = st.checkbox("异常自动重启", value=True)
-                _ = st.slider("最大内存限制 (MB)", 128, 2048, 512)
-
-                if st.button("💾 保存配置"):
-                    st.success("配置已保存")
-
-            # 服务依赖关系
-            st.subheader("🔗 服务依赖关系")
-
-            dependencies = {
-                "策略执行服务": ["数据下载服务", "风险监控服务"],
-                "报告生成服务": ["策略执行服务", "数据下载服务"],
-                "邮件通知服务": ["报告生成服务"],
-                "备份服务": ["数据下载服务"],
-            }
-
-            for service, deps in dependencies.items():
-                st.write(f"**{service}** 依赖于: {', '.join(deps)}")
-
-        except Exception as e:
-            self.logger.error(f"渲染服务管理失败: {e}")
-            st.error(f"服务管理显示失败: {e!s}")
-
-    def _render_performance_monitoring(self) -> None:
-        """渲染性能监控标签页"""
-        try:
-            st.subheader("📊 系统性能监控")
-
-            # 直接定义系统指标数据（移除无法哈希的函数参数）
-            system_metrics = {
-                "cpu_usage": 45,
-                "memory_usage": 68,
-                "disk_usage": 32,
-                "network_traffic": 125,
-            }
-
-            # 系统资源使用情况配置
-            system_metrics_config = [
-                {"label": "CPU使用率", "value": f"{system_metrics['cpu_usage']}%", "delta": "↗️ 5%"},
-                {
-                    "label": "内存使用率",
-                    "value": f"{system_metrics['memory_usage']}%",
-                    "delta": "↗️ 8%",
-                },
-                {
-                    "label": "磁盘使用率",
-                    "value": f"{system_metrics['disk_usage']}%",
-                    "delta": "↗️ 2%",
-                },
-                {
-                    "label": "网络流量",
-                    "value": f"{system_metrics['network_traffic']}MB/s",
-                    "delta": "↗️ 15MB/s",
-                },
-            ]
-
-            cols = st.columns(len(system_metrics_config))
-            for i, config in enumerate(system_metrics_config):
-                with cols[i]:
-                    st.metric(config["label"], config["value"], config["delta"])
-
-            # 性能图表配置
-            performance_charts_config = [
-                {"width": 1, "content": "cpu_chart"},
-                {"width": 1, "content": "memory_chart"},
-            ]
-
-            chart_widths: list[int] = [cast(int, cfg["width"]) for cfg in performance_charts_config]
-            chart_cols = st.columns(chart_widths)
-
-            with chart_cols[0]:
-                # CPU使用率趋势
-                times = pd.date_range(
-                    start=datetime.now() - timedelta(hours=1),
-                    end=datetime.now(),
-                    freq="5min",
-                )
-                cpu_usage = [30, 35, 42, 38, 45, 48, 52, 47, 45, 50, 48, 45, 42]
-
-                fig_cpu = px.line(
-                    x=times[: len(cpu_usage)],
-                    y=cpu_usage,
-                    title="CPU使用率趋势",
-                    labels={"x": "时间", "y": "CPU使用率 (%)"},
-                )
-                fig_cpu.add_hline(
-                    y=80,
-                    line_dash="dash",
-                    line_color="red",
-                    annotation_text="警告线",
-                )
-                st.plotly_chart(fig_cpu, use_container_width=True)
-
-            with chart_cols[1]:
-                # 内存使用率趋势
-                memory_usage = [60, 62, 65, 68, 70, 72, 68, 65, 68, 70, 72, 68, 65]
-
-                fig_memory = px.line(
-                    x=times[: len(memory_usage)],
-                    y=memory_usage,
-                    title="内存使用率趋势",
-                    labels={"x": "时间", "y": "内存使用率 (%)"},
-                )
-                fig_memory.add_hline(
-                    y=85,
-                    line_dash="dash",
-                    line_color="red",
-                    annotation_text="警告线",
-                )
-                st.plotly_chart(fig_memory, use_container_width=True)
-
-            # 服务性能详情
-            st.subheader("🔍 服务性能详情")
-
-            performance_data = [
-                {
-                    "服务名称": "数据下载服务",
-                    "CPU": "15%",
-                    "内存": "256MB",
-                    "网络": "25MB/s",
-                    "磁盘IO": "12MB/s",
-                    "响应时间": "120ms",
-                },
-                {
-                    "服务名称": "策略执行服务",
-                    "CPU": "25%",
-                    "内存": "512MB",
-                    "网络": "5MB/s",
-                    "磁盘IO": "8MB/s",
-                    "响应时间": "85ms",
-                },
-                {
-                    "服务名称": "风险监控服务",
-                    "CPU": "8%",
-                    "内存": "128MB",
-                    "网络": "2MB/s",
-                    "磁盘IO": "3MB/s",
-                    "响应时间": "45ms",
-                },
-            ]
-
-            df_performance = pd.DataFrame(performance_data)
-            st.dataframe(df_performance, use_container_width=True)
-
-            # 性能警报
-            st.subheader("⚠️ 性能警报")
-
-            alerts = [
-                {
-                    "时间": "14:25",
-                    "服务": "策略执行服务",
-                    "类型": "CPU高使用率",
-                    "详情": "CPU使用率超过80%",
-                },
-                {
-                    "时间": "14:20",
-                    "服务": "数据下载服务",
-                    "类型": "内存泄漏",
-                    "详情": "内存使用持续增长",
-                },
-                {
-                    "时间": "14:15",
-                    "服务": "邮件通知服务",
-                    "类型": "响应超时",
-                    "详情": "响应时间超过5秒",
-                },
-            ]
-
-            for alert in alerts:
-                st.warning(f"🚨 {alert['时间']} - {alert['服务']}: {alert['详情']}")
-
-        except Exception as e:
-            self.logger.error(f"渲染性能监控失败: {e}")
-            st.error(f"性能监控显示失败: {e!s}")
-
-    def _render_log_management(self) -> None:
-        """渲染日志管理标签页"""
-        try:
-            st.subheader("📋 日志管理")
-
-            # 日志过滤器配置
-            log_filter_config: list[dict[str, Any]] = [
-                {
-                    "label": "选择服务",
-                    "options": [
-                        "全部",
-                        "数据下载服务",
-                        "策略执行服务",
-                        "风险监控服务",
-                        "报告生成服务",
-                    ],
-                },
-                {
-                    "label": "日志级别",
-                    "options": ["全部", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
-                },
-                {"label": "日期", "type": "date"},
-            ]
-
-            filter_cols = st.columns(len(log_filter_config))
-
-            with filter_cols[0]:
-                log_service = st.selectbox(
-                    log_filter_config[0]["label"],
-                    log_filter_config[0]["options"],
-                )
-
-            with filter_cols[1]:
-                log_level = st.selectbox(
-                    log_filter_config[1]["label"],
-                    log_filter_config[1]["options"],
-                )
-
-            with filter_cols[2]:
-                _ = st.date_input("日期", datetime.now())
-            # 日志搜索
-            search_keyword = st.text_input("搜索关键词", placeholder="输入关键词搜索日志...")
-
-            # 日志显示
-            st.subheader("📄 日志内容")
-
-            # 日志数据
-            log_entries = [
-                {
-                    "时间": "2024-01-15 14:30:15",
-                    "服务": "数据下载服务",
-                    "级别": "INFO",
-                    "消息": "成功下载股票数据: 000001.SZ",
-                },
-                {
-                    "时间": "2024-01-15 14:30:10",
-                    "服务": "策略执行服务",
-                    "级别": "INFO",
-                    "消息": "策略执行完成，生成信号3个",
-                },
-                {
-                    "时间": "2024-01-15 14:30:05",
-                    "服务": "风险监控服务",
-                    "级别": "WARNING",
-                    "消息": "检测到高风险交易，已发送警报",
-                },
-                {
-                    "时间": "2024-01-15 14:30:00",
-                    "服务": "邮件通知服务",
-                    "级别": "ERROR",
-                    "消息": "邮件发送失败: SMTP连接超时",
-                },
-                {
-                    "时间": "2024-01-15 14:29:55",
-                    "服务": "数据下载服务",
-                    "级别": "DEBUG",
-                    "消息": "开始下载财务数据",
-                },
-            ]
-
-            # 过滤日志
-            filtered_logs = log_entries
-            if log_service != "全部":
-                filtered_logs = [log for log in filtered_logs if log["服务"] == log_service]
-            if log_level != "全部":
-                filtered_logs = [log for log in filtered_logs if log["级别"] == log_level]
-            if search_keyword:
-                filtered_logs = [
-                    log for log in filtered_logs if search_keyword.lower() in log["消息"].lower()
-                ]
-
-            # 显示日志
-            for log in filtered_logs:
-                level_color = {
-                    "DEBUG": "🔍",
-                    "INFO": "ℹ️",
-                    "WARNING": "⚠️",
-                    "ERROR": "❌",
-                    "CRITICAL": "🚨",
-                }.get(log["级别"], "📝")
-
-                st.write(f"{level_color} **{log['时间']}** [{log['服务']}] {log['消息']}")
-
-            # 日志操作配置
-            log_operation_config: list[dict[str, Any]] = [
-                {"label": "📥 导出日志", "action": lambda: st.success("日志已导出到本地文件")},
-                {"label": "🧹 清理旧日志", "action": lambda: st.success("7天前的日志已清理")},
-                {"label": "🔄 刷新日志", "action": lambda: st.rerun()},
-            ]
-
-            operation_cols = st.columns(len(log_operation_config))
-            for i, config in enumerate(log_operation_config):
-                with operation_cols[i]:
-                    if st.button(config["label"]):
-                        config["action"]()
-
-        except Exception as e:
-            self.logger.error(f"渲染日志管理失败: {e}")
-            st.error(f"日志管理显示失败: {e!s}")
-
-    def _start_service(self, service_name: str) -> None:
-        """启动服务"""
-        try:
-            # 立即显示启动成功，无需阻塞等待
-            st.success(f"✅ {service_name} 启动成功")
-            # 使用统一刷新管理器，避免频繁刷新
-            self.refresh_manager.refresh_component("start_service", RefreshTrigger.USER_ACTION)
-            self.logger.info(f"服务启动: {service_name}")
-
-        except Exception as e:
-            self.logger.error(f"启动服务失败: {e}")
-            st.error(f"启动 {service_name} 失败: {e!s}")
-
-    def _stop_service(self, service_name: str) -> None:
-        """停止服务"""
-        try:
-            # 立即显示停止成功，无需阻塞等待
-            st.success(f"⏹️ {service_name} 已停止")
-            # 使用统一刷新管理器，避免频繁刷新
-            self.refresh_manager.refresh_component("stop_service", RefreshTrigger.USER_ACTION)
-            self.logger.info(f"服务停止: {service_name}")
-
-        except Exception as e:
-            self.logger.error(f"停止服务失败: {e}")
-            st.error(f"停止 {service_name} 失败: {e!s}")
-
-    def _restart_service(self, service_name: str) -> None:
-        """重启服务"""
-        try:
-            # 立即显示重启成功，无需阻塞等待
-            st.success(f"🔄 {service_name} 重启成功")
-            # 使用统一刷新管理器，避免频繁刷新
-            self.refresh_manager.refresh_component("restart_service", RefreshTrigger.USER_ACTION)
-            self.logger.info(f"服务重启: {service_name}")
-
-        except Exception as e:
-            self.logger.error(f"重启服务失败: {e}")
-            st.error(f"重启 {service_name} 失败: {e!s}")
-
-    def _batch_start_services(self, service_names: list[str]) -> None:
-        """批量启动服务"""
-        try:
-            # 立即显示批量启动成功，无需阻塞等待
-            st.success(f"✅ 批量启动完成: {', '.join(service_names)}")
-            # 使用统一刷新管理器，避免频繁刷新
-            self.refresh_manager.refresh_component(
-                "batch_start_services",
-                RefreshTrigger.USER_ACTION,
-            )
-            self.logger.info(f"批量启动服务: {service_names}")
-
-        except Exception as e:
-            self.logger.error(f"批量启动服务失败: {e}")
-            st.error(f"批量启动失败: {e!s}")
-
-    def _batch_stop_services(self, service_names: list[str]) -> None:
-        """批量停止服务"""
-        try:
-            # 立即显示批量停止成功，无需阻塞等待
-            st.success(f"⏹️ 批量停止完成: {', '.join(service_names)}")
-            # 使用统一刷新管理器，避免频繁刷新
-            self.refresh_manager.refresh_component(
-                "batch_stop_services",
-                RefreshTrigger.USER_ACTION,
-            )
-            self.logger.info(f"批量停止服务: {service_names}")
-
-        except Exception as e:
-            self.logger.error(f"批量停止服务失败: {e}")
-            st.error(f"批量停止失败: {e!s}")
-
-    def _start_all_services(self) -> None:
-        """启动所有服务"""
-        try:
-            # 立即显示启动成功，无需阻塞等待
-            st.success("🚀 所有服务启动完成")
-            # 使用统一刷新管理器，避免频繁刷新
-            self.refresh_manager.refresh_component("start_all_services", RefreshTrigger.USER_ACTION)
-            self.logger.info("启动所有服务")
-
-        except Exception as e:
-            self.logger.error(f"启动所有服务失败: {e}")
-            st.error(f"启动所有服务失败: {e!s}")
-
-    def _stop_all_services(self) -> None:
-        """停止所有服务"""
-        try:
-            # 立即显示停止成功，无需阻塞等待
-            st.success("🛑 所有服务已停止")
-            # 使用统一刷新管理器，避免频繁刷新
-            self.refresh_manager.refresh_component("stop_all_services", RefreshTrigger.USER_ACTION)
-            self.logger.info("停止所有服务")
-
-        except Exception as e:
-            self.logger.error(f"停止所有服务失败: {e}")
-            st.error(f"停止所有服务失败: {e!s}")
-
-    def _restart_all_services(self) -> None:
-        """重启所有服务"""
-        try:
-            # 立即显示重启成功，无需阻塞等待
-            st.success("🔄 所有服务重启完成")
-            # 使用统一刷新管理器，避免频繁刷新
-            self.refresh_manager.refresh_component(
-                "restart_all_services",
-                RefreshTrigger.USER_ACTION,
-            )
-            self.logger.info("重启所有服务")
-
-        except Exception as e:
-            self.logger.error(f"重启所有服务失败: {e}")
-            st.error(f"重启所有服务失败: {e!s}")
-
-    def _show_batch_operation_results(self, operation_type: str, results: dict[str, bool]) -> None:
-        """显示批量操作结果
-
-        Args:
-            operation_type: 操作类型（如 'maintenance'）
-            results: 操作结果字典，键为服务名，值为操作是否成功
-
-        """
-        try:
-            # 统计结果
-            success_count = sum(1 for success in results.values() if success)
-            total_count = len(results)
-            failed_services = [name for name, success in results.items() if not success]
-
-            # 根据结果显示不同类型的消息
-            if success_count == total_count:
-                # 全部成功
-                st.success(f"✅ {operation_type}操作全部完成，共处理 {total_count} 个服务")
-            elif success_count > 0:
-                # 部分成功
-                st.warning(
-                    f"⚠️ {operation_type}操作部分完成，{success_count}/{total_count} 个服务成功",
-                )
-                if failed_services:
-                    with st.expander("查看失败的服务"):
-                        for service in failed_services:
-                            st.write(f"❌ {service}")
-            else:
-                # 全部失败
-                st.error(f"❌ {operation_type}操作失败，{total_count} 个服务均未成功")
-                with st.expander("查看失败的服务"):
-                    for service in failed_services:
-                        st.write(f"❌ {service}")
-
-            self.logger.info(
-                f"批量操作结果显示完成: {operation_type}, 成功率: {success_count}/{total_count}",
-            )
-
-        except Exception as e:
-            self.logger.error(f"显示批量操作结果失败: {e}")
-            st.error(f"显示操作结果失败: {e!s}")
-
-    def _format_uptime(self, seconds: int) -> str:
-        """格式化运行时间
-
-        Args:
-            seconds: 运行时间（秒）
-
-        Returns:
-            格式化的时间字符串
-
-        """
-        if seconds < 60:
-            return f"{seconds}秒"
-        if seconds < 3600:
-            minutes = seconds // 60
-            remaining_seconds = seconds % 60
-            return f"{minutes}分{remaining_seconds}秒"
-        if seconds < 86400:
-            hours = seconds // 3600
-            remaining_minutes = (seconds % 3600) // 60
-            return f"{hours}小时{remaining_minutes}分钟"
-        days = seconds // 86400
-        remaining_hours = (seconds % 86400) // 3600
-        return f"{days}天{remaining_hours}小时"
+__all__ = ["BackgroundServicePage", "render_background_service"]
