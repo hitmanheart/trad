@@ -24,7 +24,7 @@ def timer_decorator(func: F) -> F:
             end_time = time.time()
             logger.info("函数 %s 执行耗时 %.4f 秒", func.__name__, end_time - start_time)
 
-    return wrapper  # type: ignore[return-value]
+    return wrapper
 
 
 # 导出接口

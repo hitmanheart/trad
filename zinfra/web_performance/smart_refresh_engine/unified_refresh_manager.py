@@ -272,7 +272,7 @@ class UnifiedRefreshManager(IRefreshManager):
             if trigger == RefreshTrigger.MANUAL:
                 results[cid] = bool(self.refresh_component(cid, force=True))
             else:
-                results[cid] = bool(self.refresh_component(cid, force=trigger))  # type: ignore[arg-type]
+                results[cid] = bool(self.refresh_component(cid, force=trigger))
         self.logger.info(
             f"Refresh all: {sum(1 for ok in results.values() if ok)}/{len(active)} components"
         )

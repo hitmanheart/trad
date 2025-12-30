@@ -58,7 +58,9 @@ class ConfigFieldValidator:
         return errors
 
     def validate_numeric_ranges(
-        self, config: dict[str, Any], range_rules: dict[str, dict[str, float]]
+        self,
+        config: dict[str, Any],
+        range_rules: dict[str, dict[str, float | int]],
     ) -> list[str]:
         """验证数值范围
 

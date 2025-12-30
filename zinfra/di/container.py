@@ -90,12 +90,13 @@ class Container:
                     cls._instance = cls()
         return cls._instance
 
-    def clear_instance(self) -> None:
+    @classmethod
+    def clear_instance(cls) -> None:
         """清除单例实例"""
-        with self._instance_lock:
-            if self._instance is not None:
-                self._instance.clear()
-                self._instance = None
+        with cls._instance_lock:
+            if cls._instance is not None:
+                cls._instance.clear()
+                cls._instance = None
 
     def _get_key(self, interface: type | str, name: str | None = None) -> str:
         """获取注册键"""

@@ -132,8 +132,8 @@ def main():
 
     if modified_files:
         print("修改的文件列表:")
-        for file_path in sorted(modified_files):
-            print(f"  - {file_path}")
+        for file_path_str in sorted(modified_files):
+            print(f"  - {file_path_str}")
 
 
 if __name__ == '__main__':

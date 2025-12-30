@@ -11,7 +11,7 @@ class TestEvolutionModels:
 
     def setup_method(self):
         """Setup test method"""
-        self.mock_strategy = {
+        self.mock_strategy: dict[str, Any] = {
             "strategy_id": "test_strategy_001",
             "code": "def strategy(): return 0.1",
             "fitness": 0.85,
@@ -19,7 +19,7 @@ class TestEvolutionModels:
             "created_at": datetime.now().isoformat(),
         }
 
-        self.mock_generation = {
+        self.mock_generation: dict[str, Any] = {
             "generation_id": "gen_001",
             "run_id": "run_001",
             "generation_number": 1,
@@ -29,7 +29,7 @@ class TestEvolutionModels:
             "created_at": datetime.now().isoformat(),
         }
 
-        self.mock_run = {
+        self.mock_run: dict[str, Any] = {
             "run_id": "run_001",
             "start_time": datetime.now().isoformat(),
             "end_time": None,

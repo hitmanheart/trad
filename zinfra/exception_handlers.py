@@ -642,13 +642,6 @@ def exception_handler(
                     except Exception as e:
                         if attempt == max_retries - 1:
                             # 最后一次重试失败
-                            if strategy == ExceptionHandlingStrategy.FALLBACK:
-                                get_default_handler().logger.error(
-                                    f"Operation {operation} failed after "
-                                    f"{max_retries} retries: {e}",
-                                    extra=context,
-                                )
-                                return fallback_value
                             raise
                         else:
                             get_default_handler().logger.warning(

@@ -389,6 +389,347 @@ class StockPoolManager(UnifiedBaseManager):
         self.logger.info(f"筛选完成，最终股票池数量: {len(filtered_stocks)}")
         return filtered_stocks
 
+    def filter_junk_stocks_with_report(
+        self,
+        stocks: pd.DataFrame,
+        *,
+        lightweight: bool = False,
+    ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+        """筛选出非垃圾股，并返回每一步的可观测诊断报告。
+
+        说明：
+        - 该方法不改变既有业务行为，仅用于解释“完整模式为何与轻量模式一致”等问题；
+        - 报告包含：是否启用、是否执行、执行前后数量变化、跳过原因/依赖能力等；
+        - 完整模式的部分步骤会依赖 data_loader 能力，可能触发外部数据调用。
+        """
+        report: list[dict[str, Any]] = []
+
+        def _add_step(
+            *,
+            step: str,
+            enabled: bool,
+            executed: bool,
+            before_count: int,
+            after_count: int,
+            skip_reason: str = "",
+            depends_on: list[str] | None = None,
+            details: dict[str, Any] | None = None,
+            error: str = "",
+        ) -> None:
+            report.append(
+                {
+                    "step": step,
+                    "enabled": bool(enabled),
+                    "executed": bool(executed),
+                    "before_count": int(before_count),
+                    "after_count": int(after_count),
+                    "removed_count": int(max(0, before_count - after_count)),
+                    "skip_reason": str(skip_reason or ""),
+                    "depends_on": list(depends_on or []),
+                    "details": dict(details or {}),
+                    "error": str(error or ""),
+                }
+            )
+
+        if stocks.empty:
+            self.logger.warning("没有股票数据可供筛选")
+            _add_step(
+                step="input_empty",
+                enabled=False,
+                executed=False,
+                before_count=0,
+                after_count=0,
+                skip_reason="input stocks is empty",
+            )
+            return pd.DataFrame(), report
+
+        mode_desc = "轻量级" if lightweight else "完整"
+        self.logger.info(f"开始{mode_desc}筛选垃圾股，初始股票数量: {len(stocks)}")
+        filtered_stocks = stocks.copy()
+
+        # 1. 排除ST/*ST股票
+        stock_pool_config = self._config.get("stock_pool", {})
+        st_enabled = bool(stock_pool_config.get("st_threshold"))
+        before = int(len(filtered_stocks))
+        executed = False
+        skip_reason = ""
+        details: dict[str, Any] = {}
+        if st_enabled:
+            executed = True
+            if "is_st" in filtered_stocks.columns:
+                filtered_stocks = filtered_stocks[filtered_stocks["is_st"] == 0]
+            elif "name" in filtered_stocks.columns:
+                st_count = filtered_stocks[
+                    filtered_stocks["name"].astype(str).str.contains(r"ST|\\*ST")
+                ].shape[0]
+                filtered_stocks = filtered_stocks[
+                    ~filtered_stocks["name"].astype(str).str.contains(r"ST|\\*ST")
+                ]
+                details["st_count_by_name"] = int(st_count)
+                self.logger.info(
+                    f"'is_st'字段缺失，已基于名称推断并过滤了 {st_count} 只ST/*ST股票"
+                )
+            else:
+                executed = False
+                skip_reason = "missing both 'is_st' and 'name'"
+                self.logger.warning("'is_st'和'name'字段均缺失，无法执行ST股过滤，将跳过此步骤")
+            self.logger.info(f"排除ST/*ST股票后: {len(filtered_stocks)}")
+        else:
+            skip_reason = "disabled by config (st_threshold=False)"
+        _add_step(
+            step="st_filter",
+            enabled=st_enabled,
+            executed=executed,
+            before_count=before,
+            after_count=int(len(filtered_stocks)),
+            skip_reason=skip_reason,
+            details=details,
+        )
+
+        # 2. 排除连续亏损的股票（轻量级模式跳过）
+        loss_threshold = int(stock_pool_config.get("loss_threshold", 0) or 0)
+        enabled = loss_threshold > 0
+        before = int(len(filtered_stocks))
+        executed = False
+        skip_reason = ""
+        details = {"loss_threshold_years": int(loss_threshold)}
+        error = ""
+        depends_on = ["data_loader.get_financial_reports"]
+        if not enabled:
+            skip_reason = "disabled by config (loss_threshold<=0)"
+        elif lightweight:
+            skip_reason = "lightweight mode"
+        elif not self.data_loader:
+            skip_reason = "data_loader is None"
+        else:
+            executed = True
+            losing_stocks: list[str] = []
+            checked = 0
+            errors = 0
+            for symbol in filtered_stocks["symbol"]:
+                checked += 1
+                try:
+                    financial_data = self.data_loader.get_financial_reports(
+                        symbol,
+                        years=loss_threshold,
+                    )
+                    if len(financial_data) >= loss_threshold:
+                        consecutive_losses = 0
+                        for report_item in financial_data:
+                            getter = getattr(report_item, "get", None)
+                            if getter and getter("net_profit", 0) < 0:
+                                consecutive_losses += 1
+                            else:
+                                break
+                        if consecutive_losses >= loss_threshold:
+                            losing_stocks.append(symbol)
+                except Exception as e:  # noqa: BLE001
+                    errors += 1
+                    self.logger.error(f"检查股票{symbol}连续亏损情况失败: {e}")
+            details.update(
+                {
+                    "checked_symbols": int(checked),
+                    "losing_symbols": int(len(losing_stocks)),
+                    "errors": int(errors),
+                }
+            )
+            filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(losing_stocks)]
+            self.logger.info(f"排除连续亏损股票后: {len(filtered_stocks)}")
+        _add_step(
+            step="loss_filter",
+            enabled=enabled,
+            executed=executed,
+            before_count=before,
+            after_count=int(len(filtered_stocks)),
+            skip_reason=skip_reason,
+            depends_on=depends_on,
+            details=details,
+            error=error,
+        )
+
+        # 3. 排除市值过小的股票（轻量级模式跳过）
+        float_cap_threshold = float(stock_pool_config.get("float_cap_threshold", 0) or 0)
+        enabled = float_cap_threshold > 0
+        before = int(len(filtered_stocks))
+        executed = False
+        skip_reason = ""
+        details = {"float_cap_threshold_yi": float(float_cap_threshold)}
+        error = ""
+        depends_on = ["data_loader.get_market_cap"]
+        if not enabled:
+            skip_reason = "disabled by config (float_cap_threshold<=0)"
+        elif lightweight:
+            skip_reason = "lightweight mode"
+        elif not self.data_loader:
+            skip_reason = "data_loader is None"
+        else:
+            executed = True
+            try:
+                market_cap_data = self.data_loader.get_market_cap(list(filtered_stocks["symbol"]))
+                if market_cap_data is None or market_cap_data.empty:
+                    details["market_cap_empty"] = True
+                else:
+                    details["market_cap_empty"] = False
+                    if "circ_mv" in market_cap_data.columns:
+                        market_cap_data = market_cap_data.copy()
+                        market_cap_data["circ_mv"] = market_cap_data["circ_mv"] / 10000
+                        valid_stocks = market_cap_data[
+                            market_cap_data["circ_mv"] >= float_cap_threshold
+                        ]["symbol"].astype(str).tolist()
+                        filtered_stocks = filtered_stocks[
+                            filtered_stocks["symbol"].astype(str).isin(valid_stocks)
+                        ]
+                        self.logger.info(f"排除小市值股票后: {len(filtered_stocks)}")
+                    else:
+                        skip_reason = "market_cap_data missing 'circ_mv' column"
+            except Exception as e:  # noqa: BLE001
+                error = str(e)
+        _add_step(
+            step="float_cap_filter",
+            enabled=enabled,
+            executed=executed,
+            before_count=before,
+            after_count=int(len(filtered_stocks)),
+            skip_reason=skip_reason,
+            depends_on=depends_on,
+            details=details,
+            error=error,
+        )
+
+        # 4. 排除日均成交额过低的股票（轻量级模式跳过）
+        avg_volume_threshold = float(stock_pool_config.get("avg_volume_threshold", 0) or 0)
+        enabled = avg_volume_threshold > 0
+        before = int(len(filtered_stocks))
+        executed = False
+        skip_reason = ""
+        details = {"avg_volume_threshold_wan": float(avg_volume_threshold)}
+        error = ""
+        depends_on = ["data_loader.get_daily_data(amount)"]
+        if not enabled:
+            skip_reason = "disabled by config (avg_volume_threshold<=0)"
+        elif lightweight:
+            skip_reason = "lightweight mode"
+        elif not self.data_loader:
+            skip_reason = "data_loader is None"
+        else:
+            executed = True
+            low_volume_stocks: list[str] = []
+            checked = 0
+            errors = 0
+            end_date = datetime.now().strftime("%Y%m%d")
+            start_date = (datetime.now() - timedelta(days=60)).strftime("%Y%m%d")
+            for symbol in filtered_stocks["symbol"]:
+                checked += 1
+                try:
+                    daily_data = self.data_loader.get_daily_data(symbol, start_date, end_date)
+                    if (
+                        daily_data is not None
+                        and not daily_data.empty
+                        and "amount" in daily_data.columns
+                        and float(daily_data["amount"].mean()) < avg_volume_threshold
+                    ):
+                        low_volume_stocks.append(symbol)
+                except Exception as e:  # noqa: BLE001
+                    errors += 1
+                    self.logger.error(f"计算股票{symbol}日均成交额失败: {e}")
+            details.update(
+                {
+                    "checked_symbols": int(checked),
+                    "low_volume_symbols": int(len(low_volume_stocks)),
+                    "errors": int(errors),
+                    "window_days": 60,
+                }
+            )
+            filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(low_volume_stocks)]
+            self.logger.info(f"排除低成交额股票后: {len(filtered_stocks)}")
+        _add_step(
+            step="avg_amount_filter",
+            enabled=enabled,
+            executed=executed,
+            before_count=before,
+            after_count=int(len(filtered_stocks)),
+            skip_reason=skip_reason,
+            depends_on=depends_on,
+            details=details,
+            error=error,
+        )
+
+        # 5. 排除股价过低的股票（轻量级模式跳过）
+        price_threshold = float(stock_pool_config.get("price_threshold", 0) or 0)
+        enabled = price_threshold > 0
+        before = int(len(filtered_stocks))
+        executed = False
+        skip_reason = ""
+        details = {"price_threshold_yuan": float(price_threshold)}
+        error = ""
+        depends_on = ["data_loader.get_latest_prices(close)"]
+        if not enabled:
+            skip_reason = "disabled by config (price_threshold<=0)"
+        elif lightweight:
+            skip_reason = "lightweight mode"
+        elif not self.data_loader:
+            skip_reason = "data_loader is None"
+        else:
+            executed = True
+            try:
+                latest_prices = self.data_loader.get_latest_prices(list(filtered_stocks["symbol"]))
+                if latest_prices is None or latest_prices.empty:
+                    details["latest_prices_empty"] = True
+                else:
+                    details["latest_prices_empty"] = False
+                    if "close" in latest_prices.columns:
+                        low_price_stocks = latest_prices[latest_prices["close"] < price_threshold][
+                            "symbol"
+                        ].astype(str).tolist()
+                        filtered_stocks = filtered_stocks[
+                            ~filtered_stocks["symbol"].astype(str).isin(low_price_stocks)
+                        ]
+                        details["low_price_symbols"] = int(len(low_price_stocks))
+                        self.logger.info(f"排除低价股后: {len(filtered_stocks)}")
+                    else:
+                        skip_reason = "latest_prices missing 'close' column"
+            except Exception as e:  # noqa: BLE001
+                error = str(e)
+        _add_step(
+            step="price_filter",
+            enabled=enabled,
+            executed=executed,
+            before_count=before,
+            after_count=int(len(filtered_stocks)),
+            skip_reason=skip_reason,
+            depends_on=depends_on,
+            details=details,
+            error=error,
+        )
+
+        # 6. 排除有退市风险的股票
+        enabled = bool(stock_pool_config.get("delisting_risk"))
+        before = int(len(filtered_stocks))
+        executed = False
+        skip_reason = ""
+        details = {}
+        if not enabled:
+            skip_reason = "disabled by config (delisting_risk=False)"
+        else:
+            if "delist_date" in filtered_stocks.columns:
+                executed = True
+                filtered_stocks = filtered_stocks[filtered_stocks["delist_date"].isnull()]
+                self.logger.info(f"排除退市风险股票后: {len(filtered_stocks)}")
+            else:
+                skip_reason = "missing 'delist_date' column"
+        _add_step(
+            step="delisting_risk_filter",
+            enabled=enabled,
+            executed=executed,
+            before_count=before,
+            after_count=int(len(filtered_stocks)),
+            skip_reason=skip_reason,
+            details=details,
+        )
+
+        self.logger.info(f"筛选完成，最终股票池数量: {len(filtered_stocks)}")
+        return filtered_stocks, report
+
     def get_all_stocks_full(self) -> pd.DataFrame:
         """获取全量A股股票数据（不进行垃圾股过滤）
         用于新的下载逻辑，支持全量数据下载

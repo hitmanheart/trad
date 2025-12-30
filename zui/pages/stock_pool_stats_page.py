@@ -300,6 +300,91 @@ class StockPoolStatsPage(BasePage):
         if methods:
             st.markdown(f"- **data_loader 方法可用性（只读）**：`{methods}`")
 
+        with st.expander("过滤步骤诊断（可观测事实）", expanded=False):
+            st.caption(
+                "点击按钮后，将以当前 stock_basic 为输入，分别运行轻量/完整过滤，"
+                "输出每一步是否执行、数量变化、以及跳过原因。完整模式可能触发外部数据调用。"
+            )
+
+            run_diag = st.button(
+                "🧪 运行过滤诊断（轻量 vs 完整）",
+                use_container_width=True,
+            )
+            if run_diag:
+                spm = self._get_spm()
+                if spm is None:
+                    st.session_state["sp_filter_diag"] = {"error": "StockPoolManager 不可用，无法诊断。"}
+                else:
+                    try:
+                        base = spm.get_all_stocks()
+                    except Exception:
+                        base = pd.DataFrame()
+
+                    if base is None or base.empty:
+                        st.session_state["sp_filter_diag"] = {
+                            "error": "stock_basic 为空：无法诊断过滤步骤（请先确认基础标的信息来源是否可用）。"
+                        }
+                    elif not hasattr(spm, "filter_junk_stocks_with_report"):
+                        st.session_state["sp_filter_diag"] = {
+                            "error": "StockPoolManager 未实现 filter_junk_stocks_with_report，无法输出逐步诊断。"
+                        }
+                    else:
+                        light_filtered, light_report = spm.filter_junk_stocks_with_report(
+                            base,
+                            lightweight=True,
+                        )
+                        full_filtered, full_report = spm.filter_junk_stocks_with_report(
+                            base,
+                            lightweight=False,
+                        )
+                        st.session_state["sp_filter_diag"] = {
+                            "base_count": int(len(base)),
+                            "light_count": int(len(light_filtered)) if light_filtered is not None else 0,
+                            "full_count": int(len(full_filtered)) if full_filtered is not None else 0,
+                            "light_report": light_report,
+                            "full_report": full_report,
+                        }
+
+            diag = st.session_state.get("sp_filter_diag")
+            if isinstance(diag, dict) and diag.get("error"):
+                st.error(str(diag["error"]))
+            elif isinstance(diag, dict) and diag.get("light_report") and diag.get("full_report"):
+                st.metric("诊断输入 stock_basic 数量", str(int(diag.get("base_count") or 0)))
+                c1, c2 = st.columns([1, 1])
+                with c1:
+                    st.metric("诊断输出（轻量）数量", str(int(diag.get("light_count") or 0)))
+                with c2:
+                    st.metric("诊断输出（完整）数量", str(int(diag.get("full_count") or 0)))
+
+                rows: list[dict[str, Any]] = []
+                for mode, rep in [
+                    ("轻量", diag.get("light_report")),
+                    ("完整", diag.get("full_report")),
+                ]:
+                    if not isinstance(rep, list):
+                        continue
+                    for item in rep:
+                        if not isinstance(item, dict):
+                            continue
+                        rows.append(
+                            {
+                                "mode": mode,
+                                "step": item.get("step"),
+                                "enabled": item.get("enabled"),
+                                "executed": item.get("executed"),
+                                "before": item.get("before_count"),
+                                "after": item.get("after_count"),
+                                "removed": item.get("removed_count"),
+                                "skip_reason": item.get("skip_reason"),
+                                "depends_on": ", ".join(item.get("depends_on") or []),
+                                "error": item.get("error"),
+                            }
+                        )
+                if rows:
+                    st.dataframe(pd.DataFrame(rows), use_container_width=True)
+                else:
+                    st.info("诊断报告为空（不应发生）。")
+
         st.markdown("### 来源说明")
         if sources:
             st.markdown("- **基础标的信息数据源优先级（stock_basic）**：")

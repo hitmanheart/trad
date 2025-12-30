@@ -322,9 +322,15 @@ class RewardFunctionFactory:
         self.validate_config(config)
 
         if config.function_type == RewardFunctionType.CUSTOM:
-            trader_type = (config.trader_types or [None])[0]
+            if not config.trader_types:
+                raise ValueError(
+                    "CUSTOM reward function requires a single TraderType in config.trader_types"
+                )
+            trader_type = config.trader_types[0]
             if not isinstance(trader_type, TraderType):
-                raise ValueError("CUSTOM reward function requires a single TraderType in config.trader_types")
+                raise ValueError(
+                    "CUSTOM reward function requires a single TraderType in config.trader_types"
+                )
             return TraderTypeSpecificReward(trader_type=trader_type, config=config)
 
         reward_func = self.create_function(

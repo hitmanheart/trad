@@ -111,7 +111,7 @@ class ServiceLocator:
         key = self._get_service_key(service_type, name)
         if key not in self._cache:
             self._cache[key] = self.get(service_type, name)
-        return self._cache[key]  # type: ignore[return-value]
+        return self._cache[key]
 
     def clear_cache(self) -> None:
         """清除缓存"""

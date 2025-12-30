@@ -31,7 +31,7 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
         self._default_metadata: dict[str, ComponentMetadata] = {}
 
     @classmethod
-    def get_instance(cls) -> ComponentFactory:  # type: ignore[override]
+    def get_instance(cls) -> ComponentFactory:
         """Global singleton (contract: no args)."""
         if cls._singleton_instance is not None:
             return cls._singleton_instance

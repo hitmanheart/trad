@@ -132,7 +132,7 @@ print(f"TOTAL:{import_time + init_time + first_access_time:.4f}")
 
         if result.returncode == 0:
             lines = result.stdout.strip().split("\n")
-            metrics = {}
+            metrics: dict[str, float] = {}
             prefixes = ["IMPORT:", "INIT:", "FIRST:", "SECOND:", "TOTAL:"]
             for line in lines:
                 if ":" in line and any(prefix in line for prefix in prefixes):

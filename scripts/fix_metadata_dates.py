@@ -12,7 +12,7 @@ import csv
 import json
 from pathlib import Path
 from datetime import datetime
-from typing import Optional, Tuple
+from typing import Optional, Tuple, TypedDict
 
 
 def extract_date_range_from_csv(csv_path: Path) -> Optional[Tuple[str, str]]:
@@ -159,7 +159,11 @@ def main():
     metadata_dir = base_dir / "metadata"
 
     # 需要修复的元数据文件列表
-    metadata_configs = [
+    class MetadataConfig(TypedDict):
+        metadata_file: str
+        data_dir: Path
+
+    metadata_configs: list[MetadataConfig] = [
         {
             'metadata_file': 'stock.meta.json',
             'data_dir': base_dir / 'raw/stock/daily',
