@@ -133,7 +133,11 @@ class UnifiedDataManagerLoadFundIndexMixin:
             )
             if data is None or data.empty:
                 # 兼容旧逻辑：当 _load_from_source 不可用/不可返回 DataFrame 时回退
-                loader = FundDataLoader(self)
+                from zinfra.persistence.unified_data_manager import (
+                    FundDataLoader as LegacyFundDataLoader,
+                )
+
+                loader = LegacyFundDataLoader(self)
                 data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
             if data is None or data.empty:
                 return None
@@ -397,10 +401,14 @@ class UnifiedDataManagerLoadFundIndexMixin:
             data = None
 
             try:
+                from zinfra.persistence.unified_data_manager import (
+                    IndexDataLoader as LegacyIndexDataLoader,
+                )
+
                 loader = (
-                    IndexDataLoader(self.data_loader)
+                    LegacyIndexDataLoader(self.data_loader)
                     if self.data_loader is not None
-                    else IndexDataLoader(None)
+                    else LegacyIndexDataLoader(None)
                 )
                 data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
             except Exception:
