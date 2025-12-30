@@ -127,7 +127,7 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
             )
 
             # 动量指标
-            data["momentum"] = TechnicalIndicators.calculate_momentum(data["close"], period=14)  # type: ignore[assignment]
+            data["momentum"] = TechnicalIndicators.calculate_momentum(data["close"], period=14)
             data["roc"] = TechnicalIndicators.calculate_roc(data["close"], period=12)  # type: ignore[assignment]
 
         # 2. 价格相对位置

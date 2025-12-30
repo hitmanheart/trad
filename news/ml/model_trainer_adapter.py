@@ -2,7 +2,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-import torch  # type: ignore
+import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
@@ -24,7 +24,7 @@ class ModelTrainerAdapter:
         self,
         model: nn.Module,
         criterion: nn.Module,
-        optimizer: torch.optim.Optimizer,  # type: ignore
+        optimizer: torch.optim.Optimizer,
         device: str = "cpu",
         trainer_id: str | None = None,
     ):
@@ -39,7 +39,7 @@ class ModelTrainerAdapter:
         # 初始化ModelTrainer实例
         self._trainer: Any = ModelTrainer(model, device)
         self._criterion: nn.Module = criterion
-        self._optimizer: torch.optim.Optimizer = optimizer  # type: ignore
+        self._optimizer: torch.optim.Optimizer = optimizer
 
         # 设置训练器ID
         self.trainer_id: str = (
@@ -72,7 +72,7 @@ class ModelTrainerAdapter:
         return self._criterion
 
     @property
-    def optimizer(self) -> torch.optim.Optimizer:  # type: ignore
+    def optimizer(self) -> torch.optim.Optimizer:
         """获取优化器"""
         return self._optimizer
 
@@ -385,7 +385,7 @@ class ModelTrainerAdapter:
 def create_model_trainer_adapter(
     model: nn.Module,
     criterion: nn.Module,
-    optimizer: torch.optim.Optimizer,  # type: ignore
+    optimizer: torch.optim.Optimizer,
     device: str = "cpu",
     trainer_id: str | None = None,
 ) -> ModelTrainerAdapter:

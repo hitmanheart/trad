@@ -344,7 +344,7 @@ class ServiceGovernanceFactory:
         """获取或创建服务实例，满足 IUnifiedServiceFactory 契约。"""
         existing = self.get_service(service_name)
         if existing is not None and isinstance(existing, service_class):
-            return existing  # type: ignore[return-value]
+            return existing
         return self.create_service(
             service_class=service_class,
             service_name=service_name,

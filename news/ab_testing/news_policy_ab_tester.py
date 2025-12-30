@@ -4,7 +4,7 @@
 
 from typing import Any
 
-import pandas as pd  # type: ignore
+import pandas as pd
 
 from zservices.governance.canary_policy import BayesianABPolicy
 

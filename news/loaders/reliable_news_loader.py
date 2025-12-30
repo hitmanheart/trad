@@ -7,7 +7,7 @@
 from datetime import datetime
 from typing import Any
 
-import requests  # type: ignore[import-untyped]
+import requests
 
 from news.loaders.base_news_loader import BaseNewsLoader
 from zinfra.logging.log_config import get_logger

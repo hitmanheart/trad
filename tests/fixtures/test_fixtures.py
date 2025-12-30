@@ -292,7 +292,7 @@ class TestDataValidator:
     def validate_test_data(data) -> bool:
         """Validate test DataFrame/list data used in integration tests."""
         try:
-            import pandas as pd  # type: ignore
+            import pandas as pd
 
             if isinstance(data, pd.DataFrame):
                 if data.empty:

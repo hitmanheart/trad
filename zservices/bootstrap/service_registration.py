@@ -117,10 +117,14 @@ class ZServicesRegistration:
 
                 config_manager = None
                 try:
-                    config_manager = self.container.resolve("IConfigManager")
+                    candidate = self.container.resolve("IConfigManager")
+                    if hasattr(candidate, "get_config"):
+                        config_manager = candidate
                 except Exception:
                     config_manager = None
 
+                if config_manager is None:
+                    return create_market_env_judge()
                 return create_market_env_judge(config_manager=config_manager)
             except Exception:
                 return None

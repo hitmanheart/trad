@@ -34,7 +34,7 @@ class OpportunisticTrader(_RealOpportunisticTrader or object):
         self.performance_metrics: dict[str, Any] = {}
 
     @property
-    def data_loader(self):  # type: ignore[override]
+    def data_loader(self):
         if self._data_loader is None:
             try:
                 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager
@@ -58,13 +58,13 @@ class OpportunisticTrader(_RealOpportunisticTrader or object):
 
         return self._data_loader
 
-    def generate_trading_signals(self, *args: Any, **kwargs: Any):  # type: ignore[override]
+    def generate_trading_signals(self, *args: Any, **kwargs: Any):
         return []
 
-    def get_performance_metrics(self):  # type: ignore[override]
+    def get_performance_metrics(self):
         return getattr(self, "performance_metrics", {})
 
-    def log_performance(self, metrics: dict[str, Any] | None = None):  # type: ignore[override]
+    def log_performance(self, metrics: dict[str, Any] | None = None):
         self.performance_metrics = metrics or {}
         return self.performance_metrics
 

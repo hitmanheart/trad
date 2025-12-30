@@ -28,7 +28,7 @@ class AICommitTool:
         # 初始化组件
         self.generator: AICommitGenerator = AICommitGenerator()
         self.executor: SafeCommitExecutor = SafeCommitExecutor(str(self.project_root))
-        self.analyzer: CommitAnalyzer = CommitAnalyzer()  # type: ignore
+        self.analyzer: CommitAnalyzer = CommitAnalyzer()
 
     def _setup_logging(self) -> logging.Logger:
         """设置日志"""

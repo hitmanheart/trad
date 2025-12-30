@@ -64,7 +64,7 @@ class ServiceRegistry:
         # 使用容器的依赖验证
         container_errors: list[str] = []
         if hasattr(self._container, "validate_dependencies"):
-            container_errors = self._container.validate_dependencies()  # type: ignore[attr-defined]
+            container_errors = self._container.validate_dependencies()
             errors.extend(container_errors)
 
         # 检查循环依赖
@@ -88,7 +88,7 @@ class ServiceRegistry:
         if service_types is None:
             registrations = getattr(self._container, "_registrations", None)
             if registrations is not None:
-                service_types = list(registrations.keys())  # type: ignore[arg-type]
+                service_types = list(registrations.keys())
             else:
                 service_types = [k for k in self._container.keys() if isinstance(k, type)]
 

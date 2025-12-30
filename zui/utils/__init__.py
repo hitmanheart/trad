@@ -13,7 +13,7 @@ _refresh_module: ModuleType | None = None
 try:
     # 尽量使用真实的统一刷新管理器（契约优先）
     from zinfra.web_performance.smart_refresh_engine import (
-        unified_refresh_manager as _imported_refresh_module,  # type: ignore[import-not-found]
+        unified_refresh_manager as _imported_refresh_module,
     )
 except ImportError:
     _imported_refresh_module = None
@@ -22,9 +22,9 @@ _refresh_module = _imported_refresh_module
 
 
 if _refresh_module and hasattr(_refresh_module, "get_unified_refresh_manager"):
-    get_refresh_manager = _refresh_module.get_unified_refresh_manager  # type: ignore[assignment]
+    get_refresh_manager = _refresh_module.get_unified_refresh_manager
 elif _refresh_module and hasattr(_refresh_module, "get_refresh_manager"):
-    get_refresh_manager = _refresh_module.get_refresh_manager  # type: ignore[assignment]
+    get_refresh_manager = _refresh_module.get_refresh_manager
 else:
     def get_refresh_manager():
         raise RuntimeError(

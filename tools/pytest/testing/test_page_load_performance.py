@@ -4,7 +4,7 @@
 import statistics
 import time
 
-import requests  # type: ignore[import-untyped]
+import requests
 
 
 def test_page_load_performance(url: str = "http://localhost:8502", num_tests: int = 5) -> None:

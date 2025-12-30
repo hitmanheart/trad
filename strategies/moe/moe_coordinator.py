@@ -986,9 +986,9 @@ def create_moe_coordinator(
             get_cfg = getattr(config_manager, "get_config", None)
             if callable(get_cfg):
                 try:
-                    config = get_cfg("moe_coordinator", {})  # type: ignore[misc]
+                    config = get_cfg("moe_coordinator", {})
                 except TypeError:
-                    config = get_cfg()  # type: ignore[call-arg]
+                    config = get_cfg()
         except Exception:
             config = None
 

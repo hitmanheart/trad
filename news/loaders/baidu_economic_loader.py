@@ -62,7 +62,7 @@ class BaiduEconomicLoader:
                 economic_df = economic_df[economic_df["公布时间"] <= end_date]
 
             # 数量限制
-            economic_df = economic_df.head(limit)  # type: ignore
+            economic_df = economic_df.head(limit)
 
             news_list = []
             for _, row in economic_df.iterrows():

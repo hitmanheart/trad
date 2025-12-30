@@ -198,8 +198,8 @@ class UnifiedMarketStateInterface:
         indicators = {}
 
         # 移动平均线
-        ma_short = data["close"].rolling(window=10).mean().iloc[-1]  # type: ignore
-        ma_long = data["close"].rolling(window=30).mean().iloc[-1]  # type: ignore
+        ma_short = data["close"].rolling(window=10).mean().iloc[-1]
+        ma_long = data["close"].rolling(window=30).mean().iloc[-1]
         current_price = data["close"].iloc[-1]
 
         indicators["ma_short"] = ma_short
@@ -298,7 +298,7 @@ class UnifiedMarketStateInterface:
         # 计算成交量指标
         volume_ma = data["volume"].rolling(window=self.config.volume_window).mean()
         current_volume = data["volume"].iloc[-1]
-        avg_volume = volume_ma.iloc[-1]  # type: ignore
+        avg_volume = volume_ma.iloc[-1]
         volume_ratio = current_volume / avg_volume if avg_volume > 0 else 1.0
         indicators = {"volume_ratio": volume_ratio, "avg_volume": avg_volume}
 

@@ -123,7 +123,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 and hasattr(cache_engine, "clear")
             ):
                 # 虽然类型不匹配，但我们可以通过类型转换来使用
-                self._cache_manager = cache_engine  # type: ignore
+                self._cache_manager = cache_engine
 
             # 初始化优化器
             from ..optimization_engine import get_unified_optimization_engine

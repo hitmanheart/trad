@@ -90,7 +90,6 @@ class TestDateUtils(unittest.TestCase):
 
     def test_format_date_none(self):
         """Test None date formatting"""
-        # type: ignore
         result = DateUtils.format_date(None)
         self.assertEqual(result, "")
 
@@ -142,15 +141,12 @@ class TestDateUtils(unittest.TestCase):
         """Test consecutive date check with None input"""
         date1 = datetime(2024, 1, 15)
 
-        # type: ignore
         result = DateUtils.is_consecutive_date(None, date1)
         self.assertFalse(result)
 
-        # type: ignore
         result = DateUtils.is_consecutive_date(date1, None)
         self.assertFalse(result)
 
-        # type: ignore
         result = DateUtils.is_consecutive_date(None, None)
         self.assertFalse(result)
 

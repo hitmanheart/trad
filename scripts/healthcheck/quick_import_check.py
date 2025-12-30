@@ -36,7 +36,7 @@ try:
     spec = importlib.util.spec_from_file_location("simplified_download_tab", sdt_path)
     if spec is not None and spec.loader is not None:
         m: ModuleType = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(m)  # type: ignore[arg-type]
+        spec.loader.exec_module(m)
     else:
         raise RuntimeError("Failed to create module spec")
 except Exception as e:  # noqa: BLE001

@@ -23,9 +23,9 @@ except ImportError:
     torch = None  # type: ignore[assignment]
     nn = None  # type: ignore[assignment]
     optim = None  # type: ignore[assignment]
-    train_test_split = None  # type: ignore[assignment]
-    MinMaxScaler = None  # type: ignore[assignment]
-    StandardScaler = None  # type: ignore[assignment]
+    train_test_split = None
+    MinMaxScaler = None
+    StandardScaler = None
 
 # 配置日志
 logging.basicConfig(level=logging.INFO)

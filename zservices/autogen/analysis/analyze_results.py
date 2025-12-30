@@ -9,7 +9,7 @@ import sys
 import pandas as pd
 
 # pymongo在容器环境中可用，忽略导入警告
-import pymongo  # type: ignore
+import pymongo
 
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 

@@ -27,8 +27,8 @@ try:
         EnhancedDataManagerImpl,
     )
 except Exception:
-    DataLoaderImpl = None  # type: ignore[assignment]
-    EnhancedDataManagerImpl = None  # type: ignore[assignment]
+    DataLoaderImpl = None
+    EnhancedDataManagerImpl = None
 
 # 缓存层实现
 from zinfra.persistence.cache_strategy_manager import (

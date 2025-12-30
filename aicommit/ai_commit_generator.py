@@ -214,7 +214,7 @@ class AICommitGenerator:
 
             user_prompt = user_template.format(file_changes="\n".join(file_changes))
 
-            response = self.ai_assistant.chat_completion(  # type: ignore[attr-defined]
+            response = self.ai_assistant.chat_completion(
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -284,7 +284,7 @@ class AICommitGenerator:
             file_paths = [change.file_path for change in changes]
             user_prompt = user_template.format(file_paths="\n".join(file_paths))
 
-            response = self.ai_assistant.chat_completion(  # type: ignore[attr-defined]
+            response = self.ai_assistant.chat_completion(
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -337,7 +337,7 @@ class AICommitGenerator:
             else:
                 # 使用配置的提示模板
                 user_prompt = user_template.format(change_summary=change_summary)
-            response = self.ai_assistant.chat_completion(  # type: ignore[attr-defined]
+            response = self.ai_assistant.chat_completion(
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},

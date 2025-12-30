@@ -68,7 +68,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
             # 注册BaoStock加载器
             from trad_data.sources.baostock.baostock_loader import BaostockLoader
 
-            self.register_loader_class("baostock", BaostockLoader)  # type: ignore
+            self.register_loader_class("baostock", BaostockLoader)
         except ImportError:
             self.logger.debug("BaostockLoader不可用")
 
@@ -76,7 +76,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
             # 注册Tushare加载器
             from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-            self.register_loader_class("tushare", TushareLoader)  # type: ignore
+            self.register_loader_class("tushare", TushareLoader)
         except ImportError:
             self.logger.debug("TushareLoader不可用")
 
@@ -278,4 +278,4 @@ def register_loader(
 
     """
     factory = get_data_loader_factory()
-    factory.register_loader_class(name, loader_class, default_config)  # type: ignore
+    factory.register_loader_class(name, loader_class, default_config)

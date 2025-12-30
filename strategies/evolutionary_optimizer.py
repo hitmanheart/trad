@@ -33,7 +33,7 @@ def sharpe_ratio(returns, risk_free_rate=0.0, periods=252):
 _sb3_evaluate_policy: Callable[..., tuple[float, float]] | None = None
 try:
     from stable_baselines3.common.evaluation import (
-        evaluate_policy as _sb3_evaluate_policy,  # type: ignore[assignment]
+        evaluate_policy as _sb3_evaluate_policy,
     )
 except ImportError:
     logger.warning(

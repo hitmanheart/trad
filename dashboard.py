@@ -33,11 +33,11 @@ def initialize_services():
 
         # 初始化 DI/跨层服务注册（让 Web UI 可用 planner/market_env_judge 等）
         try:
-            from bootstrap_app_services import register_all_cross_layer_services
+            from bootstrap_app_services import register_zservices_adapters
             from zinfra.app_config import initialize_app
 
             app_config = initialize_app()
-            register_all_cross_layer_services(app_config.get_container())
+            register_zservices_adapters(app_config.get_container())
             st.session_state.di_initialized = True
         except Exception as e:
             logger.error(f"DI 初始化/跨层注册失败: {e}", exc_info=True)

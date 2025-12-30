@@ -37,8 +37,8 @@ class StrategySelector:
         self.evolutionary_framework = evolutionary_framework
 
         # 策略配置
-        self.strategy_configs = {}
-        self.performance_history = {}
+        self.strategy_configs: dict[str, dict[str, Any]] = {}
+        self.performance_history: dict[str, list[dict[str, Any]]] = {}
         self.selection_criteria = {
             "sharpe_ratio_weight": 0.3,
             "max_drawdown_weight": 0.2,
@@ -133,8 +133,8 @@ class StrategySelector:
         ):
             return {}
 
-        variances = returns_matrix.var().replace(0, np.nan)
-        inv_var = (1.0 / variances).fillna(0.0)
+        variances: pd.Series = returns_matrix.var().replace(0, np.nan)
+        inv_var: pd.Series = (1.0 / variances).fillna(0.0)
 
         total = float(inv_var.sum())
         if total <= 0:
@@ -252,17 +252,20 @@ class StrategySelector:
 
         return True
 
-    def _require_dependencies(self) -> None:
+    def _require_dependencies(
+        self,
+    ) -> tuple[UnifiedTrainingEvaluator, MarketEnvJudgeService, AIEvolutionaryFramework]:
         """显式检查依赖，避免无依赖时静默降级。"""
-        if (
-            self.evaluator is None
-            or self.market_judge is None
-            or self.evolutionary_framework is None
-        ):
+        evaluator = self.evaluator
+        market_judge = self.market_judge
+        evolutionary_framework = self.evolutionary_framework
+
+        if evaluator is None or market_judge is None or evolutionary_framework is None:
             raise ValueError(
                 "StrategySelector requires evaluator/market_judge/evolutionary_framework "
                 "for strategy evaluation"
             )
+        return evaluator, market_judge, evolutionary_framework
 
     def evaluate_strategies(
         self,
@@ -322,8 +325,10 @@ class StrategySelector:
     ) -> dict[str, Any]:
         """评估单个策略"""
         try:
+            evaluator, market_judge, evolutionary_framework = self._require_dependencies()
+
             # 判断市场环境
-            market_env_result = self.market_judge.judge_market_state(
+            market_env_result = market_judge.judge_market_state(
                 index_data=market_data,
                 concept_data=None,
                 macro_data=None,
@@ -337,7 +342,7 @@ class StrategySelector:
             adjusted_config = self._adjust_strategy_for_market(strategy_name, config, market_env)
 
             # 执行回测评估
-            backtest_result = self.evaluator.evaluate_strategy(
+            backtest_result = evaluator.evaluate_strategy(
                 strategy_name,
                 market_data,
                 adjusted_config,
@@ -348,7 +353,7 @@ class StrategySelector:
 
             # AI策略特殊处理
             if self._is_ai_strategy(strategy_name):
-                ai_metrics = self.evolutionary_framework.evaluate_ai_strategy(
+                ai_metrics = evolutionary_framework.evaluate_ai_strategy(
                     strategy_name,
                     backtest_result,
                 )
@@ -411,36 +416,42 @@ class StrategySelector:
             if "returns" not in backtest_result:
                 return {}
 
-            returns = pd.Series(backtest_result["returns"])
+            returns_series = pd.to_numeric(pd.Series(backtest_result["returns"]), errors="coerce").dropna()
+            if returns_series.empty:
+                return {}
 
-            # 基础指标
-            total_return = (1 + returns).prod() - 1
-            annualized_return = (1 + total_return) ** (252 / len(returns)) - 1
-            volatility = returns.std() * np.sqrt(252)
+            returns = returns_series.to_numpy(dtype=float)
+            if returns.size == 0:
+                return {}
+
+            # 基础指标（用 numpy 计算，避免 pandas stubs 导致的 dtype 扩散）
+            total_return = float(np.prod(1.0 + returns) - 1.0)
+            annualized_return = float((1.0 + total_return) ** (252.0 / float(returns.size)) - 1.0)
+            volatility = float(np.std(returns, ddof=1) * np.sqrt(252.0))
 
             # 夏普比率
-            sharpe_ratio = annualized_return / volatility if volatility > 0 else 0
+            sharpe_ratio = float(annualized_return / volatility) if volatility > 0 else 0.0
 
             # 最大回撤
-            cumulative_returns = (1 + returns).cumprod()
-            running_max = cumulative_returns.expanding().max()
+            cumulative_returns = np.cumprod(1.0 + returns)
+            running_max = np.maximum.accumulate(cumulative_returns)
             drawdown = (cumulative_returns - running_max) / running_max
-            max_drawdown = drawdown.min()
+            max_drawdown = float(np.min(drawdown))
 
             # 胜率
-            win_rate = (returns > 0).mean()
+            win_rate = float(np.mean(returns > 0))
 
             # 盈亏比
             winning_trades = returns[returns > 0]
             losing_trades = returns[returns < 0]
 
-            if len(losing_trades) > 0 and len(winning_trades) > 0:
-                profit_factor = winning_trades.mean() / abs(losing_trades.mean())
+            if losing_trades.size > 0 and winning_trades.size > 0:
+                profit_factor = float(np.mean(winning_trades) / abs(np.mean(losing_trades)))
             else:
-                profit_factor = 0
+                profit_factor = 0.0
 
             # 稳定性指标（收益率标准差的倒数）
-            stability_score = 1 / (returns.std() + 1e-6)
+            stability_score = float(1.0 / (float(np.std(returns, ddof=1)) + 1e-6))
 
             return {
                 "total_return": total_return,

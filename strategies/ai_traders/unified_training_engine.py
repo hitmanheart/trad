@@ -595,7 +595,7 @@ class UnifiedTrainingEngine(ABC):
             "status": "healthy",
             "check_time": datetime.now().isoformat(),
             "service_name": service_name,
-            "details": {},  # type: ignore[dict-item]
+            "details": {},
         }
 
         try:

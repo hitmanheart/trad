@@ -257,7 +257,7 @@ class ServiceHealthMonitor:
                 # 创建失败结果
                 result = HealthCheckResult(
                     service_name=service_name,
-                    status=UNHEALTHY_STATUS,  # type: ignore
+                    status=UNHEALTHY_STATUS,
                     check_time=check_time,
                     error_message=str(e),
                     recovery_suggested=True,
@@ -285,7 +285,7 @@ class ServiceHealthMonitor:
         if not service:
             return HealthCheckResult(
                 service_name=service_name,
-                status=UNHEALTHY_STATUS,  # type: ignore
+                status=UNHEALTHY_STATUS,
                 check_time=check_time,
                 error_message="服务实例不存在",
                 recovery_suggested=True,
@@ -293,7 +293,7 @@ class ServiceHealthMonitor:
             )
 
         # 执行健康检查
-        health_info = service.check_health()  # type: ignore
+        health_info = service.check_health()
 
         # 根据策略获取额外信息
         if self.config.strategy in [
@@ -303,7 +303,7 @@ class ServiceHealthMonitor:
             # 获取性能指标
             if hasattr(service, "get_metrics"):
                 try:
-                    metrics = service.get_metrics()  # type: ignore
+                    metrics = service.get_metrics()
                     health_info["metrics"] = metrics
                 except Exception as e:
                     self.logger.warning(f"获取服务 {service_name} 性能指标失败: {e}")
@@ -504,7 +504,7 @@ class ServiceHealthMonitor:
             service = self.service_factory.get_service(service_name)
             if service:
                 # 关闭服务
-                service.shutdown()  # type: ignore
+                service.shutdown()
 
                 # 重新创建服务（这里需要根据具体服务类型实现）
                 # 暂时返回True, 实际实现需要根据服务工厂的能力
@@ -528,7 +528,7 @@ class ServiceHealthMonitor:
         try:
             service = self.service_factory.get_service(service_name)
             if service and hasattr(service, "reset"):
-                service.reset()  # type: ignore
+                service.reset()
                 return True
 
             return False

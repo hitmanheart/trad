@@ -124,6 +124,15 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 输出稳定契约的“门禁决策事实”：`trade_enabled/decision/reason/evidence/gate_version_id`；
   - 写入落盘事实（SSOT），供回放、对照、审计与后续进化使用；
   - 默认不改变生产交易行为（例如默认 PASS），直到离线对照（W10）证据充分。
+- 进化路径（强约束）
+  - 允许按 `gate_version_id` 演进版本：`gate_v0`（facts-only）→ `gate_v1_preview`（输出更强 evidence，但不改变行为）→ `gate_v1_governed_artifacts`（输出治理版并行产物，不破坏默认消费者）→ `gate_v1_enforce`（真正影响交易行为）。
+  - 禁止“开关级回滚/开关级回灌”作为方案前提：门禁启用与回滚只能通过
+    - `gate_version_id` 的版本推进/回退（代码发布级），以及
+    - Git 提交回滚（默认 `git revert`）。
+  - 任何会影响交易行为的 `gate_v*_enforce`，必须以“离线对照证据充分”为前置条件；否则视为违反进化边界。
+- 实现边界（强约束）
+  - canonical 实现必须位于 `zservices`（或更下层）且遵守分层合约；`scripts/*` 只允许作为 CLI / migration shim。
+  - 禁止 `zservices/*` 反向依赖 `scripts/*`（否则会引入不可控的导入面与分层污染）。
 - Trader/Planner 的职责（禁止越界）
   - Trader 不得依赖“隐式门禁/口头约定”；必须以落盘事实与契约为唯一依据；
   - Planner 不得在 UI/脚本层发明新门禁规则绕开 Gate 契约。

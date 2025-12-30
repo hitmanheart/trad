@@ -64,7 +64,7 @@ class StockSelector:
             try:
                 # TechnicalIndicatorCalculator.set_data_manager 期望 IDataManager；
                 # 这里允许上游传入 IUnifiedDataManager 等兼容实现，运行时由实现方兜底。
-                self.tech_calculator.set_data_manager(data_manager)  # type: ignore[arg-type]
+                self.tech_calculator.set_data_manager(data_manager)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"技术指标计算器注入 data_manager 失败，将使用默认数据源: {exc}")
         self.market_judge = MarketEnvJudgeService()
@@ -149,7 +149,7 @@ class StockSelector:
 
         end_date = datetime.now().strftime("%Y-%m-%d")
         start_date = (datetime.now() - timedelta(days=200)).strftime("%Y-%m-%d")
-        df = data_manager.get_stock_data(symbol, start_date=start_date, end_date=end_date)  # type: ignore[arg-type]
+        df = data_manager.get_stock_data(symbol, start_date=start_date, end_date=end_date)
         if not isinstance(df, pd.DataFrame) or df.empty or "close" not in df.columns:
             raise RuntimeError(f"无法获取 {symbol} 的有效行情数据")
 

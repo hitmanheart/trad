@@ -70,7 +70,7 @@ class DataFieldMapper:
 
         try:
             # 获取映射配置
-            mapping_config = self.config_manager.get_data_source_mapping(source)  # type: ignore
+            mapping_config = self.config_manager.get_data_source_mapping(source)
             if not mapping_config:
                 logger.warning(f"未找到数据源'{source}'的映射配置，返回原始数据")
                 return df.copy()
@@ -267,7 +267,7 @@ class DataFieldMapper:
         Returns:
             映射配置字典
         """
-        return self.config_manager.get_data_source_mapping(source)  # type: ignore
+        return self.config_manager.get_data_source_mapping(source)
 
     def update_data_source_mapping(self, source: str, mapping: dict[str, str]) -> None:
         """更新数据源映射配置
@@ -283,7 +283,7 @@ class DataFieldMapper:
         Returns:
             支持的数据源名称列表
         """
-        return self.config_manager.get_supported_sources()  # type: ignore
+        return self.config_manager.get_supported_sources()
 
     # ==================== 验证方法 ====================
     def validate_mapping(self, df: pd.DataFrame, source: str) -> dict[str, Any]:

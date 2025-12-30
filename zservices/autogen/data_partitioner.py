@@ -68,7 +68,7 @@ class EnvironmentDataPartitioner:
             if isinstance(cached_result, dict):
                 # 检查字典中的值是否都是DataFrame
                 if all(isinstance(v, pd.DataFrame) for v in cached_result.values()):
-                    return cached_result  # type: ignore
+                    return cached_result
             return {}
 
         try:

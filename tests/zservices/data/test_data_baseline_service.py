@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-import pandas as pd  # type: ignore
+import pandas as pd
 
 from zservices.data.data_baseline_service import (
     DataBaselineService,
@@ -22,7 +22,7 @@ class TestDataBaselineService(unittest.TestCase):
     def test_set_custom_service(self):
         """Test setting custom service instance"""
         # Reset service instance
-        set_data_baseline_service(None)  # type: ignore
+        set_data_baseline_service(None)
         get_data_baseline_service()  # Call to ensure initialization
         custom_service = DataBaselineService()
         set_data_baseline_service(custom_service)

@@ -20,7 +20,7 @@ def _set_seed(seed: int) -> None:
     """Fix randomness to ensure E2E results are reproducible"""
     random.seed(seed)
     try:
-        import numpy as np  # type: ignore
+        import numpy as np
 
         np.random.seed(seed)  # noqa: NPY002
     except Exception:

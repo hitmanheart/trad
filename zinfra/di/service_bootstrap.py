@@ -338,7 +338,7 @@ class ServiceBootstrap:
         # 进化可视化服务通过接口抽象注册，避免直接依赖zservices
         try:
             from share.interfaces import (
-                IEvolutionVisualizationService,  # type: ignore[attr-defined]
+                IEvolutionVisualizationService,
             )
 
             # 注册进化可视化服务接口（占位符，由zservices层提供实现）

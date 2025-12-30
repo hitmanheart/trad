@@ -299,7 +299,7 @@ class UnifiedConfigManagerV2:
         strategies_yml = config_dir / "strategies.yml"
         if strategies_yml.exists():
             try:
-                import yaml  # type: ignore[import-untyped]
+                import yaml
 
                 with open(strategies_yml, encoding="utf-8") as f:
                     strategies_data = yaml.safe_load(f)
@@ -319,7 +319,7 @@ class UnifiedConfigManagerV2:
         system_viz_config = config_dir / "system" / "visualization_config.yaml"
         if system_viz_config.exists():
             try:
-                import yaml  # type: ignore[import-untyped]
+                import yaml
 
                 with open(system_viz_config, encoding="utf-8") as f:
                     viz_data = yaml.safe_load(f)
@@ -332,7 +332,7 @@ class UnifiedConfigManagerV2:
         evolution_enhancement_config = config_dir / "system" / "evolution_enhancement_config.yaml"
         if evolution_enhancement_config.exists():
             try:
-                import yaml  # type: ignore[import-untyped]
+                import yaml
 
                 with open(evolution_enhancement_config, encoding="utf-8") as f:
                     evolution_data = yaml.safe_load(f)
