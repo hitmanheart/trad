@@ -145,6 +145,9 @@ class TradingPlanPage(ZBasePage):
 
         st.markdown("---")
 
+        # 大盘/市场环境状态（真实数据优先）
+        self._render_market_overview_panel()
+
         # 持仓信息输入
         st.subheader("💰 资金与持仓信息")
         portfolio = self._render_portfolio_input()
@@ -173,16 +176,19 @@ class TradingPlanPage(ZBasePage):
             self._render_plan(st.session_state["current_plan"])
 
     def _render_portfolio_input(self) -> dict[str, Any]:
-        """渲染持仓信息输入界面
+        """渲染持仓信息输入界面（真实口径：由用户输入决定，不做任何演示/模拟/硬编码持仓）。
+
+        关键语义：
+        - 总资产 = 可用现金 + 持仓市值（如你不提供持仓明细，只能展示“推导出来的持仓市值”，无法知道持仓股票）。
+        - 初始默认：总资产=100000，可用现金=100000（即 0% 仓位，避免误导）。
 
         Returns:
             包含持仓信息的字典
         """
-        # 初始化session state
         if "portfolio_input" not in st.session_state:
             st.session_state.portfolio_input = {
                 "total_value": 100000.0,
-                "available_cash": 30000.0,
+                "available_cash": 100000.0,
                 "positions": {},
             }
 
@@ -192,47 +198,36 @@ class TradingPlanPage(ZBasePage):
             total_value = st.number_input(
                 "总资产 (¥)",
                 min_value=0.0,
-                value=st.session_state.portfolio_input["total_value"],
+                value=float(st.session_state.portfolio_input.get("total_value", 100000.0)),
                 step=10000.0,
                 format="%.2f",
                 help="总资产 = 持仓市值 + 可用现金",
             )
 
         with col2:
+            default_cash = float(st.session_state.portfolio_input.get("available_cash", total_value))
             available_cash = st.number_input(
                 "可用现金 (¥)",
                 min_value=0.0,
                 max_value=total_value,
-                value=min(st.session_state.portfolio_input["available_cash"], total_value),
+                value=min(default_cash, total_value),
                 step=5000.0,
                 format="%.2f",
                 help="当前可用于交易的现金",
             )
 
-        # 计算持仓市值
-        position_value = total_value - available_cash
-        current_position_ratio = position_value / total_value if total_value > 0 else 0
+        inferred_position_value = max(total_value - available_cash, 0.0)
 
-        # 显示计算结果
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("持仓市值", f"¥{position_value:,.2f}")
-        with col2:
-            st.metric("当前仓位", f"{current_position_ratio:.1%}")
-        with col3:
-            st.metric("现金比例", f"{(available_cash / total_value if total_value > 0 else 0):.1%}")
+        st.markdown("---")
 
         # 持仓明细输入(可选)
+        positions: dict[str, dict[str, float]] = st.session_state.portfolio_input.get("positions", {})
         with st.expander("📊 持仓明细 (可选)", expanded=False):
-            st.markdown("**持仓股票信息** - 手动输入当前持仓")
+            st.markdown("**持仓股票信息** - 手动输入当前持仓（不输入则视为未知持仓组成）")
 
-            # 获取已有持仓
-            positions = st.session_state.portfolio_input.get("positions", {})
+            col_a, col_b, col_c = st.columns([2, 1, 1])
 
-            # 添加新持仓
-            col1, col2, col3 = st.columns([2, 1, 1])
-
-            with col1:
+            with col_a:
                 new_symbol = st.text_input(
                     "股票代码",
                     placeholder="例如: 000001.SZ",
@@ -240,7 +235,7 @@ class TradingPlanPage(ZBasePage):
                     help="输入股票代码，格式如 000001.SZ 或 600000.SH",
                 )
 
-            with col2:
+            with col_b:
                 new_shares = st.number_input(
                     "持股数量",
                     min_value=0,
@@ -250,7 +245,7 @@ class TradingPlanPage(ZBasePage):
                     help="持有的股票数量（股）",
                 )
 
-            with col3:
+            with col_c:
                 new_cost = st.number_input(
                     "成本价 (¥)",
                     min_value=0.0,
@@ -261,83 +256,194 @@ class TradingPlanPage(ZBasePage):
                     help="买入成本价",
                 )
 
-            # 添加按钮
             if st.button("➕ 添加持仓", use_container_width=True):
                 if new_symbol and new_shares > 0 and new_cost > 0:
-                    # 验证股票代码格式
                     if "." in new_symbol:
                         positions[new_symbol] = {
-                            "shares": new_shares,
-                            "cost_price": new_cost,
-                            "market_value": new_shares * new_cost,  # 初始使用成本价估算
+                            "shares": float(new_shares),
+                            "cost_price": float(new_cost),
+                            # 注意：这里无法获取真实市价；仅用于“明细内部一致性”，不代表真实市值。
+                            "market_value": float(new_shares) * float(new_cost),
                         }
-                        st.success(f"✅ 已添加 {new_symbol}")
-                        # 清空输入
                         st.session_state.portfolio_input["positions"] = positions
+                        st.success(f"✅ 已添加 {new_symbol}")
                         st.rerun()
                     else:
                         st.error("❌ 股票代码格式错误，应包含交易所后缀（如 .SZ 或 .SH）")
                 elif new_symbol:
                     st.warning("⚠️ 请输入有效的持股数量和成本价")
 
-            # 显示现有持仓
             if positions:
                 st.markdown("---")
                 st.markdown("**当前持仓列表**")
 
-                # 计算总市值
-                total_market_value = sum(pos.get("market_value", 0) for pos in positions.values())
+                total_market_value = sum(float(pos.get("market_value", 0.0)) for pos in positions.values())
 
                 for symbol, pos in positions.items():
-                    col1, col2, col3, col4 = st.columns([2, 1, 1, 1])
-
-                    with col1:
+                    c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
+                    with c1:
                         st.text(symbol)
-
-                    with col2:
-                        st.text(f"{pos['shares']}股")
-
-                    with col3:
-                        st.text(f"¥{pos['cost_price']:.2f}")
-
-                    with col4:
+                    with c2:
+                        st.text(f"{int(pos.get('shares', 0))}股")
+                    with c3:
+                        st.text(f"¥{float(pos.get('cost_price', 0.0)):.2f}")
+                    with c4:
                         if st.button("🗑️", key=f"del_{symbol}"):
                             del positions[symbol]
                             st.session_state.portfolio_input["positions"] = positions
                             st.rerun()
 
-                # 显示持仓汇总
                 st.markdown("---")
-                col1, col2 = st.columns(2)
-                with col1:
+                col_x, col_y = st.columns(2)
+                with col_x:
                     st.metric("持仓股票数", f"{len(positions)}只")
-                with col2:
-                    st.metric("持仓总市值", f"¥{total_market_value:,.2f}")
+                with col_y:
+                    st.metric("持仓明细估算市值", f"¥{total_market_value:,.2f}")
 
-                # 检查市值一致性
-                if abs(total_market_value - position_value) > 1:  # 允许1元误差
+                if abs(total_market_value - inferred_position_value) > 1:
                     st.warning(
-                        f"⚠️ 持仓明细市值(¥{total_market_value:,.2f}) "
-                        f"与计算持仓市值(¥{position_value:,.2f})不一致，"
-                        f"将使用明细市值"
+                        f"⚠️ 现金/总资产推导的持仓市值(¥{inferred_position_value:,.2f}) "
+                        f"与持仓明细估算市值(¥{total_market_value:,.2f})不一致。\n\n"
+                        "说明：明细里市值=数量×成本价，并非实时市价；如需一致，请手动调整现金/总资产口径。"
                     )
-                    position_value = total_market_value
             else:
-                st.info("暂无持仓记录。如不需要详细持仓信息，可直接生成计划。")
+                st.info("暂无持仓明细。若你未交易过股票，请保持“可用现金=总资产”（即 0% 仓位）。")
+
+        # 计算展示用仓位（严格按现金/总资产口径推导）
+        position_value = inferred_position_value
+        current_position_ratio = (position_value / total_value) if total_value > 0 else 0.0
+
+        col_m1, col_m2, col_m3 = st.columns(3)
+        with col_m1:
+            st.metric("持仓市值（由口径推导）", f"¥{position_value:,.2f}")
+        with col_m2:
+            st.metric("当前仓位", f"{current_position_ratio:.1%}")
+        with col_m3:
+            cash_ratio = (available_cash / total_value) if total_value > 0 else 0.0
+            st.metric("现金比例", f"{cash_ratio:.1%}")
+
+        # 一致性提醒：无持仓明细但仓位>0，会让“70%但无持仓股票”这种体验出现
+        if not positions and position_value > 1:
+            st.warning(
+                "⚠️ 你当前的现金/总资产输入意味着存在持仓市值，但未提供持仓股票明细。"
+                "\n\n这并不一定是错误（你可能把部分资金用于其他资产/未录入），但会导致页面无法列出持仓股票。"
+            )
 
         # 更新session state
-        portfolio = {
-            "total_value": total_value,
-            "available_cash": available_cash,
-            "cash": available_cash,  # 兼容字段
-            "position_value": position_value,
-            "current_position_ratio": current_position_ratio,
-            "positions": positions,  # 使用实际持仓明细
+        portfolio: dict[str, Any] = {
+            "total_value": float(total_value),
+            "available_cash": float(available_cash),
+            "cash": float(available_cash),  # 兼容字段
+            "position_value": float(position_value),
+            "current_position_ratio": float(current_position_ratio),
+            "positions": positions,
         }
 
         st.session_state.portfolio_input = portfolio
-
         return portfolio
+
+    def _render_market_overview_panel(self) -> None:
+        """展示当前大盘/市场环境状态（真实数据优先；无数据则空态）。
+
+        说明：
+        - 当前实现仅展示“市场环境官”可提供的信息（如环境类型/波动/趋势/置信度/特征）。
+        - 板块/热点/主升板块等信息：如系统未接入，则不展示，避免误导。
+        """
+        st.subheader("📌 大盘状态（市场环境官）")
+
+        # 尝试补齐 market_env_judge（如果 ServiceLocator 未注入）
+        if self._market_env_judge is None:
+            try:
+                from zinfra.di.service_factory import get_market_env_judge
+
+                self._market_env_judge = get_market_env_judge(config=None)
+            except Exception:
+                self._market_env_judge = None
+
+        env = self._get_market_environment() if self._market_env_judge else {}
+        if not env:
+            st.info("当前未接入可用的大盘状态数据源（MarketEnvJudge 不可用或指数数据不可得）。")
+            st.caption("如需展示板块/热点/主升板块等，需要先接入可回放的板块识别数据源（本页不会生成模拟数据）。")
+            return
+
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("环境类型", str(env.get("environment", "未知")))
+        with col2:
+            st.metric("波动率", str(env.get("volatility", "未知")))
+        with col3:
+            st.metric("趋势", str(env.get("trend", "未知")))
+        with col4:
+            conf = env.get("confidence")
+            try:
+                st.metric("置信度", f"{float(conf):.1%}")
+            except Exception:
+                st.metric("置信度", "未知")
+
+        if env.get("suggested_action"):
+            st.info(f"💡 建议：{env['suggested_action']}")
+
+        features = env.get("features")
+        if isinstance(features, dict) and features:
+            with st.expander("查看环境特征（原始）", expanded=False):
+                st.json(features)
+
+        # 板块/热点信息：仅在真实字段存在时展示
+        sector_keys = [
+            "hot_sectors",
+            "leading_sectors",
+            "ranging_sectors",
+            "falling_sectors",
+            "sector_states",
+        ]
+        sector_payload = None
+        if isinstance(features, dict):
+            for k in sector_keys:
+                if k in features:
+                    sector_payload = {k: features.get(k)}
+                    break
+        if sector_payload is not None:
+            st.markdown("#### 板块/热点")
+            st.json(sector_payload)
+        else:
+            st.caption("板块/热点信息：当前未接入（不展示）。")
+
+    def _workflow_plan_root(self) -> Path:
+        return Path("reports") / "trader_plans"
+
+    def _load_workflow_plans_index(self) -> list[dict[str, str]]:
+        """扫描落盘交易计划文件索引（不读取正文）。"""
+        root = self._workflow_plan_root()
+        if not root.exists() or not root.is_dir():
+            return []
+
+        plans: list[dict[str, str]] = []
+        for date_dir in sorted([p for p in root.iterdir() if p.is_dir()]):
+            date_str = date_dir.name
+            for f in sorted([x for x in date_dir.iterdir() if x.is_file() and x.suffix.lower() == '.json']):
+                plans.append(
+                    {
+                        "date": date_str,
+                        "file_name": f.name,
+                        "path": str(f),
+                    }
+                )
+        return plans
+
+    def _load_workflow_plan(self, meta: dict[str, str]) -> dict[str, Any] | None:
+        """读取单个落盘计划文件并返回 full_plan dict。"""
+        path = meta.get("path")
+        if not path:
+            return None
+
+        try:
+            import json
+
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else None
+        except Exception as e:
+            logger.error(f"读取落盘计划失败: {e}", exc_info=True)
+            return None
 
     def _generate_and_display_plan(self, plan_date: date, portfolio: dict[str, Any]):
         """生成并显示交易计划
@@ -957,118 +1063,103 @@ class TradingPlanPage(ZBasePage):
 
         return output.getvalue()
 
-    def _save_to_history(self, full_plan: dict[str, Any]):
-        """保存计划到历史记录
+    def _save_to_history(self, full_plan: dict[str, Any]) -> None:
+        """保存“手动生成”的计划到会话历史（session_state）。
 
-        Args:
-            full_plan: 完整计划字典
+        说明：
+        - 本页点击按钮生成的计划属于“手动计划”；
+        - 每日工作流生成的计划属于“落盘计划”，位于 reports/trader_plans/（在历史Tab单独展示）。
         """
         try:
-            # 初始化history列表
-            if "trading_plan_history" not in st.session_state:
-                st.session_state.trading_plan_history = []
+            # backward compat: 如果旧键存在且新键不存在，迁移一次
+            if "manual_trading_plan_history" not in st.session_state and "trading_plan_history" in st.session_state:
+                st.session_state.manual_trading_plan_history = list(st.session_state.trading_plan_history)
 
-            # 添加到历史记录（保留最近30条）
-            st.session_state.trading_plan_history.insert(0, full_plan)
+            if "manual_trading_plan_history" not in st.session_state:
+                st.session_state.manual_trading_plan_history = []
 
-            # 限制历史记录数量
-            if len(st.session_state.trading_plan_history) > 30:
-                st.session_state.trading_plan_history = st.session_state.trading_plan_history[:30]
+            st.session_state.manual_trading_plan_history.insert(0, full_plan)
+            if len(st.session_state.manual_trading_plan_history) > 30:
+                st.session_state.manual_trading_plan_history = st.session_state.manual_trading_plan_history[:30]
 
             logger.info(
-                f"计划已保存到历史记录，当前共{len(st.session_state.trading_plan_history)}条"
+                "手动计划已保存到历史记录，当前共%d条",
+                len(st.session_state.manual_trading_plan_history),
             )
-
         except Exception as e:
             logger.error(f"保存计划到历史记录失败: {e}", exc_info=True)
 
-    def _render_history_tab(self):
-        """渲染历史计划tab"""
+    def _render_history_tab(self) -> None:
+        """渲染历史计划tab（手动生成 vs 每日工作流落盘分别展示）。"""
         st.markdown("### 📚 历史交易计划")
 
-        # 获取历史记录
-        history = st.session_state.get("trading_plan_history", [])
+        tab_manual, tab_workflow = st.tabs(["🧑‍💻 手动生成（本页）", "🤖 每日工作流（落盘）"])
 
-        if not history:
-            st.info("暂无历史计划记录。生成新计划后将自动保存至此处。")
-            return
+        with tab_manual:
+            history = st.session_state.get("manual_trading_plan_history", st.session_state.get("trading_plan_history", []))
+            if not history:
+                st.info("暂无手动生成的历史计划记录。")
+            else:
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    st.metric("历史记录数", f"{len(history)}条")
+                with col2:
+                    latest_date = history[0].get("date", "无")
+                    st.metric("最新计划日期", str(latest_date))
+                with col3:
+                    avg_orders = sum(len(plan.get("trading_plan", {}).get("orders", [])) for plan in history) / len(history)
+                    st.metric("平均操作数", f"{avg_orders:.1f}只")
 
-        # 显示统计信息
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("历史记录数", f"{len(history)}条")
-        with col2:
-            latest_date = history[0]["date"] if history else "无"
-            st.metric("最新计划日期", latest_date)
-        with col3:
-            # 计算平均操作数
-            avg_orders = (
-                sum(len(plan.get("trading_plan", {}).get("orders", [])) for plan in history)
-                / len(history)
-                if history
-                else 0
-            )
-            st.metric("平均操作数", f"{avg_orders:.1f}只")
+                st.markdown("---")
+                all_dates = [plan.get("date", "") for plan in history if plan.get("date")]
+                selected_date = st.selectbox("选择日期", options=["全部"] + all_dates)
 
-        st.markdown("---")
-
-        # 日期筛选
-        col1, col2 = st.columns([2, 3])
-
-        with col1:
-            all_dates = [plan["date"] for plan in history]
-            selected_date = st.selectbox(
-                "选择日期",
-                options=["全部"] + all_dates,
-                help="筛选特定日期的计划",
-            )
-
-        with col2:
-            # 操作按钮
-            col_a, col_b = st.columns(2)
-            with col_a:
-                clear_button = st.button("🗑️ 清空历史记录", use_container_width=True)
-
-            with col_b:
-                st.write("")  # 占位
-
-            if clear_button:
-                st.warning("⚠️ 确定要清空所有历史记录吗？此操作不可撤销！")
-                col_confirm, col_cancel = st.columns(2)
-                with col_confirm:
-                    if st.button("✅ 确认清空", use_container_width=True):
-                        st.session_state.trading_plan_history = []
-                        st.success("✅ 历史记录已清空")
-                        st.rerun()
-                with col_cancel:
-                    if st.button("❌ 取消", use_container_width=True):
-                        st.rerun()
-
-        st.markdown("---")
-
-        # 根据筛选显示计划
-        if selected_date == "全部":
-            filtered_history = history
-        else:
-            filtered_history = [plan for plan in history if plan["date"] == selected_date]
-
-        if not filtered_history:
-            st.warning("没有找到符合条件的计划")
-            return
-
-        # 展示历史计划列表
-        for i, plan in enumerate(filtered_history):
-            with st.expander(
-                f"📋 {plan['date']} 计划 (生成于 {plan['generated_at']})",
-                expanded=(i == 0),  # 默认展开第一个
-            ):
-                self._render_plan(plan)
-
-                # 添加删除单条记录的按钮
-                if st.button("删除此记录", key=f"del_history_{i}"):
-                    st.session_state.trading_plan_history.remove(plan)
-                    st.success("✅ 记录已删除")
+                if st.button("🗑️ 清空手动历史记录", use_container_width=True):
+                    st.session_state.manual_trading_plan_history = []
+                    st.session_state.trading_plan_history = []
+                    st.success("✅ 已清空")
                     st.rerun()
+
+                filtered = history if selected_date == "全部" else [p for p in history if p.get("date") == selected_date]
+                if not filtered:
+                    st.warning("没有找到符合条件的手动计划")
+                else:
+                    for i, plan in enumerate(filtered):
+                        with st.expander(
+                            f"📋 {plan.get('date','未知日期')}（生成于 {plan.get('generated_at','未知')}）",
+                            expanded=(i == 0),
+                        ):
+                            self._render_plan(plan)
+
+        with tab_workflow:
+            st.caption("数据来源：reports/trader_plans/YYYY-MM-DD/trading_plan_*.json（每日工作流落盘）。")
+            plans = self._load_workflow_plans_index()
+            if not plans:
+                st.info("暂无落盘交易计划文件。")
+                return
+
+            available_dates = sorted({p["date"] for p in plans if p.get("date")})
+            selected_date = st.selectbox("选择日期（落盘）", options=available_dates, index=len(available_dates) - 1)
+            date_plans = [p for p in plans if p.get("date") == selected_date]
+            if not date_plans:
+                st.info("该日期下没有落盘计划文件。")
+                return
+
+            file_options = [p.get("file_name", "") for p in date_plans]
+            file_choice = st.selectbox("选择计划文件", options=file_options)
+            selected = next((p for p in date_plans if p.get("file_name") == file_choice), None)
+            if selected is None:
+                st.error("选择的计划文件不存在（索引异常）。")
+                return
+
+            full_plan = self._load_workflow_plan(selected)
+            if not full_plan:
+                st.error("计划文件读取失败或内容为空。")
+                return
+
+            with st.expander("查看计划详情", expanded=True):
+                self._render_plan(full_plan)
+
 
 
 # 页面工厂函数
