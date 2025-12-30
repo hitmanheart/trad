@@ -31,11 +31,11 @@ class EastMoneyNewsLoader(BaseNewsLoader):
 
     def fetch_news_data(
         self,
-        symbol: str,
-        start_date: str = None,
-        end_date: str = None,
+        symbol: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         limit: int = 50,
-        **kwargs,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """获取指定股票的新闻数据
 
@@ -50,7 +50,7 @@ class EastMoneyNewsLoader(BaseNewsLoader):
             List[Dict[str, Any]]: 新闻数据列表
 
         """
-        news_list = []
+        news_list: list[dict[str, Any]] = []
 
         try:
             # 使用AkShare获取东方财富新闻数据
@@ -110,9 +110,9 @@ class EastMoneyNewsLoader(BaseNewsLoader):
 
     def fetch_latest_news(
         self,
-        start_date: str = None,
-        end_date: str = None,
-        **kwargs,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 
@@ -126,7 +126,7 @@ class EastMoneyNewsLoader(BaseNewsLoader):
 
         """
         # 默认获取市场整体新闻，使用热门股票代码
-        symbol = kwargs.get("symbol", "000001")  # 默认使用平安银行
+        symbol = str(kwargs.get("symbol", "000001"))  # 默认使用平安银行
         limit = kwargs.get("limit", 50)
 
         return self.fetch_news_data(

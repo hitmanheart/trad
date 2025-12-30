@@ -699,7 +699,7 @@ class BaseEnvTrader(IExpertModel):
             if model_cls is not None and not isinstance(model, model_cls):
                 logger.warning(f"模型 {load_id} 的类型与期望不一致: {type(model).__name__}")
 
-            self.model = model  # type: ignore[assignment]
+            self.model = model
             self.is_trained = True
             logger.info(f"交易器 {self.trader_id} 模型加载成功: {load_id}")
             return True

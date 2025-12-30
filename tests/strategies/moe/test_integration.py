@@ -190,27 +190,33 @@ class TestMoESystemIntegration:
             expert.is_trained = True  # 模拟训练状态
             experts.append(expert)
 
-        # 测试所有专家的预测接口
+        # 测试所有专家的预测接口（以 IExpertModel.predict(features) 为 SSOT）
         test_stocks = self.stock_codes[:3]
-        test_data_subset = self.test_data[self.test_data["stock_code"].isin(test_stocks)]
 
         all_predictions = {}
         for expert in experts:
-            predictions = expert.predict(test_data_subset, test_stocks)
+            predictions = {
+                stock_code: expert.predict(
+                    {
+                        "symbol": stock_code,
+                        "trace_id": "test-expert-model-integration",
+                    },
+                )
+                for stock_code in test_stocks
+            }
             all_predictions[expert.expert_type] = predictions
 
-            # 验证预测格式
             assert isinstance(predictions, dict)
             assert len(predictions) == len(test_stocks)
 
             for stock_code in test_stocks:
                 assert stock_code in predictions
                 pred = predictions[stock_code]
-                assert "score" in pred
-                assert "confidence" in pred
-                assert isinstance(pred["score"], (int, float))
-                assert isinstance(pred["confidence"], (int, float))
-                assert 0 <= pred["confidence"] <= 1
+                assert hasattr(pred, "confidence")
+                assert hasattr(pred, "risk_score")
+                assert hasattr(pred, "action")
+                assert isinstance(pred.confidence, (int, float))
+                assert 0 <= float(pred.confidence) <= 1
 
     def test_configuration_management_integration(self):
         """测试配置管理集成"""

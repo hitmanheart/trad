@@ -199,8 +199,8 @@ class TestFundDataProcessorFactory:
 class TestTushareLoaderIntegration:
     """TushareLoader integration test class"""
 
-    @patch("trad_data.sources.tushare.tushare_loader.FundDataProcessorFactory")
-    @patch("trad_data.sources.tushare.tushare_loader.RateLimiter")
+    @patch("trad_data.sources.tushare.tushare_loader_heavy_mixin.FundDataProcessorFactory")
+    @patch("trad_data.sources.tushare.tushare_loader_heavy_mixin.RateLimiter")
     def test_get_fund_data_integration(self, mock_rate_limiter_class, mock_factory):
         """Test get_fund_data integration"""
         from trad_data.sources.tushare.tushare_config import TushareConfig
@@ -253,8 +253,8 @@ class TestTushareLoaderIntegration:
         )
         mock_processor.process.assert_called_once_with("20240101", "20240102")
 
-    @patch("trad_data.sources.tushare.tushare_loader.FundDataProcessorFactory")
-    @patch("trad_data.sources.tushare.tushare_loader.RateLimiter")
+    @patch("trad_data.sources.tushare.tushare_loader_heavy_mixin.FundDataProcessorFactory")
+    @patch("trad_data.sources.tushare.tushare_loader_heavy_mixin.RateLimiter")
     def test_get_fund_data_error_handling(self, mock_rate_limiter_class, mock_factory):
         """Test get_fund_data error handling"""
         from trad_data.sources.tushare.tushare_config import TushareConfig

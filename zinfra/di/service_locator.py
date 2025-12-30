@@ -94,7 +94,7 @@ class ServiceLocator:
             是否已注册
         """
         if hasattr(self._container, "is_registered"):
-            return self._container.is_registered(service_type, name)  # type: ignore[call-arg,attr-defined]
+            return self._container.is_registered(service_type, name)
         return False
 
     def get_cached(self, service_type: type[T], name: str | None = None) -> T:

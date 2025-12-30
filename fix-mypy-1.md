@@ -2,6 +2,16 @@
 
 ## Progress Log (append-only; mirrors "进展日志")
 
+- 2025-12-30 (Batch43: contract + typing + test alignment)
+  - Typing: `news/loaders/eastmoney_news_loader.py`, `zui/services/unified_status_query_service.py`, `strategies/double_layer_arbitration.py`, `zinfra/di/service_locator.py`
+  - Contract: `zservices/data/gap_analysis_service.py` adds `get_calendar_service()` legacy shim for healthcheck/tests monkeypatch surface
+  - Tests: align to current SSOT semantics
+    - `tests/core/test_app_config.py`: AppConfig uses shared DI container singleton
+    - `tests/strategies/moe/test_integration.py`: align expert prediction to `IExpertModel.predict(features)` contract
+    - `tests/trad_data/sources/tushare/test_fund_data_processors.py`: patch heavy-mixin import surface
+    - `tests/ui/services/test_shared_resources.py` + `tests/ui/pages/test_background_service_page.py`: UI shared resources and background service page expectations
+  - UI: `zui/pages/stock_pool_stats_page.py` adds read-only context/filters explanation (debuggability)
+
 - 2025-12-30 (Batch42: P0/P1 cleanup)
   - P0: removed mypy `unused-ignore` (83 hits / 44 files). Tool: `tools/dev/fix_unused_ignores.py`
   - P1: fixed `strategies/strategy_evaluator_selector.py`, `strategies/opponent_analyzer.py`, `scripts/download_real_data_single_mode.py`, `trad_data/stock_pool_manager.py`, `docker_data/data/data_interface.py`, `config/time_window_config.py`

@@ -10,7 +10,7 @@
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Callable
 
 # 向后兼容导入
 from share.types import DataSource
@@ -52,9 +52,9 @@ class QueryResult:
     error_message: str | None = None
     data_source: DataSource | None = None
     cached: bool = False
-    timestamp: float = None
+    timestamp: float | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.timestamp is None:
             self.timestamp = time.time()
 
@@ -86,10 +86,10 @@ class UnifiedStatusQueryService:
         self._cache_timestamps: dict[str, float] = {}
 
         # 数据源适配器
-        self._data_source_adapters: dict[DataSource, callable] = {}
+        self._data_source_adapters: dict[DataSource, Callable[..., Any]] = {}
 
         # 查询处理器
-        self._query_handlers: dict[QueryType, callable] = {}
+        self._query_handlers: dict[QueryType, Callable[..., Any]] = {}
 
         # 指标统计
         self._metrics = {
@@ -287,7 +287,7 @@ class UnifiedStatusQueryService:
     def register_data_source_adapter(
         self,
         data_source: DataSource,
-        adapter: callable,
+        adapter: Callable[..., Any],
     ) -> None:
         """注册数据源适配器
 
@@ -302,7 +302,7 @@ class UnifiedStatusQueryService:
     def register_query_handler(
         self,
         query_type: QueryType,
-        handler: callable,
+        handler: Callable[..., Any],
     ) -> None:
         """注册查询处理器
 

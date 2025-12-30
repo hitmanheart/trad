@@ -164,6 +164,36 @@ class StockPoolStatsPage(BasePage):
         st.subheader("候选集合预览（合并去重）")
         st.dataframe(pd.DataFrame({"symbol": merged[:200]}), use_container_width=True)
 
+    def _get_stock_pool_context(self) -> dict[str, Any]:
+        ctx: dict[str, Any] = {}
+        try:
+            from config.unified_config_v2 import get_data_source_config
+
+            dsc = get_data_source_config()
+            source_priority = getattr(dsc, "source_priority", None)
+            if isinstance(source_priority, dict):
+                ctx["stock_basic_sources"] = list(source_priority.get("stock_basic") or [])
+        except Exception:
+            pass
+
+        try:
+            from trad_data.stock_pool_factory import get_configured_stock_pool_manager
+
+            spm = get_configured_stock_pool_manager()
+            if hasattr(spm, "is_initialized") and not spm.is_initialized:
+                spm.initialize()
+
+            cfg = getattr(spm, "config", None)
+            if not isinstance(cfg, dict):
+                cfg = getattr(spm, "_config", {})
+
+            if isinstance(cfg, dict):
+                ctx["stock_pool_config"] = dict(cfg.get("stock_pool") or {})
+        except Exception:
+            pass
+
+        return ctx
+
     def render_content(self) -> None:
         st.markdown("---")
         st.subheader("基础股票池（Universe）")
@@ -174,12 +204,54 @@ class StockPoolStatsPage(BasePage):
         with col2:
             st.caption("口径：Universe ≠ 已下载行情集合；本页仅展示真实数据。")
 
-        with st.expander("口径说明（避免误读）", expanded=False):
-            st.markdown(
-                "- **Universe/基础股票池**：系统用于选股与交易逻辑的基础标的候选集合。\n"
-                "- **不等于**：本地已下载行情数据的股票集合。\n"
-                "- 若要展示“已下载覆盖率”，必须基于可审计的 SSOT/manifest；否则本页不会猜测。"
-            )
+        st.markdown("### 口径说明（避免误读）")
+        st.markdown(
+            "- **Universe/基础股票池**：系统用于选股与交易逻辑的基础标的候选集合。\n"
+            "- **不等于**：本地已下载行情数据的股票集合。\n"
+            "- 若要展示“已下载覆盖率”，必须基于可审计的 SSOT/manifest；否则本页不会猜测。"
+        )
+
+        st.markdown("### 来源与筛选规则")
+        ctx = self._get_stock_pool_context()
+        sp_cfg = ctx.get("stock_pool_config") if isinstance(ctx.get("stock_pool_config"), dict) else {}
+        sources = ctx.get("stock_basic_sources") if isinstance(ctx.get("stock_basic_sources"), list) else []
+
+        if sources:
+            st.markdown("- **基础标的信息数据源优先级**：")
+            st.write([str(x) for x in sources])
+        else:
+            st.markdown("- **基础标的信息数据源优先级**：未知（未读取到 source_priority 配置）")
+
+        st.markdown("- **本页使用的构建模式**：轻量级（`lightweight=True`）")
+
+        st.markdown("- **轻量级模式当前会生效的过滤**：")
+        st.markdown(
+            "  - ST/*ST：`st_threshold=True` 时生效（优先使用 `is_st==0`；缺字段则按 `name` 包含 ST/*ST 推断）\n"
+            "  - 退市风险：`delisting_risk=True` 且存在 `delist_date` 字段时生效（仅保留 `delist_date` 为空的标的）"
+        )
+
+        st.markdown("- **完整模式（`lightweight=False`）额外可启用的过滤（本页不执行，仅说明）**：")
+        st.markdown(
+            "  - 连续亏损：`loss_threshold`（需要财务数据）\n"
+            "  - 流通市值：`float_cap_threshold`（单位：亿，需要市值数据）\n"
+            "  - 日均成交额：`avg_volume_threshold`（单位：万元，需要近 60 天日线）\n"
+            "  - 最新股价：`price_threshold`（单位：元，需要最新价格）"
+        )
+
+        if sp_cfg:
+            key_order = [
+                "st_threshold",
+                "loss_threshold",
+                "float_cap_threshold",
+                "avg_volume_threshold",
+                "price_threshold",
+                "delisting_risk",
+                "update_frequency",
+            ]
+            shown = {k: sp_cfg.get(k) for k in key_order if k in sp_cfg}
+            st.markdown("- **当前 stock_pool 配置（只读）**：`" + str(shown) + "`")
+        else:
+            st.markdown("- **当前 stock_pool 配置（只读）**：未知（未读取到 StockPoolManager.config）")
 
         df = self._get_stock_pool_df(force_refresh=force_refresh)
         if df is None or getattr(df, "empty", True):

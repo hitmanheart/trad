@@ -24,6 +24,8 @@ from .gap_analysis.defaults import (
 from .gap_analysis.service import GapAnalysisService
 from .gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
 
+import zservices.trading.calendar_service as _calendar_service
+
 
 def calculate_date_range(
     data_type: Any,
@@ -55,6 +57,11 @@ def get_gap_analysis_service() -> GapAnalysisService:
     return service
 
 
+def get_calendar_service():  # type: ignore[no-untyped-def]
+    """Legacy shim：转发到交易日历服务（供健康检查/测试 monkeypatch 使用）。"""
+    return _calendar_service.get_calendar_service()
+
+
 __all__ = [
     "DEFAULT_ESTIMATION_PARAMS",
     "DEFAULT_GATE_THRESHOLDS",
@@ -65,6 +72,7 @@ __all__ = [
     "GapInfo",
     "audit_logger",
     "calculate_date_range",
+    "get_calendar_service",
     "get_gap_analysis_service",
     "_clone_default_estimation_params",
     "_clone_default_gate_thresholds",

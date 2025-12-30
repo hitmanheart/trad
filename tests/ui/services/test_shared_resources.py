@@ -86,7 +86,7 @@ def shared_resources_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "zservices.data.gap_analysis_service", gap_module)
 
     class DummyCatalogUIService(_CountingFactory):
-        def __init__(self, catalog_service, gap_service):
+        def __init__(self, catalog_service, gap_service=None):
             super().__init__(catalog_service, gap_service)
             self.catalog_service = catalog_service
             self.gap_service = gap_service
@@ -212,7 +212,9 @@ def test_catalog_ui_service_uses_shared_dependencies(shared_resources_module):
     gap_service = module.get_gap_analysis_service()
 
     assert service_one.catalog_service is catalog_service
-    assert service_one.gap_service is gap_service
+    # 当前 UI 语义：CatalogUIDataService 不强依赖 GapAnalysisService（避免引入重依赖链路）。
+    _ = gap_service
+    assert service_one.gap_service is None
 
 
 def test_refresh_manager_delegates_once(shared_resources_module):

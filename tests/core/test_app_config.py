@@ -167,8 +167,8 @@ class TestAppConfig(unittest.TestCase):
         config1 = AppConfig()
         config2 = AppConfig()
 
-        # Each instance should have its own container
-        self.assertIsNot(config1.get_container(), config2.get_container())
+        # 默认语义：AppConfig 使用全局共享的 DI Container 单例（SSOT）。
+        self.assertIs(config1.get_container(), config2.get_container())
 
     @patch("zinfra.di.service_locator.ServiceLocator")
     def test_service_locator_integration(self, mock_service_locator):

@@ -41,7 +41,7 @@ class DoubleLayerArbitrator:
         self.risk_manager = risk_manager
         self.rebalance_policy = rebalance_policy
         self.planner = planner
-        self.arbitration_history = []
+        self.arbitration_history: list[dict[str, Any]] = []
         self.gating_rules = self._load_gating_rules(gating_rules_path)
 
     def _load_gating_rules(self, path: str) -> dict[str, Any]:
