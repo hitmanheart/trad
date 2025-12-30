@@ -13,10 +13,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # P0: 释放 GitHub Runner 磁盘空间，避免 actions-runner 写诊断日志时因磁盘满而崩溃
+      # 说明：本项目的 docker build + pytest/cov + mutmut 容易占满 runner 磁盘。
+      - name: Free disk space (runner)
+        run: |
+          set -eux
+          df -h || true
+          # 移除常见大体积预装组件（与本项目无关）
+          sudo rm -rf /usr/share/dotnet || true
+          sudo rm -rf /usr/local/lib/android || true
+          sudo rm -rf /opt/ghc || true
+          sudo apt-get clean || true
+          # 清理 docker 缓存/悬挂镜像（避免 build 时爆盘）
+          docker system prune -af --volumes || true
+          docker builder prune -af || true
+          df -h || true
+
       - name: Build & start services
         run: |
           docker compose build
-          docker compose up -d
+          docker compose up -d --no-build
         env:
           PYTHONDONTWRITEBYTECODE: 1
 
@@ -102,3 +118,13 @@ jobs:
           else:
               print("⚠️ 无法解析变异测试结果")
           PY'
+
+      # P2: 测试后主动回收 docker 空间，降低后续 job/step 在同一 runner 上爆盘的概率
+      - name: Cleanup docker (runner)
+        if: always()
+        run: |
+          set -eux
+          docker compose down -v --remove-orphans || true
+          docker system prune -af --volumes || true
+          docker builder prune -af || true
+          df -h || true
