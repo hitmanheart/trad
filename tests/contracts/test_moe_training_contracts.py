@@ -341,23 +341,14 @@ class TestMoETrainingEngineIntegrationContracts:
         config = MoETrainingConfig(algorithm=TrainingAlgorithm.HYBRID)
         engine = MoETrainingEngine(config=config, trader_id="test")
 
-        # Mock initialize moe_coordinator to ensure save_model can execute
-        engine.moe_coordinator = Mock()
+        # Verify persistence integration (SSOT: UnifiedTrainingEngine.save_model returns bool)
+        mock_persistence = Mock()
+        mock_persistence.save_moe_coordinator.return_value = "test_path"
+        engine.persistence = mock_persistence
 
-        # Verify persistence extension integration
-        with patch(
-            "strategies.moe.moe_model_persistence_extension.get_moe_persistence_extension"
-        ) as mock_get:
-            mock_persistence = Mock()
-            mock_get.return_value = mock_persistence
-            mock_persistence.save_moe_coordinator.return_value = "test_path"
-
-            # Test save contract
-            result = engine.save_model("test_model")
-            assert result is not None, "save_model should return model path"
-
-            # Verify persistence method was called
-            mock_persistence.save_moe_coordinator.assert_called_once()
+        ok = engine.save_model(model_path="test_model")
+        assert ok is True, "save_model should return True on success"
+        mock_persistence.save_moe_coordinator.assert_called_once()
 
     def test_training_orchestrator_integration_contract(self):
         """Test training orchestrator integration contract"""

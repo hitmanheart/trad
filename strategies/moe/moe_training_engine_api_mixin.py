@@ -266,8 +266,27 @@ class MoETrainingEngineApiMixin:
             from . import moe_coordinator
 
             coordinator_cls = moe_coordinator.MoECoordinator
+            coordinator_config = (
+                dict(self.config.__dict__)
+                if hasattr(self.config, "__dict__")
+                else {}
+            )
+
+            # 兼容：MoECoordinator.config["mode"] 期望 MoEMode 的字符串值；
+            # 但 UnifiedTrainingEngine/TrainingConfig 使用 TrainingMode（如 "sl"）。
+            # 若发现不兼容，则回退到 MoE 的默认模式（full_moe），保持可用性。
+            try:
+                from .moe_coordinator import MoEMode
+
+                raw_mode = coordinator_config.get("mode")
+                allowed = {m.value for m in MoEMode}
+                if not isinstance(raw_mode, str) or raw_mode not in allowed:
+                    coordinator_config["mode"] = MoEMode.FULL_MOE.value
+            except Exception:
+                coordinator_config["mode"] = "full_moe"
+
             model = coordinator_cls(
-                config=self.config.__dict__ if hasattr(self.config, "__dict__") else {},
+                config=coordinator_config,
                 gating_network=self.gating_network,
                 experts=experts_dict,
                 enable_audit=True,

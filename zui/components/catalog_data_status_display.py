@@ -83,7 +83,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
             st.warning(
                 "catalog_ui_service 未注入：无法展示数据目录快照（不提供演示/模拟数据兜底）。"
             )
-            return {"status": "no_service"}
+            return {"status": "error", "error": "catalog_ui_service not injected"}
 
         model: dict[str, Any] = {}
         try:

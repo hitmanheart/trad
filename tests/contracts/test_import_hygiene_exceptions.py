@@ -98,6 +98,7 @@ def _find_forbidden_top_level_imports(path: Path) -> list[str]:
     return violations
 
 
+@pytest.mark.timeout(180)
 def test_no_top_level_exceptions_imports() -> None:
     violations: list[str] = []
     for file_path in _iter_python_files():

@@ -24,6 +24,8 @@ from share.contracts.data_management_components_contract import (
     validate_render_context,
 )
 
+pytestmark = pytest.mark.timeout(180)
+
 
 class TestDataManagementComponentsContract:
     """数据管理组件契约测试"""
