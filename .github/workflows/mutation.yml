@@ -1,0 +1,74 @@
+---
+name: Mutation Testing (mutmut)
+on:
+  workflow_dispatch: {}
+  schedule:
+    # 每天凌晨 02:30 UTC 跑一次（不阻断 PR 主流程）
+    - cron: "30 2 * * *"
+
+jobs:
+  mutmut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # 释放 runner 磁盘，避免 build/测试把磁盘打满导致 runner 崩溃
+      - name: Free disk space (runner)
+        run: |
+          set -eux
+          df -h || true
+          sudo rm -rf /usr/share/dotnet || true
+          sudo rm -rf /usr/local/lib/android || true
+          sudo rm -rf /opt/ghc || true
+          sudo apt-get clean || true
+          docker system prune -af --volumes || true
+          docker builder prune -af || true
+          df -h || true
+
+      - name: Build & start services
+        run: |
+          docker compose build
+          docker compose up -d --no-build
+        env:
+          PYTHONDONTWRITEBYTECODE: 1
+
+      - name: Mutation testing (mutmut)
+        run: |
+          docker compose exec -T app sh -lc \
+            'mutmut run --paths-to-mutate . \
+            --tests-dir tests \
+            --runner "pytest -q"'
+          docker compose exec -T app sh -lc \
+            'mutmut results'
+
+      - name: Enforce mutation test threshold
+        run: |
+          docker compose exec -T app sh -lc 'python - <<"PY"
+          import subprocess
+          result = subprocess.run(["mutmut", "results"], capture_output=True, text=True)
+          output = result.stdout
+          if "killed" in output and "survived" in output:
+              for line in output.splitlines():
+                  if "killed" in line and "survived" in line:
+                      parts = line.split()
+                      killed = int(parts[0])
+                      survived = int(parts[2])
+                      total = killed + survived
+                      kill_rate = killed / total if total > 0 else 0
+                      print(f"变异测试击杀率: {kill_rate:.2%} ({killed}/{total})")
+                      assert kill_rate >= 0.60, f"变异测试击杀率 {kill_rate:.2%} < 60%"
+                      print("✅ 变异测试击杀率达标")
+                      break
+          else:
+              raise SystemExit("无法解析 mutmut results 输出")
+          PY'
+
+      - name: Cleanup docker (runner)
+        if: always()
+        run: |
+          set -eux
+          docker compose down -v --remove-orphans || true
+          docker system prune -af --volumes || true
+          docker builder prune -af || true
+          df -h || true

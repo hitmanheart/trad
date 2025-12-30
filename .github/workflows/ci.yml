@@ -86,39 +86,6 @@ jobs:
         run: |
           docker compose exec -T app sh -lc "import-linter || true"
 
-      - name: Mutation testing (smoke)
-        run: |
-          docker compose exec -T app sh -lc \
-            'mutmut run --paths-to-mutate . \
-            --tests-dir tests \
-            --runner "pytest -q" || true'
-          docker compose exec -T app sh -lc \
-            'mutmut results'
-      - name: Enforce mutation test threshold
-        run: |
-          docker compose exec -T app sh -lc 'python - <<"PY"
-          import subprocess
-          result = subprocess.run(["mutmut", "results"],
-                                  capture_output=True, text=True)
-          output = result.stdout
-          # 解析击杀率
-          if "killed" in output and "survived" in output:
-              lines = output.split("\n")
-              for line in lines:
-                  if "killed" in line and "survived" in line:
-                      parts = line.split()
-                      killed = int(parts[0])
-                      survived = int(parts[2])
-                      total = killed + survived
-                      kill_rate = killed / total if total > 0 else 0
-                      print(f"变异测试击杀率: {kill_rate:.2%} ({killed}/{total})")
-                      assert kill_rate >= 0.60, f"变异测试击杀率 {kill_rate:.2%} < 60%"
-                      print("✅ 变异测试击杀率达标")
-                      break
-          else:
-              print("⚠️ 无法解析变异测试结果")
-          PY'
-
       # P2: 测试后主动回收 docker 空间，降低后续 job/step 在同一 runner 上爆盘的概率
       - name: Cleanup docker (runner)
         if: always()
