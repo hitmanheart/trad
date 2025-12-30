@@ -164,7 +164,7 @@
 
 ### 阶段0：设计固化（必须先完成）
 
-- [ ] 更新 `DESIGN.md`：明确 TradeGate v1 的“preview → governed artifacts → enforce”渐进启用纪律与默认策略（不改行为）。
+- [x] 更新 `DESIGN.md`：明确 TradeGate v1 的“preview → governed artifacts → enforce”渐进启用纪律与默认策略（不改行为），并固化“信号/计划”统一入口与 shim 纪律。
 - [ ] 新增/更新相关架构文档（可选）：给出 TradeGate 与 Planner/策略内部 guard 的边界定义。
 - 验收：
   - 文档评审通过（本阶段无代码变更）。
@@ -173,19 +173,19 @@
 
 ### 阶段1：清除闭环阻塞（Gate 改造的前置依赖）
 
-- [ ] 修复 `SIGNAL_GENERATION` 的硬依赖缺失：
+- [x] 修复 `SIGNAL_GENERATION` 的硬依赖缺失：
   - 决定：以“统一信号生成服务”为长期唯一入口，避免 scheduler 直接 hard import 某个 `strategies/*` 文件。
   - 实施落点（后续编码按此落地）：
     - canonical：`zservices/trading/signal_generation_service.py`（统一入口，契约先写入 `DESIGN.md`）
     - migration shim：`strategies/opponent_signal_generator.py`（仅委托/重导出，禁止新增业务规则、禁止吞错）
     - 迁移：`zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py` 从导入 shim 迁移为直接调用 canonical（保留 shim 作为兼容窗口并记录移除期）
-- [ ] 修复 `TRADER_PLAN_EXPORT` 的硬依赖缺失：
+- [x] 修复 `TRADER_PLAN_EXPORT` 的硬依赖缺失：
   - 决定：把“计划生成”下沉为 `zservices` 的稳定入口，`scripts` 仅保留为 shim/CLI（避免 `zservices` 反向依赖 `scripts.*`）。
   - 实施落点（后续编码按此落地）：
     - canonical：`zservices/trading/trading_plan_generation_service.py`（提供 `generate_trading_plan_for_date`）
     - migration shim：`scripts/ai/generate_trading_plan_from_trader.py`（只 re-export/委托到 canonical）
     - 迁移：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py` 改为 import canonical，不再 import `scripts.*`
-- [ ] 更新冒烟验证脚本覆盖真实 DAG：
+- [x] 更新冒烟验证脚本覆盖真实 DAG：
   - `tools/pytest/testing/smoke_daily_workflow.py` 当前 required_types 未包含 `TRADER_PLAN_EXPORT`，与实际 DAG 不一致。
 - 验收（建议命令，后续实施时执行）：
   - `docker compose exec -T app sh -lc "cd /app && python tools/pytest/testing/smoke_daily_workflow.py"`
@@ -235,4 +235,5 @@
 
 - [x] 完成对 TradeGate/选股/信号/计划链路的全局调研与证据定位（本文件“现状调研”章节）。
 - [x] 明确“TradeGate 固定 PASS”的定性：设计上允许、业务上需要演进修复。
-- [ ] 后续实施：按“分阶段实施计划”逐项落地（从阶段0开始）。
+- [x] 阶段0/阶段1：已落地（DESIGN 约束固化 + 闭环硬依赖缺失修复）。
+- [ ] 阶段2+：按“分阶段实施计划”逐项落地（从 TradeGate v1 preview 开始）。

@@ -184,9 +184,8 @@ class MoECoordinator:
 
         # 初始化组件
         self.gating_network = gating_network or create_gating_network(self.config.get("gating", {}))
-        self.experts: dict[str, BaseExpert | IExpertModel] = cast(
-            dict[str, BaseExpert | IExpertModel],
-            experts or create_expert_ensemble(self.config.get("experts", {})),
+        self.experts: dict[str, BaseExpert | IExpertModel] = experts or create_expert_ensemble(
+            self.config.get("experts", {}),
         )
 
         # 运行模式
@@ -1053,10 +1052,6 @@ def run_moe_ab_test(
         coordinator = create_moe_coordinator()
 
     if test_modes is None:
-        test_modes = [
-            cast(MoEMode, MoEMode.FULL_MOE),
-            cast(MoEMode, MoEMode.ENSEMBLE),
-            cast(MoEMode, MoEMode.ADAPTIVE),
-        ]
+        test_modes = [MoEMode.FULL_MOE, MoEMode.ENSEMBLE, MoEMode.ADAPTIVE]
 
     return coordinator.run_ab_test(market_data, market_env, stock_features, test_modes, trace_id)

@@ -88,7 +88,7 @@ def _run_cmd(cmd: list[str], *, cwd: Path, timeout_s: float | None = None) -> di
         }
     except subprocess.TimeoutExpired as e:
         ended = time.time()
-        stderr = e.stderr or ""
+        stderr = str(e.stderr or "")
         if stderr:
             stderr = f"{stderr}\n[timeout] exceeded {timeout_s}s"
         else:
@@ -430,7 +430,7 @@ def _build_improvement(
         "action_items": [],
     }
 
-    violations = []
+    violations: list[dict[str, Any]] = []
     if arch_report:
         violations = (arch_report.get("import_linter", {}) or {}).get("violations", []) or []
 

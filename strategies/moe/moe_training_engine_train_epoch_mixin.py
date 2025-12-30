@@ -238,7 +238,7 @@ class MoETrainingEngineTrainEpochMixin:
         # 设置评估模式
         if not hasattr(self, "gating_network") or self.gating_network is None:
             raise RuntimeError("gating_network 未初始化，无法进行联合验证")
-        gating_network = cast(GatingNetwork, self.gating_network)
+        gating_network = self.gating_network
         gating_network.eval()
         for expert in self.expert_models.values():
             expert.eval()
