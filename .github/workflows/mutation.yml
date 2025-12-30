@@ -3,8 +3,8 @@ name: Mutation Testing (mutmut)
 on:
   workflow_dispatch: {}
   schedule:
-    # 每天凌晨 02:30 UTC 跑一次（不阻断 PR 主流程）
-    - cron: "30 2 * * *"
+    # 每周一 02:30 UTC 跑一次（不阻断 PR 主流程）
+    - cron: "30 2 * * 1"
 
 jobs:
   mutmut:
