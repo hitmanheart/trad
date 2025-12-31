@@ -176,19 +176,32 @@ class DataUpdateSchedulerSelectionMixin:
         *,
         output_dir: str,
         filename_base: str,
+        as_of_date: str,
         gov_grade: str | None,
         gov_cap: float | None,
-    ) -> tuple[str, str | None]:
+    ) -> tuple[str, str | None, str, str | None]:
         output_path = os.path.join(output_dir, f"{filename_base}.csv")
         df.to_csv(output_path, index=False, encoding="utf-8")
 
+        # 写入带日期的历史快照，支撑离线对照/回放（不影响默认消费者路径）
+        history_dir = os.path.join(output_dir, "signals_history")
+        os.makedirs(history_dir, exist_ok=True)
+        output_history_path = os.path.join(history_dir, f"{as_of_date}_{filename_base}.csv")
+        df.to_csv(output_history_path, index=False, encoding="utf-8")
+
         governed_output_path: str | None = None
+        governed_history_path: str | None = None
         if gov_grade is not None and gov_cap is not None and "position_size" in df.columns:
             governed_df = df.copy()
             governed_df["position_size_governed"] = governed_df["position_size"] * gov_cap
             governed_output_path = os.path.join(output_dir, f"{filename_base}_governed.csv")
             governed_df.to_csv(governed_output_path, index=False, encoding="utf-8")
-        return output_path, governed_output_path
+            governed_history_path = os.path.join(
+                history_dir,
+                f"{as_of_date}_{filename_base}_governed.csv",
+            )
+            governed_df.to_csv(governed_history_path, index=False, encoding="utf-8")
+        return output_path, governed_output_path, output_history_path, governed_history_path
 
     def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行交易信号生成任务。
@@ -285,10 +298,11 @@ class DataUpdateSchedulerSelectionMixin:
                 gov_cap = None
 
             # 1) 兼容旧路径：写入聚合信号文件（默认消费者继续读取该文件）
-            output_path, governed_output_path = self._write_signal_files(
+            output_path, governed_output_path, output_history_path, governed_history_path = self._write_signal_files(
                 signals_df,
                 output_dir=output_dir,
                 filename_base=base_name,
+                as_of_date=as_of_date,
                 gov_grade=gov_grade,
                 gov_cap=gov_cap,
             )
@@ -305,20 +319,29 @@ class DataUpdateSchedulerSelectionMixin:
                     )
                     if df.empty:
                         continue
-                    per_path, per_governed = self._write_signal_files(
+                    (
+                        per_path,
+                        per_governed,
+                        per_history_path,
+                        per_governed_history_path,
+                    ) = self._write_signal_files(
                         df,
                         output_dir=output_dir,
                         filename_base=f"{base_name}_{tr_type}",
+                        as_of_date=as_of_date,
                         gov_grade=gov_grade,
                         gov_cap=gov_cap,
                     )
                     per_meta = {
                         "generated": True,
                         "output_path": per_path,
+                        "output_history_path": per_history_path,
                         "signal_count": int(len(df)),
                     }
                     if per_governed is not None:
                         per_meta["governed_output_path"] = per_governed
+                    if per_governed_history_path is not None:
+                        per_meta["governed_output_history_path"] = per_governed_history_path
                     if per_governed is not None and gov_grade is not None and gov_cap is not None:
                         per_meta["governance"] = {
                             "grade": str(gov_grade),
@@ -330,6 +353,7 @@ class DataUpdateSchedulerSelectionMixin:
             meta: dict[str, Any] = {
                 "generated": True,
                 "output_path": output_path,
+                "output_history_path": output_history_path,
                 "signal_count": int(len(signals_df)),
             }
             if governed_output_path is not None and gov_grade is not None and gov_cap is not None:
@@ -338,6 +362,10 @@ class DataUpdateSchedulerSelectionMixin:
                     "cap_factor": gov_cap,
                     "governed_output_path": governed_output_path,
                 }
+            if governed_history_path is not None:
+                meta.setdefault("governance", {})
+                if isinstance(meta["governance"], dict):
+                    meta["governance"]["governed_output_history_path"] = governed_history_path
             if signal_by_trader:
                 meta["signal_generation_by_trader"] = signal_by_trader
 
@@ -373,8 +401,12 @@ class DataUpdateSchedulerSelectionMixin:
                     "max_abs_position_size": max_abs_position,
                     "artifacts": {
                         "signals_csv": str(output_path),
+                        "signals_csv_history": str(output_history_path),
                         "signals_governed_csv": str(governed_output_path)
                         if governed_output_path is not None
+                        else None,
+                        "signals_governed_csv_history": str(governed_history_path)
+                        if governed_history_path is not None
                         else None,
                     },
                 }

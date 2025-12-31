@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -10,18 +10,30 @@ class StrategyEvaluator:
     """评估一个给定策略配置在历史数据上的表现，并提供多维度分析。"""
 
     def __init__(
-        self, backtesting_engine: BacktestEngine, fitness_weights: dict[str, dict[str, float]]
+        self,
+        backtesting_engine: BacktestEngine | None = None,
+        fitness_weights: dict[str, dict[str, float]] | dict[str, float] | None = None,
+        initial_capital: float | None = None,
+        **_kwargs: Any,
     ):
         """初始化评估器。
         :param backtesting_engine: 用于执行回测的引擎。
         :param fitness_weights: 一个字典，定义了不同交易员类型的适应度计算权重。
         """
-        if not backtesting_engine:
-            raise ValueError("Backtesting engine must be provided.")
+        if backtesting_engine is None:
+            backtesting_engine = BacktestEngine(config={"initial_capital": initial_capital} if initial_capital is not None else {})
         if not fitness_weights:
             raise ValueError("Fitness weights must be provided.")
+
+        normalized_weights: dict[str, dict[str, float]]
+        if all(isinstance(v, (int, float)) for v in fitness_weights.values()):
+            single = cast(dict[str, float], fitness_weights)
+            normalized_weights = {"default": {k: float(v) for k, v in single.items()}}
+        else:
+            normalized_weights = cast(dict[str, dict[str, float]], fitness_weights)
+
         self.backtesting_engine = backtesting_engine
-        self.fitness_weights = fitness_weights
+        self.fitness_weights = normalized_weights
 
         # 调试信息：打印构造函数中的fitness_weights
         fitness_keys = list(fitness_weights.keys())
@@ -33,7 +45,7 @@ class StrategyEvaluator:
         start_date: str,
         end_date: str,
         all_data: dict,
-        market_env_history: pd.DataFrame = None,
+        market_env_history: pd.DataFrame | None = None,
         population_phenotypes: list[dict[str, Any]] | None = None,
     ) -> dict:
         """执行回测并计算多维性能指标。
@@ -203,7 +215,7 @@ class StrategyEvaluator:
     def _calculate_contextual_performance(
         self,
         portfolio_history: pd.DataFrame,
-        market_env_history: pd.DataFrame,
+        market_env_history: pd.DataFrame | None,
     ) -> dict[str, Any]:
         """根据市场环境计算情境表现。"""
         if market_env_history is None or market_env_history.empty:
@@ -223,12 +235,12 @@ class StrategyEvaluator:
         )
         merged_data["environment"] = merged_data["environment"].ffill()
 
-        contextual_returns = {}
+        contextual_returns: dict[str, dict[str, Any]] = {}
         for env, group in merged_data.groupby("environment"):
             if len(group) > 1:
                 values = group["total_value"].values
                 contextual_total_return = (values[-1] / values[0]) - 1
-                contextual_returns[env] = {"total_return": contextual_total_return}
+                contextual_returns[str(env)] = {"total_return": contextual_total_return}
         return contextual_returns
 
     def _calculate_trader_fitness(
@@ -259,7 +271,7 @@ class StrategyEvaluator:
     def _get_strategy_phenotype(
         self,
         strategy_config: dict[str, Any],
-        portfolio_history: pd.DataFrame = None,
+        portfolio_history: pd.DataFrame | None = None,
     ) -> dict[str, Any]:
         """从策略配置和回测历史中提取表型特征。"""
         params = strategy_config.get("params", {})
@@ -306,7 +318,7 @@ class StrategyEvaluator:
                 distances.append(1.0)  # 不同则距离为1
 
         if distances:
-            return np.mean(distances)
+            return float(np.mean(distances))
         return 0.0
 
     def _get_default_evaluation(self) -> dict:

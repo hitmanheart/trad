@@ -7,7 +7,7 @@ from typing import Any
 
 from autogen.generated_strategy import GeneratedStrategy
 
-from .search_space import StrategySearchSpace
+from .search_space import StrategySearchSpace, get_default_search_space
 
 logger = logging.getLogger(__name__)
 
@@ -15,10 +15,12 @@ logger = logging.getLogger(__name__)
 class StrategyGenerator:
     """负责根据预定义的组件和规则，自动生成新的交易策略配置。"""
 
-    def __init__(self, search_space: StrategySearchSpace):
+    def __init__(self, search_space: StrategySearchSpace | None = None):
         """初始化生成器。
         :param search_space: 一个定义了策略生成搜索空间的 StrategySearchSpace 对象。
         """
+        if search_space is None:
+            search_space = get_default_search_space()
         self.search_space = self._convert_search_space(search_space)
 
     def _convert_search_space(self, search_space_obj: StrategySearchSpace) -> dict:
@@ -99,7 +101,7 @@ class StrategyGenerator:
             )
 
             indicators_config = []
-            indicator_map = {}
+            indicator_map: dict[str, list[str]] = {}
             for name in indicator_names_to_use:
                 indicator_data = self.search_space["indicators"][name]
                 instance_id = f"{name}_{secrets.token_hex(4)}"
@@ -296,7 +298,7 @@ class StrategyGenerator:
             return False
 
         # 获取可用指标
-        indicator_map = {}
+        indicator_map: dict[str, list[str]] = {}
         for ind in params.get("indicators", []):
             if ind["name"] not in indicator_map:
                 indicator_map[ind["name"]] = []
@@ -464,3 +466,7 @@ class StrategyGenerator:
                 f"变异操作失败，个体 {individual.strategy_id}，错误: {e}",
             )
             return individual
+
+
+# Backward-compatible alias (legacy scripts import EvolutionGenerator).
+EvolutionGenerator = StrategyGenerator

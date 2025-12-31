@@ -81,6 +81,16 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         )
         # 新增: 交易计划页面
         self._register_lazy_page("trading_plan", "zui.pages.page_renders", "render_trading_plan")
+        # 新增: 人工审核中心（聚合页 + 详情页通过内部跳转访问）
+        self._register_lazy_page(
+            "manual_review", "zui.pages.page_renders", "render_manual_review"
+        )
+        self._register_lazy_page(
+            "trade_gate_review", "zui.pages.page_renders", "render_trade_gate_review"
+        )
+        self._register_lazy_page(
+            "market_env_review", "zui.pages.page_renders", "render_market_env_review"
+        )
 
         logger.info("All pages registered with lazy loading")
 
@@ -258,6 +268,8 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "news_policy_training": {"title": "新闻/政策训练", "icon": "📰", "category": "训练"},
             "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "训练"},
             "evolution_monitoring": {"title": "进化监控", "icon": "🧬", "category": "训练"},
+            # 人工介入（只提示是否有待审核的新事件/新报告）
+            "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "系统工具"},
             # 系统工具
             "system_overview": {"title": "系统概览", "icon": "🖥️", "category": "系统工具"},
             "background_service": {"title": "后台服务", "icon": "⚙️", "category": "系统工具"},

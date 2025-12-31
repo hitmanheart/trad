@@ -50,7 +50,7 @@ _module_logger = logging.getLogger(__name__)
 class GapAnalysisMappingMixin:
     logger: logging.Logger = _module_logger
     universe_resolver: UniverseResolver | None
-    data_baseline_service: DataBaselineService
+    data_baseline_service: DataBaselineService | None
 
     def _resolve_target_symbols(
         self,
@@ -76,7 +76,10 @@ class GapAnalysisMappingMixin:
 
                 if hasattr(resolver, "get_symbols_by_type"):
                     return resolver.get_symbols_by_type(asset_type)
-                return resolver.get_universe(asset_type)
+                get_universe = getattr(resolver, "get_universe", None)
+                if callable(get_universe):
+                    return get_universe(asset_type)
+                raise BusinessLogicError("Target symbol resolution error: resolver method unavailable")
             except Exception as e:
                 self.logger.error(
                     f"获取全市场标的失败: {e}",
@@ -123,6 +126,8 @@ class GapAnalysisMappingMixin:
     def _get_data_baseline(self, data_type: GapDataType) -> DataBaseline | None:
         """获取数据基线"""
         try:
+            if self.data_baseline_service is None:
+                return None
             baseline_type = self._map_gap_to_baseline_type(data_type)
             return self.data_baseline_service.get_baseline(baseline_type)
         except Exception:

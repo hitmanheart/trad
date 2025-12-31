@@ -100,11 +100,11 @@ class MongoPersistenceAdapter(BaseAdapter):
 
         """
         try:
-            query = {"type": "monitoring"}
+            query: dict[str, Any] = {"type": "monitoring"}
 
             # 构建时间范围查询
             if start_time or end_time:
-                time_query = {}
+                time_query: dict[str, Any] = {}
                 if start_time:
                     time_query["$gte"] = datetime.fromisoformat(start_time)
                 if end_time:
@@ -136,7 +136,7 @@ class MongoPersistenceAdapter(BaseAdapter):
 
         """
         try:
-            query = {}
+            query: dict[str, Any] = {}
 
             if generation_id:
                 # 按generation_id查询
@@ -226,3 +226,7 @@ class MongoPersistenceAdapter(BaseAdapter):
             self.client.close()
         except Exception as e:
             raise PersistenceError(f"Failed to close MongoDB connection: {e}", e) from e
+
+
+# Backward-compatible alias (legacy scripts import MongoAdapter).
+MongoAdapter = MongoPersistenceAdapter

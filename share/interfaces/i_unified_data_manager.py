@@ -52,6 +52,10 @@ class IUnifiedDataManager(ABC):
         """
 
     @abstractmethod
+    def get_loader(self) -> Any:
+        """Compatibility helper: expose underlying data loader when present."""
+
+    @abstractmethod
     def load_equity_market_data(
         self,
         *,

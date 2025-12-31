@@ -130,6 +130,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `gate_version_id` 的版本推进/回退（代码发布级），以及
     - Git 提交回滚（默认 `git revert`）。
   - 任何会影响交易行为的 `gate_v*_enforce`，必须以“离线对照证据充分”为前置条件；否则视为违反进化边界。
+  - 离线对照证据的最小交付物（强约束）：
+    - 必须生成可回放的“离线对照报告”并落盘为 SSOT（例如 `runtime_data/trade_gate_offline_compare_last.json` + history）；
+    - 报告只用于“人工审核与发布级决策”，禁止自动切换/自动晋升/自动启用 enforce；
+    - Web/UI 只能做“提示与跳转 + 记录审核确认（ack）”，不得在 UI 内发明门禁规则或绕过发布级流程。
 - 实现边界（强约束）
   - canonical 实现必须位于 `zservices`（或更下层）且遵守分层合约；`scripts/*` 只允许作为 CLI / migration shim。
   - 禁止 `zservices/*` 反向依赖 `scripts/*`（否则会引入不可控的导入面与分层污染）。

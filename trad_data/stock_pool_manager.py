@@ -294,7 +294,17 @@ class StockPoolManager(UnifiedBaseManager):
 
         # 2. 排除连续亏损的股票（轻量级模式跳过）
         loss_threshold = stock_pool_config.get("loss_threshold", 0)
-        if not lightweight and loss_threshold > 0 and self.data_loader:
+        if (
+            (not lightweight)
+            and loss_threshold > 0
+            and self.data_loader
+            and not hasattr(self.data_loader, "get_financial_reports")
+        ):
+            # Skip loudly, do not spam per-symbol errors.
+            self.logger.info(
+                f"完整模式：跳过连续亏损筛选（data_loader missing get_financial_reports, years={loss_threshold}）"
+            )
+        elif not lightweight and loss_threshold > 0 and self.data_loader:
             self.logger.info(f"排除连续{loss_threshold}年亏损的股票")
             losing_stocks = []
             for symbol in filtered_stocks["symbol"]:
@@ -325,15 +335,30 @@ class StockPoolManager(UnifiedBaseManager):
         if not lightweight and float_cap_threshold > 0 and self.data_loader:
             self.logger.info(f"排除流通市值低于{float_cap_threshold}亿的股票")
             try:
-                market_cap_data = self.data_loader.get_market_cap(list(filtered_stocks["symbol"]))
+                market_cap_data = self.data_loader.get_market_cap(
+                    list(filtered_stocks["symbol"])
+                )
                 if not market_cap_data.empty:
-                    market_cap_data["circ_mv"] = (
-                        market_cap_data["circ_mv"] / 10000
-                    )  # 转换市值为亿元
+                    # Keep both raw (wan RMB) and derived (billion RMB) for downstream explainability.
+                    market_cap_data = market_cap_data.copy()
+                    market_cap_data["float_mv_wan"] = market_cap_data["circ_mv"]
+                    market_cap_data["float_mv_billion"] = market_cap_data["circ_mv"] / 10000
+
                     valid_stocks = market_cap_data[
-                        market_cap_data["circ_mv"] >= float_cap_threshold
+                        market_cap_data["float_mv_billion"] >= float_cap_threshold
                     ]["symbol"].tolist()
                     filtered_stocks = filtered_stocks[filtered_stocks["symbol"].isin(valid_stocks)]
+                    # Enrich pool with derived fields (real data, may be used by Layer-1 policies).
+                    try:
+                        filtered_stocks = filtered_stocks.merge(
+                            market_cap_data.loc[
+                                :, ["symbol", "float_mv_wan", "float_mv_billion"]
+                            ],
+                            on="symbol",
+                            how="left",
+                        )
+                    except Exception:
+                        pass
                     self.logger.info(f"排除小市值股票后: {len(filtered_stocks)}")
             except Exception as e:
                 self.logger.error(f"获取市值数据失败: {e}")
@@ -345,16 +370,65 @@ class StockPoolManager(UnifiedBaseManager):
         if not lightweight and avg_volume_threshold > 0 and self.data_loader:
             self.logger.info(f"排除日均成交额低于{avg_volume_threshold}万元的股票")
             low_volume_stocks = []
+            # Enrich metrics for downstream policies (real data only; missing -> NaN).
+            avg_amount_60d: dict[str, float] = {}
+            ret_20d: dict[str, float] = {}
+            vol_20d: dict[str, float] = {}
+            last_close: dict[str, float] = {}
             end_date = datetime.now().strftime("%Y%m%d")
             start_date = (datetime.now() - timedelta(days=60)).strftime("%Y%m%d")
             for symbol in filtered_stocks["symbol"]:
                 try:
                     daily_data = self.data_loader.get_daily_data(symbol, start_date, end_date)
-                    if not daily_data.empty and daily_data["amount"].mean() < avg_volume_threshold:
-                        low_volume_stocks.append(symbol)
+                    if daily_data is None or daily_data.empty:
+                        continue
+
+                    if "amount" in daily_data.columns:
+                        try:
+                            amt_mean = float(pd.to_numeric(daily_data["amount"], errors="coerce").mean())  # type: ignore[call-overload]
+                            if amt_mean == amt_mean:  # not NaN
+                                avg_amount_60d[str(symbol)] = amt_mean
+                        except Exception:
+                            pass
+
+                    if "close" in daily_data.columns:
+                        try:
+                            close_s = pd.to_numeric(daily_data["close"], errors="coerce").dropna()
+                            if not close_s.empty:
+                                last_close[str(symbol)] = float(close_s.iloc[-1])
+                                if len(close_s) >= 21:
+                                    base = float(close_s.iloc[-21])
+                                    if base:
+                                        ret_20d[str(symbol)] = float(close_s.iloc[-1] / base - 1.0)
+                                if len(close_s) >= 22:
+                                    r = close_s.pct_change().dropna()
+                                    if not r.empty:
+                                        vol_20d[str(symbol)] = float(r.tail(20).std())
+                        except Exception:
+                            pass
+
+                    if not daily_data.empty and "amount" in daily_data.columns:
+                        try:
+                            if float(pd.to_numeric(daily_data["amount"], errors="coerce").mean()) < avg_volume_threshold:  # type: ignore[call-overload]
+                                low_volume_stocks.append(symbol)
+                        except Exception:
+                            pass
                 except Exception as e:
                     self.logger.error(f"计算股票{symbol}日均成交额失败: {e}")
             filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(low_volume_stocks)]
+            # Attach metrics (best-effort; no fake defaults).
+            try:
+                filtered_stocks = filtered_stocks.copy()
+                if avg_amount_60d:
+                    filtered_stocks["avg_amount_60d"] = filtered_stocks["symbol"].map(avg_amount_60d)
+                if ret_20d:
+                    filtered_stocks["return_20d"] = filtered_stocks["symbol"].map(ret_20d)
+                if vol_20d:
+                    filtered_stocks["volatility_20d"] = filtered_stocks["symbol"].map(vol_20d)
+                if last_close and "close_latest" not in filtered_stocks.columns:
+                    filtered_stocks["close_latest"] = filtered_stocks["symbol"].map(last_close)
+            except Exception:
+                pass
             self.logger.info(f"排除低成交额股票后: {len(filtered_stocks)}")
         elif lightweight and avg_volume_threshold > 0:
             self.logger.info("轻量级模式：跳过成交额筛选（需要60天历史数据）")
@@ -373,6 +447,25 @@ class StockPoolManager(UnifiedBaseManager):
                     filtered_stocks = filtered_stocks[
                         ~filtered_stocks["symbol"].isin(low_price_stocks)
                     ]
+                    # Enrich pool with latest close for downstream explainability/policies.
+                    # Avoid merge suffixes (close_latest_x/close_latest_y).
+                    try:
+                        latest_prices = latest_prices.copy()
+                        latest_prices = latest_prices.rename(
+                            columns={"close": "close_latest"},
+                        )
+                        price_map = dict(
+                            zip(
+                                latest_prices["symbol"].astype(str).tolist(),
+                                latest_prices["close_latest"].tolist(),
+                            )
+                        )
+                        filtered_stocks = filtered_stocks.copy()
+                        filtered_stocks["close_latest"] = filtered_stocks["symbol"].astype(
+                            str,
+                        ).map(price_map)
+                    except Exception:
+                        pass
                     self.logger.info(f"排除低价股后: {len(filtered_stocks)}")
             except Exception as e:
                 self.logger.error(f"获取最新股价失败: {e}")
@@ -827,6 +920,85 @@ class StockPoolManager(UnifiedBaseManager):
                     cached_pool = self.cache.get(cache_key)
                     if cached_pool is not None and not cached_pool.empty:
                         self.stock_pool = cached_pool
+                        # Normalize legacy merge suffixes (close_latest_x/close_latest_y).
+                        if (not lightweight) and ("close_latest" not in self.stock_pool.columns):
+                            try:
+                                if ("close_latest_x" in self.stock_pool.columns) or (
+                                    "close_latest_y" in self.stock_pool.columns
+                                ):
+                                    self.stock_pool = self.stock_pool.copy()
+                                    x = (
+                                        self.stock_pool["close_latest_x"]
+                                        if "close_latest_x" in self.stock_pool.columns
+                                        else None
+                                    )
+                                    y = (
+                                        self.stock_pool["close_latest_y"]
+                                        if "close_latest_y" in self.stock_pool.columns
+                                        else None
+                                    )
+                                    if x is not None and y is not None:
+                                        self.stock_pool["close_latest"] = y.combine_first(x)
+                                    elif y is not None:
+                                        self.stock_pool["close_latest"] = y
+                                    elif x is not None:
+                                        self.stock_pool["close_latest"] = x
+                                    self.stock_pool = self.stock_pool.drop(
+                                        columns=[c for c in ("close_latest_x", "close_latest_y") if c in self.stock_pool.columns],
+                                    )
+                            except Exception:
+                                pass
+
+                        # If cached full pool misses required enrichment fields (config-dependent),
+                        # rebuild once to avoid silent "full == lightweight" behavior.
+                        if not lightweight:
+                            stock_pool_cfg = self._config.get("stock_pool", {})
+                            required_cols: list[str] = []
+                            try:
+                                if float(stock_pool_cfg.get("float_cap_threshold", 0) or 0) > 0:
+                                    required_cols.append("float_mv_billion")
+                            except Exception:
+                                pass
+                            try:
+                                if float(stock_pool_cfg.get("avg_volume_threshold", 0) or 0) > 0:
+                                    required_cols.extend(
+                                        [
+                                            "avg_amount_60d",
+                                            "return_20d",
+                                            "volatility_20d",
+                                            "close_latest",
+                                        ]
+                                    )
+                            except Exception:
+                                pass
+                            try:
+                                if float(stock_pool_cfg.get("price_threshold", 0) or 0) > 0:
+                                    if "close_latest" not in required_cols:
+                                        required_cols.append("close_latest")
+                            except Exception:
+                                pass
+
+                            missing_cols = [c for c in required_cols if c not in self.stock_pool.columns]
+                            if missing_cols:
+                                try:
+                                    self.logger.info(
+                                        f"Cached full stock pool missing fields {missing_cols}; rebuilding full pool",
+                                    )
+                                except Exception:
+                                    pass
+                                self.stock_pool = pd.DataFrame()
+                                return self.build_stock_pool(lightweight=False)
+
+                        # Backward-compat: older full pool schema without enrich fields.
+                        if (not lightweight) and ("avg_amount_60d" not in self.stock_pool.columns):
+                            try:
+                                self.logger.info(
+                                    "Cached full stock pool missing enrichment fields; rebuilding full pool",
+                                )
+                            except Exception:
+                                pass
+                            self.stock_pool = pd.DataFrame()
+                            return self.build_stock_pool(lightweight=False)
                         mode_desc = "轻量级" if lightweight else "完整"
                         self.logger.info(
                             f"从缓存加载{mode_desc}股票池，包含{len(self.stock_pool)}只股票",

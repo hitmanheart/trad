@@ -1,0 +1,204 @@
+"""
+文件路径：zui/services/manual_review_data_service.py
+文件名：manual_review_data_service.py
+主要功能/职责：为 Web UI 提供“人工审核中心”的数据读取与状态判断（只读事实优先；需要时写入审核确认 ack）。
+
+说明：
+- 本模块不改变任何生产交易行为；仅聚合各域的“需要人工介入/建议复核”的落盘事实（SSOT）。
+- SSOT 以 runtime_data 下的 JSON 为准；ack 单独写入 runtime_data/manual_review_ack.json。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+RUNTIME_DIR = Path("runtime_data")
+
+# ---- TradeGate: 离线对照报告（对比 preview recommendation vs backtest/实际表现） ----
+TRADE_GATE_OFFLINE_COMPARE_LAST = RUNTIME_DIR / "trade_gate_offline_compare_last.json"
+
+# ---- MarketEnv: 自动回滚需要人工审批的事件（pending） ----
+MARKET_ENV_ROLLBACK_APPROVAL_LAST = RUNTIME_DIR / "market_env_auto_rollback_last.json"
+
+# ---- 审核确认（避免忘记人工介入） ----
+MANUAL_REVIEW_ACK_PATH = RUNTIME_DIR / "manual_review_ack.json"
+
+
+@dataclass(frozen=True)
+class ManualReviewItem:
+    item_id: str
+    title: str
+    status: str
+    severity: str  # info | warning | error
+    updated_at_utc: str | None
+    page_key: str
+    summary: str
+    detail_hint: str | None = None
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8")
+        obj = json.loads(raw) if raw.strip() else None
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _safe_mtime_iso(path: Path) -> str | None:
+    try:
+        if not path.exists():
+            return None
+        ts = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        return ts.replace(microsecond=0).isoformat()
+    except Exception:
+        return None
+
+
+def _load_ack() -> dict[str, Any]:
+    obj = _read_json(MANUAL_REVIEW_ACK_PATH) or {}
+    if not isinstance(obj, dict):
+        return {"version": 1, "ack": {}}
+    ack = obj.get("ack")
+    if not isinstance(ack, dict):
+        obj["ack"] = {}
+    obj.setdefault("version", 1)
+    return obj
+
+
+def is_acknowledged(*, item_id: str) -> bool:
+    payload = _load_ack()
+    ack = payload.get("ack")
+    return isinstance(ack, dict) and item_id in ack
+
+
+def acknowledge(*, item_id: str, note: str | None = None) -> bool:
+    try:
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        payload = _load_ack()
+        ack = payload.setdefault("ack", {})
+        if not isinstance(ack, dict):
+            payload["ack"] = {}
+            ack = payload["ack"]
+        ack[str(item_id)] = {"ack_at": _utc_now_iso(), "note": str(note or "")}
+        MANUAL_REVIEW_ACK_PATH.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return True
+    except Exception:
+        return False
+
+
+def list_pending_manual_reviews() -> list[ManualReviewItem]:
+    items: list[ManualReviewItem] = []
+
+    # 1) TradeGate 离线对照报告
+    tg = _read_json(TRADE_GATE_OFFLINE_COMPARE_LAST)
+    if tg is not None:
+        report_id = (
+            str(tg.get("run_id") or "").strip()
+            or str(tg.get("generated_at") or "").strip()
+            or "last"
+        )
+        item_id = f"trade_gate_offline_compare:{report_id}"
+        updated = str(tg.get("generated_at") or "").strip() or _safe_mtime_iso(TRADE_GATE_OFFLINE_COMPARE_LAST)
+        status = str(tg.get("review_status") or "pending").strip() or "pending"
+        summary = str(tg.get("summary") or "").strip()
+        if not summary:
+            summary = "存在新的离线对照报告（待人工审核）"
+        severity = "warning" if status.lower() in {"pending", "needs_review"} else "info"
+        items.append(
+            ManualReviewItem(
+                item_id=item_id,
+                title="TradeGate 离线对照报告",
+                status=status,
+                severity=severity,
+                updated_at_utc=updated,
+                page_key="trade_gate_review",
+                summary=summary,
+                detail_hint=str(TRADE_GATE_OFFLINE_COMPARE_LAST).replace("\\", "/"),
+            )
+        )
+
+    # 2) MarketEnv 回滚人工审批
+    me = _read_json(MARKET_ENV_ROLLBACK_APPROVAL_LAST)
+    if me is not None:
+        approval_status = str(me.get("approval_status") or "").lower().strip()
+        if approval_status == "pending":
+            event_id = str(me.get("event_id") or "last").strip() or "last"
+            item_id = f"market_env_rollback_approval:{event_id}"
+            updated = str(me.get("requested_at") or "").strip() or _safe_mtime_iso(MARKET_ENV_ROLLBACK_APPROVAL_LAST)
+            reason = str(me.get("reason") or "").strip()
+            summary = reason or "MarketEnv 自动回滚需要人工审批（pending）"
+            items.append(
+                ManualReviewItem(
+                    item_id=item_id,
+                    title="MarketEnv 回滚人工审批",
+                    status="pending",
+                    severity="error",
+                    updated_at_utc=updated,
+                    page_key="market_env_review",
+                    summary=summary,
+                    detail_hint=str(MARKET_ENV_ROLLBACK_APPROVAL_LAST).replace("\\", "/"),
+                )
+            )
+
+    # 只返回“待审核”；已 ack 的由 UI 决定是否隐藏（避免在数据未更新时误删提醒）
+    return items
+
+
+def list_optional_review_snapshots() -> list[ManualReviewItem]:
+    """列出“建议复核”的自动治理快照（不属于必须人工审批）。"""
+    items: list[ManualReviewItem] = []
+
+    # CandidateGeneration 治理快照（自动晋升/不影响生产选股链路）
+    cg_last = RUNTIME_DIR / "candidate_generation_governance_last.json"
+    cg = _read_json(cg_last)
+    if cg is not None:
+        as_of_date = str(cg.get("as_of_date") or "").strip()
+        item_id = f"candidate_generation_governance_last:{as_of_date or 'last'}"
+        items.append(
+            ManualReviewItem(
+                item_id=item_id,
+                title="CandidateGeneration 治理（建议复核）",
+                status="info",
+                severity="info",
+                updated_at_utc=str(cg.get("generated_at") or "").strip() or _safe_mtime_iso(cg_last),
+                page_key="system_introspection",
+                summary=str((cg.get("decision") or {}).get("reason") or "").strip()
+                or "最近一次 CandidateGeneration 治理快照",
+                detail_hint=str(cg_last).replace("\\", "/"),
+            )
+        )
+
+    # MoE Canary 治理快照（自动回滚 champion）
+    moe_last = RUNTIME_DIR / "moe_canary_last.json"
+    moe = _read_json(moe_last)
+    if moe is not None:
+        as_of_date = str(moe.get("as_of_date") or "").strip()
+        item_id = f"moe_canary_last:{as_of_date or 'last'}"
+        items.append(
+            ManualReviewItem(
+                item_id=item_id,
+                title="MoE Canary 治理（建议复核）",
+                status="info",
+                severity="info",
+                updated_at_utc=str(moe.get("generated_at") or "").strip() or _safe_mtime_iso(moe_last),
+                page_key="system_introspection",
+                summary=str(moe.get("decision") or "").strip() or "最近一次 MoE Canary 治理快照",
+                detail_hint=str(moe_last).replace("\\", "/"),
+            )
+        )
+
+    return items

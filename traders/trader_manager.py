@@ -19,15 +19,15 @@ class TraderManager:
     负责管理和协调不同类型的AI交易员，提供统一的接口来创建、配置和访问交易员实例。
     """
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any] | None = None):
         """初始化交易员管理器
 
         Args:
             config: 配置字典，包含交易员的配置信息
 
         """
-        self.config = config
-        self.traders: dict[str, StableTrader | TrendTrader | OpportunisticTrader] = {}
+        self.config = config or {}
+        self.traders: dict[str, Any] = {}
         self.logger = logger
 
         # 初始化默认交易员
@@ -99,7 +99,7 @@ class TraderManager:
     def get_trader(
         self,
         trader_name: str,
-    ) -> StableTrader | TrendTrader | OpportunisticTrader | None:
+    ) -> Any | None:
         """获取指定名称的交易员
 
         Args:

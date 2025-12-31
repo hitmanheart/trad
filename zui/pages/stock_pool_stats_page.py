@@ -249,6 +249,12 @@ class StockPoolStatsPage(BasePage):
         st.subheader("基础股票池（Universe）")
         st.caption("口径：Universe ≠ 已下载行情集合；本页仅展示真实数据。")
 
+        st.markdown("### 口径说明（面向业务）")
+        st.markdown(
+            "- **可参与选股（Universe）**：用于生成候选与信号的基础集合；口径由 stock_pool 过滤条件决定。\n"
+            "- **可实际下单交易**：在 Universe 基础上，还需要通过可交易性与风控（例如停牌/涨跌停/交易权限/资金与仓位/TradeGate 等）。"
+        )
+
         ctx = self._get_stock_pool_context()
         sp_cfg = ctx.get("stock_pool_config") if isinstance(ctx.get("stock_pool_config"), dict) else {}
         sources = ctx.get("stock_basic_sources") if isinstance(ctx.get("stock_basic_sources"), list) else []
@@ -393,13 +399,13 @@ class StockPoolStatsPage(BasePage):
             st.markdown("- **基础标的信息数据源优先级（stock_basic）**：未知（未读取到 source_priority 配置）")
 
         st.markdown("### 筛选条件")
-        with st.expander("轻量模式筛选条件", expanded=False):
+        with st.expander("轻量模式筛选条件", expanded=True):
             st.markdown(
                 "- ST/*ST：`st_threshold=True` 时生效（优先 `is_st==0`；缺字段则按 `name` 包含 ST/*ST 推断）\n"
                 "- 退市风险：`delisting_risk=True` 且存在 `delist_date` 字段时生效（仅保留 `delist_date` 为空的标的）"
             )
 
-        with st.expander("完整模式筛选条件", expanded=False):
+        with st.expander("完整模式筛选条件", expanded=True):
             st.markdown(
                 "- 轻量模式全部过滤 + 额外过滤（需要数据支持）：\n"
                 "  - 连续亏损：`loss_threshold`（需要财务数据）\n"

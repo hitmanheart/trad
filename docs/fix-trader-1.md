@@ -86,7 +86,8 @@
   - [x] 调度落盘：记录 universe_source/universe_count/universe_lightweight_mode，并在 CandidateGeneration diagnostics 里记录降级原因。
     - [x] 完整模式股票池：补齐 loader 接口（市值/最新价/日线成交额），确保完整模式不再等于轻量。
 - P1（能力恢复：trader-aware 候选池）
-  - [ ] 定义 TraderUniversePolicy（接口+默认实现），为不同 trader_type 提供不同候选生成规则。
+  - [x] 定义 TraderUniversePolicy（接口+默认实现），为不同 trader_type 提供不同候选生成规则。
   - [ ] CandidateGenerationConfigRegistry 扩展：支持 per-trader 策略参数（字段/阈值/权重）。
 - P2（治理与评估）
   - [ ] 为每个 trader_type 建立离线评估指标（胜率/收益回撤/换手/覆盖率），纳入 shadow-challenger 晋升逻辑。
+  - 说明：你明确倾向“先够用、别把 readiness gate 做复杂”，因此本轮按方案A先不落地晋升门禁；后续改为“每周一次离线生成评估报表”再决定是否引入晋升治理。

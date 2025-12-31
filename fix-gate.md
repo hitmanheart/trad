@@ -203,19 +203,21 @@
 
 ### 阶段2：TradeGate v1（preview）——输出证据，不改变行为
 
-- [ ] 扩展 `TradeGateService`：支持可选 `signals_summary`，输出 `gate_v1_preview` 的 evidence（不拦截）。
-- [ ] 在 `SIGNAL_GENERATION` 或计划生成前追加一次 gate 调用，落盘 `trade_gate_post_signal` facts（与现有 `trade_gate` 区分）。
-- [ ] 统一审计：所有 gate facts 必须包含 `trace_id`/`workflow_id`（若可得）以便串联回放。
+- [x] 扩展 `TradeGateService`：支持可选 `signals_summary`/`plan_summary`，输出 `gate_v1_preview` 的 evidence（不拦截）。
+- [x] 在 `SIGNAL_GENERATION` 追加 gate 调用，落盘 `trade_gate_post_signal` facts（与现有 `trade_gate` 区分）。
+- [x] 在 `TRADER_PLAN_EXPORT` 追加 gate 调用，落盘 `trade_gate_pre_execution` facts（最终 SSOT，不改变行为）。
+- [x] 统一审计：所有 gate facts 包含 `trace_id`/`workflow_id`（若可得）以便串联回放。
+- [x] 为信号 CSV 写入带日期的历史快照（`signals_history/`），确保离线对照可回放（不影响默认消费者路径）。
 - 验收：
   - Gate facts 可被回放读取（路径固定、格式稳定）。
   - 不影响现有交易行为（默认仍 PASS/或 trade_enabled=true）。
 
 ### 阶段3：治理产物（governed artifacts）——“可选消费”，不破坏默认消费者
 
-- [ ] 基于 gate evidence 产出 governed 信号/计划（例如 cap_factor 限仓、降频建议）：
+- [x] 基于 gate evidence 产出 governed 信号/计划（例如 cap_factor 限仓、降频建议）：
   - 保留原始产物不变；
   - governed 产物写入并行路径，并在 metadata 中标注。
-- [ ] 消费者切换策略（禁止运行时开关）：
+- [x] 消费者切换策略（禁止运行时开关）：
   - 默认消费者继续读取原始产物路径；
   - 切换到 governed 产物只能通过代码发布级变更（或 gate_version_id 版本演进），并记录对照验证命令与移除窗口。
 - 验收：
@@ -223,7 +225,8 @@
 
 ### 阶段4：小流量 enforce（真正改变行为）
 
-- [ ] enforce 不依赖“开关级回滚/回灌”（已在 DESIGN.md 固化为禁止项）。
+- [x] 实现 `gate_v1_enforce` 的最小拦截能力（代码已具备，但不在生产链路启用）。
+- [x] enforce 不依赖“开关级回滚/回灌”（已在 DESIGN.md 固化为禁止项）。
 - [ ] 启用策略（代码发布级）：
   - 通过 gate_version_id 从 gate_v1_governed_artifacts 推进到 gate_v1_enforce；
   - 严格要求离线对照证据充分，否则禁止推进。
@@ -237,7 +240,7 @@
 ## 高价值顺手优化（纳入计划，但不与 Gate 主线耦合）
 
 - [ ] 术语治理：把“数据门禁 GateDecision”与“交易门禁 TradeGateDecision”在文档与代码层显式区分（避免 grep 命中误判）。
-- [ ] 观测治理：为每日工作流产物（selection/signal/plan/gate）建立统一的 `runtime_data/*_history` 结构与索引（便于回放与对照）。
+- [x] 观测治理（第一步）：为信号与门禁事实建立 `*_history` 落盘（`signals_history/`、`trade_gate_*_history/`），便于回放与离线对照。
 - [ ] Fail-fast 治理：关键链路的导入缺失/依赖缺失必须被最小金丝雀捕获（避免运行到生产才发现）。
 
 ## 工作项状态（本文件生成时刻）
@@ -245,7 +248,9 @@
 - [x] 完成对 TradeGate/选股/信号/计划链路的全局调研与证据定位（本文件“现状调研”章节）。
 - [x] 明确“TradeGate 固定 PASS”的定性：设计上允许、业务上需要演进修复。
 - [x] 阶段0/阶段1：已落地（DESIGN 约束固化 + 闭环硬依赖缺失修复）。
-- [ ] 阶段2+：按“分阶段实施计划”逐项落地（从 TradeGate v1 preview 开始）。
+- [x] 阶段2：TradeGate v1 preview（A/B 两个证据点）已落地（不改变行为）。
+- [x] 阶段3：governed artifacts 并行产物已落地（不切换默认消费者）。
+- [ ] 阶段4：enforce 启用（行为变更）尚未推进（必须以离线对照证据充分为前置）。
 
 ## 职责边界与契约（无歧义，Contract-First）
 
@@ -258,8 +263,37 @@
 
 - A（中间证据点）：post-signal
   - 产物：
-untime_data/daily_signals/{workflow_id}_trade_gate_post_signal.json
+    - `runtime_data/daily_signals/{workflow_id}_trade_gate_post_signal.json`（latest）
+    - `runtime_data/daily_signals/trade_gate_post_signal_history/{as_of_date}_{workflow_id}_trade_gate_post_signal.json`（history）
+  - 相关信号产物（为离线对照提供“可回放输入”）：
+    - `runtime_data/daily_signals/{workflow_id}_signals.csv`（latest，默认消费者读取）
+    - `runtime_data/daily_signals/signals_history/{as_of_date}_{workflow_id}_signals.csv`（history，离线对照/回放使用）
   - 目的：把信号规模/暴露/治理建议（cap_factor）固化为可回放事实，供离线对照。
   - 约束：默认不改变交易行为（preview）。
 
-- B（最终 SSOT）：pre-execution（最终解释
+- B（最终 SSOT）：pre-execution（最终解释口径）
+  - 产物：
+    - `runtime_data/trade_gate_pre_execution.json`（latest）
+    - `runtime_data/trade_gate_pre_execution_history/{as_of_date}_{workflow_id}_trade_gate_pre_execution.json`（history）
+  - 内容要点：
+    - 包含 `plan_summary`（每个 Trader 计划状态/原因/订单数等）；
+    - 在 preview 阶段可给出 `recommendation`（例如建议 BLOCK），但不改变生产行为。
+
+- C（离线对照报告 SSOT）：offline compare（人工审核输入）
+  - 产物：
+    - `runtime_data/trade_gate_offline_compare_last.json`（latest）
+    - `runtime_data/trade_gate_offline_compare_history/{window_end}_{run_id}_trade_gate_offline_compare.json`（history）
+  - 生成方式（二选一，均不自动切换/不自动晋升）：
+    - Web: `人工审核中心` -> `TradeGate 审核详情` -> “生成/刷新离线对照报告”
+    - CLI:
+      - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-days 20"`
+  - 人工确认（避免忘记介入）：
+    - `runtime_data/manual_review_ack.json`（由 UI 写入 ack，不影响生产交易行为）
+
+## Web 人工审核（提示页 + 详情页）
+
+- 目标：把“需要人工决策/审核”的事项集中提示，降低遗漏概率（不在 UI 内做行为切换）。
+- 页面：
+  - `manual_review`：人工审核中心（聚合提示页）
+  - `trade_gate_review`：TradeGate 审核详情（离线对照报告 + ack）
+  - `market_env_review`：MarketEnv 回滚审批详情（pending 事件 + ack）

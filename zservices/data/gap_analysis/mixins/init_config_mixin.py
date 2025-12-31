@@ -33,6 +33,7 @@ from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 
 from zservices.data.data_baseline_service import (
     DataBaseline,
+    DataBaselineService,
     DataType as BaselineDataType,
     get_data_baseline_service,
 )
@@ -48,6 +49,12 @@ _module_logger = logging.getLogger(__name__)
 
 
 class GapAnalysisInitConfigMixin:
+    universe_resolver: UniverseResolver | None
+    data_baseline_service: DataBaselineService | None
+    data_consistency_manager: Any | None
+    cache_manager: Any | None
+    meta_factory: MetaManagerFactory
+
     def __init__(self, name: str = "GapAnalysisService", config: dict[str, Any] | None = None, **kwargs):
         """初始化缺口分析服务"""
         cast(Any, super()).__init__(name=name, config=config)
@@ -268,7 +275,7 @@ class GapAnalysisInitConfigMixin:
 
         for data_type in preload_types:
             try:
-                meta_manager = self.meta_factory.get_meta_manager(data_type.value)
+                meta_manager = self.meta_factory.get_manager(data_type.value)
                 if meta_manager:
                     # 强制刷新元数据，确保 symbol_index 已构建
                     metadata = meta_manager.get_metadata(force_refresh=True)

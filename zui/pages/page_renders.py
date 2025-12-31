@@ -139,3 +139,42 @@ def render_trading_plan() -> None:
 
     page = st.session_state[cache_key]
     page.render()
+
+
+def render_manual_review() -> None:
+    """渲染人工审核中心（提示聚合页）"""
+    from zui.pages.manual_review_page import ManualReviewPage
+
+    cache_key = "page_instance_manual_review"
+    if cache_key not in st.session_state:
+        logger.info("初始化人工审核中心页面实例")
+        st.session_state[cache_key] = ManualReviewPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
+def render_trade_gate_review() -> None:
+    """渲染 TradeGate 审核详情页（从人工审核中心跳转）"""
+    from zui.pages.trade_gate_review_page import TradeGateReviewPage
+
+    cache_key = "page_instance_trade_gate_review"
+    if cache_key not in st.session_state:
+        logger.info("初始化 TradeGate 审核详情页实例")
+        st.session_state[cache_key] = TradeGateReviewPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
+def render_market_env_review() -> None:
+    """渲染 MarketEnv 回滚审批详情页（从人工审核中心跳转）"""
+    from zui.pages.market_env_review_page import MarketEnvReviewPage
+
+    cache_key = "page_instance_market_env_review"
+    if cache_key not in st.session_state:
+        logger.info("初始化 MarketEnv 回滚审批详情页实例")
+        st.session_state[cache_key] = MarketEnvReviewPage()
+
+    page = st.session_state[cache_key]
+    page.render()

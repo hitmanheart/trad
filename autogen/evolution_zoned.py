@@ -30,6 +30,16 @@ class ZonedEvolutionResult:
     success: bool
     error_message: str | None = None
 
+    @property
+    def env_type(self) -> str:
+        """Backward-compatible alias for legacy scripts."""
+        return self.environment
+
+    @property
+    def strategies(self) -> list[dict[str, Any]]:
+        """Backward-compatible alias for legacy scripts expecting a strategy list."""
+        return [self.strategy_config] if self.strategy_config else []
+
 
 class ZonedEvolutionRunner:
     """分区进化执行器"""
@@ -38,6 +48,8 @@ class ZonedEvolutionRunner:
         self,
         partitioner: EnvironmentDataPartitioner | None = None,
         strategy_manager: StrategyManager | None = None,
+        *args: Any,
+        **kwargs: Any,
     ):
         """初始化分区进化执行器
         Args:
@@ -114,6 +126,23 @@ class ZonedEvolutionRunner:
         self.strategy_evaluator = StrategyEvaluator(
             backtesting_engine=backtest_engine,
             fitness_weights=fitness_weights,
+        )
+
+    def execute_zoned_evolution(
+        self,
+        data: pd.DataFrame,
+        symbol: str = "000001.SH",
+        max_generations: int = 50,
+        population_size: int = 30,
+        parallel: bool = True,
+    ) -> list[ZonedEvolutionResult]:
+        """Backward-compatible alias for legacy scripts."""
+        return self.run_zoned_evolution(
+            data=data,
+            symbol=symbol,
+            max_generations=max_generations,
+            population_size=population_size,
+            parallel=parallel,
         )
 
     def run_zoned_evolution(
@@ -267,10 +296,13 @@ class ZonedEvolutionRunner:
                 "environment": environment,
             }
             # 3. 注册策略
-            strategy_id = self.strategy_manager.register_strategy(
-                strategy_config,
-                environment=f"{environment}_expert",
-            )
+            register_strategy = getattr(self.strategy_manager, "register_strategy", None)
+            if callable(register_strategy):
+                strategy_id = str(
+                    register_strategy(strategy_config, environment=f"{environment}_expert"),
+                )
+            else:
+                strategy_id = f"{environment}_expert"
             # 4. 计算性能指标
             performance_metrics = self._evaluate_strategy(strategy_config, env_data, symbol)
             return ZonedEvolutionResult(

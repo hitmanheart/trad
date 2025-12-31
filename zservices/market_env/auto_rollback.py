@@ -598,6 +598,47 @@ class MarketEnvAutoRollback:
         # Record pending status
         event.approval_status = "pending"
 
+        # 落盘 SSOT: 让 Web UI / 运维可以看到“待人工审批”的真实事实（避免只在日志里）
+        try:
+            import json
+            import os
+
+            runtime_dir = os.path.join("runtime_data")
+            os.makedirs(runtime_dir, exist_ok=True)
+            last_path = os.path.join(runtime_dir, "market_env_auto_rollback_last.json")
+
+            hist_dir = os.path.join(runtime_dir, "market_env_auto_rollback_history")
+            os.makedirs(hist_dir, exist_ok=True)
+            triggered_date = event.triggered_at.date().isoformat()
+            hist_path = os.path.join(
+                hist_dir,
+                f"{triggered_date}_{event.event_id}_market_env_auto_rollback.json",
+            )
+
+            payload = {
+                "event_id": event.event_id,
+                "approval_status": event.approval_status,
+                "requested_at": datetime.now().replace(microsecond=0).isoformat(),
+                "trigger_type": event.trigger_type.value,
+                "status": event.status.value,
+                "current_version": event.current_version,
+                "target_version": event.target_version,
+                "trigger_data": dict(event.trigger_data or {}),
+                "triggered_by": event.triggered_by,
+            }
+            with open(last_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            with open(hist_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+        except Exception as exc:  # pragma: no cover - 观测增强兜底
+            logger.warning(
+                "Persisting market_env manual approval snapshot failed: %s",
+                exc,
+                exc_info=True,
+            )
+
         # Send alert
         if self.config.enable_alerts:
             self._send_rollback_alert(event, "approval_required")

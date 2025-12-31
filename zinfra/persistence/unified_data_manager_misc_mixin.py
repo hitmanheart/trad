@@ -103,6 +103,10 @@ class UnifiedDataManagerMiscMixin:
     _config: Any
     _custom_indicators: dict[str, Callable[..., Any]]
 
+    def get_loader(self) -> Any:
+        """Compatibility helper: return the underlying loader when available."""
+        return getattr(self, "data_loader", self)
+
     if TYPE_CHECKING:
         def load_stock_data(
             self,

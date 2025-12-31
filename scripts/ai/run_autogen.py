@@ -15,14 +15,12 @@ from dataclasses import asdict, is_dataclass
 from datetime import datetime
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 # 修复导入错误，使用正确的类名
-from autogen.evolution_zoned import ZonedEvolutionManager as ZonedEvolutionRunner
+from autogen.evolution_zoned import ZonedEvolutionRunner
 from config import get_config
 from traders.trader_manager import TraderManager
-from zinfra.config.mongo_settings import resolve_mongo_uri
 from zinfra.logging.log_config import get_logger
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 
@@ -73,56 +71,15 @@ async def main() -> None:
             market_data = pd.DataFrame()
 
         if market_data is None or market_data.empty:
-            logger.warning("⚠️  未找到市场数据，将使用模拟数据进行测试")
-            dates = pd.to_datetime(pd.date_range(start="2022-01-01", periods=500))
-            market_data = pd.DataFrame(
-                {
-                    "open": 100
-                    + pd.Series(range(len(dates))).cumsum() * 0.1
-                    + np.random.normal(0, 1, len(dates)),
-                    "high": 101
-                    + pd.Series(range(len(dates))).cumsum() * 0.1
-                    + np.random.normal(0, 1, len(dates)),
-                    "low": 99
-                    + pd.Series(range(len(dates))).cumsum() * 0.1
-                    + np.random.normal(0, 1, len(dates)),
-                    "close": 100
-                    + pd.Series(range(len(dates))).cumsum() * 0.1
-                    + np.random.normal(0, 1, len(dates)),
-                    "volume": np.random.randint(1000000, 10000000, len(dates)),
-                },
-                index=dates,
+            raise RuntimeError(
+                "未找到市场数据：本项目禁止使用模拟/假数据驱动 autogen 进化。"
+                "请先确保数据下载/落盘完成后再运行。",
             )
         logger.info(f"✅ 数据加载完成，共 {len(market_data)} 条记录")
 
-        # 3. 构建自动化生成框架的组件
-        # 修复导入错误，使用正确的模块路径
-        from autogen.evaluator import StrategyEvaluator as Evaluator
-        from autogen.generator import EvolutionGenerator as StrategyGenerator
+        # 3. 运行区域进化（本脚本仅跑真实数据链路，不构造额外组件/模拟数据）
 
-        # 构建一个组件
-        from autogen.monitor import EvolutionMonitor
-        from autogen.persistence.file_adapter import FileSystemAdapter
-        from autogen.persistence.mongo_adapter import MongoAdapter as MongoPersistenceAdapter
-
-        generator = StrategyGenerator()
-
-        fitness_weights = {
-            "trend": {"return": 0.4, "sharpe": 0.3, "max_drawdown": 0.2, "win_rate": 0.1},
-            "opportunistic": {"return": 0.3, "sharpe": 0.4, "max_drawdown": 0.2, "win_rate": 0.1},
-        }
-        # 修复类型错误：传入正确的参数类型
-        evaluator = Evaluator(initial_capital=1000000.0, fitness_weights=fitness_weights["trend"])
-        persistence = MongoPersistenceAdapter(
-            resolve_mongo_uri(default="mongodb://localhost:27017"),
-            "autogen_db",
-            "evolution_results",
-        )
-        # 创建监控适配器和监控器
-        monitor_adapter = FileSystemAdapter(base_path="autogen/output/monitoring")
-        monitor = EvolutionMonitor(adapter=monitor_adapter)
-
-        zoned_evolution_runner = ZonedEvolutionRunner(generator, evaluator, persistence, monitor)
+        zoned_evolution_runner = ZonedEvolutionRunner()
 
         # 4. 运行区域进化
         logger.info("🌱 正在运行区域进化...")

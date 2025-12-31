@@ -52,9 +52,9 @@ class GapAnalysisCacheMixin:
     if TYPE_CHECKING:
         from zinfra.persistence.cache_strategy_manager import ICacheManager
 
-        cache_manager: ICacheManager
+        cache_manager: ICacheManager | None
     else:
-        cache_manager: Any
+        cache_manager: Any | None
 
     meta_factory: MetaManagerFactory
 
@@ -66,20 +66,22 @@ class GapAnalysisCacheMixin:
         start_date: str | None,
         end_date: str | None,
         trace_id: str,
-    ) -> GapAnalysisResult | None:
-        """获取缓存结果"""
-        try:
-            cache_key = self._generate_cache_key(symbols, data_type, use_full_market, start_date, end_date)
-            cached_data = self.cache_manager.get(cache_key)
-            if cached_data:
-                # 重建GapAnalysisResult对象
-                gaps = [GapInfo(**gap_data) for gap_data in cached_data["gaps"]]
-                cached_data["gaps"] = gaps
-                cached_data["gate_decision"] = GateDecision(cached_data["gate_decision"])
-                return GapAnalysisResult(**cached_data)
-        except Exception as e:
-            self.logger.warning(f"缓存读取失败: {e}", extra={"trace_id": trace_id})
-        return None
+      ) -> GapAnalysisResult | None:
+          """获取缓存结果"""
+          try:
+              cache_manager = self.cache_manager
+              if cache_manager is None:
+                  return None
+              cache_key = self._generate_cache_key(symbols, data_type, use_full_market, start_date, end_date)
+              cached_data = cache_manager.get(cache_key)
+              if cached_data:
+                  gaps = [GapInfo(**gap_data) for gap_data in cached_data["gaps"]]
+                  cached_data["gaps"] = gaps
+                  cached_data["gate_decision"] = GateDecision(cached_data["gate_decision"])
+                  return GapAnalysisResult(**cached_data)
+          except Exception as e:
+              self.logger.warning(f"缓存读取失败: {e}", extra={"trace_id": trace_id})
+          return None
 
     def _cache_result(
         self,
@@ -90,16 +92,19 @@ class GapAnalysisCacheMixin:
         start_date: str | None,
         end_date: str | None,
         trace_id: str,
-    ) -> None:
-        """缓存结果"""
-        try:
-            cache_key = self._generate_cache_key(symbols, data_type, use_full_market, start_date, end_date)
-            # 序列化结果
-            cache_data = result.to_dict()
-            # 缓存1小时
-            self.cache_manager.set(cache_key, cache_data, ttl=3600)
-        except Exception as e:
-            self.logger.warning(f"缓存写入失败: {e}", extra={"trace_id": trace_id})
+      ) -> None:
+          """缓存结果"""
+          try:
+              cache_manager = self.cache_manager
+              if cache_manager is None:
+                  return
+              cache_key = self._generate_cache_key(symbols, data_type, use_full_market, start_date, end_date)
+              # 序列化结果
+              cache_data = result.to_dict()
+              # 缓存1小时
+              cache_manager.set(cache_key, cache_data, ttl=3600)
+          except Exception as e:
+              self.logger.warning(f"缓存写入失败: {e}", extra={"trace_id": trace_id})
 
     def _generate_metadata_integrity_cache_key(
         self,
@@ -130,9 +135,10 @@ class GapAnalysisCacheMixin:
 
         cache_key = self._generate_metadata_integrity_cache_key(symbols, data_type)
 
-        if not force_refresh and getattr(self, "cache_manager", None) is not None:
+        cache_manager = self.cache_manager
+        if not force_refresh and cache_manager is not None:
             try:
-                cached = self.cache_manager.get(cache_key)
+                cached = cache_manager.get(cache_key)
                 if isinstance(cached, dict):
                     cached = {**cached, "cache_used": True}
                     return cached
@@ -172,10 +178,11 @@ class GapAnalysisCacheMixin:
             self.logger.warning(f"元数据完整性检查失败: {e}", extra={"trace_id": trace_id})
             result = {"status": "unknown", "cache_used": False, "reason": "exception"}
 
-        if getattr(self, "cache_manager", None) is not None:
+        cache_manager = self.cache_manager
+        if cache_manager is not None:
             try:
                 # 允许短 TTL，避免长期绑定过时元数据状态
-                self.cache_manager.set(cache_key, result, ttl=600)
+                cache_manager.set(cache_key, result, ttl=600)
             except Exception as e:
                 self.logger.warning(f"元数据完整性缓存写入失败: {e}", extra={"trace_id": trace_id})
 

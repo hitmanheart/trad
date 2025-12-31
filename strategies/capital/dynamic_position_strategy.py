@@ -294,11 +294,11 @@ class DynamicPositionManager:
     def _init_strategy(self) -> BasePositionStrategy:
         """根据当前阶段初始化策略实例"""
         if self.current_phase == "phase1":
-            return MABPositionStrategy(self.config["phase1"])  # type: ignore
+            return MABPositionStrategy(self.config["phase1"])
         if self.current_phase == "phase2":
-            return ConstrainedPositionStrategy(self.config["phase2"])  # type: ignore
+            return ConstrainedPositionStrategy(self.config["phase2"])
         if self.current_phase == "phase3":
-            return ActorCriticPositionStrategy(self.config["phase3"])  # type: ignore
+            return ActorCriticPositionStrategy(self.config["phase3"])
         raise ValueError(f"无效的策略阶段 {self.current_phase}")
 
     def get_position(self, market_data: dict, environment: str) -> float:

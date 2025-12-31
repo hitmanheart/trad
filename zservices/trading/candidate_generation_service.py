@@ -76,8 +76,16 @@ def generate_candidates_by_trader(
     else:
         work = work.sort_values(by=["symbol"], ascending=[True])
 
+    base_ranked = work
+
+    try:
+        from zservices.trading.trader_universe_policy import rank_universe_for_trader
+    except Exception:  # pragma: no cover
+        rank_universe_for_trader = None  # type: ignore[assignment]
+
     candidate_symbols_by_trader: dict[str, list[str]] = {}
     candidate_scores_by_trader: dict[str, list[dict[str, Any]]] = {}
+    per_trader_diagnostics: dict[str, Any] = {}
 
     for trader_type in list(getattr(request, "trader_types", []) or []):
         tt = str(trader_type).lower()
@@ -87,12 +95,47 @@ def generate_candidates_by_trader(
         except Exception:
             limit = None
 
-        picked = work if not limit or limit <= 0 else work.head(int(limit))
+        ranked = base_ranked
+        if rank_universe_for_trader is not None:
+            try:
+                ranked, decision = rank_universe_for_trader(base_ranked, trader_type=tt)
+                per_trader_diagnostics[tt] = {
+                    "policy": {
+                        "score_field": str(getattr(decision, "score_field", "")),
+                        "used_fields": list(getattr(decision, "used_fields", []) or []),
+                        "degraded": bool(getattr(decision, "degraded", False)),
+                        "degrade_reason": str(getattr(decision, "degrade_reason", "")),
+                    }
+                }
+            except Exception as exc:
+                per_trader_diagnostics[tt] = {
+                    "policy": {"degraded": True, "degrade_reason": f"policy_error: {exc!s}"}
+                }
+                ranked = base_ranked
+
+        picked = ranked if not limit or limit <= 0 else ranked.head(int(limit))
         syms = picked["symbol"].astype(str).tolist()
         candidate_symbols_by_trader[tt] = syms
 
         scores: list[dict[str, Any]] = []
-        if "_cg_score" in picked.columns:
+        if "_policy_score" in picked.columns:
+            for idx, (_, row) in enumerate(picked.iterrows(), start=1):
+                factors: dict[str, float] = {}
+                for k in ("avg_amount_60d", "float_mv_billion", "volatility_20d", "return_20d"):
+                    if k in picked.columns:
+                        v = _safe_float(row.get(k))
+                        if v is not None:
+                            factors[k] = float(v)
+                scores.append(
+                    {
+                        "symbol": str(row.get("symbol")),
+                        "score": _safe_float(row.get("_policy_score")),
+                        "rank": int(idx),
+                        "factors": factors,
+                        "meta": {},
+                    }
+                )
+        elif "_cg_score" in picked.columns:
             for idx, (_, row) in enumerate(picked.iterrows(), start=1):
                 scores.append(
                     {
@@ -119,6 +162,7 @@ def generate_candidates_by_trader(
                 "stock_pool_rows_before": int(before_rows),
                 "stock_pool_rows_after": int(after_rows),
             },
+            "per_trader": per_trader_diagnostics,
         },
     )
 
