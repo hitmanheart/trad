@@ -34,6 +34,7 @@ from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 from zservices.data.data_baseline_service import (
     DataBaseline,
     DataType as BaselineDataType,
+    DataBaselineService,
     get_data_baseline_service,
 )
 from zservices.data.gap_analysis.audit import audit_logger
@@ -47,6 +48,10 @@ _module_logger = logging.getLogger(__name__)
 
 
 class GapAnalysisMappingMixin:
+    logger: logging.Logger = _module_logger
+    universe_resolver: UniverseResolver | None
+    data_baseline_service: DataBaselineService
+
     def _resolve_target_symbols(
         self,
         symbols: list[str] | None,

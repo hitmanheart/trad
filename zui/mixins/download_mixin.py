@@ -4,11 +4,13 @@
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 # 导入服务模块
 _unified_status_query_service: "UnifiedStatusQueryService | None"
+_imported_unified_status_query_service: "UnifiedStatusQueryService | None"
 try:
     from zui.services.unified_status_query_service import (
         unified_status_query_service as _imported_unified_status_query_service,
@@ -18,7 +20,7 @@ except ImportError:
 
 _unified_status_query_service = _imported_unified_status_query_service
 
-_get_unified_data_status_service: Any | None
+_imported_unified_data_status_service: "Callable[[], UnifiedDataStatusService] | None"
 try:
     from zservices.data.unified_data_status_service import (
         get_unified_data_status_service as _imported_unified_data_status_service,

@@ -269,7 +269,15 @@ class PathManager:
             包含验证结果的字典
 
         """
-        validation_result = {"valid": True, "errors": [], "warnings": [], "paths_checked": {}}
+        errors: list[str] = []
+        warnings: list[str] = []
+        paths_checked: dict[str, dict[str, Any]] = {}
+        validation_result: dict[str, Any] = {
+            "valid": True,
+            "errors": errors,
+            "warnings": warnings,
+            "paths_checked": paths_checked,
+        }
 
         # 检查关键路径
         critical_paths = {
@@ -290,30 +298,30 @@ class PathManager:
                 "writable": os.access(path_obj, os.W_OK) if path_obj.exists() else None,
             }
 
-            validation_result["paths_checked"][path_name] = path_info
+            paths_checked[path_name] = path_info
 
             # 检查路径存在性
             if not path_info["exists"]:
-                validation_result["warnings"].append(
+                warnings.append(
                     f"路径不存在: {path_name} -> {path_info['path']}",
                 )
 
             # 检查是否为目录
             elif not path_info["is_dir"]:
-                validation_result["errors"].append(
+                errors.append(
                     f"路径不是目录: {path_name} -> {path_info['path']}",
                 )
                 validation_result["valid"] = False
 
             # 检查读写权限
             elif not path_info["readable"]:
-                validation_result["errors"].append(
+                errors.append(
                     f"路径不可读: {path_name} -> {path_info['path']}",
                 )
                 validation_result["valid"] = False
 
             elif not path_info["writable"]:
-                validation_result["warnings"].append(
+                warnings.append(
                     f"路径不可写: {path_name} -> {path_info['path']}",
                 )
 

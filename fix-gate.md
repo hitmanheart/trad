@@ -253,3 +253,13 @@
 
 - 单一事实源（SSOT）
   - TradeGate 是系统级
+
+## SSOT 口径（你已确认的最终决策）
+
+- A（中间证据点）：post-signal
+  - 产物：
+untime_data/daily_signals/{workflow_id}_trade_gate_post_signal.json
+  - 目的：把信号规模/暴露/治理建议（cap_factor）固化为可回放事实，供离线对照。
+  - 约束：默认不改变交易行为（preview）。
+
+- B（最终 SSOT）：pre-execution（最终解释

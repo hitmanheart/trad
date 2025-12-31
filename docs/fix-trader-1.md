@@ -5,6 +5,7 @@
 - 现状确认：当前“按 trader_type 推送不同候选池”的能力 **在 Layer-2（StockSelector.select_stocks(trader_type=...)）有实现线索**，但 Layer-1（CandidateGeneration）仍是“统一排序字段 + TopN”，不符合业务期望。
 - 硬约束：Web UI / 调度链路禁止假数据；当数据能力不足时必须明确降级/空态，不允许“看起来像真”的默认值。
 - 推荐路径（军师决策）：先做 **最小入侵可恢复版本**（方案A：把 Universe/候选池的“来源与模式”做成 SSOT + 可观测事实，并让 CandidateGeneration 严格尊重输入 universe），再演进到 **长期最优版本**（方案B：候选池按 trader 特点分层治理，可离线评估与版本晋升）。
+- 数据口径澄清：完整模式股票池额外过滤字段来自本地落盘 (trad_data/unified/raw/stock/share_capital/*, trad_data/unified/raw/stock/stock_daily/*); 之前因 loader 缺 get_market_cap/get_latest_prices/get_daily_data 接口导致过滤被跳过。
 
 ## 背景与业务目标
 
@@ -81,8 +82,9 @@
 ## 工作项（P0–P2）
 
 - P0（本周可完成，恢复正确语义与可观测性）
-  - [ ] CandidateGeneration：对 stock_pool 先按 request.universe_symbols 做过滤（严格输入对齐）。
-  - [ ] 调度落盘：记录 universe_source/universe_count/universe_lightweight_mode，并在 CandidateGeneration diagnostics 里记录降级原因。
+  - [x] CandidateGeneration：对 stock_pool 先按 request.universe_symbols 做过滤（严格输入对齐）。
+  - [x] 调度落盘：记录 universe_source/universe_count/universe_lightweight_mode，并在 CandidateGeneration diagnostics 里记录降级原因。
+    - [x] 完整模式股票池：补齐 loader 接口（市值/最新价/日线成交额），确保完整模式不再等于轻量。
 - P1（能力恢复：trader-aware 候选池）
   - [ ] 定义 TraderUniversePolicy（接口+默认实现），为不同 trader_type 提供不同候选生成规则。
   - [ ] CandidateGenerationConfigRegistry 扩展：支持 per-trader 策略参数（字段/阈值/权重）。

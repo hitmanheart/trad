@@ -38,6 +38,7 @@ class TradeGateService:
         trader_type: str,
         selected_symbols: list[str],
         signals_summary: dict[str, Any] | None = None,
+        plan_summary: dict[str, Any] | None = None,
         trace_id: str | None = None,
         workflow_id: str | None = None,
     ) -> dict[str, Any]:
@@ -49,6 +50,8 @@ class TradeGateService:
             raise ValueError("selected_symbols must be a list")
         if signals_summary is not None and not isinstance(signals_summary, dict):
             raise ValueError("signals_summary must be a dict if provided")
+        if plan_summary is not None and not isinstance(plan_summary, dict):
+            raise ValueError("plan_summary must be a dict if provided")
 
         evidence: dict[str, Any] = {
             "as_of_date": str(as_of_date),
@@ -61,6 +64,33 @@ class TradeGateService:
             evidence["workflow_id"] = str(workflow_id)
         if signals_summary is not None:
             evidence["signals_summary"] = dict(signals_summary)
+        if plan_summary is not None:
+            evidence["plan_summary"] = dict(plan_summary)
+
+        # gate_v1_preview: keep behavior unchanged, but provide explicit recommendation
+        if self.gate_version_id == "gate_v1_preview" and plan_summary is not None:
+            invalid = bool(plan_summary.get("plan_status_invalid") is True)
+            risk_blocked_count = int(plan_summary.get("risk_blocked_count", 0) or 0)
+            if invalid or risk_blocked_count > 0:
+                evidence["recommendation"] = {
+                    "recommended_trade_enabled": False,
+                    "recommended_decision": "BLOCK",
+                    "reason": "plan indicates risk_blocked or invalid status",
+                }
+
+        # gate_v1_enforce: minimal enforcement rule, only active when explicitly called
+        if self.gate_version_id == "gate_v1_enforce" and plan_summary is not None:
+            invalid = bool(plan_summary.get("plan_status_invalid") is True)
+            risk_blocked_count = int(plan_summary.get("risk_blocked_count", 0) or 0)
+            if invalid or risk_blocked_count > 0:
+                decision = TradeGateDecision(
+                    trade_enabled=False,
+                    decision="BLOCK",
+                    reason="gate_v1_enforce blocks when plan status is invalid or risk_blocked",
+                    evidence=evidence,
+                    gate_version_id=self.gate_version_id,
+                )
+                return decision.to_dict()
 
         decision = TradeGateDecision(
             trade_enabled=True,

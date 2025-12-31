@@ -30,6 +30,11 @@ def _plan_path_for(output_dir: str, trader_type: str | None) -> str:
     return os.path.join(output_dir, name)
 
 
+def _governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
+    label = trader_type if trader_type else "default"
+    return os.path.join(output_dir, f"trading_plan_governed_{label}.json")
+
+
 def _dedup_keep_order(symbols: list[str]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
@@ -104,11 +109,15 @@ def generate_trading_plan_for_date(
 
     for tr_type in targets:
         candidate_symbols: list[str] = []
+        governance: dict[str, Any] | None = None
         if plan_inputs:
             payload = plan_inputs.get(tr_type or "default") or {}
             cs = payload.get("candidate_symbols") or []
             if isinstance(cs, list):
                 candidate_symbols = [str(s) for s in cs]
+            gov = payload.get("governance")
+            if isinstance(gov, dict) and gov:
+                governance = dict(gov)
 
         signals = _build_signals_from_candidates(candidate_symbols=candidate_symbols, cfg=cfg)
         portfolio = {
@@ -131,6 +140,44 @@ def generate_trading_plan_for_date(
         path = _plan_path_for(output_dir, tr_type if tr_type else "default")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(full_plan, f, ensure_ascii=False, indent=2)
+
+        # governed artifacts (stage3): optional extra plan output, not consumed by default
+        if governance is not None:
+            try:
+                cap = float(governance.get("cap_factor", 1.0) or 1.0)
+            except Exception:
+                cap = 1.0
+            if cap > 0.0 and cap < 1.0:
+                gov_cfg = TradingPlanGenerationConfig(
+                    total_value_default=float(cfg.total_value_default),
+                    max_position_size=float(cfg.max_position_size) * float(cap),
+                    target_gross_exposure=float(cfg.target_gross_exposure) * float(cap),
+                )
+                gov_planner = Planner(
+                    risk_manager=None,
+                    position_sizer=None,
+                    max_order_size=float(gov_cfg.max_position_size),
+                    enable_position_optimization=False,
+                )
+                gov_signals = _build_signals_from_candidates(
+                    candidate_symbols=candidate_symbols,
+                    cfg=gov_cfg,
+                )
+                gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
+                governed_full_plan = {
+                    "plan_metadata": {
+                        "as_of_date": str(as_of_date),
+                        "trader_type": str(tr_type) if tr_type else "default",
+                        "generator_id": "zservices.trading.trading_plan_generation_service:tp_v1_governed",
+                        "governed": True,
+                    },
+                    "trading_plan": gov_plan,
+                    "governance": governance,
+                    "plan_inputs": plan_inputs,
+                }
+                gov_path = _governed_plan_path_for(output_dir, tr_type if tr_type else "default")
+                with open(gov_path, "w", encoding="utf-8") as f:
+                    json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
 
 
 __all__ = [

@@ -99,6 +99,29 @@ class TrainingResponse:
         }
 
 
+class _TrainingRequestTask:
+    """将 TrainingRequest 包装为 TrainingCoordinator 可接收的 TrainingTask。"""
+
+    def __init__(self, request: TrainingRequest):
+        self._request = request
+        self._progress = 0.0
+
+    def execute(self) -> dict[str, Any]:
+        return {"request": self._request.to_dict()}
+
+    def get_progress(self) -> float:
+        return float(self._progress)
+
+    def pause(self) -> None:
+        return None
+
+    def resume(self) -> None:
+        return None
+
+    def cancel(self) -> None:
+        return None
+
+
 class TrainingService(ServiceGovernanceBase):
     """训练服务
 
@@ -126,9 +149,9 @@ class TrainingService(ServiceGovernanceBase):
         super().__init__(
             service_name="training_service",
             config_manager=config_manager,
-            logger=logger,
-            **kwargs,
         )
+        if logger is not None:
+            self.logger = logger
 
         # 核心组件
         self._training_coordinator: TrainingCoordinator | None = None
@@ -147,7 +170,7 @@ class TrainingService(ServiceGovernanceBase):
         self._enable_auto_evaluation = self.get_config("enable_auto_evaluation", True)
         self._enable_auto_selection = self.get_config("enable_auto_selection", True)
 
-    def _initialize_service(self) -> None:
+    def _initialize_service(self) -> bool:
         """初始化服务组件"""
         try:
             # 初始化训练协调器
@@ -184,6 +207,7 @@ class TrainingService(ServiceGovernanceBase):
 
             self._service_status = TrainingServiceStatus.IDLE
             self.logger.info("训练服务初始化完成")
+            return True
 
         except Exception as e:
             self._service_status = TrainingServiceStatus.ERROR
@@ -239,13 +263,13 @@ class TrainingService(ServiceGovernanceBase):
 
             # 启动训练任务
             if self._training_coordinator:
-                task_result = self._training_coordinator.create_task(
+                task_id = self._training_coordinator.submit_training_task(
+                    task=_TrainingRequestTask(request),
                     task_id=request.request_id,
-                    task_config=request.training_config,
                     metadata=request.metadata,
                 )
 
-                if task_result:
+                if task_id:
                     self._service_status = TrainingServiceStatus.RUNNING
                     return TrainingResponse(
                         request_id=request.request_id,
@@ -335,7 +359,7 @@ class TrainingService(ServiceGovernanceBase):
 
             # 停止训练任务
             if self._training_coordinator:
-                stop_result = self._training_coordinator.stop_task(request_id)
+                stop_result = self._training_coordinator.cancel_task(request_id)
 
                 if stop_result:
                     # 从活跃请求中移除

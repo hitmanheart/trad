@@ -25,6 +25,7 @@ def _build_plan_inputs_for_trader(
     trader_type: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    governance_by_trader: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     candidate_symbols: list[str] | None = None
     if selected_symbols_by_trader and trader_type in selected_symbols_by_trader:
@@ -33,11 +34,13 @@ def _build_plan_inputs_for_trader(
         candidate_symbols = selected_symbols
     if not candidate_symbols:
         return None
+    gov = (governance_by_trader or {}).get(trader_type)
     return {
         trader_type: {
             "as_of_date": as_of_date,
             "trader_type": trader_type,
             "candidate_symbols": candidate_symbols,
+            "governance": dict(gov) if isinstance(gov, dict) and gov else None,
         }
     }
 
@@ -47,6 +50,7 @@ def _build_plan_inputs_default(
     as_of_date: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    governance_by_trader: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     candidate_symbols: list[str] | None = selected_symbols
     if not candidate_symbols and selected_symbols_by_trader:
@@ -56,11 +60,13 @@ def _build_plan_inputs_default(
         candidate_symbols = merged
     if not candidate_symbols:
         return None
+    gov_default = (governance_by_trader or {}).get("default") or {}
     return {
         "default": {
             "as_of_date": as_of_date,
             "trader_type": "default",
             "candidate_symbols": candidate_symbols,
+            "governance": dict(gov_default) if isinstance(gov_default, dict) and gov_default else None,
         }
     }
 
@@ -73,6 +79,7 @@ def _collect_plan_files(
     as_of_date: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    governance_by_trader: dict[str, dict[str, Any]] | None,
     account_config: Any,
     generate_trading_plan_for_date: Any,
     trace_id: str,
@@ -105,6 +112,7 @@ def _collect_plan_files(
                     trader_type=tr_type,
                     selected_symbols=selected_symbols,
                     selected_symbols_by_trader=selected_symbols_by_trader,
+                    governance_by_trader=governance_by_trader,
                 )
                 generate_trading_plan_for_date(
                     as_of_date=as_of_date,
@@ -126,6 +134,7 @@ def _collect_plan_files(
             as_of_date=as_of_date,
             selected_symbols=selected_symbols,
             selected_symbols_by_trader=selected_symbols_by_trader,
+            governance_by_trader=governance_by_trader,
         )
         generate_trading_plan_for_date(
             as_of_date=as_of_date,
@@ -310,6 +319,148 @@ def _extract_stock_selection_from_completed_tasks(
     return selected_symbols, selected_symbols_by_trader
 
 
+def _extract_signal_governance_from_completed_tasks(
+    completed_tasks: dict[Any, Any],
+    workflow_id: str,
+) -> dict[str, dict[str, Any]]:
+    completed_meta = find_completed_task_metadata(
+        completed_tasks,
+        workflow_id=workflow_id,
+        task_type=DataUpdateTaskType.SIGNAL_GENERATION,
+    )
+    if not completed_meta:
+        return {}
+
+    meta = completed_meta.get("signal_generation") or {}
+    if not isinstance(meta, dict):
+        return {}
+
+    out: dict[str, dict[str, Any]] = {}
+
+    gov = meta.get("governance") or {}
+    if isinstance(gov, dict) and gov.get("cap_factor") is not None:
+        out["default"] = {
+            "grade": str(gov.get("grade", "")),
+            "cap_factor": float(gov.get("cap_factor", 1.0) or 1.0),
+            "governed_output_path": str(gov.get("governed_output_path", "")),
+        }
+
+    by_trader = meta.get("signal_generation_by_trader") or {}
+    if isinstance(by_trader, dict):
+        for tr_type, payload in by_trader.items():
+            if not isinstance(payload, dict):
+                continue
+            gov2 = payload.get("governance") or {}
+            if isinstance(gov2, dict) and gov2.get("cap_factor") is not None:
+                out[str(tr_type)] = {
+                    "grade": str(gov2.get("grade", "")),
+                    "cap_factor": float(gov2.get("cap_factor", 1.0) or 1.0),
+                    "governed_output_path": str(gov2.get("governed_output_path", "")),
+                }
+
+    return out
+
+
+def _build_trade_gate_pre_execution_paths(
+    *,
+    runtime_dir: Any,
+    as_of_date: str,
+    workflow_id: str | None,
+) -> dict[str, Any]:
+    from pathlib import Path
+
+    rt = Path(str(runtime_dir))
+    wid = str(workflow_id or "daily_workflow")
+    latest = rt / "trade_gate_pre_execution.json"
+    history = rt / "trade_gate_pre_execution_history" / f"{as_of_date}_{wid}_trade_gate_pre_execution.json"
+
+    cache_rt = rt.parent / "cache" / "runtime_data"
+    cache_latest = cache_rt / "trade_gate_pre_execution.json"
+    cache_history = (
+        cache_rt
+        / "trade_gate_pre_execution_history"
+        / f"{as_of_date}_{wid}_trade_gate_pre_execution.json"
+    )
+    return {
+        "runtime_latest": latest,
+        "runtime_history": history,
+        "cache_latest": cache_latest,
+        "cache_history": cache_history,
+    }
+
+
+def _build_plan_summary_for_gate(
+    *,
+    plan_files: list[str],
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "plan_files": int(len(plan_files)),
+        "total_orders": 0,
+        "total_value": 0.0,
+        "risk_blocked_count": 0,
+        "error_plan_count": 0,
+        "unknown_plan_status_count": 0,
+        "plan_status_invalid": False,
+        "by_trader": [],
+    }
+
+    accepted_statuses = {"success", "ok", "no_signals", "risk_blocked"}
+    error_statuses = {"error", "failed", "fail"}
+
+    by_trader: list[dict[str, Any]] = []
+    for path in plan_files:
+        try:
+            with open(path, encoding="utf-8") as f:
+                full_plan = json.load(f)
+        except Exception:
+            summary["error_plan_count"] += 1
+            continue
+
+        trader_type_label = _resolve_trader_type_label(full_plan, path=path)
+        plan = full_plan.get("trading_plan") or {}
+        orders: list[dict[str, Any]] = plan.get("orders") or []
+        plan_status = str(plan.get("status") or "").lower()
+        plan_reason = plan.get("reason") or full_plan.get("reason") or ""
+
+        v = 0.0
+        for order in orders:
+            try:
+                v += float(order.get("value", 0.0) or 0.0)
+            except Exception:
+                continue
+
+        summary["total_orders"] += int(len(orders))
+        summary["total_value"] = float(summary["total_value"]) + float(v)
+
+        if not plan_status:
+            summary["unknown_plan_status_count"] += 1
+        elif plan_status in error_statuses:
+            summary["error_plan_count"] += 1
+        elif plan_status not in accepted_statuses:
+            summary["unknown_plan_status_count"] += 1
+
+        if plan_status == "risk_blocked":
+            summary["risk_blocked_count"] += 1
+
+        by_trader.append(
+            {
+                "trader_type": trader_type_label,
+                "status": plan_status,
+                "reason": str(plan_reason),
+                "orders_count": int(len(orders)),
+                "total_value": float(v),
+                "path": str(path),
+            }
+        )
+
+    summary["by_trader"] = by_trader
+    summary["plan_status_invalid"] = bool(
+        int(summary.get("error_plan_count", 0) or 0) > 0
+        or int(summary.get("unknown_plan_status_count", 0) or 0) > 0
+    )
+    return summary
+
+
 def _persist_trader_plan_summary_snapshot(
     scheduler: Any,
     *,
@@ -377,6 +528,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         # - 未找到或构造失败时，不传入 plan_inputs，TP-2 将保持当前行为不变。
         selected_symbols: list[str] | None = None
         selected_symbols_by_trader: dict[str, list[str]] | None = None
+        governance_by_trader: dict[str, dict[str, Any]] | None = None
         workflow_id = task.metadata.get("workflow_id")
         if workflow_id:
             try:
@@ -399,6 +551,11 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                         trace_id,
                         len(selected_symbols),
                     )
+
+                governance_by_trader = _extract_signal_governance_from_completed_tasks(
+                    scheduler.completed_tasks,
+                    str(workflow_id),
+                )
             except Exception as exc:  # pragma: no cover - 防御性兜底
                 logger.warning(
                     "[%s] 从已完成任务中提取选股结果失败, 将不传入 plan_inputs: %s",
@@ -414,6 +571,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             as_of_date=as_of_date,
             selected_symbols=selected_symbols,
             selected_symbols_by_trader=selected_symbols_by_trader,
+            governance_by_trader=governance_by_trader,
             account_config=task.metadata.get("account_config"),
             generate_trading_plan_for_date=generate_trading_plan_for_date,
             trace_id=trace_id,
@@ -447,6 +605,57 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             )
             task.error_message = f"plan_file_missing: {plan_dir}"
             return False
+
+        # Final SSOT (pre-execution): TradeGate facts derived from plan snapshot (preview only)
+        try:
+            from zservices.trading.trade_gate_service import TradeGateService
+
+            runtime_dir = get_runtime_dir(scheduler.config.history_dir)
+            gate_paths = _build_trade_gate_pre_execution_paths(
+                runtime_dir=runtime_dir,
+                as_of_date=str(as_of_date),
+                workflow_id=str(workflow_id) if workflow_id else None,
+            )
+            plan_summary_for_gate = _build_plan_summary_for_gate(plan_files=plan_files)
+            svc = TradeGateService(gate_version_id="gate_v1_preview")
+            decision = svc.decide(
+                as_of_date=str(as_of_date),
+                trader_type=str((trader_types or ["default"])[0]),
+                selected_symbols=list(selected_symbols or []),
+                plan_summary=plan_summary_for_gate,
+                trace_id=str(trace_id),
+                workflow_id=str(workflow_id) if workflow_id else None,
+            )
+            payload = {
+                "as_of_date": str(as_of_date),
+                "workflow_id": str(workflow_id) if workflow_id else None,
+                "trade_gate_pre_execution": decision,
+                "plan_summary": plan_summary_for_gate,
+            }
+            write_json(gate_paths["runtime_latest"], payload)
+            write_json(gate_paths["runtime_history"], payload)
+            write_json(gate_paths["cache_latest"], payload)
+            write_json(gate_paths["cache_history"], payload)
+            task.metadata["trade_gate_pre_execution"] = {
+                "generated": True,
+                "gate_version_id": "gate_v1_preview",
+                "output_path": str(gate_paths["runtime_latest"]).replace("\\", "/"),
+                "history_path": str(gate_paths["runtime_history"]).replace("\\", "/"),
+                "cache_output_path": str(gate_paths["cache_latest"]).replace("\\", "/"),
+                "cache_history_path": str(gate_paths["cache_history"]).replace("\\", "/"),
+            }
+        except Exception as exc:  # pragma: no cover
+            logger.warning(
+                "[%s] 写入 trade_gate_pre_execution 预览事实失败: %s",
+                trace_id,
+                exc,
+                exc_info=True,
+            )
+            task.metadata["trade_gate_pre_execution"] = {
+                "generated": False,
+                "gate_version_id": "gate_v1_preview",
+                "error": str(exc),
+            }
 
         (
             all_orders,

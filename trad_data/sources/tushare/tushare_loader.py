@@ -590,6 +590,195 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             save_to_file=save_to_file,
         ).get("daily_basic")
 
+    def _unified_raw_stock_dir(self) -> Path:
+        # .../trad_data/sources/tushare/tushare_loader.py -> parents[2] == trad_data
+        return Path(__file__).resolve().parents[2] / "unified" / "raw" / "stock"
+
+    def _pick_latest_daily_csv(self, *, dataset_dir: Path, suffix: str) -> Path | None:
+        try:
+            candidates = sorted(dataset_dir.glob(f"*_{suffix}.csv"))
+        except Exception:
+            return None
+        if not candidates:
+            return None
+        return candidates[-1]
+
+    @staticmethod
+    def _normalize_symbol_set(symbols: list[str]) -> tuple[set[str], set[str]]:
+        full = {str(s) for s in symbols if s is not None and str(s)}
+        base = {str(s).split(".")[0].zfill(6) for s in symbols if s is not None and str(s)}
+        return full, base
+
+    @staticmethod
+    def _filter_by_symbols(df: pd.DataFrame, symbols: list[str]) -> pd.DataFrame:
+        if df.empty or not symbols:
+            return df
+        if "symbol" not in df.columns:
+            return df
+
+        allowed_full, allowed_base = TushareLoader._normalize_symbol_set(symbols)
+        sym = df["symbol"].astype(str)
+        base = sym.str.split(".").str[0].str.zfill(6)
+        return df[sym.isin(allowed_full) | base.isin(allowed_base)]
+
+    @staticmethod
+    def _safe_float(value: Any) -> float | None:
+        try:
+            if value is None:
+                return None
+            return float(value)
+        except Exception:
+            return None
+
+    def get_market_cap(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
+        """用于 StockPoolManager 的最小接口：返回包含 symbol + circ_mv(万元) 的 DataFrame。
+
+        说明：优先读取本地落盘的 share_capital（日频）数据；仅在本地不可用时才尝试走 API 路径。
+        """
+        _ = source
+        _ = kwargs
+        if not symbols:
+            return pd.DataFrame(columns=["symbol", "circ_mv"])
+
+        # 1) 优先：本地 share_capital 日频聚合文件（全市场/大批量更快）
+        try:
+            dataset_dir = self._unified_raw_stock_dir() / "share_capital" / "daily"
+            latest = self._pick_latest_daily_csv(dataset_dir=dataset_dir, suffix="share_capital")
+            if latest is not None and latest.exists():
+                df = pd.read_csv(latest)
+                if not df.empty:
+                    df = self._filter_by_symbols(df, [str(s) for s in symbols])
+                    if not df.empty:
+                        if "float_market_value" in df.columns and "circ_mv" not in df.columns:
+                            df = df.rename(columns={"float_market_value": "circ_mv"})
+                        if "circ_mv" in df.columns:
+                            out = df.loc[:, ["symbol", "circ_mv"]].copy()
+                            out["circ_mv"] = pd.to_numeric(out["circ_mv"], errors="coerce")
+                            return out.dropna(subset=["symbol", "circ_mv"])
+        except Exception as exc:
+            logger.debug(f"get_market_cap: failed local share_capital daily fast path: {exc}")
+
+        # 2) 回退：API 路径（可能较慢；在离线/测试环境中直接返回空）
+        if getattr(self, "offline_mode", False):
+            return pd.DataFrame(columns=["symbol", "circ_mv"])
+
+        try:
+            end_date = datetime.now().strftime("%Y%m%d")
+            start_date = end_date
+            daily_basic = self.get_daily_basic_data(
+                symbols=[str(s) for s in symbols],
+                start_date=start_date,
+                end_date=end_date,
+                save_to_file=False,
+            )
+            if daily_basic is None or daily_basic.empty:
+                return pd.DataFrame(columns=["symbol", "circ_mv"])
+            df = daily_basic.copy()
+            if "float_market_value" in df.columns and "circ_mv" not in df.columns:
+                df = df.rename(columns={"float_market_value": "circ_mv"})
+            if "circ_mv" not in df.columns:
+                return pd.DataFrame(columns=["symbol", "circ_mv"])
+            out = df.loc[:, ["symbol", "circ_mv"]].copy()
+            out["circ_mv"] = pd.to_numeric(out["circ_mv"], errors="coerce")
+            return out.dropna(subset=["symbol", "circ_mv"])
+        except Exception as exc:
+            logger.warning(f"get_market_cap fallback failed: {exc}")
+            return pd.DataFrame(columns=["symbol", "circ_mv"])
+
+    def get_latest_prices(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
+        """用于 StockPoolManager 的最小接口：返回包含 symbol + close 的 DataFrame。
+
+        说明：优先读取本地落盘的 stock_daily（日频）数据；仅在本地不可用时才尝试走 API 路径。
+        """
+        _ = source
+        _ = kwargs
+        if not symbols:
+            return pd.DataFrame(columns=["symbol", "close"])
+
+        # 1) 优先：本地 stock_daily 日频聚合文件（全市场/大批量更快）
+        try:
+            dataset_dir = self._unified_raw_stock_dir() / "stock_daily" / "daily"
+            latest = self._pick_latest_daily_csv(dataset_dir=dataset_dir, suffix="stock_daily")
+            if latest is not None and latest.exists():
+                df = pd.read_csv(latest)
+                if not df.empty:
+                    df = self._filter_by_symbols(df, [str(s) for s in symbols])
+                    if not df.empty and "close" in df.columns and "symbol" in df.columns:
+                        out = df.loc[:, ["symbol", "close"]].copy()
+                        out["close"] = pd.to_numeric(out["close"], errors="coerce")
+                        return out.dropna(subset=["symbol", "close"])
+        except Exception as exc:
+            logger.debug(f"get_latest_prices: failed local stock_daily daily fast path: {exc}")
+
+        # 2) 回退：逐个 symbol 读取（会较慢）
+        rows: list[dict[str, Any]] = []
+        for s in [str(x) for x in symbols]:
+            try:
+                df = self.get_daily_data(s, start_date=None, end_date=None)
+                if df is None or df.empty:
+                    continue
+                if "close" not in df.columns:
+                    continue
+                last = df.tail(1).iloc[0]
+                rows.append({"symbol": s, "close": self._safe_float(last.get("close"))})
+            except Exception:
+                continue
+        if not rows:
+            return pd.DataFrame(columns=["symbol", "close"])
+        return pd.DataFrame(rows).dropna(subset=["symbol", "close"])
+
+    def get_daily_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """用于 StockPoolManager 的最小接口：返回包含 amount 等列的日线数据 DataFrame。
+
+        说明：优先读取本地落盘的 per-symbol stock_daily 文件；仅在本地不可用时才回退到 load_stock_data。
+        """
+        _ = kwargs
+        sym = str(symbol)
+        try:
+            sym_path = self._unified_raw_stock_dir() / "stock_daily" / "symbol" / f"{sym}_stock_daily.csv"
+            if sym_path.exists():
+                df = pd.read_csv(sym_path)
+                if df.empty:
+                    return pd.DataFrame()
+
+                # 统一日期过滤口径：start_date/end_date 允许 YYYYMMDD 或 YYYY-MM-DD
+                if "trade_date" in df.columns:
+                    td = pd.to_datetime(df["trade_date"], errors="coerce")
+                    df = df.assign(trade_date=td)
+                    if start_date:
+                        sd = pd.to_datetime(str(start_date), errors="coerce")
+                        df = df[df["trade_date"] >= sd]
+                    if end_date:
+                        ed = pd.to_datetime(str(end_date), errors="coerce")
+                        df = df[df["trade_date"] <= ed]
+                if "amount" in df.columns:
+                    df["amount"] = pd.to_numeric(df["amount"], errors="coerce")
+                if "close" in df.columns:
+                    df["close"] = pd.to_numeric(df["close"], errors="coerce")
+                return df.dropna(subset=["symbol"]) if "symbol" in df.columns else df
+        except Exception as exc:
+            logger.debug(f"get_daily_data: local per-symbol fast path failed: {exc}")
+
+        try:
+            df = self.load_stock_data(
+                symbol=sym,
+                start_date=start_date,
+                end_date=end_date,
+                with_indicators=False,
+            )
+            if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+                return pd.DataFrame()
+            return df
+        except Exception as exc:
+            logger.warning(f"get_daily_data fallback failed for {sym}: {exc}")
+            return pd.DataFrame()
+
     def get_share_float_data(
         self,
         symbols: list[str],

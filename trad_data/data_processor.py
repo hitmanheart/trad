@@ -22,15 +22,19 @@ class DataProcessor:
         indicator_config: dict[str, Any] | None = None,
     ) -> None:
         # 统一配置与组件初始化（保持对外契约但最小稳定实现）
+        self.config: dict[str, Any] = {}
         if config_manager:
             self.cm = config_manager
-            self.config = getattr(config_manager, "get_config", dict)()
+            cfg = getattr(config_manager, "get_config", dict)()
+            self.config = cfg if isinstance(cfg, dict) else {}
         else:
-            self.config = get_config()
+            cfg = get_config()
+            self.config = cfg if isinstance(cfg, dict) else {}
             self.cm = None
         try:
             if hasattr(self.cm, "get_config"):
-                self.config = self.cm.get_config() or {}
+                cfg2 = self.cm.get_config()
+                self.config = cfg2 if isinstance(cfg2, dict) else {}
         except Exception:
             logger.warning("配置管理器.get_config 失败，使用空配置")
         self.cache = data_cache or DataCache.get_instance(config=self.config)

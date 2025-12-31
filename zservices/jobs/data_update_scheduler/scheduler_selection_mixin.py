@@ -319,6 +319,12 @@ class DataUpdateSchedulerSelectionMixin:
                     }
                     if per_governed is not None:
                         per_meta["governed_output_path"] = per_governed
+                    if per_governed is not None and gov_grade is not None and gov_cap is not None:
+                        per_meta["governance"] = {
+                            "grade": str(gov_grade),
+                            "cap_factor": float(gov_cap),
+                            "governed_output_path": str(per_governed),
+                        }
                     signal_by_trader[tr_type] = per_meta
 
             meta: dict[str, Any] = {

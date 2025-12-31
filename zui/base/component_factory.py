@@ -10,12 +10,11 @@ from typing import Any, TypeVar
 
 from share.interfaces.i_ui_component import IUIComponent
 from share.types.ui_types import ComponentMetadata
-from zinfra.base.factory_base import SingletonFactory
 
 T = TypeVar("T", bound=IUIComponent)
 
 
-class ComponentFactory(SingletonFactory[IUIComponent]):
+class ComponentFactory:
     """UI component factory.
 
     Registers component classes and creates instances. Provides a no-arg singleton entrypoint
@@ -26,7 +25,6 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
     _singleton_lock = threading.RLock()
 
     def __init__(self) -> None:
-        super().__init__(name=self.__class__.__name__)
         self._component_registry: dict[str, type[IUIComponent]] = {}
         self._default_metadata: dict[str, ComponentMetadata] = {}
 
@@ -84,9 +82,6 @@ class ComponentFactory(SingletonFactory[IUIComponent]):
         if not isinstance(metadata, ComponentMetadata):
             raise ValueError(f"Component has no valid metadata: {component_name}")
         return metadata
-
-    def _create_instance(self, **kwargs) -> IUIComponent:
-        raise NotImplementedError("Use create_component() instead")
 
     def get_registered_components(self) -> dict[str, type[IUIComponent]]:
         return self._component_registry.copy()

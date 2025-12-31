@@ -12,6 +12,9 @@ from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
     _build_trade_gate_post_signal_paths,
 )
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
+    _build_trade_gate_pre_execution_paths,
+)
+from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _aggregate_orders,
     _build_plan_inputs_default,
     _resolve_trader_type_label,
@@ -77,6 +80,23 @@ def test_trade_gate_post_signal_paths_are_stable() -> None:
     )
     assert str(paths["cache_latest"]).replace("\\", "/").endswith(
         "cache/runtime_data/daily_signals/wf1_trade_gate_post_signal.json"
+    )
+
+
+def test_trade_gate_pre_execution_paths_are_stable() -> None:
+    paths = _build_trade_gate_pre_execution_paths(
+        runtime_dir="runtime_data",
+        as_of_date="2025-01-01",
+        workflow_id="wf1",
+    )
+    assert str(paths["runtime_latest"]).replace("\\", "/").endswith(
+        "runtime_data/trade_gate_pre_execution.json"
+    )
+    assert str(paths["runtime_history"]).replace("\\", "/").endswith(
+        "runtime_data/trade_gate_pre_execution_history/2025-01-01_wf1_trade_gate_pre_execution.json"
+    )
+    assert str(paths["cache_latest"]).replace("\\", "/").endswith(
+        "cache/runtime_data/trade_gate_pre_execution.json"
     )
 
 

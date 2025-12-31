@@ -57,7 +57,7 @@ def get_gap_analysis_service() -> GapAnalysisService:
     return service
 
 
-def get_calendar_service():  # type: ignore[no-untyped-def]
+def get_calendar_service() -> _calendar_service.TradingCalendarService:
     """Legacy shim：转发到交易日历服务（供健康检查/测试 monkeypatch 使用）。"""
     return _calendar_service.get_calendar_service()
 

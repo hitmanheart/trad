@@ -1,5 +1,5 @@
 import threading
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -83,28 +83,28 @@ class StockPoolManager(UnifiedBaseManager):
             self.cache = DataCache.get_instance(config=full_config)
 
         self.stock_pool = pd.DataFrame()
-        self.last_update_date = None
+        self.last_update_date: str | None = None
 
         # 错误状态管理
-        self._last_error = None
-        self._last_error_time = None
+        self._last_error: str | None = None
+        self._last_error_time: datetime | None = None
         self._error_count = 0
         self._consecutive_error_days = 0
-        self._last_success_time = None
+        self._last_success_time: datetime | None = None
 
         # 重试机制相关
-        self._retry_scheduler = None
+        self._retry_scheduler: BackgroundScheduler | None = None
         self._retry_lock = threading.Lock()
         self._daily_retry_count = 0
-        self._last_retry_date = None
+        self._last_retry_date: date | None = None
         self._max_daily_retries = 3
         self._retry_interval_minutes = 60
         self._auto_retry_enabled = True
 
         # 历史数据缓存策略相关
-        self._fallback_data_cache = {}  # 历史数据缓存
+        self._fallback_data_cache: dict[str, pd.DataFrame] = {}  # 历史数据缓存
         self._fallback_usage_days = 0  # 连续使用历史数据的天数
-        self._last_fallback_date = None  # 最后一次使用历史数据的日期
+        self._last_fallback_date: date | None = None  # 最后一次使用历史数据的日期
         self._fallback_data_retention_days = 30  # 历史数据保留天数
 
         # 启动自动重试机制
@@ -1079,9 +1079,9 @@ class StockPoolManager(UnifiedBaseManager):
 
     def set_retry_config(
         self,
-        max_daily_retries: int = None,
-        retry_interval_minutes: int = None,
-        auto_retry_enabled: bool = None,
+        max_daily_retries: int | None = None,
+        retry_interval_minutes: int | None = None,
+        auto_retry_enabled: bool | None = None,
     ) -> None:
         """设置重试配置
         :param max_daily_retries: 每日最大重试次数
@@ -1197,7 +1197,7 @@ class StockPoolManager(UnifiedBaseManager):
 
         self.logger.info(f"缓存当前数据: {date_key}, 数据量: {len(data)}")
 
-    def _update_fallback_usage_stats(self, fallback_date: datetime.date) -> None:
+    def _update_fallback_usage_stats(self, fallback_date: date) -> None:
         """更新降级使用统计
         :param fallback_date: 使用的历史数据日期
         """

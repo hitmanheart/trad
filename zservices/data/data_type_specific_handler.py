@@ -227,7 +227,7 @@ class BaseDataTypeHandler(ABC):
 
     def estimate_data_volume(self, gaps: list[EnhancedGapInfo]) -> int:
         """Estimate data volume"""
-        total_mb = 0
+        total_mb = 0.0
         for gap in gaps:
             base_volume = gap.gap_days * self.config.mb_per_day
             # Adjust volume based on data status

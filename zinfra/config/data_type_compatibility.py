@@ -39,7 +39,7 @@ class DataTypeCompatibilityManager:
                 - "strict_old": 严格旧键名模式，只支持旧键名
         """
         self.migration_mode = migration_mode
-        self._deprecation_warnings_shown = set()
+        self._deprecation_warnings_shown: set[str] = set()
 
     def normalize_key(self, key: str) -> str:
         """标准化键名到新格式"""
@@ -60,7 +60,7 @@ class DataTypeCompatibilityManager:
 
         return key
 
-    def normalize_dict_keys(self, data: dict[str, Any]) -> dict[str, Any]:
+    def normalize_dict_keys(self, data: Any) -> Any:
         """标准化字典中的键名"""
         if not isinstance(data, dict):
             return data

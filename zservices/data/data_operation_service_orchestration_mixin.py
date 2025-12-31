@@ -53,6 +53,8 @@ logger = logging.getLogger(__name__)
 
 
 class DataOperationServiceOrchestrationMixin:
+    logger: logging.Logger = logger
+
     def trigger_unified_download(
         self, dry_run: bool = False, trace_id: str | None = None
     ) -> dict[str, Any]:

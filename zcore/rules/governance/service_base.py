@@ -119,6 +119,10 @@ class ServiceGovernanceBase(ABC):
             self.logger.warning(f"获取配置失败 {key_path}: {e}, 使用默认值 {default}")
             return default
 
+    def get_config(self, key_path: str, default: Any = None) -> Any:
+        """兼容入口：历史代码使用 get_config，统一委托到 get_config_value。"""
+        return self.get_config_value(key_path, default)
+
     def audit_operation(
         self,
         operation: str,

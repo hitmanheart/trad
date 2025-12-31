@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from zservices.trading.universe_resolver import AssetType, UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
@@ -47,6 +47,17 @@ _module_logger = logging.getLogger(__name__)
 
 
 class GapAnalysisCacheMixin:
+    logger: logging.Logger = _module_logger
+
+    if TYPE_CHECKING:
+        from zinfra.persistence.cache_strategy_manager import ICacheManager
+
+        cache_manager: ICacheManager
+    else:
+        cache_manager: Any
+
+    meta_factory: MetaManagerFactory
+
     def _get_cached_result(
         self,
         symbols: list[str] | None,

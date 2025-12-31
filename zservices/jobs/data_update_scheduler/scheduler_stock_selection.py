@@ -529,6 +529,10 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             logger.error(f"[{trace_id}] {msg}")
             return False
 
+        # 记录 SSOT universe 快照：后续候选预收敛/交集过滤可能把 universe 收缩为 0，
+        # 此时应回退到 SSOT universe（而不是引用不存在的 base_request）。
+        ssot_universe = list(universe)
+
         task.metadata["universe_source"] = universe_source
         task.metadata["universe_count"] = int(len(universe))
         task.metadata["universe_lightweight_mode"] = bool(stock_pool_lightweight)
@@ -587,8 +591,8 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                     universe_source = "fundamental_ranked"
 
         if not universe:
-            # 理论上不应发生（base_request.universe 非空），但防御性兜底
-            universe = list(base_request.universe)
+            # 理论上不应发生（SSOT universe 非空），但候选过滤可能导致空集：回退到 SSOT
+            universe = list(ssot_universe)
             universe_source = "ssot_fallback"
 
         market_data_universe = _build_market_data_universe(
