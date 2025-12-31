@@ -230,6 +230,29 @@
 - [ ] 启用策略（代码发布级）：
   - 通过 gate_version_id 从 gate_v1_governed_artifacts 推进到 gate_v1_enforce；
   - 严格要求离线对照证据充分，否则禁止推进。
+- [ ] 启用门槛（你已确认，A+B 业务表现目标；无歧义口径）：
+  - 证据输入（唯一口径）：
+    - 以离线对照报告 SSOT 为准：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
+    - 报告必须可回放（能追溯到 A/B 历史事实与信号输入），禁止用“日志推测”替代
+  - 评估窗口（硬条件）：
+    - 证据窗口改为：**上一个自然月（完整月）**（例如 2025-12-01 ~ 2025-12-31）
+    - 运行频率：每周周末固定跑一次（但窗口仍是“上一个完整月”，同月内重复运行只会刷新同一窗口报告）
+  - 对照线路（报告同时输出，用于人工审核对比；不自动切换）：
+    - baseline：照常交易（使用 `signals_history` 回放）
+    - governed：按 `cap_factor` 降权交易（来自 A/post-signal 的治理建议）
+    - block：当 B/pre-execution 的 preview recommendation=BLOCK 时，当天不交易
+  - 候选选择（仅用于提示，最终必须人工审核确认）：
+    - 若 governed 在硬条件内且收益更优：优先推进“阶段3 的 governed artifacts 消费者发布级切换”
+    - 若 block 在硬条件内且收益更优：再考虑发布级推进 `gate_v1_enforce`
+  - 硬条件（必须全满足；对每条候选线路分别判断）：
+    - 回撤改善：`baseline.max_drawdown - candidate.max_drawdown >= 0.03`（≥ 3% 绝对值改善）
+    - 收益不崩：`candidate.total_return >= baseline.total_return - 0.03`（收益损失预算 3%）
+  - 软条件（尽量满足，用于人工审核倾向）：
+    - `candidate.sharpe_ratio >= baseline.sharpe_ratio`（或下降幅度非常小且有解释）
+    - `candidate.trade_count` 不应“异常锐减”（例如骤降导致“几乎不交易”带来假改善），否则必须写明原因
+  - 停止条件（任一触发即禁止推进）：
+    - 离线对照无法回放（A/B 历史事实缺失、signals_history 缺失、workflow_id 无法对齐）
+    - 改善主要来自“数据缺失/异常导致少交易”，而不是门禁规则的可解释治理效果
 - [ ] 回滚策略（默认）：
   - 代码回滚：git revert；
   - 或将 gate_version_id 回退到上一版本（发布级回退）。
@@ -286,7 +309,8 @@
   - 生成方式（二选一，均不自动切换/不自动晋升）：
     - Web: `人工审核中心` -> `TradeGate 审核详情` -> “生成/刷新离线对照报告”
     - CLI:
-      - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-days 20"`
+      - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-mode calendar_month_last_full"`
+      - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-mode trading_days --window-days 45"`
   - 人工确认（避免忘记介入）：
     - `runtime_data/manual_review_ack.json`（由 UI 写入 ack，不影响生产交易行为）
 

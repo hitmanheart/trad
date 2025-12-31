@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+
 from zservices.trading.trade_gate_offline_compare_service import (
     generate_trade_gate_offline_compare_report,
 )
@@ -25,7 +26,19 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--window-days", type=int, default=20, help="number of recent joined days to include")
+    ap.add_argument(
+        "--window-mode",
+        type=str,
+        default="calendar_month_last_full",
+        choices=["calendar_month_last_full", "trading_days"],
+        help="evidence window mode: previous full calendar month or rolling trading days",
+    )
+    ap.add_argument(
+        "--window-days",
+        type=int,
+        default=20,
+        help="number of recent joined days to include (only used when --window-mode=trading_days)",
+    )
     ap.add_argument("--initial-capital", type=float, default=100000.0)
     ap.add_argument("--commission", type=float, default=0.001)
     ap.add_argument("--slippage", type=float, default=0.001)
@@ -35,6 +48,7 @@ def main() -> int:
     try:
         generate_trade_gate_offline_compare_report(
             window_days=int(args.window_days),
+            window_mode=str(args.window_mode),
             initial_capital=float(args.initial_capital),
             commission=float(args.commission),
             slippage=float(args.slippage),

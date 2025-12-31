@@ -94,6 +94,12 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "CandidateGeneration shadow 治理评估与自动晋升",
     },
+    # TradeGate 离线对照证据任务：生成上一个自然月的多线路对照报告（不改变交易行为）
+    DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "TradeGate 离线对照证据生成（A/B 历史事实回放）",
+    },
 }
 
 __all__ = [

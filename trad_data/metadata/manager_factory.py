@@ -77,16 +77,18 @@ class MetaManagerFactory:
             对应的元数据管理器实例，如果数据类型不支持则返回None
 
         """
-        # 支持DataType枚举作为输入
-        if hasattr(data_type, "value"):
-            data_type = data_type.value
+        data_type_key: str
+        if isinstance(data_type, DataType):
+            data_type_key = data_type.value
+        else:
+            data_type_key = data_type
 
-        if data_type not in cls._manager_classes:
+        if data_type_key not in cls._manager_classes:
             return None
 
         # 如果实例不存在，创建新实例
-        if data_type not in cls._instances:
-            manager_class = cls._manager_classes[data_type]
+        if data_type_key not in cls._instances:
+            manager_class = cls._manager_classes[data_type_key]
 
             # 对于统一架构的管理器，需要传入DataType参数
             if manager_class in [
@@ -96,23 +98,23 @@ class MetaManagerFactory:
             ]:
                 try:
                     # 将字符串转换为DataType枚举
-                    data_type_enum = DataType(data_type)
-                    cls._instances[data_type] = manager_class(data_type=data_type_enum)
+                    data_type_enum = DataType(data_type_key)
+                    cls._instances[data_type_key] = manager_class(data_type=data_type_enum)
                 except ValueError:
                     # 如果转换失败，尝试使用默认的数据类型
                     if manager_class == UnifiedStockDataMetaManager:
-                        cls._instances[data_type] = manager_class(data_type=DataType.STOCK)
+                        cls._instances[data_type_key] = manager_class(data_type=DataType.STOCK)
                     elif manager_class == UnifiedFundDataMetaManager:
-                        cls._instances[data_type] = manager_class(data_type=DataType.FUND_DATA)
+                        cls._instances[data_type_key] = manager_class(data_type=DataType.FUND_DATA)
                     elif manager_class == UnifiedIndexDataMetaManager:
-                        cls._instances[data_type] = manager_class(data_type=DataType.INDEX_DAILY)
+                        cls._instances[data_type_key] = manager_class(data_type=DataType.INDEX_DAILY)
                     else:
                         return None
             else:
                 # 原有管理器使用默认构造
-                cls._instances[data_type] = manager_class()
+                cls._instances[data_type_key] = manager_class()
 
-        return cls._instances[data_type]
+        return cls._instances[data_type_key]
 
     @classmethod
     def create_manager(cls, data_type: str) -> DataMetaManager | None:

@@ -36,4 +36,6 @@ DEFAULT_SCHEDULE_CONFIG = {
     "candidate_generation_governance": "0 6 * * 6",
     # MoE Canary 治理：每 6 小时运行一次（低风险守护：必要时自动回滚）
     "moe_canary_governance": "20 */6 * * *",
+    # TradeGate 离线对照证据：每周六 04:30 生成上一个自然月的对照报告（不改变交易行为）
+    "trade_gate_offline_compare": "30 4 * * 6",
 }

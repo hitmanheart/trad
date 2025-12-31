@@ -86,7 +86,10 @@ class StockPoolManagerFactory:
                 f"🔍 [FACTORY] 步骤3: 返回StockPoolManager, data_loader = "
                 f"{self._stock_pool_manager.data_loader if self._stock_pool_manager else None}"
             )
-            return self._stock_pool_manager
+            spm = self._stock_pool_manager
+            if spm is None:
+                raise RuntimeError("StockPoolManagerFactory failed to create StockPoolManager")
+            return spm
 
     def _create_stock_pool_manager(self, config_manager: Any | None = None) -> None:
         """创建StockPoolManager实例
@@ -117,7 +120,10 @@ class StockPoolManagerFactory:
 
             # 注入DataLoader到StockPoolManager
             print("🔍 [FACTORY] 步骤9: 开始注入DataLoader到StockPoolManager")
-            self._stock_pool_manager.set_data_loader(self._data_loader)
+            data_loader = self._data_loader
+            if data_loader is None:
+                raise RuntimeError("StockPoolManagerFactory DataLoader is not initialized")
+            self._stock_pool_manager.set_data_loader(data_loader)
             print(
                 f"🔍 [FACTORY] 步骤10: DataLoader注入完成, spm.data_loader = "
                 f"{self._stock_pool_manager.data_loader}"

@@ -14,7 +14,6 @@
 """
 
 import json
-from abc import abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -140,7 +139,6 @@ class DataMetaManager(UnifiedBaseManager):
         _ = kwargs
         self._initialize_common(data_type)
 
-    @abstractmethod
     def get_data_directory(self) -> Path:
         """获取数据目录路径
 
@@ -150,8 +148,8 @@ class DataMetaManager(UnifiedBaseManager):
             数据目录路径
 
         """
+        raise NotImplementedError("Subclasses must implement get_data_directory()")
 
-    @abstractmethod
     def scan_data_files(self) -> list[Path]:
         """扫描数据文件
 
@@ -161,8 +159,8 @@ class DataMetaManager(UnifiedBaseManager):
             数据文件路径列表
 
         """
+        raise NotImplementedError("Subclasses must implement scan_data_files()")
 
-    @abstractmethod
     def extract_date_from_file(self, file_path: Path) -> tuple[datetime, datetime] | None:
         """从文件中提取日期范围
 
@@ -175,6 +173,7 @@ class DataMetaManager(UnifiedBaseManager):
             (开始日期, 结束日期) 或 None（如果无法提取）
 
         """
+        raise NotImplementedError("Subclasses must implement extract_date_from_file()")
 
     def get_metadata(self, force_refresh: bool = False) -> dict[str, Any]:
         """获取元数据信息

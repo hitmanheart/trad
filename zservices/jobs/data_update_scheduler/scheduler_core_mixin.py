@@ -134,6 +134,7 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_moe_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_moe_canary_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
     def _init_executor(self, max_workers: int):
         from concurrent.futures import ThreadPoolExecutor
@@ -218,6 +219,10 @@ class DataUpdateSchedulerCoreMixin:
         # CandidateGeneration 治理任务: 评估 shadow challenger 并自动晋升
         handlers[DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE] = _make_business_handler(
             self._execute_candidate_generation_governance
+        )
+        # TradeGate 离线对照证据任务: 生成上一个自然月的多线路对照报告（不改变交易行为）
+        handlers[DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE] = _make_business_handler(
+            self._execute_trade_gate_offline_compare
         )
 
         return handlers
@@ -316,6 +321,7 @@ class DataUpdateSchedulerCoreMixin:
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,
             "moe_canary_governance": DataUpdateTaskType.MOE_CANARY_GOVERNANCE,
+            "trade_gate_offline_compare": DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
         }
         task_type = job_mapping.get(job_id)
         if task_type:

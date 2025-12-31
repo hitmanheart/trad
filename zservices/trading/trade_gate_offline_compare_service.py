@@ -19,7 +19,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ import pandas as pd
 from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
 from share.contracts.evaluation_contracts import EvaluationConfig
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+from zservices.trading.calendar_service import get_calendar_service
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ class JoinedDay:
     workflow_id: str
     signals_csv: str
     block_recommended: bool
+    cap_factor: float | None
     pre_exec_path: str
     post_signal_path: str
 
@@ -151,7 +153,7 @@ def compute_basic_metrics(results: dict[str, Any]) -> dict[str, Any]:
 
 
 def join_days(*, window_days: int) -> list[JoinedDay]:
-    post: dict[tuple[str, str], tuple[str, str]] = {}
+    post: dict[tuple[str, str], tuple[str, str, float | None]] = {}
     for p in sorted(A_POST_SIGNAL_HISTORY_DIR.glob("*.json")):
         parsed = _parse_history_filename(p.name, suffix="trade_gate_post_signal")
         if not parsed:
@@ -168,7 +170,14 @@ def join_days(*, window_days: int) -> list[JoinedDay]:
         )
         if not csv_path:
             continue
-        post[(as_of, wid)] = (csv_path, str(p).replace("\\", "/"))
+        gov = ss.get("governance") or {}
+        cap_factor: float | None = None
+        if isinstance(gov, dict) and "cap_factor" in gov:
+            try:
+                cap_factor = float(gov.get("cap_factor"))  # type: ignore[arg-type]
+            except Exception:
+                cap_factor = None
+        post[(as_of, wid)] = (csv_path, str(p).replace("\\", "/"), cap_factor)
 
     pre: dict[tuple[str, str], tuple[bool, str]] = {}
     for p in sorted(B_PRE_EXEC_HISTORY_DIR.glob("*.json")):
@@ -191,7 +200,7 @@ def join_days(*, window_days: int) -> list[JoinedDay]:
     joined: list[JoinedDay] = []
     for key in sorted(set(post.keys()) & set(pre.keys())):
         as_of, wid = key
-        csv_path, post_path = post[key]
+        csv_path, post_path, cap_factor = post[key]
         block, pre_path = pre[key]
         joined.append(
             JoinedDay(
@@ -199,6 +208,7 @@ def join_days(*, window_days: int) -> list[JoinedDay]:
                 workflow_id=wid,
                 signals_csv=csv_path,
                 block_recommended=block,
+                cap_factor=cap_factor,
                 pre_exec_path=pre_path,
                 post_signal_path=post_path,
             )
@@ -210,32 +220,93 @@ def join_days(*, window_days: int) -> list[JoinedDay]:
     return joined_sorted
 
 
+def _previous_full_calendar_month_utc() -> tuple[str, str]:
+    """Return (start_date, end_date) for the previous full calendar month in UTC."""
+    today_utc = datetime.now(tz=timezone.utc).date()
+    first_this_month = date(today_utc.year, today_utc.month, 1)
+    last_prev_month = first_this_month - timedelta(days=1)
+    first_prev_month = date(last_prev_month.year, last_prev_month.month, 1)
+    return first_prev_month.isoformat(), last_prev_month.isoformat()
+
+
+def _filter_days_to_window(*, days: list[JoinedDay], window_start: str, window_end: str) -> list[JoinedDay]:
+    out = [d for d in days if window_start <= d.as_of_date <= window_end]
+    return sorted(out, key=lambda x: x.as_of_date)
+
+
+def _scale_signals(signals: list[dict[str, Any]], *, cap_factor: float | None) -> list[dict[str, Any]]:
+    if cap_factor is None:
+        return list(signals)
+    try:
+        cap = float(cap_factor)
+    except Exception:
+        return list(signals)
+    if cap >= 0.999999:
+        return list(signals)
+    if cap <= 0.0:
+        return []
+    out: list[dict[str, Any]] = []
+    for s in signals:
+        sym = str(s.get("symbol") or "").strip()
+        if not sym:
+            continue
+        try:
+            w = float(s.get("target_position") or 0.0)
+        except Exception:
+            w = 0.0
+        w2 = w * cap
+        if w2 <= 0.0:
+            continue
+        out.append({"symbol": sym, "target_position": w2})
+    return out
+
+
 def generate_trade_gate_offline_compare_report(
     *,
     window_days: int = 20,
+    window_mode: str = "calendar_month_last_full",
     initial_capital: float = 100000.0,
     commission: float = 0.001,
     slippage: float = 0.001,
     write: bool = True,
 ) -> dict[str, Any]:
-    days = join_days(window_days=window_days)
+    days = join_days(window_days=0)  # filter later by window_mode
     if not days:
         raise RuntimeError(
             "No joined history days found. Need both A and B histories with matching (date, workflow_id)."
         )
 
-    window_start = days[0].as_of_date
-    window_end = days[-1].as_of_date
+    if window_mode == "calendar_month_last_full":
+        window_start, window_end = _previous_full_calendar_month_utc()
+        days = _filter_days_to_window(days=days, window_start=window_start, window_end=window_end)
+    else:
+        # default: rolling trading days based on joined history
+        days = sorted(days, key=lambda x: x.as_of_date)
+        if window_days > 0 and len(days) > window_days:
+            days = days[-window_days:]
+        window_start = days[0].as_of_date
+        window_end = days[-1].as_of_date
+
+    if not days:
+        raise RuntimeError("No joined days within selected window.")
 
     baseline_by_date: dict[str, list[dict[str, Any]]] = {}
-    gated_by_date: dict[str, list[dict[str, Any]]] = {}
+    block_by_date: dict[str, list[dict[str, Any]]] = {}
+    governed_by_date: dict[str, list[dict[str, Any]]] = {}
+    block_governed_by_date: dict[str, list[dict[str, Any]]] = {}
     per_day: list[dict[str, Any]] = []
     universe: set[str] = set()
 
     for d in days:
         signals = _load_signals_for_day(d.signals_csv)
         baseline_by_date[d.as_of_date] = signals
-        gated_by_date[d.as_of_date] = [] if d.block_recommended else signals
+        block_signals = [] if d.block_recommended else signals
+        gov_signals = _scale_signals(signals, cap_factor=d.cap_factor)
+        block_gov_signals = [] if d.block_recommended else gov_signals
+
+        block_by_date[d.as_of_date] = block_signals
+        governed_by_date[d.as_of_date] = gov_signals
+        block_governed_by_date[d.as_of_date] = block_gov_signals
         for s in signals:
             universe.add(str(s.get("symbol") or ""))
         per_day.append(
@@ -244,6 +315,7 @@ def generate_trade_gate_offline_compare_report(
                 "workflow_id": d.workflow_id,
                 "signals_csv": d.signals_csv,
                 "block_recommended": bool(d.block_recommended),
+                "cap_factor": d.cap_factor,
                 "pre_exec_path": d.pre_exec_path,
                 "post_signal_path": d.post_signal_path,
                 "signals_count": int(len(signals)),
@@ -268,6 +340,7 @@ def generate_trade_gate_offline_compare_report(
             "source": "zservices.trading.trade_gate_offline_compare_service",
             "window_days": int(window_days),
             "universe_size": int(len(universe_list)),
+            "window_mode": str(window_mode),
         },
     )
 
@@ -281,47 +354,128 @@ def generate_trade_gate_offline_compare_report(
         "gate_version_id": "gate_v1_preview",
         "window_start": window_start,
         "window_end": window_end,
+        "window_mode": str(window_mode),
         "inputs": {
             "post_signal_history_dir": str(A_POST_SIGNAL_HISTORY_DIR).replace("\\", "/"),
             "pre_execution_history_dir": str(B_PRE_EXEC_HISTORY_DIR).replace("\\", "/"),
             "joined_days": per_day,
         },
         "baseline": {},
-        "gated": {},
+        "candidates": {},
         "delta": {},
         "review_status": "pending",
         "summary": "",
     }
 
+    # Record calendar source for audit (do not silently treat fallback calendar as strong evidence)
+    try:
+        cal = get_calendar_service()
+        cal_result = cal.get_trading_days(start_date=window_start, end_date=window_end)
+        out["calendar"] = {
+            "source": getattr(cal_result.source, "value", str(cal_result.source)),
+            "cache_hit": bool(cal_result.cache_hit),
+            "error_message": cal_result.error_message,
+        }
+    except Exception as exc:  # pragma: no cover
+        out["calendar"] = {"error": str(exc)}
+
     baseline_res = engine.run_backtest(
         cfg,
         strategy_instance=ReplaySignalsStrategy(signals_by_date=baseline_by_date, name="ReplaySignalsBaseline"),
     )
-    gated_res = engine.run_backtest(
+    block_res = engine.run_backtest(
         cfg,
-        strategy_instance=ReplaySignalsStrategy(signals_by_date=gated_by_date, name="ReplaySignalsGated"),
+        strategy_instance=ReplaySignalsStrategy(signals_by_date=block_by_date, name="ReplaySignalsBlock"),
+    )
+    governed_res = engine.run_backtest(
+        cfg,
+        strategy_instance=ReplaySignalsStrategy(signals_by_date=governed_by_date, name="ReplaySignalsGoverned"),
+    )
+    block_governed_res = engine.run_backtest(
+        cfg,
+        strategy_instance=ReplaySignalsStrategy(
+            signals_by_date=block_governed_by_date, name="ReplaySignalsBlockGoverned"
+        ),
     )
 
     bm = compute_basic_metrics(baseline_res)
-    gm = compute_basic_metrics(gated_res)
+    cand_metrics: dict[str, dict[str, Any]] = {
+        "block": compute_basic_metrics(block_res),
+        "governed": compute_basic_metrics(governed_res),
+        "block_governed": compute_basic_metrics(block_governed_res),
+    }
     out["baseline"] = {
         "raw": {k: baseline_res.get(k) for k in ["start_date", "end_date", "universe", "daily_returns"]},
         "metrics": bm,
     }
-    out["gated"] = {
-        "raw": {k: gated_res.get(k) for k in ["start_date", "end_date", "universe", "daily_returns"]},
-        "metrics": gm,
+
+    out["candidates"] = {
+        "block": {
+            "raw": {k: block_res.get(k) for k in ["start_date", "end_date", "universe", "daily_returns"]},
+            "metrics": cand_metrics["block"],
+        },
+        "governed": {
+            "raw": {k: governed_res.get(k) for k in ["start_date", "end_date", "universe", "daily_returns"]},
+            "metrics": cand_metrics["governed"],
+        },
+        "block_governed": {
+            "raw": {
+                k: block_governed_res.get(k)
+                for k in ["start_date", "end_date", "universe", "daily_returns"]
+            },
+            "metrics": cand_metrics["block_governed"],
+        },
     }
 
-    if bm.get("success") and gm.get("success"):
+    # Simple recommendation (does not auto-switch): pick best among candidates that satisfy hard constraints.
+    # Hard constraints are recorded in fix-gate.md and should remain aligned:
+    #   mdd_improve >= 0.03 and return_not_worse_than -0.03.
+    recommended: dict[str, Any] = {"status": "needs_review", "recommended_candidate": None}
+    if bm.get("success"):
+        baseline_mdd = float(bm.get("max_drawdown", 0.0) or 0.0)
+        baseline_ret = float(bm.get("total_return", 0.0) or 0.0)
+        ok: list[tuple[str, float, float]] = []
+        for name, m in cand_metrics.items():
+            if not m.get("success"):
+                continue
+            cand_mdd = float(m.get("max_drawdown", 0.0) or 0.0)
+            cand_ret = float(m.get("total_return", 0.0) or 0.0)
+            mdd_improve = baseline_mdd - cand_mdd
+            ret_delta = cand_ret - baseline_ret
+            if mdd_improve >= 0.03 and ret_delta >= -0.03:
+                ok.append((name, mdd_improve, cand_ret))
+        if ok:
+            ok_sorted = sorted(ok, key=lambda x: (x[1], x[2]), reverse=True)
+            best_name, best_mdd_improve, best_ret = ok_sorted[0]
+            action = (
+                "promote_governed_artifacts"
+                if best_name in {"governed", "block_governed"}
+                else "consider_gate_v1_enforce"
+            )
+            recommended = {
+                "status": "needs_review",
+                "recommended_candidate": best_name,
+                "recommended_action": action,
+                "mdd_improve": float(best_mdd_improve),
+                "candidate_total_return": float(best_ret),
+            }
+        else:
+            recommended = {"status": "needs_review", "recommended_candidate": None, "reason": "no_candidate_meets_hard_constraints"}
+
+    out["recommendation"] = recommended
+
+    # Backward compatible delta: use the "block" candidate as default gated comparison
+    if bm.get("success") and cand_metrics["block"].get("success"):
+        gm = cand_metrics["block"]
         out["delta"] = {
+            "candidate": "block",
             "total_return": float(gm["total_return"]) - float(bm["total_return"]),
             "max_drawdown": float(gm["max_drawdown"]) - float(bm["max_drawdown"]),
             "trade_count": int(gm["trade_count"]) - int(bm["trade_count"]),
         }
         out["summary"] = (
             f"窗口 {window_start}->{window_end}, universe={len(universe_list)}; "
-            f"baseline_return={bm['total_return']:.4f}, gated_return={gm['total_return']:.4f}, "
+            f"baseline_return={bm['total_return']:.4f}, block_return={gm['total_return']:.4f}, "
             f"delta_return={out['delta']['total_return']:.4f}"
         )
     else:

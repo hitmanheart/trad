@@ -22,7 +22,10 @@ def generate_candidates_by_trader(
     stock_pool,
     config: dict[str, Any] | None = None,
 ):
-    from share.contracts.candidate_generation_contracts import CandidateGenerationResult
+    from share.contracts.candidate_generation_contracts import (
+        CandidateGenerationResult,
+        CandidateScoreDict,
+    )
 
     if request is None:
         raise ValueError("request is required")
@@ -84,16 +87,19 @@ def generate_candidates_by_trader(
         rank_universe_for_trader = None  # type: ignore[assignment]
 
     candidate_symbols_by_trader: dict[str, list[str]] = {}
-    candidate_scores_by_trader: dict[str, list[dict[str, Any]]] = {}
+    candidate_scores_by_trader: dict[str, list[CandidateScoreDict]] = {}
     per_trader_diagnostics: dict[str, Any] = {}
 
     for trader_type in list(getattr(request, "trader_types", []) or []):
         tt = str(trader_type).lower()
-        limit = None
-        try:
-            limit = int((getattr(request, "max_candidates_by_trader", {}) or {}).get(tt))
-        except Exception:
-            limit = None
+        limit: int | None = None
+        raw_limits = getattr(request, "max_candidates_by_trader", {}) or {}
+        raw_limit = raw_limits.get(tt) if isinstance(raw_limits, dict) else None
+        if raw_limit is not None:
+            try:
+                limit = int(raw_limit)
+            except Exception:
+                limit = None
 
         ranked = base_ranked
         if rank_universe_for_trader is not None:
@@ -117,7 +123,7 @@ def generate_candidates_by_trader(
         syms = picked["symbol"].astype(str).tolist()
         candidate_symbols_by_trader[tt] = syms
 
-        scores: list[dict[str, Any]] = []
+        scores: list[CandidateScoreDict] = []
         if "_policy_score" in picked.columns:
             for idx, (_, row) in enumerate(picked.iterrows(), start=1):
                 factors: dict[str, float] = {}
@@ -126,28 +132,33 @@ def generate_candidates_by_trader(
                         v = _safe_float(row.get(k))
                         if v is not None:
                             factors[k] = float(v)
-                scores.append(
-                    {
-                        "symbol": str(row.get("symbol")),
-                        "score": _safe_float(row.get("_policy_score")),
-                        "rank": int(idx),
-                        "factors": factors,
-                        "meta": {},
-                    }
-                )
+                score_val = _safe_float(row.get("_policy_score"))
+                item: CandidateScoreDict = {
+                    "symbol": str(row.get("symbol")),
+                    "rank": int(idx),
+                    "factors": factors,
+                    "meta": {},
+                }
+                if score_val is not None:
+                    item["score"] = float(score_val)
+                scores.append(item)
         elif "_cg_score" in picked.columns:
             for idx, (_, row) in enumerate(picked.iterrows(), start=1):
-                scores.append(
-                    {
-                        "symbol": str(row.get("symbol")),
-                        "score": _safe_float(row.get("_cg_score")),
-                        "rank": int(idx),
-                        "factors": {score_field: _safe_float(row.get(score_field))}
-                        if score_field
-                        else {},
-                        "meta": {},
-                    }
-                )
+                factors: dict[str, float] = {}
+                if score_field:
+                    v = _safe_float(row.get(score_field))
+                    if v is not None:
+                        factors[score_field] = float(v)
+                score_val = _safe_float(row.get("_cg_score"))
+                item: CandidateScoreDict = {
+                    "symbol": str(row.get("symbol")),
+                    "rank": int(idx),
+                    "factors": factors,
+                    "meta": {},
+                }
+                if score_val is not None:
+                    item["score"] = float(score_val)
+                scores.append(item)
         candidate_scores_by_trader[tt] = scores
 
     return CandidateGenerationResult(

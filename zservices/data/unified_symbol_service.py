@@ -28,23 +28,6 @@ class SymbolServiceError(Exception):
     pass
 
 
-class AllSymbolsResult(dict):
-    """聚合股票与指数符号的结果，兼具 dict 与 SymbolResult 风格属性。"""
-
-    def __init__(self, stocks: SymbolResult, indices: SymbolResult):
-        symbols = (stocks.symbols or []) + (indices.symbols or [])
-        super().__init__({"stocks": stocks, "indices": indices})
-        self.symbols = symbols
-        self.symbol_type = SymbolType.ALL
-        self.total_count = len(symbols)
-        self.source = f"{stocks.source}+{indices.source}"
-        self.cached = getattr(stocks, "cached", False) and getattr(indices, "cached", False)
-        self.metadata = {
-            "stocks": getattr(stocks, "metadata", {}) or {},
-            "indices": getattr(indices, "metadata", {}) or {},
-        }
-
-
 class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
     """统一符号获取服务实现"""
 
@@ -249,12 +232,25 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         try:
             stock_result = self.get_stock_symbols(config)
             index_result = self.get_index_symbols(config)
-            result = AllSymbolsResult(stock_result, index_result)
-
-            logger.info(
-                f"获得总数：{result.total_count}（股票{len(stock_result.symbols)}+ 指数{len(index_result.symbols)}）"
+            symbols = (stock_result.symbols or []) + (index_result.symbols or [])
+            cached = bool(getattr(stock_result, "cached", False)) and bool(
+                getattr(index_result, "cached", False)
             )
-            return result
+            source = f"{stock_result.source}+{index_result.source}"
+            logger.info(
+                f"获得总数：{len(symbols)}（股票{len(stock_result.symbols)}+ 指数{len(index_result.symbols)}）"
+            )
+            return SymbolResult(
+                symbols=symbols,
+                symbol_type=SymbolType.ALL,
+                total_count=len(symbols),
+                source=source,
+                cached=cached,
+                metadata={
+                    "stocks": getattr(stock_result, "metadata", {}) or {},
+                    "indices": getattr(index_result, "metadata", {}) or {},
+                },
+            )
         except Exception as e:
             logger.error(f"获得所有符号失败: {e}")
             raise SymbolServiceError(f"获得所有符号失败: {e}") from e

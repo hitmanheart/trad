@@ -18,11 +18,11 @@ from typing import Any
 
 import streamlit as st
 
-from zui.base import ZBasePage
-from zui.services.manual_review_data_service import TRADE_GATE_OFFLINE_COMPARE_LAST, acknowledge
 from zservices.trading.trade_gate_offline_compare_service import (
     generate_trade_gate_offline_compare_report,
 )
+from zui.base import ZBasePage
+from zui.services.manual_review_data_service import TRADE_GATE_OFFLINE_COMPARE_LAST, acknowledge
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -56,13 +56,24 @@ class TradeGateReviewPage(ZBasePage):
         )
 
         st.subheader("操作")
-        col_a, col_b = st.columns([2, 3])
+        col_a, col_b, col_c = st.columns([2, 2, 3])
         with col_a:
-            window_days = st.number_input("对照窗口(天)", min_value=1, max_value=365, value=20, step=1)
+            window_mode = st.selectbox(
+                "证据窗口模式",
+                options=["上一个自然月(完整月)", "最近N个交易日(滚动)"],
+                index=0,
+            )
         with col_b:
+            window_days = st.number_input("N(仅滚动模式生效)", min_value=1, max_value=365, value=45, step=1)
+        with col_c:
             if st.button("生成/刷新离线对照报告", type="secondary", use_container_width=True):
                 try:
-                    generate_trade_gate_offline_compare_report(window_days=int(window_days), write=True)
+                    mode = "calendar_month_last_full" if window_mode.startswith("上一个自然月") else "trading_days"
+                    generate_trade_gate_offline_compare_report(
+                        window_days=int(window_days),
+                        window_mode=mode,
+                        write=True,
+                    )
                     st.success("已生成离线对照报告(写入 runtime_data)。")
                     st.rerun()
                 except Exception as exc:

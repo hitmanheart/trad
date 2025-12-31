@@ -3,7 +3,7 @@
 数据缺口分析模块
 基于UnifiedDataDownloader提供数据状态检查和缺口分析逻辑
 """
-from typing import Any
+from typing import Any, Sequence
 
 # 注意：以下导入可能需要根据实际项目结构调整
 # from zinfra.base.audit import audit_logger
@@ -195,11 +195,11 @@ class DataGapAnalyzer:
             # )
             return {"error": str(e)}
 
-    def _estimate_download_metrics(self, gaps: list[dict[str, Any]], data_type: str) -> dict[str, Any]:
+    def _estimate_download_metrics(self, gaps: Sequence[Any], data_type: str) -> dict[str, Any]:
         """估算下载指标
 
         Args:
-            gaps: 缺口列表
+            gaps: 缺口列表（允许为 dict 结构或 symbol 列表；本方法仅依赖数量）
             data_type: 数据类型
         Returns:
             估算指标字典
