@@ -897,7 +897,10 @@ def test_get_trading_days_fallback_detection(monkeypatch):
     fallback_calendar.get_trading_days.return_value = Mock(
         trading_days=[], source=CalendarSource.WORKDAY_FALLBACK, cache_hit=False, error_message=None
     )
-    monkeypatch.setattr(gap_module, "get_calendar_service", lambda: fallback_calendar)
+    monkeypatch.setattr(
+        "zservices.data.gap_analysis.mixins.init_config_mixin.get_calendar_service",
+        lambda: fallback_calendar,
+    )
 
     audit_log_mock = Mock()
     monkeypatch.setattr(gap_module.audit_logger, "log", audit_log_mock)

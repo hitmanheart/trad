@@ -6,6 +6,7 @@
 - 硬约束：Web UI / 调度链路禁止假数据；当数据能力不足时必须明确降级/空态，不允许“看起来像真”的默认值。
 - 推荐路径（军师决策）：先做 **最小入侵可恢复版本**（方案A：把 Universe/候选池的“来源与模式”做成 SSOT + 可观测事实，并让 CandidateGeneration 严格尊重输入 universe），再演进到 **长期最优版本**（方案B：候选池按 trader 特点分层治理，可离线评估与版本晋升）。
 - 数据口径澄清：完整模式股票池额外过滤字段来自本地落盘 (trad_data/unified/raw/stock/share_capital/*, trad_data/unified/raw/stock/stock_daily/*); 之前因 loader 缺 get_market_cap/get_latest_prices/get_daily_data 接口导致过滤被跳过。
+- 依赖顺序：fix-backtest-engine-daily-1（上游成本/回测语义） → fix-trader-1（本文件） → fix-stock-selection-ml-1（下游监督模型）。
 
 ## 背景与业务目标
 
@@ -87,7 +88,7 @@
     - [x] 完整模式股票池：补齐 loader 接口（市值/最新价/日线成交额），确保完整模式不再等于轻量。
 - P1（能力恢复：trader-aware 候选池）
   - [x] 定义 TraderUniversePolicy（接口+默认实现），为不同 trader_type 提供不同候选生成规则。
-  - [ ] CandidateGenerationConfigRegistry 扩展：支持 per-trader 策略参数（字段/阈值/权重）。
+  - [x] CandidateGenerationConfigRegistry 扩展：支持 per-trader 策略参数（字段/阈值/权重）。
 - P2（治理与评估）
-  - [ ] 为每个 trader_type 建立离线评估指标（胜率/收益回撤/换手/覆盖率），纳入 shadow-challenger 晋升逻辑。
+  - [x] 为每个 trader_type 建立离线评估指标（forward return：avg_return/hit_rate/p50/p90 + eval/drop 计数），并落盘为 SSOT；本轮仅 dry-run，不自动晋升。
   - 说明：你明确倾向“先够用、别把 readiness gate 做复杂”，因此本轮按方案A先不落地晋升门禁；后续改为“每周一次离线生成评估报表”再决定是否引入晋升治理。

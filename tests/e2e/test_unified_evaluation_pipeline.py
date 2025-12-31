@@ -251,6 +251,43 @@ class TestUnifiedEvaluationPipeline:
             assert "action" in trade_entry
             assert "quantity" in trade_entry
 
+    def test_backtest_branch_routes_to_real_daily_engine(self, evaluator):
+        """验证 BACKTEST 分支能跑到“逐日回测引擎”而非模拟/兜底。"""
+
+        class _DummyStrategy:
+            def generate_signals(self, *args, **kwargs):
+                return {"target_position": 1.0}
+
+        cfg = EvaluationConfig(
+            evaluator_type=EvaluatorType.BACKTEST,
+            evaluation_mode=EvaluationMode.BACKTEST,
+            symbol="000001.SZ",
+            # 不提供 start/end 以避免交易日历外部依赖；测试使用注入的 market_data
+            start_date=None,
+            end_date=None,
+            initial_capital=100000.0,
+            commission=0.00015,
+            slippage=0.0002,
+        )
+        request = EvaluationRequest(
+            config=cfg,
+            strategy_instance=_DummyStrategy(),
+            market_data=self.mock_market_data,
+        )
+
+        from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
+
+        engine = RealDailyBacktestEngine()
+        response = evaluator.evaluate(request, model_or_engine=engine)
+        assert response.is_success(), f"backtest failed: {response.result.error_message}"
+
+        meta = response.result.metadata or {}
+        assert meta.get("engine") == "real_daily_backtest"
+        snap = meta.get("config_snapshot") or {}
+        assert isinstance(snap, dict)
+        assert float(snap.get("commission", 0.0)) == 0.00015
+        assert float(snap.get("slippage", 0.0)) == 0.0002
+
     def test_autogen_evaluation_pipeline(self, evaluator):
         """Test AutoGen evaluation pipeline"""
         config = EvaluationConfig(

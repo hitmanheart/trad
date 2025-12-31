@@ -205,6 +205,55 @@ class TestBackgroundServiceManager:
             assert result is True
 
     @patch("zservices.services.background_service_manager.get_config")
+    def test_start_service_dependency_missing(self, mock_get_config):
+        """依赖未注册时应阻止启动"""
+        mock_get_config.return_value = {}
+
+        with patch.object(BackgroundServiceManager, "_start_monitor"):
+            manager = BackgroundServiceManager()
+
+            cfg = ServiceConfig(
+                service_id="main",
+                service_type=ServiceType.DATA_UPDATE_SCHEDULER,
+                display_name="Main",
+                dependencies=["dep_missing"],
+            )
+            manager.register_service(cfg)
+
+            result = manager.start_service("main")
+
+            assert result is False
+            assert manager._services["main"].status == ServiceLifecycleState.STOPPED
+
+    @patch("zservices.services.background_service_manager.get_config")
+    def test_start_service_dependency_not_running(self, mock_get_config):
+        """依赖已注册但未运行时返回 False"""
+        mock_get_config.return_value = {}
+
+        with patch.object(BackgroundServiceManager, "_start_monitor"):
+            manager = BackgroundServiceManager()
+
+            dep_cfg = ServiceConfig(
+                service_id="dep",
+                service_type=ServiceType.DATA_UPDATE_SCHEDULER,
+                display_name="Dep",
+            )
+            main_cfg = ServiceConfig(
+                service_id="main",
+                service_type=ServiceType.DATA_UPDATE_SCHEDULER,
+                display_name="Main",
+                dependencies=["dep"],
+            )
+            manager.register_service(dep_cfg)
+            manager.register_service(main_cfg)
+
+            # 依赖保持 STOPPED
+            result = manager.start_service("main")
+
+            assert result is False
+            assert manager._services["main"].status == ServiceLifecycleState.STOPPED
+
+    @patch("zservices.services.background_service_manager.get_config")
     def test_stop_service_success(self, mock_get_config):
         """Test successful service stop"""
         mock_get_config.return_value = {}

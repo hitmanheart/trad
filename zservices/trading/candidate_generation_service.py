@@ -92,6 +92,14 @@ def generate_candidates_by_trader(
 
     for trader_type in list(getattr(request, "trader_types", []) or []):
         tt = str(trader_type).lower()
+        try:
+            from zservices.trading.candidate_generation_config_registry import (
+                resolve_candidate_generation_config_for_trader,
+            )
+
+            tt_cfg = resolve_candidate_generation_config_for_trader(cfg, trader_type=tt)
+        except Exception:
+            tt_cfg = cfg
         limit: int | None = None
         raw_limits = getattr(request, "max_candidates_by_trader", {}) or {}
         raw_limit = raw_limits.get(tt) if isinstance(raw_limits, dict) else None
@@ -104,8 +112,16 @@ def generate_candidates_by_trader(
         ranked = base_ranked
         if rank_universe_for_trader is not None:
             try:
-                ranked, decision = rank_universe_for_trader(base_ranked, trader_type=tt)
+                ranked, decision = rank_universe_for_trader(
+                    base_ranked,
+                    trader_type=tt,
+                    policy_config=tt_cfg,
+                )
                 per_trader_diagnostics[tt] = {
+                    "effective_config": {
+                        "keys": sorted([str(k) for k in (tt_cfg or {}).keys()]),
+                        "config_version_id": str((tt_cfg or {}).get("config_version_id") or ""),
+                    },
                     "policy": {
                         "score_field": str(getattr(decision, "score_field", "")),
                         "used_fields": list(getattr(decision, "used_fields", []) or []),
@@ -115,6 +131,7 @@ def generate_candidates_by_trader(
                 }
             except Exception as exc:
                 per_trader_diagnostics[tt] = {
+                    "effective_config": {"keys": sorted([str(k) for k in (tt_cfg or {}).keys()])},
                     "policy": {"degraded": True, "degrade_reason": f"policy_error: {exc!s}"}
                 }
                 ranked = base_ranked

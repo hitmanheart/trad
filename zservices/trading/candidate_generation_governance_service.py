@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
+import pandas as pd
+
 
 @dataclass
 class CandidateGenerationGovernanceDecision:
@@ -73,6 +75,138 @@ def _jaccard(a: list[str], b: list[str]) -> float:
     return (len(sa & sb) / denom) if denom else 0.0
 
 
+def _normalise_close_df(df: Any) -> pd.DataFrame:
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame()
+    work = df.copy()
+    if "date" in work.columns:
+        work["date"] = pd.to_datetime(work["date"], errors="coerce")
+        work = work.dropna(subset=["date"]).set_index("date")
+    elif "trade_date" in work.columns:
+        work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce")
+        work = work.dropna(subset=["trade_date"]).set_index("trade_date")
+    elif "timestamp" in work.columns:
+        work["timestamp"] = pd.to_datetime(work["timestamp"], errors="coerce")
+        work = work.dropna(subset=["timestamp"]).set_index("timestamp")
+    else:
+        if not isinstance(work.index, pd.DatetimeIndex):
+            return pd.DataFrame()
+
+    try:
+        work.index = pd.to_datetime(work.index, errors="coerce").normalize()
+        work = work[~work.index.isna()]
+    except Exception:
+        return pd.DataFrame()
+
+    if "close" not in work.columns:
+        return pd.DataFrame()
+    work["close"] = pd.to_numeric(work["close"], errors="coerce")
+    work = work.dropna(subset=["close"]).sort_index()
+    return work
+
+
+def _evaluate_candidate_returns(
+    *,
+    symbols: list[str],
+    as_of_date: str,
+    horizon_days: int,
+    top_k: int,
+    cache: dict[str, pd.DataFrame],
+) -> dict[str, Any]:
+    """对候选集合计算真实 forward return 指标（无行情则丢弃并计数）。"""
+    sym_list = [str(s).strip() for s in (symbols or []) if str(s).strip()][: int(top_k)]
+    if not sym_list:
+        return {
+            "eval_count": 0,
+            "drop_count": 0,
+            "avg_return": None,
+            "hit_rate": None,
+            "p50": None,
+            "p90": None,
+        }
+
+    try:
+        base_ts = pd.Timestamp(as_of_date).normalize()
+    except Exception:
+        return {
+            "eval_count": 0,
+            "drop_count": len(sym_list),
+            "avg_return": None,
+            "hit_rate": None,
+            "p50": None,
+            "p90": None,
+        }
+
+    from zinfra.persistence.unified_data_manager import get_unified_data_manager
+
+    mgr = get_unified_data_manager()
+
+    returns: list[float] = []
+    drop = 0
+    start = (base_ts - pd.Timedelta(days=120)).strftime("%Y-%m-%d")
+    end = (base_ts + pd.Timedelta(days=max(7, int(horizon_days) + 30))).strftime("%Y-%m-%d")
+
+    for sym in sym_list:
+        df = cache.get(sym)
+        if df is None:
+            try:
+                raw = mgr.get_stock_data(symbol=str(sym), start_date=start, end_date=end)
+            except Exception:
+                raw = None
+            df = _normalise_close_df(raw)
+            cache[sym] = df
+
+        if df is None or df.empty:
+            drop += 1
+            continue
+
+        try:
+            pos0 = int(df.index.searchsorted(base_ts, side="left"))
+        except Exception:
+            drop += 1
+            continue
+        pos1 = pos0 + int(horizon_days)
+        if pos0 < 0 or pos0 >= len(df.index) or pos1 <= pos0 or pos1 >= len(df.index):
+            drop += 1
+            continue
+
+        try:
+            c0 = float(df.iloc[pos0]["close"])
+            c1 = float(df.iloc[pos1]["close"])
+        except Exception:
+            drop += 1
+            continue
+        if c0 <= 0.0:
+            drop += 1
+            continue
+        returns.append((c1 / c0) - 1.0)
+
+    if not returns:
+        return {
+            "eval_count": 0,
+            "drop_count": drop,
+            "avg_return": None,
+            "hit_rate": None,
+            "p50": None,
+            "p90": None,
+        }
+
+    returns_sorted = sorted(returns)
+    n = len(returns_sorted)
+    avg_ret = float(sum(returns_sorted) / n)
+    hit_rate = float(sum(1 for r in returns_sorted if r > 0.0) / n)
+    p50 = float(returns_sorted[int(0.5 * (n - 1))])
+    p90 = float(returns_sorted[int(0.9 * (n - 1))])
+    return {
+        "eval_count": int(n),
+        "drop_count": int(drop),
+        "avg_return": avg_ret,
+        "hit_rate": hit_rate,
+        "p50": p50,
+        "p90": p90,
+    }
+
+
 def _list_candidate_history_dates(
     *,
     history_dir: str,
@@ -121,6 +255,8 @@ def evaluate_and_maybe_promote_candidate_generation(
     dry_run: bool = False,
     force_promote: bool = False,
     min_avg_jaccard_to_promote: float | None = None,
+    enable_return_eval: bool = False,
+    eval_top_k: int = 50,
     registry=None,
     registry_base_dir: str | None = None,
 ) -> CandidateGenerationGovernanceDecision:
@@ -147,6 +283,8 @@ def evaluate_and_maybe_promote_candidate_generation(
         raise ValueError("lookback_calendar_days must be > 0")
     if int(min_samples) <= 0:
         raise ValueError("min_samples must be > 0")
+    if int(eval_top_k) <= 0:
+        raise ValueError("eval_top_k must be > 0")
 
     if registry is None:
         if registry_base_dir is not None:
@@ -193,6 +331,9 @@ def evaluate_and_maybe_promote_candidate_generation(
 
     per_day: list[dict[str, Any]] = []
     missing_pairs: list[str] = []
+    return_eval_errors: list[str] = []
+
+    ret_cache: dict[str, pd.DataFrame] = {}
     for d in window_dates:
         ds = d.isoformat()
         current_name = f"{ds}_candidate_symbols_by_trader__{current_version_id}.json"
@@ -209,11 +350,32 @@ def evaluate_and_maybe_promote_candidate_generation(
         for t in traders:
             a = cur_by_trader.get(t) or []
             b = sh_by_trader.get(t) or []
-            by_trader_metrics[str(t)] = {
+            item: dict[str, Any] = {
                 "current_count": len(a),
                 "challenger_count": len(b),
                 "jaccard": _jaccard(a, b),
             }
+            if enable_return_eval:
+                try:
+                    item["return_eval"] = {
+                        "current": _evaluate_candidate_returns(
+                            symbols=a,
+                            as_of_date=ds,
+                            horizon_days=int(horizon_days),
+                            top_k=int(eval_top_k),
+                            cache=ret_cache,
+                        ),
+                        "challenger": _evaluate_candidate_returns(
+                            symbols=b,
+                            as_of_date=ds,
+                            horizon_days=int(horizon_days),
+                            top_k=int(eval_top_k),
+                            cache=ret_cache,
+                        ),
+                    }
+                except Exception as exc:  # pragma: no cover - defensive
+                    return_eval_errors.append(f"{ds}:{t}:{exc!s}")
+            by_trader_metrics[str(t)] = item
         per_day.append({"date": ds, "by_trader": by_trader_metrics})
 
     sample_count = len(per_day)
@@ -244,6 +406,12 @@ def evaluate_and_maybe_promote_candidate_generation(
         "as_of_date": str(as_of_date),
         "history_dir": history_dir,
         "missing_pair_dates": missing_pairs,
+        "return_eval": {
+            "enabled": bool(enable_return_eval),
+            "horizon_days": int(horizon_days),
+            "eval_top_k": int(eval_top_k),
+            "errors": return_eval_errors,
+        },
         "note": "v0 仅计算候选集合差异指标；未实现收益评估口径，因此默认不自动晋升。",
     }
 

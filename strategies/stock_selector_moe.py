@@ -5,12 +5,21 @@
 支持传统规则选股和MoE智能选股两种模式
 """
 
+import math
+import pickle
 import uuid
+import zlib
 from datetime import datetime
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from share.utils.stock_selection_supervised_features import (
+    build_supervised_features,
+    parse_date_ymd,
+)
 from strategies.fundamental_analyzer import FundamentalAnalyzer
 from zcore.indicators.technical_indicator_calculator import TechnicalIndicatorCalculator
 from zinfra.logging.log_config import get_logger
@@ -68,6 +77,13 @@ class StockSelector:
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"技术指标计算器注入 data_manager 失败，将使用默认数据源: {exc}")
         self.market_judge = MarketEnvJudgeService()
+        self.data_manager = data_manager
+        self._as_of_date: str | None = None
+        self._supervised_model_cache: dict[str, dict[str, Any] | None] = {}
+        self._last_selection_payload: dict[str, Any] | None = None
+        self._pending_scores: list[float] | None = None
+        self._pending_diagnostics: dict[str, Any] | None = None
+        self._pending_used_supervised: bool = False
 
         # MoE配置
         self.use_moe = self.config.get("use_moe", False) and MOE_AVAILABLE
@@ -176,6 +192,10 @@ class StockSelector:
         self.stock_pool = stock_pool
         logger.info(f"股票池已设置，包含 {len(stock_pool)} 只股票")
 
+    def set_as_of_date(self, as_of_date: str) -> None:
+        """允许上游（调度器/服务）设置“选股对齐日期”，用于监督学习特征对齐。"""
+        self._as_of_date = str(as_of_date)
+
     def select_stocks(self, market_data: pd.DataFrame, trader_type: str = "stable") -> list[str]:
         """根据指定的交易员类型选择股票
 
@@ -191,6 +211,10 @@ class StockSelector:
         trace_id = generate_trace_id()
 
         try:
+            self._pending_scores = None
+            self._pending_diagnostics = None
+            self._pending_used_supervised = False
+
             if self.stock_pool is None:
                 logger.warning("股票池未设置")
                 return []
@@ -217,6 +241,9 @@ class StockSelector:
                 should_use_moe,
                 trace_id,
                 start_time,
+                scores=self._pending_scores,
+                diagnostics=self._pending_diagnostics,
+                used_supervised=self._pending_used_supervised,
             )
 
             # 审计选股过程
@@ -247,8 +274,8 @@ class StockSelector:
             return False
 
         # 基于trace_id的哈希进行灰度发布
-        hash_value = hash(trace_id) % 100
-        return hash_value < self.moe_rollout_percentage
+        h = zlib.crc32(str(trace_id).encode("utf-8")) % 100
+        return float(h) < float(self.moe_rollout_percentage)
 
     def _select_stocks_with_moe(
         self,
@@ -335,6 +362,12 @@ class StockSelector:
 
         """
         try:
+            # 监督学习优先（真实数据 + 可追溯模型），缺数据/缺模型时显式降级到规则。
+            if bool(self.config.get("supervised_enabled", True)):
+                supervised = self._select_stocks_supervised(market_data, trader_type, trace_id)
+                if supervised is not None:
+                    return supervised
+
             # 判断市场环境
             market_env_result = self.market_judge.judge_market_state(market_data)
 
@@ -362,6 +395,176 @@ class StockSelector:
         except Exception as e:
             logger.error(f"传统选股过程出错 [trace_id={trace_id}]: {e}")
             return []
+
+    def _resolve_supervised_model_path(self, trader_type: str) -> Path | None:
+        # 显式路径（便于测试/回放）
+        raw_path = self.config.get("supervised_model_path")
+        if isinstance(raw_path, str) and raw_path.strip():
+            p = Path(raw_path.strip())
+            return p if p.exists() and p.is_file() else None
+
+        raw_paths = self.config.get("supervised_model_paths")
+        if isinstance(raw_paths, dict):
+            key = str(trader_type).lower()
+            for k in (key, "default", "*"):
+                v = raw_paths.get(k)
+                if isinstance(v, str) and v.strip():
+                    p = Path(v.strip())
+                    if p.exists() and p.is_file():
+                        return p
+
+        # 默认：从模型目录中选择最新的 trader_type 模型
+        model_dir = self.config.get("supervised_model_dir")
+        if isinstance(model_dir, str) and model_dir.strip():
+            base = Path(model_dir.strip())
+        else:
+            try:
+                from config.path_manager import get_path_manager
+
+                base = Path(get_path_manager().get_model_dir()) / "stock_selection_supervised"
+            except Exception:
+                return None
+
+        if not base.exists() or not base.is_dir():
+            return None
+
+        key = str(trader_type).lower()
+        candidates = list(base.glob(f"{key}__*.pkl"))
+        if not candidates:
+            candidates = list(base.glob("default__*.pkl"))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return candidates[0]
+
+    def _load_supervised_model(self, trader_type: str) -> dict[str, Any] | None:
+        key = str(trader_type).lower()
+        if key in self._supervised_model_cache:
+            return self._supervised_model_cache[key]
+
+        path = self._resolve_supervised_model_path(key)
+        if path is None:
+            self._supervised_model_cache[key] = None
+            return None
+
+        try:
+            payload = pickle.loads(path.read_bytes())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"监督模型读取失败: {path}: {exc}")
+            self._supervised_model_cache[key] = None
+            return None
+
+        if not isinstance(payload, dict):
+            self._supervised_model_cache[key] = None
+            return None
+
+        pipe = payload.get("pipeline")
+        cols = payload.get("feature_cols")
+        if pipe is None or not callable(getattr(pipe, "predict", None)):
+            self._supervised_model_cache[key] = None
+            return None
+        if not isinstance(cols, list) or not all(isinstance(c, str) for c in cols):
+            self._supervised_model_cache[key] = None
+            return None
+
+        payload = dict(payload)
+        payload["_model_path"] = str(path)
+        self._supervised_model_cache[key] = payload
+        return payload
+
+    def _select_stocks_supervised(
+        self,
+        market_data: pd.DataFrame,
+        trader_type: str,
+        trace_id: str,
+    ) -> list[str] | None:
+        """监督学习选股：仅使用真实行情构造特征，缺数据则丢弃并计数，不做假数据兜底。
+
+        返回：
+        - list[str]：成功走监督学习路径（即使结果为空也算走过）
+        - None：无法走监督学习（缺 as_of_date/缺 data_manager/缺模型），上层应降级到规则
+        """
+        if self.stock_pool is None:
+            return None
+
+        if self.data_manager is None or not callable(getattr(self.data_manager, "get_stock_data", None)):
+            logger.info(f"监督学习不可用：data_manager 缺失 [trace_id={trace_id}]")
+            return None
+
+        if not self._as_of_date:
+            logger.info(f"监督学习不可用：as_of_date 未设置 [trace_id={trace_id}]")
+            return None
+
+        model = self._load_supervised_model(trader_type)
+        if model is None:
+            logger.info(f"监督学习不可用：未找到可用模型 [trader_type={trader_type}, trace_id={trace_id}]")
+            return None
+
+        as_of_dt = parse_date_ymd(self._as_of_date)
+        if as_of_dt is None:
+            logger.info(f"监督学习不可用：as_of_date 格式非法: {self._as_of_date} [trace_id={trace_id}]")
+            return None
+
+        start = (as_of_dt.date() - timedelta(days=110)).isoformat()
+        end = (as_of_dt.date() + timedelta(days=1)).isoformat()
+
+        candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
+        feature_cols: list[str] = list(model["feature_cols"])
+        pipe = model["pipeline"]
+
+        scores: list[tuple[str, float]] = []
+        drop_reasons: dict[str, int] = {}
+        for symbol in candidate_stocks:
+            try:
+                raw = self.data_manager.get_stock_data(symbol, start_date=start, end_date=end)
+            except Exception:  # noqa: BLE001
+                drop_reasons["load_error"] = drop_reasons.get("load_error", 0) + 1
+                continue
+
+            if not isinstance(raw, pd.DataFrame) or raw.empty:
+                drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1
+                continue
+
+            feats = build_supervised_features(ohlcv_df=raw, as_of_date=self._as_of_date)
+            if feats is None:
+                drop_reasons["missing_features"] = drop_reasons.get("missing_features", 0) + 1
+                continue
+
+            row = [float(feats.get(c)) for c in feature_cols]
+            if not all(math.isfinite(x) for x in row):
+                drop_reasons["non_finite"] = drop_reasons.get("non_finite", 0) + 1
+                continue
+
+            try:
+                pred = pipe.predict([row])
+                score = float(pred[0]) if hasattr(pred, "__len__") else float(pred)
+            except Exception:  # noqa: BLE001
+                drop_reasons["predict_error"] = drop_reasons.get("predict_error", 0) + 1
+                continue
+
+            if not math.isfinite(score):
+                drop_reasons["non_finite_score"] = drop_reasons.get("non_finite_score", 0) + 1
+                continue
+
+            scores.append((symbol, score))
+
+        scores.sort(key=lambda x: x[1], reverse=True)
+        selections = [s for s, _ in scores]
+        score_list = [float(sc) for _s, sc in scores]
+
+        diagnostics = {
+            "mode": "supervised",
+            "model_path": str(model.get("_model_path") or ""),
+            "feature_cols": feature_cols,
+            "candidate_count": len(candidate_stocks),
+            "scored_count": len(scores),
+            "drop_reasons": drop_reasons,
+        }
+
+        self._pending_scores = score_list
+        self._pending_diagnostics = diagnostics
+        self._pending_used_supervised = True
+        return selections
 
     def _get_candidate_stocks(self, market_data: pd.DataFrame, trace_id: str) -> list[str]:
         """获取候选股票池"""
@@ -427,6 +630,9 @@ class StockSelector:
         used_moe: bool,
         trace_id: str,
         start_time: datetime,
+        scores: list[float] | None = None,
+        diagnostics: dict[str, Any] | None = None,
+        used_supervised: bool = False,
     ):
         """记录选股历史"""
         history_record = {
@@ -435,15 +641,24 @@ class StockSelector:
             "selections": selections,
             "selection_count": len(selections),
             "used_moe": used_moe,
+            "used_supervised": bool(used_supervised),
             "trace_id": trace_id,
             "duration": (datetime.now() - start_time).total_seconds(),
         }
+        if scores is not None:
+            history_record["scores"] = list(scores)
+        if diagnostics is not None:
+            history_record["diagnostics"] = dict(diagnostics)
 
         self.selection_history.append(history_record)
+        self._last_selection_payload = history_record
 
         # 保持历史记录在合理范围内
         if len(self.selection_history) > 1000:
             self.selection_history = self.selection_history[-500:]
+
+    def get_last_selection_payload(self) -> dict[str, Any] | None:
+        return dict(self._last_selection_payload) if isinstance(self._last_selection_payload, dict) else None
 
     def _audit_selection(
         self,

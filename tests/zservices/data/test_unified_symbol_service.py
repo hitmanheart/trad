@@ -117,9 +117,42 @@ class TestUnifiedSymbolService:
                 assert isinstance(result, SymbolResult)
         except Exception as e:
             # If failed, verify exception message contains expected content
-            assert ("Failed to get stock symbols" in str(e) or
-                    "Database connection failed" in str(e) or
-                    "StockPoolManagerFactory" in str(e))
+            assert (
+                "Failed to get stock symbols" in str(e)
+                or "Database connection failed" in str(e)
+                or "StockPoolManagerFactory" in str(e)
+            )
+
+    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
+    def test_get_stock_symbols_missing_symbol_fields(self, mock_factory):
+        """缺少符号字段时应回退安全默认列表"""
+        mock_spm = Mock()
+        mock_spm.get_stock_pool.return_value = pd.DataFrame({"foo": [1, 2]})
+        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+
+        result = self.service.get_stock_symbols(self.config)
+
+        assert isinstance(result, SymbolResult)
+        assert result.total_count == 4
+        assert result.source == "Fallback"
+
+    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
+    def test_filter_st_by_ts_code(self, mock_factory):
+        """包含 *ST/ ST 名称应被过滤"""
+        mock_stock_data = pd.DataFrame({
+            'ts_code': ['000001.SZ', '000002.SZ'],
+            'name': ['平安银行', '*ST示例']
+        })
+
+        mock_spm = Mock()
+        mock_spm.get_stock_pool.return_value = mock_stock_data
+        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+
+        result = self.service.get_stock_symbols(self.config)
+
+        assert isinstance(result, SymbolResult)
+        assert result.total_count == 1
+        assert result.symbols == ['000001.SZ']
 
     def test_get_index_symbols_success(self):
         """Test successful index symbol retrieval"""
@@ -180,9 +213,11 @@ class TestUnifiedSymbolService:
             result = self.service.get_all_symbols(self.config)
 
             # Verify result
-            assert isinstance(result, dict)
-            assert 'stocks' in result
-            assert 'indices' in result
+            assert isinstance(result, SymbolResult)
+            assert result.symbol_type == SymbolType.ALL
+            assert result.total_count == 4
+            assert result.metadata.get("stocks") == {}
+            assert result.metadata.get("indices") == {}
 
     def test_validate_symbol_format_valid(self):
         """Test valid symbol format validation"""

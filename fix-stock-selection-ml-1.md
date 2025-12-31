@@ -19,6 +19,7 @@
 
 ## 依赖项：回测引擎收敛计划（逐日回测为唯一目标态）
 - 本方案的标签来源（B1）与训练评估口径，依赖回测引擎收敛计划：`fix-backtest-engine-daily-1.md`。
+- 同时依赖候选池治理：fix-trader-1.md（CandidateGeneration 产出 per-trader 候选池，作为模型输入）。
 
 ## Anti-Split 调研命中（关键证据）
 
@@ -100,18 +101,19 @@
 - [x] 训练一个可解释的 baseline 模型（优先每个 trader_type 一套）：
   - [x] 输出为“排序分数”，供 TopK 选股。
   - [x] 先上简单模型（线性/树模型）以便解释与快速迭代。
-- [ ] 与 Layer-1 结合：
-  - [ ] Layer-1 负责生成每个 trader 的候选池（成本控制）；Layer-2 模型只在候选池上打分。
+- [x] 与 Layer-1 结合：
+  - [x] Layer-1（CandidateGeneration）生成 per-trader 候选池（成本控制）；Layer-2（StockSelector）仅在 request.universe 上打分并输出 scores/diagnostics。
 
-### P2（MoE 作为融合/增强：谨慎灰度）
+### P2（MoE 仅 shadow：不进生产核心）
 
-- [ ] 将 MoE 重构为“融合多个监督模型/风格专家”的层：
-  - [ ] experts = per-trader 或 per-signal 的监督模型；gate 学习权重。
-  - [ ] 统一输出 score/rank，而不是逐只股票 buy/no-buy。
-- [ ] 灰度策略：
-  - [ ] 先 shadow：只写入 shadow 快照与评估报表。
-  - [ ] 人工确认后再逐步 rollout（按 trace_id 哈希灰度）。
+- [x] shadow：调度器可选启用 enable_moe_shadow=true，生成独立的 MoE shadow 快照（不影响生产选股）。
+- [x] 灰度哈希稳定：按 trace_id 做 crc32 灰度，避免 Python hash 随机化导致不可复现。
+- [x] 落盘：runtime_data/stock_selection_moe_shadow_history/（与 candidate_generation_shadow 分离）。
 
+#### 后续（Backlog，不在本轮交付）
+- MoE 重构为“融合多个监督模型/风格专家”的层：experts=per-trader/per-signal；gate 学习权重。
+- 统一输出 score/rank（而不是逐只股票 buy/no-buy）。
+- 人工确认后再逐步 rollout（发布级推进/回退，不做运行时开关回滚）。
 ## 停止条件（防止扩大改动/脑裂）
 
 - 任何训练/评估链路只要发现“模拟/假数据”，立即停止推进并 fail-fast。
@@ -120,5 +122,5 @@
 ## 最小验证清单（每个阶段都要能跑）
 
 - P0：能生成“无假数据”的训练样本 manifest；无行情则明确报错。
-- P1：能在历史窗口上输出 per-trader 模型评估报表（至少收益/回撤/换手）。
+- P1：能训练并落盘 per-trader 监督模型与 manifest（样本量/丢弃原因/基础指标），并在生产快照中记录 selection_mode/scores。
 - P2：MoE 仅 shadow，不影响生产；shadow 与 current 的差异可观测。

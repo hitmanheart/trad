@@ -232,7 +232,11 @@ def test_get_trading_days_detects_calendar_fallback(monkeypatch) -> None:
         cache_hit=False,
         error_message=None,
     )
-    monkeypatch.setattr(gap_module, "get_calendar_service", lambda: fallback_calendar)
+    # 关键：_get_trading_days 从 init_config_mixin 引用 get_calendar_service
+    monkeypatch.setattr(
+        "zservices.data.gap_analysis.mixins.init_config_mixin.get_calendar_service",
+        lambda: fallback_calendar,
+    )
 
     audit_log_mock = Mock()
     monkeypatch.setattr(gap_module.audit_logger, "log", audit_log_mock)

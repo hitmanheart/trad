@@ -259,6 +259,7 @@ class PaperTradingVenue:
         self.orders: dict[str, PaperTradingOrder] = {}
         self.now: datetime = datetime(1970, 1, 1)
         self.prev_close: dict[str, float] = {}
+        self.market_data: dict[str, Any] = {}
 
         fee_cfg = self.config.get("fee", {})
         fee_model_name = fee_cfg.get("model", "ConstantFeeModel")
@@ -281,6 +282,10 @@ class PaperTradingVenue:
 
     def set_previous_close_prices(self, mapping: dict[str, float]) -> None:
         self.prev_close = {k: float(v) for k, v in (mapping or {}).items()}
+
+    def update_market_data(self, market_data: dict[str, Any]) -> None:
+        """更新撮合所使用的最新行情快照（逐日回测引擎会在撮合前注入）。"""
+        self.market_data = dict(market_data or {})
 
     def get_order_status(self, order_id: str) -> PaperTradingOrder | None:
         return self.orders.get(order_id)
@@ -330,7 +335,7 @@ class PaperTradingVenue:
                 return order.order_id
 
         base_price = order.limit_price or 0.0
-        price_offset = self.slippage_model.calculate_slippage(order, {})
+        price_offset = self.slippage_model.calculate_slippage(order, self.market_data)
         exec_price = round(base_price + price_offset, 4)
 
         trade = PaperTradingTrade(

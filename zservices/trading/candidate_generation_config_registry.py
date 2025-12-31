@@ -89,10 +89,37 @@ def load_effective_candidate_generation_config(
         cfg.update(current_cfg)
     return cfg, (str(version_id) if version_id else None)
 
+def resolve_candidate_generation_config_for_trader(
+    config: dict[str, Any], *, trader_type: str
+) -> dict[str, Any]:
+    """把 CandidateGeneration 的全局 config 解析为某个 trader_type 的有效配置。
+
+    约束：
+    - 仅做 dict merge，不引入任何默认“假值”；
+    - per_trader 允许提供 default 与具体 trader_type 覆盖。
+    """
+    base = dict(config) if isinstance(config, dict) else {}
+    per_trader = base.get("per_trader")
+    if not isinstance(per_trader, dict):
+        return base
+
+    merged = dict(base)
+    default_cfg = per_trader.get("default")
+    if isinstance(default_cfg, dict):
+        merged.update(default_cfg)
+
+    tt = str(trader_type).lower()
+    tt_cfg = per_trader.get(tt)
+    if isinstance(tt_cfg, dict):
+        merged.update(tt_cfg)
+
+    return merged
+
 
 __all__ = [
     "CandidateGenerationConfigRegistry",
     "CandidateGenerationConfigVersion",
     "get_candidate_generation_config_registry",
     "load_effective_candidate_generation_config",
+    "resolve_candidate_generation_config_for_trader",
 ]

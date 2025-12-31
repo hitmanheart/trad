@@ -84,6 +84,34 @@ class TestVisualizationManager(BaseTestCase):
 
         # Expected possible configuration errors, but should not cause complete initialization failure
 
+    def test_merge_config_with_default(self):
+        """部分配置应自动补全默认字段"""
+        from zservices.visualization.visualization_manager import VisualizationManager
+
+        partial = {"service_config": {"auto_initialize": False}}
+        manager = VisualizationManager(config=partial)
+        cfg = manager._config
+
+        # 未提供的必需块应被填充
+        self.assertIn("performance_monitoring", cfg)
+        self.assertIn("health_check", cfg)
+        self.assertIn("cache_management", cfg)
+        self.assertFalse(cfg["service_config"]["auto_initialize"])
+
+    def test_config_manager_fallback(self):
+        """config_manager 异常时应回退默认配置"""
+        from zservices.visualization.visualization_manager import VisualizationManager
+
+        class BoomConfig:
+            def get_config(self, *_args, **_kwargs):
+                raise RuntimeError("boom")
+
+        manager = VisualizationManager(config_manager=BoomConfig())
+        cfg = manager._config
+
+        self.assertEqual(cfg["service_config"]["retry_attempts"], 3)
+        self.assertEqual(cfg["health_check"]["failure_threshold"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

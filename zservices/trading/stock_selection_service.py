@@ -64,13 +64,49 @@ def run_stock_selection(
         last = hist[-1]
         if isinstance(last, dict) and "used_moe" in last:
             used_moe = bool(last.get("used_moe", used_moe))
+
+    # scores/diagnostics：优先取 selector 暴露的“最后一次选股快照”，用于回放与解释。
+    scores: list[float] = []
+    diagnostics: dict[str, Any] = {}
+    last_payload: dict[str, Any] | None = None
+    if hasattr(selector, "get_last_selection_payload"):
+        try:
+            last_payload = selector.get_last_selection_payload()
+        except Exception:
+            last_payload = None
+    if last_payload is None and isinstance(hist, list) and hist and isinstance(hist[-1], dict):
+        last_payload = hist[-1]
+    if isinstance(last_payload, dict):
+        raw_diag = last_payload.get("diagnostics")
+        if isinstance(raw_diag, dict):
+            diagnostics.update(raw_diag)
+        raw_scores = last_payload.get("scores")
+        raw_sel = last_payload.get("selections")
+        if isinstance(raw_scores, list) and isinstance(raw_sel, list) and len(raw_scores) == len(raw_sel):
+            score_map: dict[str, float] = {}
+            ok = True
+            for sym, sc in zip(raw_sel, raw_scores, strict=True):
+                try:
+                    score_map[str(sym)] = float(sc)
+                except Exception:
+                    ok = False
+                    break
+            if ok:
+                mapped: list[float] = []
+                for sym in selected_symbols:
+                    if str(sym) not in score_map:
+                        ok = False
+                        break
+                    mapped.append(float(score_map[str(sym)]))
+                if ok:
+                    scores = mapped
     return StockSelectionResult(
         request=request,
         selected_symbols=[str(s) for s in selected_symbols],
-        scores=[],
+        scores=scores,
         used_moe=used_moe,
         trace_id=request.trace_id,
-        diagnostics={},
+        diagnostics=diagnostics,
     )
 
 

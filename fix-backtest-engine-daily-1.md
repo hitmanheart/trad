@@ -5,6 +5,7 @@
 - 迁移策略：走最小入侵（方案 A）——先“定 canonical + 建兼容适配 + 逐步迁移引用 + 最后删除旧引擎”，避免一次性断链。
 - 质量红线：生产/训练/评估链路禁止任何“模拟/兜底假数据”；缺数据必须空态/显式降级/或 fail-fast；但 `tests/` 允许使用合成数据做机制验证（不落盘、不进入训练/生产、不被 UI 展示）。
 - 成本口径：佣金/滑点必须以配置（SSOT）为准并写入回放/标签的 manifest，禁止依赖旧引擎默认值漂移。
+- 依赖顺序：fix-backtest-engine-daily-1（本文件） → fix-trader-1 → fix-stock-selection-ml-1（下游）。
 
 ## 背景与现状（为什么要收敛）
 - 当前存在多套回测/回放语义，导致：成本口径漂移、lookahead 风险、调用面碎片化、文档/测试/脚本不一致。
@@ -77,10 +78,10 @@
   - [x] 更新 contracts 测试/说明中涉及 `BacktestEngine` 的“名称/兼容矩阵”口径：BacktestEngine 仅为兼容入口，唯一真实实现为逐日回测（T+1开盘成交）。
 
 ### 阶段 P1（短期）：统一评估路由（UnifiedTrainingEvaluator / SSOT / RL 入口）
-- [ ] P1-1：统一评估路由：把 `EvaluatorType.BACKTEST_ENGINE` 的实际执行路由切到逐日引擎。
+- [x] P1-1：统一评估路由：把 `EvaluatorType.BACKTEST` 的实际执行路由切到逐日引擎。
 - [x] P1-2：对齐输出 schema：逐日引擎输出写入 `config_snapshot`，下游不再依赖旧事件序列。
 - [x] P1-3：更新 E2E 测试：
-  - [ ] 让 `tests/e2e/test_unified_evaluation_pipeline.py` 的 backtest 分支走逐日引擎（仍可用合成数据，但必须明确仅用于测试）。
+  - [x] 让 `tests/e2e/test_unified_evaluation_pipeline.py` 的 backtest 分支走逐日引擎（仍可用合成数据，但必须明确仅用于测试）。
 
 ### 阶段 P2（中期）：迁移业务引用面（autogen / scripts / system tools）并识别废弃点
 - [x] P2-1：迁移 autogen：
@@ -93,9 +94,7 @@
 
 ### 阶段 P3（最终）：删除旧引擎实现（只留逐日引擎）
 - [x] P3-1：删除旧事件驱动实现：`backtest/engine/backtest_engine.py` 已收敛为兼容 shim（旧实现已移除）。
-- [ ] P3-2：事件系统残留清理（非本轮交付；需单独做引用证据闭环后再计划删除）
-  - `zservices/events/*`、`zservices/orchestration/events/*` 等仅在确认引用为 0 后进入删除计划。
-- [ ] P3-3：更新 contracts：将“BacktestEngine（实现）”从长期契约中移除或改为“逻辑名（由逐日引擎实现）”。
+- [x] P3-3：更新 contracts：将“BacktestEngine（实现）”从长期契约中移除或改为“逻辑名（由逐日引擎实现）”。
 
 ## 废弃/清理候选清单（本轮已识别，后续按阶段收敛）
 - 断链/重复入口（建议优先处理）：

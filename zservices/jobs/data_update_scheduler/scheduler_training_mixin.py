@@ -312,6 +312,7 @@ class DataUpdateSchedulerTrainingMixin:
             horizon_days = int(task.metadata.get("horizon_days", 5) or 5)
             lookback_calendar_days = int(task.metadata.get("lookback_calendar_days", 45) or 45)
             min_samples = int(task.metadata.get("min_samples", 15) or 15)
+            eval_top_k = int(task.metadata.get("eval_top_k", 50) or 50)
 
             # 默认仅做评估与落盘，不自动晋升（readiness gate 复杂度过高；需要人工决策）。
             dry_run = bool(task.metadata.get("dry_run", True))
@@ -327,6 +328,8 @@ class DataUpdateSchedulerTrainingMixin:
                 lookback_calendar_days=lookback_calendar_days,
                 min_samples=min_samples,
                 dry_run=dry_run,
+                enable_return_eval=True,
+                eval_top_k=eval_top_k,
             )
 
             task.metadata["candidate_generation_governance"] = {

@@ -310,6 +310,9 @@ def _run_selection_for_traders(
 
         selected = result.selected_symbols[:top_k]
         scores = result.scores[: len(selected)] if result.scores else []
+        diag = result.diagnostics if isinstance(getattr(result, "diagnostics", None), dict) else {}
+        mode = diag.get("mode")
+        selection_mode = str(mode) if isinstance(mode, str) and mode else "unknown"
         by_trader[tt] = {
             "trader_type": tt,
             "universe_size": len(tt_universe),
@@ -318,6 +321,8 @@ def _run_selection_for_traders(
             "selected_symbols": selected,
             "scores": scores,
             "used_moe": bool(result.used_moe),
+            "selection_mode": selection_mode,
+            "diagnostics": diag,
             "trace_id": result.trace_id,
         }
 
@@ -337,6 +342,15 @@ def _run_selection_for_traders(
             shadow_res = run_stock_selection(selector, shadow_req, market_data)
             shadow_selected = shadow_res.selected_symbols[:top_k]
             shadow_scores = shadow_res.scores[: len(shadow_selected)] if shadow_res.scores else []
+            shadow_diag = (
+                shadow_res.diagnostics
+                if isinstance(getattr(shadow_res, "diagnostics", None), dict)
+                else {}
+            )
+            shadow_mode = shadow_diag.get("mode")
+            shadow_selection_mode = (
+                str(shadow_mode) if isinstance(shadow_mode, str) and shadow_mode else "unknown"
+            )
             shadow_by_trader[tt] = {
                 "trader_type": tt,
                 "universe_size": len(shadow_universe),
@@ -345,6 +359,8 @@ def _run_selection_for_traders(
                 "selected_symbols": shadow_selected,
                 "scores": shadow_scores,
                 "used_moe": bool(shadow_res.used_moe),
+                "selection_mode": shadow_selection_mode,
+                "diagnostics": shadow_diag,
                 "trace_id": shadow_res.trace_id,
             }
 
@@ -636,6 +652,45 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             default_top_k=default_top_k,
         )
 
+        # MoE shadow（不影响生产结果）：仅用于观测与离线评估对照。
+        moe_shadow_by_trader: dict[str, Any] = {}
+        enable_moe_shadow = bool(task.metadata.get("enable_moe_shadow", False)) or bool(
+            (selector_cfg or {}).get("enable_moe_shadow", False)
+        )
+        if enable_moe_shadow:
+            try:
+                moe_cfg = dict(selector_cfg or {})
+                moe_cfg.update(
+                    {
+                        "use_moe": True,
+                        "moe_rollout_percentage": 100.0,
+                        # shadow 仅观测 MoE，不与监督学习路径混淆
+                        "supervised_enabled": False,
+                    }
+                )
+                moe_selector = create_stock_selector(moe_cfg, data_manager=data_manager)
+                moe_by_trader, _unused_shadow, _unused_primary = _run_selection_for_traders(
+                    normalized_trader_types=normalized_trader_types,
+                    primary_trader_type=primary_trader_type,
+                    universe=universe,
+                    universe_source=universe_source,
+                    candidate_universe_by_trader=candidate_universe_by_trader,
+                    challenger_candidate_universe_by_trader=None,
+                    selector=moe_selector,
+                    build_stock_selection_request=build_stock_selection_request,
+                    run_stock_selection=run_stock_selection,
+                    as_of_date=as_of_date,
+                    risk_profile=risk_profile,
+                    trace_id=trace_id,
+                    market_data=market_data,
+                    max_by_trader=max_by_trader,
+                    default_top_k=default_top_k,
+                )
+                moe_shadow_by_trader = moe_by_trader
+                task.metadata["stock_selection_moe_shadow_by_trader"] = moe_shadow_by_trader
+            except Exception as exc:  # pragma: no cover - 观测增强兜底
+                logger.warning(f"[{trace_id}] MoE shadow 生成失败: {exc}", exc_info=True)
+
         task.metadata["stock_selection"] = {
             "workflow_id": task.metadata.get("workflow_id"),
             "trader_type": primary.get("trader_type"),
@@ -697,6 +752,29 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             )
         except Exception as exc:  # pragma: no cover - 观测增强兜底
             logger.warning(f"[{trace_id}] 写入 StockSelector 状态快照失败: {exc}", exc_info=True)
+
+        # 独立落盘 MoE shadow（避免与 candidate_generation_shadow 混淆）
+        if moe_shadow_by_trader:
+            try:
+                runtime_dir = get_runtime_dir(scheduler.config.history_dir)
+                moe_payload = {
+                    "as_of_date": as_of_date,
+                    "universe_source": universe_source,
+                    "candidate_generation_version_id": candidate_generation_version_id,
+                    "stock_selector_version_id": selector_version_id,
+                    "stock_selection_by_trader": moe_shadow_by_trader,
+                    "trace_id": trace_id,
+                    "shadow_kind": "moe",
+                }
+                moe_path = (
+                    runtime_dir
+                    / "stock_selection_moe_shadow_history"
+                    / f"{as_of_date}_stock_selection_by_trader.json"
+                )
+                write_json(moe_path, moe_payload)
+                task.metadata["stock_selection_moe_shadow_snapshot_path"] = str(moe_path.as_posix())
+            except Exception as exc:  # pragma: no cover - 观测增强兜底
+                logger.warning(f"[{trace_id}] 写入 MoE shadow 快照失败: {exc}", exc_info=True)
 
         return True
 

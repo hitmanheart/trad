@@ -24,6 +24,10 @@ import pandas as pd
 
 from config.path_manager import get_path_manager
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
+from share.utils.stock_selection_supervised_features import (
+    build_forward_return_label,
+    build_supervised_features,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -274,63 +278,19 @@ def _build_features_and_label(
     raw = mgr.get_stock_data(symbol=symbol, start_date=start, end_date=end)
     if not isinstance(raw, pd.DataFrame) or raw.empty:
         return None
-    df = _normalise_ohlcv_df(raw)
-    if df.empty or "close" not in df.columns:
+    feats = build_supervised_features(ohlcv_df=raw, as_of_date=as_of_date)
+    if feats is None:
         return None
-
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    y = build_forward_return_label(
+        ohlcv_df=raw,
+        as_of_date=as_of_date,
+        horizon_days=int(horizon_days),
+        commission=float(commission),
+        slippage=float(slippage),
+    )
+    if y is None:
         return None
-    if pos0 < 0 or pos0 >= len(df.index):
-        return None
-    pos1 = pos0 + int(horizon_days)
-    if pos1 <= pos0 or pos1 >= len(df.index):
-        return None
-
-    close0 = float(df.iloc[pos0]["close"])
-    close1 = float(df.iloc[pos1]["close"])
-    if close0 <= 0.0:
-        return None
-
-    # label：forward return - 成本惩罚（粗略口径，近似即可）
-    gross = (close1 / close0) - 1.0
-    cost_penalty = 2.0 * float(commission + slippage)
-    y = float(gross - cost_penalty)
-
-    # backward features：尽量从 OHLCV 计算，缺字段则丢弃
-    if "volume" not in df.columns:
-        return None
-
-    hist = df.iloc[: pos0 + 1].copy()
-    hist = hist.dropna(subset=["close", "volume"])
-    if hist.empty:
-        return None
-
-    amount = (hist["close"] * hist["volume"]).astype(float)
-    amount_60 = amount.tail(60)
-    if amount_60.empty:
-        return None
-
-    returns = hist["close"].pct_change().dropna()
-    vol_20 = returns.tail(20)
-    ret_20 = hist["close"].pct_change(periods=20)
-
-    features: dict[str, float] = {
-        "avg_amount_60d": float(amount_60.mean()),
-        "avg_volume_60d": float(hist["volume"].tail(60).mean()),
-        "volatility_20d": float(vol_20.std(ddof=0)) if not vol_20.empty else 0.0,
-        "return_20d": float(ret_20.iloc[-1]) if not ret_20.empty and pd.notna(ret_20.iloc[-1]) else 0.0,
-    }
-
-    # 强制数值化：出现非有限值则丢弃（禁止填默认伪造）
-    if not all(np.isfinite(v) for v in features.values()):
-        return None
-    if not np.isfinite(y):
-        return None
-
-    return features, y
+    return feats, float(y)
 
 
 def _train_supervised_baseline_models(

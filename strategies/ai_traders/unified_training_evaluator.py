@@ -516,11 +516,40 @@ class UnifiedTrainingEvaluator:
     def _evaluate_with_backtest(
         self, request: EvaluationRequest, **kwargs: Any
     ) -> EvaluationResult:
-        evaluator = getattr(self, "_backtest_evaluator", None) or getattr(
-            self, "_backtest_engine", None
-        )
+        # 路由优先级（最小入侵 + 可验证闭环）：
+        # 1) 调用方显式传入的 model_or_engine（若提供 run_backtest）
+        # 2) 兼容注入字段：_backtest_evaluator / _backtest_engine
+        # 3) 默认回退：BacktestEngine shim（委托逐日回测引擎；缺数据 fail-fast）
+        evaluator = kwargs.get("model_or_engine")
+        if evaluator is None or not callable(getattr(evaluator, "run_backtest", None)):
+            evaluator = getattr(self, "_backtest_evaluator", None) or getattr(
+                self, "_backtest_engine", None
+            )
+
+        if evaluator is None or not callable(getattr(evaluator, "run_backtest", None)):
+            try:
+                from backtest.engine.backtest_engine import BacktestEngine
+
+                evaluator = BacktestEngine()
+            except Exception as exc:  # noqa: BLE001
+                return self._build_failure_result(
+                    request,
+                    evaluator_mode="backtest",
+                    error_message=f"Backtest evaluator 无法初始化: {exc}",
+                )
+
         if evaluator is not None and callable(getattr(evaluator, "run_backtest", None)):
-            raw = evaluator.run_backtest(request, **kwargs)
+            # 仅透传 BacktestEngine 支持的 kwargs，避免把 evaluate() 的通用入参（例如
+            # model_or_engine/test_data）误传给引擎导致 TypeError。
+            strategy_instance = kwargs.get("strategy_instance") or getattr(
+                request, "strategy_instance", None
+            )
+            market_data = kwargs.get("market_data") or getattr(request, "market_data", None)
+            raw = evaluator.run_backtest(
+                request,
+                strategy_instance=strategy_instance,
+                market_data=market_data,
+            )
             if not isinstance(raw, dict):
                 raise TypeError("backtest engine must return dict payload")
             metrics = self._calculate_real_metrics(raw)
@@ -529,6 +558,10 @@ class UnifiedTrainingEvaluator:
                 "performance_metrics": metrics.to_dict(),
                 "portfolio_history": raw.get("portfolio_history") or [],
                 "trade_history": raw.get("trade_history") or [],
+                "metadata": {
+                    "engine": raw.get("engine"),
+                    "config_snapshot": raw.get("config_snapshot"),
+                },
             }
             return self._result_from_evaluator_payload(request, payload, evaluator_mode="backtest")
         if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
