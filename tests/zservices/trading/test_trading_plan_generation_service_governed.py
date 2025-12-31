@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+
+
+def _read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_prefer_governed_output_writes_canonical_and_preserves_baseline(tmp_path: Path) -> None:
+    out_dir = tmp_path / "plans"
+    plan_inputs = {
+        "stable": {
+            "as_of_date": "2025-01-02",
+            "trader_type": "stable",
+            "candidate_symbols": ["AAPL", "MSFT"],
+            "governance": {"cap_factor": 0.5, "grade": "B"},
+        }
+    }
+
+    generate_trading_plan_for_date(
+        as_of_date="2025-01-02",
+        trader_types=["stable"],
+        account_config=None,
+        output_dir=str(out_dir),
+        plan_inputs=plan_inputs,
+        prefer_governed_output=True,
+    )
+
+    canonical = out_dir / "trading_plan_stable.json"
+    baseline = out_dir / "trading_plan_baseline_stable.json"
+    governed_parallel = out_dir / "trading_plan_governed_stable.json"
+
+    assert canonical.exists()
+    assert baseline.exists()
+    assert governed_parallel.exists()
+
+    canonical_obj = _read_json(canonical)
+    baseline_obj = _read_json(baseline)
+
+    assert canonical_obj["plan_metadata"]["governed"] is True
+    assert "tp_v1_governed" in canonical_obj["plan_metadata"]["generator_id"]
+    assert baseline_obj["plan_metadata"].get("governed") is None
+    assert "tp_v0" in baseline_obj["plan_metadata"]["generator_id"]
+
+
+def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(tmp_path: Path) -> None:
+    out_dir = tmp_path / "plans"
+    plan_inputs = {
+        "stable": {
+            "as_of_date": "2025-01-02",
+            "trader_type": "stable",
+            "candidate_symbols": ["AAPL", "MSFT"],
+            "governance": {"cap_factor": 0.5, "grade": "B"},
+        }
+    }
+
+    generate_trading_plan_for_date(
+        as_of_date="2025-01-02",
+        trader_types=["stable"],
+        account_config=None,
+        output_dir=str(out_dir),
+        plan_inputs=plan_inputs,
+        prefer_governed_output=False,
+    )
+
+    canonical = out_dir / "trading_plan_stable.json"
+    baseline = out_dir / "trading_plan_baseline_stable.json"
+    governed_parallel = out_dir / "trading_plan_governed_stable.json"
+
+    assert canonical.exists()
+    assert governed_parallel.exists()
+    assert not baseline.exists()
+
+    canonical_obj = _read_json(canonical)
+    assert canonical_obj["plan_metadata"]["generator_id"].endswith(":tp_v0")

@@ -164,6 +164,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 输出契约（最小稳定口径）：在 `output_dir` 内生成 `trading_plan_{trader_type}.json`
     或 `trading_plan_default.json`，并保证 `trading_plan.status` 取值受控（例如 `ok` /
     `no_signals` / `risk_blocked` / `error`）。
+  - governed artifacts（版本演进规则，强约束）
+    - `gate_v1_governed_artifacts` 阶段允许“默认消费者”发布级切换到 governed 口径，但不得通过运行时开关切换（必须代码发布级 + 可回滚）。
+    - 输出文件口径（无歧义，供默认消费者使用）：
+      - 默认消费的计划文件（行为口径）：`trading_plan_{trader_type}.json`
+      - baseline 备份文件（证据口径）：`trading_plan_baseline_{trader_type}.json`
+      - governed 标记：`plan_metadata.governed=true` 且 `plan_metadata.generator_id` 标识为 `tp_v1_governed`。
+    - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
 
 
 12\. 架构契约（Import Linter）
@@ -228,3 +235,24 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 每批次只治理 TOP5（按行数降序）；
   - 仅允许同层内拆分（不跨层迁移），保持对外行为与契约不变；
   - 任何拆分必须附带最小回归验证（至少跑一次 lint-imports + 关键路径 pytest 子集）。
+
+
+16. 选股官（监督学习 / MoE）边界（强约束）
+
+目标：让选股官逐步具备“可交易语义一致、可复现、可评估、可演进”的真实能力；同时严禁任何
+“模拟/假数据/硬编码兜底”混入训练、评估与生产选股决策。
+
+- 分层职责（强约束）
+  - Layer-1（CandidateGeneration）：只负责 universe 尊重 + 低成本过滤/粗排序 + 按 trader_type
+    分流；不得引入学习/模型推理。
+  - Layer-2（StockSelection）：负责最终排序/选股决策；监督学习（SL）优先落在此层；MoE 仅作为
+    Layer-2 的可选实现细节（允许 shadow/灰度）。
+
+- 数据真实性红线（强约束）
+  - 禁止：随机收益率/模拟基本面/默认值伪造特征（例如“缺数据就填 PE=15”）进入训练样本或生产选股。
+  - 允许：`tests/` 中使用合成数据验证机制（不落盘、不进入训练/生产、不被 UI 展示）。
+  - 缺数据策略：要么丢弃样本并计数，要么 fail-fast（明确错误），禁止静默降级为“看起来像真的”。
+
+- 训练/落盘入口（强约束）
+  - 选股训练相关的“定时训练入口”必须位于 `zservices/training/*`，并写入可回放事实（history/manifest）。
+  - 调度器只允许调用 canonical 入口；不得从 UI/脚本层发明训练规则绕开契约。

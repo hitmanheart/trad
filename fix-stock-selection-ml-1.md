@@ -18,7 +18,7 @@
 - 不追求一次性全仓类型化/全量重构；遵守最小入侵、分层合约与 SSOT。
 
 ## 依赖项：回测引擎收敛计划（逐日回测为唯一目标态）
-- 本方案的标签来源（B1）与训练评估口径，依赖回测引擎收敛计划：`docs/fix-backtest-engine-daily-1.md`。
+- 本方案的标签来源（B1）与训练评估口径，依赖回测引擎收敛计划：`fix-backtest-engine-daily-1.md`。
 
 ## Anti-Split 调研命中（关键证据）
 
@@ -83,23 +83,23 @@
 
 ### P0（立刻做：清除假数据 + 恢复闭环可验证性）
 
-- [ ] 禁止 MoE 训练与特征中的“模拟/假数据兜底”：
-  - [ ] `strategies/moe/moe_training_data_pipeline.py`：删除模拟收益率实现；无真实行情则 fail-fast 或丢弃样本并计数。
-  - [ ] `strategies/moe/feature_builder.py`：删除“基本面不可用 -> 模拟数据”兜底；改为显式降级字段缺失，并在样本里记录缺失原因。
-- [ ] 补齐 MoE 训练调度入口（修复断链）：
-  - [ ] 落地 `zservices/training/moe_training_runtime.py`（或等价 canonical 入口），与 scheduler_training_mixin 对齐。
-- [ ] 可观测性增强：
-  - [ ] 生产选股快照里 `used_moe` 必须反映真实路径（本次是否走 MoE）。
-  - [ ] 落盘训练/评估报表（每周一次）最小格式确定。
+- [x] 禁止 MoE 训练与特征中的“模拟/假数据兜底”：
+  - [x] `strategies/moe/moe_training_data_pipeline.py`：删除模拟收益率实现；无真实行情则 fail-fast 或丢弃样本并计数。
+  - [x] `strategies/moe/feature_builder.py`：删除“基本面不可用 -> 模拟数据”兜底；改为显式降级字段缺失，并在样本里记录缺失原因。
+- [x] 补齐 MoE 训练调度入口（修复断链）：
+  - [x] 落地 `zservices/training/moe_training_runtime.py`（或等价 canonical 入口），与 scheduler_training_mixin 对齐。
+- [x] 可观测性增强：
+  - [x] 生产选股快照里 `used_moe` 必须反映真实路径（本次是否走 MoE）。
+  - [x] 落盘训练/评估报表（每周一次）最小格式确定。
 
 ### P1（可赚钱能力的核心：监督学习落地到 Layer-2）
 
-- [ ] 定义“监督学习标签口径”（真实、可交易）：
-  - [ ] forward return（1/5/20d） + 成本惩罚 + 回撤惩罚，形成统一 target。
-  - [ ] 训练/验证按时间切分，禁止泄露。
-- [ ] 训练一个可解释的 baseline 模型（优先每个 trader_type 一套）：
-  - [ ] 输出为“排序分数”，供 TopK 选股。
-  - [ ] 先上简单模型（线性/树模型）以便解释与快速迭代。
+- [x] 定义“监督学习标签口径”（真实、可交易）：
+  - [x] forward return（当前落地：5d） + 成本惩罚（commission+slippage 近似），形成统一 target（回撤惩罚/多周期可作为后续迭代）。
+  - [x] 训练/验证按时间切分，禁止泄露。
+- [x] 训练一个可解释的 baseline 模型（优先每个 trader_type 一套）：
+  - [x] 输出为“排序分数”，供 TopK 选股。
+  - [x] 先上简单模型（线性/树模型）以便解释与快速迭代。
 - [ ] 与 Layer-1 结合：
   - [ ] Layer-1 负责生成每个 trader 的候选池（成本控制）；Layer-2 模型只在候选池上打分。
 

@@ -205,3 +205,17 @@ class IUnifiedDataValidationService(ABC):
             dict: 性能指标字典，包含验证时间、规则执行次数等
 
         """
+
+    @abstractmethod
+    def health_check(self) -> dict[str, Any]:
+        """健康检查（迁移期桥接）
+
+        说明:
+        - 历史链路（例如部分 orchestrator / facade）会依赖 health_check() 获取可序列化
+          的健康状态；
+        - 该方法不应引入新的业务规则，仅返回当前验证服务自身的可观测状态（例如 status / rules）。
+
+        Returns:
+            dict: 健康状态字典，至少包含 status 字段（如 \"healthy\" / \"unhealthy\"）。
+
+        """

@@ -36,6 +36,32 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _latest_workflow_plan_date_dir() -> str | None:
+    root = Path("reports") / "trader_plans"
+    if not root.exists() or not root.is_dir():
+        return None
+    dirs = sorted([p.name for p in root.iterdir() if p.is_dir()])
+    return dirs[-1] if dirs else None
+
+
+def _read_workflow_plan(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists() or not path.is_file():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except Exception:
+        return None
+
+
+def _plan_file_name_for(trader_type: str) -> str:
+    return f"trading_plan_{trader_type}.json"
+
+
+def _baseline_plan_file_name_for(trader_type: str) -> str:
+    return f"trading_plan_baseline_{trader_type}.json"
+
+
 class TradeGateReviewPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="trade_gate_review", title="TradeGate 审核详情")
@@ -82,6 +108,54 @@ class TradeGateReviewPage(ZBasePage):
         if st.button("返回人工审核中心", use_container_width=True):
             st.session_state.current_page = "manual_review"
             st.rerun()
+
+        st.subheader("阶段5(A) 状态与快捷对比（只读）")
+        st.caption(
+            "说明: 阶段5(A) 选择的是“默认消费者切换到 governed artifacts(限仓/降权)”，"
+            "不做 BLOCK 拦截；本区仅展示落盘事实并提供跳转对比。"
+        )
+
+        latest_date = _latest_workflow_plan_date_dir()
+        if latest_date is None:
+            st.info("暂无每日工作流落盘计划目录（reports/trader_plans）。")
+        else:
+            st.caption(f"最近落盘日期: {latest_date}")
+            trader_types = ["stable", "trend", "opportunistic", "explorer"]
+            trader = st.selectbox("Trader", options=trader_types, index=0, key="tg_review_trader")
+
+            root = Path("reports") / "trader_plans" / latest_date
+            canonical_path = root / _plan_file_name_for(trader)
+            baseline_path = root / _baseline_plan_file_name_for(trader)
+
+            canonical = _read_workflow_plan(canonical_path)
+            governed_flag = None
+            generator_id = None
+            if isinstance(canonical, dict):
+                meta = canonical.get("plan_metadata") or {}
+                if isinstance(meta, dict):
+                    governed_flag = meta.get("governed")
+                    generator_id = meta.get("generator_id")
+
+            cols = st.columns(3)
+            cols[0].metric("canonical存在", "是" if canonical_path.exists() else "否")
+            cols[1].metric("canonical是否governed", "是" if governed_flag is True else "否/未知")
+            cols[2].metric("baseline备份存在", "是" if baseline_path.exists() else "否")
+            if generator_id:
+                st.caption(f"generator_id: {generator_id}")
+
+            c1, c2 = st.columns(2)
+            with c1:
+                if st.button("打开 canonical（当前默认消费者）", use_container_width=True):
+                    st.session_state["workflow_plan_selected_date"] = latest_date
+                    st.session_state["workflow_plan_selected_file"] = canonical_path.name
+                    st.session_state.current_page = "trading_plan"
+                    st.rerun()
+            with c2:
+                if st.button("打开 baseline 备份（对照证据）", use_container_width=True, disabled=not baseline_path.exists()):
+                    st.session_state["workflow_plan_selected_date"] = latest_date
+                    st.session_state["workflow_plan_selected_file"] = baseline_path.name
+                    st.session_state.current_page = "trading_plan"
+                    st.rerun()
 
         payload = _read_json(TRADE_GATE_OFFLINE_COMPARE_LAST)
         if payload is None:

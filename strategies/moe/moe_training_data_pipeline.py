@@ -17,13 +17,13 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from strategies.moe.feature_builder import FeatureBuilder
 from strategies.stock_selector_moe import StockSelector
 from zcore.market_env.feature_engineering import UnifiedMarketFeatureEngineer
 from zinfra.logging.log_config import get_logger
+from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
 logger = get_logger(__name__)
 
@@ -159,7 +159,7 @@ class HistoricalSelectionCollector:
     def enrich_with_performance(
         self,
         records: list[SelectionRecord],
-        market_data: pd.DataFrame | None = None,
+        market_data: Any | None = None,
     ) -> list[SelectionRecord]:
         """为选股记录补充性能数据
 
@@ -178,9 +178,24 @@ class HistoricalSelectionCollector:
         for record in records:
             try:
                 # 计算选股后的收益率
-                returns_1d = self._calculate_returns(record.selected_stocks, record.timestamp, 1)
-                returns_5d = self._calculate_returns(record.selected_stocks, record.timestamp, 5)
-                returns_20d = self._calculate_returns(record.selected_stocks, record.timestamp, 20)
+                returns_1d = self._calculate_returns(
+                    record.selected_stocks,
+                    record.timestamp,
+                    1,
+                    market_data=market_data,
+                )
+                returns_5d = self._calculate_returns(
+                    record.selected_stocks,
+                    record.timestamp,
+                    5,
+                    market_data=market_data,
+                )
+                returns_20d = self._calculate_returns(
+                    record.selected_stocks,
+                    record.timestamp,
+                    20,
+                    market_data=market_data,
+                )
 
                 # 更新记录
                 record.returns_1d = returns_1d
@@ -206,22 +221,98 @@ class HistoricalSelectionCollector:
         stock_codes: list[str],
         base_date: datetime,
         days: int,
+        *,
+        market_data: Any | None = None,
     ) -> dict[str, float]:
-        """计算股票收益率"""
-        returns = {}
+        """计算股票收益率（真实行情，禁止模拟/随机兜底）。
 
-        # 临时实现：生成模拟收益率
-        # 实际实现需要从市场数据计算真实收益率
-        for stock_code in stock_codes:
-            # 使用股票代码和日期生成确定性的模拟收益率
-            seed = hash(f"{stock_code}_{base_date.date()}_{days}") % 1000
-            np.random.seed(seed)
+        约束：
+        - 缺行情/缺交易日 => 丢弃该股票的收益率，不填默认值；
+        - 返回 dict 只包含“可计算”的股票，供上游质量评估与样本丢弃逻辑使用。
+        """
+        out: dict[str, float] = {}
+        if not stock_codes:
+            return out
 
-            # 模拟收益率：均值0，标准差根据天数调整
-            std_dev = 0.02 * np.sqrt(days)  # 年化20%波动率
-            returns[stock_code] = np.random.normal(0, std_dev)
+        mgr = get_unified_data_manager()
+        base_ts = pd.Timestamp(base_date).normalize()
 
-        return returns
+        def _normalise_df(df: pd.DataFrame) -> pd.DataFrame:
+            if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+                return pd.DataFrame()
+            work = df.copy()
+            if "date" in work.columns:
+                work["date"] = pd.to_datetime(work["date"], errors="coerce")
+                work = work.dropna(subset=["date"]).set_index("date")
+            elif "trade_date" in work.columns:
+                work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce")
+                work = work.dropna(subset=["trade_date"]).set_index("trade_date")
+            elif "timestamp" in work.columns:
+                work["timestamp"] = pd.to_datetime(work["timestamp"], errors="coerce")
+                work = work.dropna(subset=["timestamp"]).set_index("timestamp")
+            else:
+                if not isinstance(work.index, pd.DatetimeIndex):
+                    return pd.DataFrame()
+
+            try:
+                work.index = pd.to_datetime(work.index, errors="coerce").normalize()
+                work = work[~work.index.isna()]
+            except Exception:
+                return pd.DataFrame()
+
+            if "close" not in work.columns:
+                return pd.DataFrame()
+            work["close"] = pd.to_numeric(work["close"], errors="coerce")
+            work = work.dropna(subset=["close"]).sort_index()
+            return work
+
+        def _load_history(symbol: str) -> pd.DataFrame:
+            # 向后/向前取更宽窗口，避免节假日导致的 offset 不足
+            start = (base_ts - pd.Timedelta(days=60)).strftime("%Y-%m-%d")
+            end = (base_ts + pd.Timedelta(days=max(7, int(days) + 20))).strftime("%Y-%m-%d")
+            try:
+                raw = mgr.get_stock_data(symbol=str(symbol), start_date=start, end_date=end)
+            except Exception:
+                return pd.DataFrame()
+            if not isinstance(raw, pd.DataFrame):
+                return pd.DataFrame()
+            return _normalise_df(raw)
+
+        for code in stock_codes:
+            symbol = str(code).strip()
+            if not symbol:
+                continue
+
+            df = pd.DataFrame()
+            if isinstance(market_data, dict) and symbol in market_data and isinstance(
+                market_data.get(symbol), pd.DataFrame
+            ):
+                df = _normalise_df(market_data[symbol])  # type: ignore[index]
+
+            if df.empty:
+                df = _load_history(symbol)
+
+            if df.empty:
+                continue
+
+            try:
+                pos0 = int(df.index.searchsorted(base_ts, side="left"))
+            except Exception:
+                continue
+            if pos0 < 0 or pos0 >= len(df.index):
+                continue
+            pos1 = pos0 + int(days)
+            if pos1 <= pos0 or pos1 >= len(df.index):
+                continue
+
+            c0 = float(df.iloc[pos0]["close"])
+            c1 = float(df.iloc[pos1]["close"])
+            if c0 <= 0.0:
+                continue
+
+            out[symbol] = (c1 / c0) - 1.0
+
+        return out
 
     def _assess_data_quality(self, record: SelectionRecord) -> DataQuality:
         """评估数据质量"""
@@ -262,7 +353,7 @@ class TrainingSampleGenerator:
     def generate_samples(
         self,
         selection_records: list[SelectionRecord],
-        market_data: pd.DataFrame,
+        market_data: Any,
         trace_id: str | None = None,
     ) -> list[TrainingSample]:
         """生成训练样本
@@ -285,8 +376,8 @@ class TrainingSampleGenerator:
 
         for record in selection_records:
             try:
-                # 跳过低质量数据
-                if record.data_quality == DataQuality.INVALID:
+                # 跳过低质量数据（禁止用缺标签/缺行情的数据训练）
+                if record.data_quality in (DataQuality.INVALID, DataQuality.LOW):
                     continue
 
                 # 为每只选中的股票生成样本
@@ -311,7 +402,7 @@ class TrainingSampleGenerator:
         self,
         stock_code: str,
         record: SelectionRecord,
-        market_data: pd.DataFrame,
+        market_data: Any,
         trace_id: str,
     ) -> TrainingSample | None:
         """为单只股票生成训练样本"""
@@ -323,9 +414,13 @@ class TrainingSampleGenerator:
 
             # 构建特征
             features = self._build_features(stock_code, stock_data, record)
+            if not features:
+                return None
 
             # 生成标签
             labels = self._generate_labels(stock_code, record)
+            if not labels:
+                return None
 
             # 构建元数据
             metadata = {
@@ -355,14 +450,33 @@ class TrainingSampleGenerator:
 
     def _extract_stock_data(
         self,
-        market_data: pd.DataFrame,
+        market_data: Any,
         stock_code: str,
         timestamp: datetime,
     ) -> pd.DataFrame:
         """提取股票数据"""
-        # 简化实现：返回股票在指定时间点的数据
-        if stock_code in market_data.index:
-            return market_data.loc[[stock_code]]
+        symbol = str(stock_code).strip()
+        if not symbol:
+            return pd.DataFrame()
+
+        # 兼容 scheduler/服务侧注入的 dict[symbol, DataFrame] 快照形态
+        if isinstance(market_data, dict) and symbol in market_data:
+            df = market_data.get(symbol)
+            return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
+
+        # 兼容 DataFrame：按 index 或 symbol 列过滤
+        if isinstance(market_data, pd.DataFrame) and not market_data.empty:
+            if symbol in market_data.index:
+                try:
+                    return market_data.loc[[symbol]].copy()
+                except Exception:
+                    return pd.DataFrame()
+            if "symbol" in market_data.columns:
+                try:
+                    return market_data[market_data["symbol"].astype(str) == symbol].copy()
+                except Exception:
+                    return pd.DataFrame()
+
         return pd.DataFrame()
 
     def _build_features(
@@ -399,43 +513,45 @@ class TrainingSampleGenerator:
 
         except Exception as e:
             logger.warning(f"构建特征失败 [stock: {stock_code}]: {e}")
-            # 返回基础特征
-            features = {
-                "stock_code_hash": hash(stock_code) % 1000,
-                "trader_type": record.trader_type,
-                "selection_method": record.selection_method,
-            }
+            # 禁止返回“看似可用”的伪特征：异常即返回空，由上游丢弃样本。
+            return {}
 
         return features
 
     def _generate_labels(self, stock_code: str, record: SelectionRecord) -> dict[str, Any]:
-        """生成标签"""
+        """生成标签（仅基于真实可计算收益；缺失则不生成该标签）。"""
         labels: dict[str, Any] = {}
+        symbol = str(stock_code).strip()
+        if not symbol:
+            return labels
 
         # 收益率标签
         if LabelType.RETURN in self.label_types:
             for horizon in self.return_horizons:
-                if horizon == 1 and record.returns_1d:
-                    labels[f"return_{horizon}d"] = record.returns_1d.get(stock_code, 0.0)
-                elif horizon == 5 and record.returns_5d:
-                    labels[f"return_{horizon}d"] = record.returns_5d.get(stock_code, 0.0)
-                elif horizon == 20 and record.returns_20d:
-                    labels[f"return_{horizon}d"] = record.returns_20d.get(stock_code, 0.0)
+                if horizon == 1 and symbol in record.returns_1d:
+                    labels[f"return_{horizon}d"] = float(record.returns_1d[symbol])
+                elif horizon == 5 and symbol in record.returns_5d:
+                    labels[f"return_{horizon}d"] = float(record.returns_5d[symbol])
+                elif horizon == 20 and symbol in record.returns_20d:
+                    labels[f"return_{horizon}d"] = float(record.returns_20d[symbol])
 
         # 排名标签
         if LabelType.RANKING in self.label_types:
-            # 计算在选中股票中的收益率排名
-            if record.returns_5d:
-                returns_list = [record.returns_5d.get(code, 0.0) for code in record.selected_stocks]
-                stock_return = record.returns_5d.get(stock_code, 0.0)
-                rank = sorted(returns_list, reverse=True).index(stock_return) + 1
-                labels["rank_in_selection"] = rank / len(record.selected_stocks)
+            if record.selected_stocks and symbol in record.returns_5d:
+                returns_list = [
+                    float(record.returns_5d[code])
+                    for code in record.selected_stocks
+                    if code in record.returns_5d
+                ]
+                if returns_list:
+                    stock_return = float(record.returns_5d[symbol])
+                    rank = sorted(returns_list, reverse=True).index(stock_return) + 1
+                    labels["rank_in_selection"] = rank / max(1, len(returns_list))
 
         # 分类标签
         if LabelType.CLASSIFICATION in self.label_types:
-            # 基于收益率的分类标签
-            if record.returns_5d and stock_code in record.returns_5d:
-                return_5d = record.returns_5d[stock_code]
+            if symbol in record.returns_5d:
+                return_5d = float(record.returns_5d[symbol])
                 if return_5d > 0.05:  # 5%以上
                     labels["performance_class"] = "excellent"
                 elif return_5d > 0.02:  # 2%-5%
@@ -483,7 +599,7 @@ class MoEDataPipeline:
     def prepare_training_data(
         self,
         stock_selector: StockSelector,
-        market_data: pd.DataFrame,
+        market_data: Any,
         start_date: datetime | None = None,
         end_date: datetime | None = None,
         trace_id: str | None = None,

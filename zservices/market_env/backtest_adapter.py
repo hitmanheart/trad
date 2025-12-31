@@ -45,8 +45,8 @@ class BacktestAdapterConfig:
 
     # 回测参数
     initial_cash: float = 100000.0
-    commission: float = 0.001
-    slippage: float = 0.001
+    commission: float = 0.00015
+    slippage: float = 0.0002
 
     # 时间窗口
     start_date: str | None = None

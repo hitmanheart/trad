@@ -67,8 +67,12 @@ class TradeGateService:
         if plan_summary is not None:
             evidence["plan_summary"] = dict(plan_summary)
 
-        # gate_v1_preview: keep behavior unchanged, but provide explicit recommendation
-        if self.gate_version_id == "gate_v1_preview" and plan_summary is not None:
+        # gate_v1_preview / gate_v1_governed_artifacts: keep behavior unchanged,
+        # but provide explicit recommendation for downstream evidence/AB compare.
+        if (
+            self.gate_version_id in {"gate_v1_preview", "gate_v1_governed_artifacts"}
+            and plan_summary is not None
+        ):
             invalid = bool(plan_summary.get("plan_status_invalid") is True)
             risk_blocked_count = int(plan_summary.get("risk_blocked_count", 0) or 0)
             if invalid or risk_blocked_count > 0:
@@ -95,7 +99,7 @@ class TradeGateService:
         decision = TradeGateDecision(
             trade_enabled=True,
             decision="PASS",
-            reason="gate_v0 emits decision facts only (no behavior change)",
+            reason=f"{self.gate_version_id} emits decision facts only (no behavior change)",
             evidence=evidence,
             gate_version_id=self.gate_version_id,
         )

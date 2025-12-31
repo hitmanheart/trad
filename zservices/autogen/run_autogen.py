@@ -8,8 +8,8 @@ import logging
 from pathlib import Path
 
 from zservices.backtest.backtest_engine import BacktestEngine
-from zservices.strategy.strategy_evaluator import StrategyEvaluator
-from zservices.strategy.strategy_generator import StrategyGenerator
+from zservices.autogen.evaluator import StrategyEvaluator
+from zservices.autogen.generator import StrategyGenerator
 
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.persistence.market_data_provider import MarketDataProvider

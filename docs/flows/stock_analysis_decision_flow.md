@@ -37,7 +37,7 @@
   - `traders/trader_manager.TraderManager` + `strategies/ai_traders/*`：
     - 消费候选池与打分，结合各 Trader 风格与风险偏好给出具体交易决策；
   - 回测 / 评估：
-    - `backtest/engine/unified_engine_backtest.UnifiedEngineBacktester`；
+    - `backtest/engine/real_daily_backtest.RealDailyBacktestEngine`；
     - `zcore/evaluation/*` 与 `zservices.metrics.performance_metrics_service.PerformanceMetricsService`。
 
 ---
@@ -150,7 +150,7 @@
 ### 5.2 回测与评估
 
 - 回测执行：
-  - `backtest/engine/unified_engine_backtest.UnifiedEngineBacktester` 负责运行统一训练/回测场景；
+  - `backtest/engine/real_daily_backtest.RealDailyBacktestEngine` 负责运行统一训练/回测场景；
   - 回测结果通过统一格式写入 `data_cache/backtest_results`。
 
 - 评估与指标：

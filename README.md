@@ -1107,21 +1107,20 @@ print(f"有效资产数: {portfolio_risk['effective_assets']}")
 
 #### 目录结构
 ```
-ui/
+zui/
 ├── __init__.py
-├── base_page.py         # 基础页面类和服务容器
-├── page_factory.py      # 页面工厂，统一管理页面注册和渲染
-├── pages/               # 所有页面实现的统一目录
+├── page_factory.py      # 页面工厂（统一管理导航/渲染；lazy-loading）
+├── page_registry.py     # 页面注册表
+├── pages/               # 具体页面（通过 page_factory 暴露到导航）
 │   ├── __init__.py
-│   ├── dashboard_page.py            # Web UI 页面
-│   ├── data_management_page.py      # 数据管理页面
-│   ├── stock_pool_stats_page.py     # 股票池统计页面
-│   ├── news_policy_training_page.py # 新闻策略训练页面
-│   └── alert_center_page.py         # 告警中心页面
-└── utils/               # 工具类和适配器
-    ├── data_adapter.py              # 数据适配层
-    ├── data_status_checker.py       # 数据状态检查器
-    └── router.py                    # 路由工具
+│   ├── trading_plan_page.py         # 交易计划
+│   ├── system_overview_page.py      # 系统概览
+│   ├── background_service_page.py   # 后台服务
+│   ├── system_introspection_page.py # 系统自检/自省
+│   ├── data_management_page.py      # 数据管理
+│   ├── stock_pool_stats_page.py     # 基础股票池统计
+│   └── ...                          # 其他页面
+└── utils/               # 工具类与适配器
 ```
 
 #### 核心组件
@@ -1204,7 +1203,6 @@ ui/
 #### 待重构页面
 - `alert_center_page.py`：21处指标，16处布局（高优先级）
 - `stock_pool_stats_page.py`：15处指标，12处布局（高优先级）
-- `dashboard_page.py`：12处指标，8处布局（中优先级）
 - `data_management_page.py`：8处指标，6处布局（中优先级）
 - `news_policy_training_page.py`：6处指标，4处布局（低优先级）
 
@@ -1794,7 +1792,7 @@ strategies/ai_traders/
 ├── unified_training_evaluator.py       # 统一评估体系
 ├── model_persistence_manager.py        # 模型持久化管理器
 ├── backward_compatibility_adapter.py   # 向后兼容适配器
-└── unified_engine_backtest.py          # 回测验证脚本
+└── （已移除）unified_engine_backtest.py # 旧回测验证脚本（含模拟兜底，已废弃）
 ```
 
 #### 核心组件
@@ -1943,14 +1941,18 @@ result = evaluator.evaluate(model, config)
 系统提供了完整的回测验证框架，确保统一训练引擎的可靠性：
 
 ```python
-from strategies.ai_traders.unified_engine_backtest import UnifiedEngineBacktester
+from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
+from share.contracts.evaluation_contracts import EvaluationConfig
+from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 
-# 运行综合回测
-backtester = UnifiedEngineBacktester()
-results = backtester.run_comprehensive_backtest()
-
-# 生成回测报告
-report = backtester.generate_backtest_report(results)
+engine = RealDailyBacktestEngine()
+cfg = EvaluationConfig(
+    evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+    evaluation_mode=EvaluationMode.BACKTEST,
+    symbol="000001.SZ",
+    initial_capital=100000.0,
+)
+result = engine.run_backtest(cfg)
 ```
 
 #### 测试验证状态
@@ -2007,7 +2009,7 @@ Streamlit启动的Python环境与容器内交互式shell环境不同，导致Pyt
 
 1. **统一路径修复机制**：
    - 创建了 `import_fixer.py` 通用模块
-   - 所有入口文件（dashboard.py、scripts/cli/quant_cli.py、app.py）都添加了路径修复
+- 所有入口文件（web_ui.py、scripts/cli/quant_cli.py、app.py）都添加了路径修复
    - 使用 `pathlib.Path` 确保跨平台兼容性
 
 2. **多层路径修复策略**：
@@ -4575,7 +4577,7 @@ python app.py --cli --mode auto
 python app.py --help
 
 # 旧方式（仍然兼容的 Web UI 入口）
-python dashboard.py
+streamlit run web_ui.py
 ```
 
 ### 架构治理评估（推荐）
@@ -4605,7 +4607,7 @@ docker compose exec app sh -lc "cd /app && python tools/architecture/governance_
 5. **Redis连接优化**：完善缓存机制和连接错误处理
 6. **代码规范**：修复缩进错误，优化代码结构
 7. **进度显示修复** - 修复metadata.json显示1287%异常完成度的问题，统一使用实际文件统计，确保进度显示准确（当前：704/5743 = 12.26%）
-1. 模块化重构：将`dashboard.py`拆分为`core`、`services`、`ui`、`tasks`和`utils`等模块，提高代码可维护性
+1. 模块化重构：将 Web UI 相关代码按职责拆分为`core`、`services`、`ui`、`tasks`和`utils`等模块，提高代码可维护性
 2. GPT-5助手集成：添加`ai_assistant.py`模块，集成OpenAI GPT-5 API，提供代码生成、解释、bug修复和文档生成功能
 3. MongoDB健康检查增强：添加详细的连接状态监控和错误处理
 4. Redis连接优化：完善缓存机制和连接错误处理
@@ -4626,7 +4628,7 @@ docker compose exec app sh -lc "cd /app && python tools/architecture/governance_
 ### 1. 主入口与核心功能
 - app.py: 项目统一入口，支持Web/CLI双模式启动，默认启动Web界面
 - scripts/cli/quant_cli.py: 功能完整的CLI工具（24.5KB），提供策略评估、回测、训练等命令行操作
-- dashboard.py: Web UI 入口（Streamlit；由 app.py 启动）
+- web_ui.py: Web UI 入口（Streamlit；可由 docker compose 或 app.py 启动）
 - zservices/governance/health_monitor.py: 系统状态管理，跟踪数据加载、回测、交易和模型训练状态
 
 ### 2. 数据处理模块
@@ -5447,7 +5449,7 @@ def test_your_new_type_manager():
 - **项目描述**: 完成数据变更事件系统的全面集成，建立了完整的事件驱动数据处理架构
 - **核心成果**:
   1. **事件系统业务集成**: 将事件系统集成到UnifiedDataManager的数据保存流程中，实现数据变更的自动事件触发
-  2. **应用启动集成**: 在 Web UI 入口（dashboard.py）中集成事件处理器的自动启动机制，确保系统启动时事件系统正常运行
+2. **应用启动集成**: 在 Web UI 入口（web_ui.py）中集成事件处理器的自动启动机制，确保系统启动时事件系统正常运行
   3. **WAL崩溃恢复机制**: 完善了写前日志(WAL)的崩溃恢复逻辑，将WAL条目转换为实际的处理任务，确保系统崩溃后的数据一致性
   4. **原子写入防护机制**: 实现了统一的原子写入防护机制，通过AtomicFileWriter确保文件写入的原子性，防止数据损坏
   5. **单例模式修复**: 修复了UnifiedQueueProcessor的单例模式实现，添加了get_instance和set_instance方法，确保事件处理器的全局唯一性
@@ -5460,7 +5462,7 @@ def test_your_new_type_manager():
 - **相关文件**:
   - zservices/events/ (事件系统核心模块)
   - zservices/data/unified_download_service.py (集成事件触发)
-  - dashboard.py (Web UI 入口集成)
+- web_ui.py (Web UI 入口集成)
   - zinfra/utils/atomic_file_writer.py (原子写入工具)
 - **测试覆盖**:
   1. **指纹管理器测试**: 验证文件指纹生成、缓存和去重功能
@@ -6016,7 +6018,7 @@ monitor = performance_engine.get_monitor()
 - ✅ **导入路径更新**: 批量更新了所有 `from zspecial.` 引用为 `from legacy_modules.`
 - ✅ **核心文件迁移**:
   - `base_strategy.py`: 从 `legacy_modules/ai_strategies/strategies/` 迁移到 `zcore/algorithms/strategies/`
-  - `backtest_training_control_center.py`: 从 `legacy_modules/backtest/` 迁移到 `zservices/backtest/`
+  - `backtest_training_control_center.py`：包含交互/Mock，不符合 `zservices` 层约束，已从生产代码移除（如需类似能力，请以 `scripts/`/`tools/` 形式落地）
 - ✅ **测试验证**: 所有相关测试用例通过，确保迁移后功能正常
 
 **技术细节**:
@@ -6027,7 +6029,7 @@ monitor = performance_engine.get_monitor()
 **架构价值**:
 1. **命名一致性**: `legacy_modules` 更准确地反映了这些模块在新五层架构中的过渡性质
 2. **清晰分层**: 核心策略基类迁移到 `zcore/algorithms/strategies/`，符合新架构设计
-3. **服务整合**: 回测训练控制中心迁移到 `zservices/backtest/`，实现服务层统一管理
+3. **服务层净化**: 清理包含交互/Mock 的脚本入口，避免混入生产服务层导致假状态/假数据误导
 4. **向后兼容**: 保持了所有现有功能的正常运行，确保业务连续性
 
 **验证状态**: ✅ 通过语法检查和核心测试验证，系统运行正常

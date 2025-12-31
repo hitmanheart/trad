@@ -367,11 +367,11 @@ rm -f zui/pages/data_management_page_modules/alert_center_renderer.py
 
 **结果**: ✅ 所有文件已删除
 
-### Step 2: 修复dashboard.py（✅ 已完成）
+### Step 2: 修复 web_ui.py（原 dashboard.py）（✅ 已完成）
 
 **修改内容**:
 ```python
-# dashboard.py Line 74-81 修改前:
+# web_ui.py（原 dashboard.py）Line 74-81 修改前:
 # ===== 启动新的统一数据下载调度器 =====
 try:
     from zservices.data.data_download_scheduler import start_scheduler
@@ -597,7 +597,7 @@ if len(missing) <= 10:
 
 **已完成**:
 - ✅ 删除8个脑裂文件
-- ✅ 修改dashboard.py移除错误调度器
+- ✅ 修改 web_ui.py（原 dashboard.py）移除错误调度器
 - ✅ 改造data_download_web_service.py使用现有服务
 
 **待评估**:
@@ -634,7 +634,7 @@ if len(missing) <= 10:
 
 | 文件 | 修改内容 | 影响 | 状态 |
 |------|----------|------|------|
-| `dashboard.py` | 移除错误的调度器启动（Line 74-81） | 防止启动不存在的调度器 | ✅ 已修改 |
+| `web_ui.py` | 移除错误的调度器启动（Line 74-81） | 防止启动不存在的调度器 | ✅ 已修改 |
 | `data_download_web_service.py` | 完全改造,使用现有服务 | 从脑裂实现 → 集成现有服务 | ✅ 已改造 |
 
 ---
@@ -855,7 +855,7 @@ else:
 | 2025-01-20 11:00 | 制定补救方案 | 创建BRAIN_SPLIT_REMEDIATION_PLAN.md |
 | 2025-01-20 12:00 | 删除脑裂文件 | 删除8个重复文件 |
 | 2025-01-20 13:00 | 改造核心服务 | 改造data_download_web_service.py |
-| 2025-01-20 14:00 | 修复集成点 | 修改dashboard.py |
+| 2025-01-20 14:00 | 修复集成点 | 修改 web_ui.py（原 dashboard.py） |
 | 2025-01-20 15:00 | 完成补救 | **补救任务完成** ✅ |
 | 2025-01-20 待定 | 测试验证 | 功能测试和集成测试 |
 | 2025-01-20 待定 | 完整交付 | 所有7项需求全部实现 |

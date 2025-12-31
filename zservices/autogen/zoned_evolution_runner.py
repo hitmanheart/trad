@@ -30,8 +30,8 @@ class ZonedEvolutionRunner:
 
     def __init__(
         self,
-        ai_framework: AIEvolutionaryFramework = None,
-        evolution_monitor: EvolutionMonitor = None,
+        ai_framework: AIEvolutionaryFramework | None = None,
+        evolution_monitor: EvolutionMonitor | None = None,
     ):
         """初始化分区进化运行器
 
@@ -45,7 +45,7 @@ class ZonedEvolutionRunner:
 
         # 使用依赖注入获取服务实例
         if ai_framework is not None:
-            self.ai_framework = ai_framework
+            self.ai_framework: AIEvolutionaryFramework | None = ai_framework
         else:
             try:
                 self.ai_framework = service_locator.get("ai_evolutionary_framework")
@@ -53,7 +53,7 @@ class ZonedEvolutionRunner:
                 self.ai_framework = None
 
         if evolution_monitor is not None:
-            self.evolution_monitor = evolution_monitor
+            self.evolution_monitor: EvolutionMonitor | None = evolution_monitor
         else:
             try:
                 self.evolution_monitor = service_locator.get("evolution_monitor")
@@ -67,8 +67,8 @@ class ZonedEvolutionRunner:
         self.logger = get_logger(__name__)
 
         # 运行时状态
-        self._current_generation = 0
-        self._execution_stats = {}
+        self._current_generation: int = 0
+        self._execution_stats: dict[str, Any] = {}
 
         self.logger.info("ZonedEvolutionRunner初始化完成")
 
@@ -198,11 +198,13 @@ class ZonedEvolutionRunner:
             Dict[str, Any]: 进化结果
         """
         try:
+            if self.ai_framework is None:
+                raise RuntimeError("ai_framework is not available (DI lookup returned None)")
             # 1. 获取环境特定的评估配置
             eval_config = self.ai_framework.get_environment_evaluation_config(env)
 
             # 2. 创建示例个体（实际应用中应该从种群中获取）
-            individual = {
+            individual: dict[str, Any] = {
                 "id": f"{trader_type}_{env}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
                 "trader_type": trader_type.value,
                 "environment": env.value,
@@ -214,8 +216,13 @@ class ZonedEvolutionRunner:
             }
 
             # 3. 使用环境特定评估
-            fitness = self.ai_framework.evaluate_individual_with_environment(
-                individual=individual, env_data=data, env_tag=env, **eval_config
+            fitness = float(
+                self.ai_framework.evaluate_individual_with_environment(
+                    individual=individual,
+                    env_data=data,
+                    env_tag=env,
+                    **eval_config,
+                )
             )
 
             # 4. 构建环境特定模型
@@ -255,7 +262,7 @@ class ZonedEvolutionRunner:
         successful_results = [r for r in results.values() if r.get("success", False)]
         failed_results = [r for r in results.values() if not r.get("success", False)]
 
-        aggregated = {
+        aggregated: dict[str, Any] = {
             "total_environments": len(results),
             "successful_environments": len(successful_results),
             "failed_environments": len(failed_results),
@@ -277,12 +284,13 @@ class ZonedEvolutionRunner:
             )
 
         # 记录环境分布
-        env_distribution = {}
+        env_distribution: dict[str, dict[str, Any]] = {}
         for env, result in results.items():
+            fitness_val = result.get("fitness", 0.0)
             env_distribution[env.value] = {
-                "success": result.get("success", False),
-                "fitness": result.get("fitness", 0.0),
-                "data_size": result.get("data_size", 0),
+                "success": bool(result.get("success", False)),
+                "fitness": float(fitness_val) if isinstance(fitness_val, (int, float)) else 0.0,
+                "data_size": int(result.get("data_size", 0) or 0),
             }
         aggregated["environment_distribution"] = env_distribution
 

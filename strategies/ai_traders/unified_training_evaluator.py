@@ -507,7 +507,11 @@ class UnifiedTrainingEvaluator:
         if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
             payload = evaluator.evaluate(request, **kwargs)
             return self._result_from_evaluator_payload(request, payload, evaluator_mode="ssot")
-        return self._build_mock_result(request, evaluator_mode="ssot")
+        return self._build_failure_result(
+            request,
+            evaluator_mode="ssot",
+            error_message="SSOT evaluator 未配置（禁止使用模拟/随机数据兜底）",
+        )
 
     def _evaluate_with_backtest(
         self, request: EvaluationRequest, **kwargs: Any
@@ -530,76 +534,42 @@ class UnifiedTrainingEvaluator:
         if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
             payload = evaluator.evaluate(request, **kwargs)
             return self._result_from_evaluator_payload(request, payload, evaluator_mode="backtest")
-        return self._build_mock_result(request, evaluator_mode="backtest")
+        return self._build_failure_result(
+            request,
+            evaluator_mode="backtest",
+            error_message="Backtest evaluator 未配置（禁止使用模拟/随机数据兜底）",
+        )
 
     def _evaluate_with_autogen(self, request: EvaluationRequest, **kwargs: Any) -> EvaluationResult:
         evaluator = getattr(self, "_autogen_evaluator", None)
         if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
             payload = evaluator.evaluate(request, **kwargs)
             return self._result_from_evaluator_payload(request, payload, evaluator_mode="autogen")
-        return self._build_mock_result(request, evaluator_mode="autogen")
-
-    def _build_mock_result(
-        self, request: EvaluationRequest, evaluator_mode: str
-    ) -> EvaluationResult:
-        """生成满足契约/单测的最小可用 EvaluationResult（不依赖 zcore/zinfra）。"""
-        total_trades = int(np.random.randint(5, 50))
-        winning_trades = int(np.random.randint(0, total_trades + 1))
-        losing_trades = total_trades - winning_trades
-        win_rate = float(winning_trades / total_trades) if total_trades > 0 else 0.0
-
-        total_return = float(np.random.uniform(-0.1, 0.3))
-        max_drawdown = float(np.random.uniform(0.0, 0.5))
-        sharpe_ratio = float(np.random.uniform(-1.0, 3.0))
-
-        metrics = PerformanceMetrics(
-            total_return=total_return,
-            annualized_return=total_return,
-            cumulative_return=total_return,
-            max_drawdown=max_drawdown,
-            volatility=float(np.random.uniform(0.0, 1.0)),
-            sharpe_ratio=sharpe_ratio,
-            sortino_ratio=float(np.random.uniform(-1.0, 3.0)),
-            calmar_ratio=float(np.random.uniform(-1.0, 3.0)),
-            information_ratio=float(np.random.uniform(-1.0, 3.0)),
-            win_rate=min(1.0, max(0.0, win_rate)),
-            profit_factor=float(np.random.uniform(0.0, 3.0)),
-            recovery_factor=float(np.random.uniform(0.0, 3.0)),
-            stability_score=float(np.random.uniform(0.0, 1.0)),
-            total_trades=total_trades,
-            winning_trades=winning_trades,
-            losing_trades=losing_trades,
-            avg_trade_duration=float(np.random.uniform(0.0, 100.0)),
-            beta=float(np.random.uniform(-1.0, 2.0)),
-            alpha=float(np.random.uniform(-0.5, 0.5)),
+        return self._build_failure_result(
+            request,
+            evaluator_mode="autogen",
+            error_message="AutoGen evaluator 未配置（禁止使用模拟/随机数据兜底）",
         )
 
-        trade_history = [
-            {
-                "symbol": request.config.symbol,
-                "side": "buy",
-                "qty": 1,
-                "price": 1.0,
-                "timestamp": request.config.start_date,
-            },
-        ]
-        portfolio_history = [
-            {"timestamp": request.config.start_date, "equity": request.config.initial_capital},
-            {
-                "timestamp": request.config.end_date,
-                "equity": request.config.initial_capital * (1.0 + total_return),
-            },
-        ]
-
+    def _build_failure_result(
+        self,
+        request: EvaluationRequest,
+        *,
+        evaluator_mode: str,
+        error_message: str,
+    ) -> EvaluationResult:
+        """缺少 evaluator 时的显式失败结果（fail-fast，禁止模拟/随机数据兜底）。"""
         return EvaluationResult(
             evaluator_type=request.config.evaluator_type,
             evaluation_mode=request.config.evaluation_mode,
-            success=True,
-            performance_metrics=metrics,
-            portfolio_history=portfolio_history,
-            trade_history=trade_history,
+            success=False,
+            error_message=str(error_message or "evaluator not configured"),
+            performance_metrics=PerformanceMetrics(),
+            portfolio_history=[],
+            trade_history=[],
             metadata={"evaluation_mode": evaluator_mode},
         )
+
 
     def evaluate(
         self,

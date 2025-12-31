@@ -67,7 +67,8 @@ class TimeWindowSpec:
 
     def to_timedelta(self) -> timedelta:
         """转换为timedelta对象"""
-        return timedelta(days=self.days)
+        days = self.days if self.days is not None else self.years * 365
+        return timedelta(days=int(days))
 
     def calculate_start_date(self, end_date: datetime | date | str | None = None) -> str:
         """计算开始日期
@@ -83,10 +84,12 @@ class TimeWindowSpec:
             end_dt = datetime.now()
         elif isinstance(end_date, str):
             end_dt = datetime.strptime(end_date, "%Y-%m-%d")
-        elif isinstance(end_date, datetime | date):
+        elif isinstance(end_date, datetime):
             end_dt = end_date
+        elif isinstance(end_date, date):
+            end_dt = datetime.combine(end_date, datetime.min.time())
         else:
-            end_dt = end_date
+            end_dt = datetime.now()
 
         start_dt = end_dt - self.to_timedelta()
         return start_dt.strftime("%Y-%m-%d")
@@ -218,7 +221,7 @@ class TimeWindowConfig:
 
         if end_date is None:
             end_date_str = datetime.now().strftime("%Y-%m-%d")
-        elif isinstance(end_date, datetime | date):
+        elif isinstance(end_date, (datetime, date)):
             end_date_str = end_date.strftime("%Y-%m-%d")
         else:
             end_date_str = str(end_date)
@@ -234,9 +237,8 @@ class TimeWindowConfigManager:
     单例模式，提供全局统一的时间窗口配置访问
     """
 
-    _instance = None
-    _config = None
-    _initialized = False
+    _instance: "TimeWindowConfigManager | None" = None
+    _initialized: bool = False
 
     def __new__(cls):
         if cls._instance is None:
@@ -249,6 +251,7 @@ class TimeWindowConfigManager:
             self._config_cache: dict[str, TimeWindowConfig] = {}
             self._global_settings: dict[str, Any] = {}
             self.config_file = self._get_config_file_path()
+            self._config: TimeWindowConfig | None = TimeWindowConfig()
             self._load_config()
             TimeWindowConfigManager._initialized = True
 
@@ -351,7 +354,11 @@ class TimeWindowConfigManager:
 
     def get_config(self) -> TimeWindowConfig:
         """获取配置对象"""
-        return self._config
+        cfg = self._config
+        if cfg is None:
+            cfg = TimeWindowConfig()
+            self._config = cfg
+        return cfg
 
     def get_config_by_name(self, config_name: str) -> TimeWindowConfig | None:
         """获取指定的时间窗口配置"""
@@ -387,7 +394,7 @@ class TimeWindowConfigManager:
         data_type: DataTypeCategory | None = None,
     ) -> TimeWindowSpec:
         """获取时间窗口规格"""
-        return self._config.get_window_spec(window_type, data_type)
+        return self.get_config().get_window_spec(window_type, data_type)
 
     def calculate_date_range(
         self,
@@ -415,7 +422,7 @@ class TimeWindowConfigManager:
         config_source = self._determine_config_source(window_type, data_type)
         window_spec = self.get_window_spec(window_type, data_type)
 
-        start_date, end_date_str = self._config.calculate_date_range(
+        start_date, end_date_str = self.get_config().calculate_date_range(
             window_type,
             data_type,
             end_date,
@@ -423,7 +430,7 @@ class TimeWindowConfigManager:
 
         # 记录增强的审计日志
         try:
-            audit_data = {
+            audit_data: dict[str, Any] = {
                 "window_type": (
                     window_type.value
                     if window_type and hasattr(window_type, "value")
@@ -478,18 +485,19 @@ class TimeWindowConfigManager:
         data_type: DataTypeCategory | None = None,
     ) -> str:
         """确定配置来源"""
+        cfg = self.get_config()
         # 检查组合配置
         if window_type and data_type:
             combination_key = (window_type, data_type)
-            if combination_key in self._config.window_by_combination:
+            if combination_key in cfg.window_by_combination:
                 return f"combination_{window_type.value}_{data_type.value}"
 
         # 检查窗口类型配置
-        if window_type and window_type in self._config.window_by_type:
+        if window_type and window_type in cfg.window_by_type:
             return f"window_type_{window_type.value}"
 
         # 检查数据类型配置
-        if data_type and data_type in self._config.window_by_data_type:
+        if data_type and data_type in cfg.window_by_data_type:
             return f"data_type_{data_type.value}"
 
         # 默认配置
@@ -648,7 +656,7 @@ class TimeWindowConfigManager:
             if trace_id is None:
                 trace_id = generate_trace_id()
 
-            audit_data = {
+            audit_data: dict[str, Any] = {
                 "action": action,
                 "config_name": config_name,
                 "timestamp": datetime.now().isoformat(),

@@ -17,8 +17,8 @@ from share.interfaces.i_validation_framework import (
     ValidationIssue,
     ValidationLevel,
     ValidationReport,
-    ValidationSeverity,
 )
+from share.types import ValidationSeverity
 
 
 class UnifiedDataValidationService(IUnifiedDataValidationService):

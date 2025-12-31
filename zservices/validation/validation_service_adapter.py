@@ -7,10 +7,8 @@ import logging
 from pathlib import Path
 
 # 修复导入错误，使用正确的模块路径
-from share.interfaces import (
-    IUnifiedDataValidationService,
-    ValidationLevel,
-)
+from share.interfaces import IUnifiedDataValidationService
+from share.interfaces.i_validation_framework import ValidationLevel
 
 # ValidationResult应该从zcore.kernel.contracts导入，与data_validation_service_impl.py保持一致
 from zcore.kernel.contracts import ValidationResult

@@ -1140,14 +1140,34 @@ class TradingPlanPage(ZBasePage):
                 return
 
             available_dates = sorted({p["date"] for p in plans if p.get("date")})
-            selected_date = st.selectbox("选择日期（落盘）", options=available_dates, index=len(available_dates) - 1)
+            preferred_date = st.session_state.get("workflow_plan_selected_date")
+            if isinstance(preferred_date, str) and preferred_date in available_dates:
+                date_index = available_dates.index(preferred_date)
+            else:
+                date_index = len(available_dates) - 1
+            selected_date = st.selectbox(
+                "选择日期（落盘）",
+                options=available_dates,
+                index=date_index,
+                key="workflow_plan_selected_date",
+            )
             date_plans = [p for p in plans if p.get("date") == selected_date]
             if not date_plans:
                 st.info("该日期下没有落盘计划文件。")
                 return
 
             file_options = [p.get("file_name", "") for p in date_plans]
-            file_choice = st.selectbox("选择计划文件", options=file_options)
+            preferred_file = st.session_state.get("workflow_plan_selected_file")
+            if isinstance(preferred_file, str) and preferred_file in file_options:
+                file_index = file_options.index(preferred_file)
+            else:
+                file_index = 0
+            file_choice = st.selectbox(
+                "选择计划文件",
+                options=file_options,
+                index=file_index,
+                key="workflow_plan_selected_file",
+            )
             selected = next((p for p in date_plans if p.get("file_name") == file_choice), None)
             if selected is None:
                 st.error("选择的计划文件不存在（索引异常）。")

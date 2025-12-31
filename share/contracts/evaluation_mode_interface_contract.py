@@ -538,7 +538,7 @@ EVALUATOR_MODE_COMPATIBILITY = {
             EvaluationMode.WALK_FORWARD,
         ],
         "default_mode": EvaluationMode.BACKTEST,
-        "notes": "回测引擎，专注于历史数据评估和滚动分析",
+        "notes": "回测引擎兼容入口：唯一真实实现收敛为“逐日回测（T+1开盘成交）”；此处保留名称以兼容历史导入面",
     },
 }
 

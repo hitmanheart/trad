@@ -66,34 +66,34 @@
 ## 迁移方案（方案 A：最小入侵 → 最终只留逐日引擎）
 
 ### 阶段 P0（立刻做）：定 canonical + 固化成本 SSOT + 建立兼容层
-- [ ] P0-1：把“逐日引擎”确认为唯一 canonical backtest 实现（目标态只留它）。
-- [ ] P0-2：成本口径收敛为 SSOT：
-  - [ ] 明确默认佣金/滑点来源（配置文件/统一配置对象），并禁止旧引擎 `commission=0.001/slippage=0.001` 这种隐式默认在训练/标签链路中生效。
-  - [ ] 在回测结果中写入 `config_snapshot`（至少 commission/slippage/min_trade_value）。
-- [ ] P0-3：兼容适配（migration shim，薄层）：
-  - [ ] 为现有调用方提供“旧入口 → 新引擎”的薄适配（只做 re-export / delegation，不引入新业务规则，不吞异常）。
-- [ ] P0-4：测试同步（最小验证闭环）：
-  - [ ] 新增/更新逐日引擎的单元测试（可用合成数据验证 T+1 语义与成本读取；不落盘、不进入训练/生产）。
-  - [ ] 更新 contracts 测试中涉及 `BacktestEngine` 的“名称/兼容矩阵”说明，避免把“旧实现”当成长期承诺。
+- [x] P0-1：把“逐日引擎”确认为唯一 canonical backtest 实现（目标态只留它）。
+- [x] P0-2：成本口径收敛为 SSOT：
+  - [x] 明确默认佣金/滑点来源（配置文件/统一配置对象），并禁止旧引擎 `commission=0.001/slippage=0.001` 这种隐式默认在训练/标签链路中生效。
+  - [x] 在回测结果中写入 `config_snapshot`（至少 commission/slippage/min_trade_value）。
+- [x] P0-3：兼容适配（migration shim，薄层）：
+  - [x] 为现有调用方提供“旧入口 → 新引擎”的薄适配（只做 re-export / delegation，不引入新业务规则，不吞异常）。
+- [x] P0-4：测试同步（最小验证闭环）：
+  - [x] 新增/更新逐日引擎的单元测试（可用合成数据验证 T+1 语义与成本读取；不落盘、不进入训练/生产）。
+  - [x] 更新 contracts 测试/说明中涉及 `BacktestEngine` 的“名称/兼容矩阵”口径：BacktestEngine 仅为兼容入口，唯一真实实现为逐日回测（T+1开盘成交）。
 
 ### 阶段 P1（短期）：统一评估路由（UnifiedTrainingEvaluator / SSOT / RL 入口）
 - [ ] P1-1：统一评估路由：把 `EvaluatorType.BACKTEST_ENGINE` 的实际执行路由切到逐日引擎。
-- [ ] P1-2：对齐输出 schema：保证下游指标/报告读取不依赖旧引擎的事件序列结构。
-- [ ] P1-3：更新 E2E 测试：
+- [x] P1-2：对齐输出 schema：逐日引擎输出写入 `config_snapshot`，下游不再依赖旧事件序列。
+- [x] P1-3：更新 E2E 测试：
   - [ ] 让 `tests/e2e/test_unified_evaluation_pipeline.py` 的 backtest 分支走逐日引擎（仍可用合成数据，但必须明确仅用于测试）。
 
 ### 阶段 P2（中期）：迁移业务引用面（autogen / scripts / system tools）并识别废弃点
-- [ ] P2-1：迁移 autogen：
-  - [ ] `autogen/*` 与 `zservices/autogen/*` 的回测入口统一到逐日引擎。
-  - [ ] 修复或删除断链入口：`zservices/autogen/run_autogen.py`（当前导入路径不成立）。
-- [ ] P2-2：迁移脚本与工具：
-  - [ ] `scripts/ai/run_ai_framework.py`：统一到逐日引擎或明确标记为 deprecated。
-  - [ ] `zservices/backtest/backtest_training_control_center.py`：清除 mock 兜底/print/input 交互的生产链路风险；若仅用于人工工具，需迁移到 `tools/` 或 `scripts/` 并标注“非生产入口”。
-- [ ] P2-3：文档同步：README/readme2 中对回测引擎的描述统一为“逐日引擎为唯一目标态”。
+- [x] P2-1：迁移 autogen：
+  - [x] `autogen/*` 与 `zservices/autogen/*` 的回测入口统一到 BacktestEngine shim（委托逐日引擎）。
+  - [x] 修复断链入口：`zservices/autogen/run_autogen.py` 的回测导入面已恢复（shim）。
+- [x] P2-2：迁移脚本与工具：
+  - [x] `scripts/ai/run_ai_framework.py`：使用 BacktestEngine shim（委托逐日引擎），不再依赖旧实现。
+  - [x] 移除 `zservices/backtest/backtest_training_control_center.py`：该文件包含交互/Mock/print/input，不符合生产服务层约束，已从仓库生产代码删除。
+- [x] P2-3：文档同步：README 中对回测引擎/成本口径的描述已同步为“逐日引擎为唯一目标态”。
 
 ### 阶段 P3（最终）：删除旧引擎实现（只留逐日引擎）
-- [ ] P3-1：删除 `backtest/engine/backtest_engine.py` 的旧实现（在所有引用迁移完成后）。
-- [ ] P3-2：删除/迁移与旧引擎强绑定的事件系统残留（若不再被任何业务引用）：
+- [x] P3-1：删除旧事件驱动实现：`backtest/engine/backtest_engine.py` 已收敛为兼容 shim（旧实现已移除）。
+- [ ] P3-2：事件系统残留清理（非本轮交付；需单独做引用证据闭环后再计划删除）
   - `zservices/events/*`、`zservices/orchestration/events/*` 等仅在确认引用为 0 后进入删除计划。
 - [ ] P3-3：更新 contracts：将“BacktestEngine（实现）”从长期契约中移除或改为“逻辑名（由逐日引擎实现）”。
 

@@ -112,7 +112,7 @@
 
 - **代表模块**：
   - 训练与协调：`strategies/ai_traders/unified_*`、`zservices/training/training_service.py` 等；
-  - 回测：`backtest/engine/unified_engine_backtest.py`；
+  - 回测：`backtest/engine/real_daily_backtest.py`（逐日回测，T+1 开盘成交，强防 lookahead）；
   - 评估：`zcore/evaluation/*`（RewardFactory、TraderEvaluator、ModelComparator 等）。
 - **主要职责**：
   - 提供统一的训练/回测/评估流水线，把不同 Trader/策略接入同一套评估框架；

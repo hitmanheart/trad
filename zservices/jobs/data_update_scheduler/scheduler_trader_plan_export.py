@@ -34,7 +34,9 @@ def _build_plan_inputs_for_trader(
         candidate_symbols = selected_symbols
     if not candidate_symbols:
         return None
-    gov = (governance_by_trader or {}).get(trader_type)
+    # Stage5(A) consistency: if per-trader governance is missing, fall back to default.
+    gov_map = governance_by_trader or {}
+    gov = gov_map.get(trader_type) or gov_map.get("default")
     return {
         trader_type: {
             "as_of_date": as_of_date,
@@ -81,6 +83,7 @@ def _collect_plan_files(
     selected_symbols_by_trader: dict[str, list[str]] | None,
     governance_by_trader: dict[str, dict[str, Any]] | None,
     account_config: Any,
+    prefer_governed_output: bool,
     generate_trading_plan_for_date: Any,
     trace_id: str,
     logger: Any,
@@ -120,6 +123,7 @@ def _collect_plan_files(
                     account_config=account_config,
                     output_dir=plan_dir,
                     plan_inputs=plan_inputs,
+                    prefer_governed_output=bool(prefer_governed_output),
                 )
             _ensure_exists(path)
         return plan_files
@@ -142,6 +146,7 @@ def _collect_plan_files(
             account_config=account_config,
             output_dir=plan_dir,
             plan_inputs=plan_inputs,
+            prefer_governed_output=bool(prefer_governed_output),
         )
     _ensure_exists(path)
     return plan_files
@@ -361,6 +366,47 @@ def _extract_signal_governance_from_completed_tasks(
     return out
 
 
+def _infer_unique_workflow_id_for_as_of_date(
+    completed_tasks: dict[Any, Any],
+    *,
+    as_of_date: str,
+    preferred_task_types: tuple[Any, ...],
+) -> str | None:
+    """
+    尝试在 workflow_id 缺失时，基于同一调度器实例已完成任务推断唯一 workflow_id。
+
+    约束：只在“可唯一确定”时返回，避免把多个工作流误绑定到同一 {as_of_date}。
+    """
+
+    def _collect(task_types: tuple[Any, ...]) -> list[str]:
+        out: list[str] = []
+        for t in completed_tasks.values():
+            if task_types and getattr(t, "task_type", None) not in task_types:
+                continue
+            meta = getattr(t, "metadata", {}) or {}
+            if not isinstance(meta, dict):
+                continue
+            if str(meta.get("as_of_date") or "") != str(as_of_date):
+                continue
+            wid = meta.get("workflow_id")
+            if not wid:
+                continue
+            out.append(str(wid))
+        return dedup_keep_order(out)
+
+    # Pass-1：优先从“会携带 as_of_date 且与 A/B 对照强相关”的任务类型中推断
+    preferred = _collect(preferred_task_types)
+    if len(preferred) == 1:
+        return preferred[0]
+
+    # Pass-2：兜底，仅当整个 completed_tasks 中对该日期也能唯一确定时才绑定
+    any_types = _collect(tuple())
+    if len(any_types) == 1:
+        return any_types[0]
+
+    return None
+
+
 def _build_trade_gate_pre_execution_paths(
     *,
     runtime_dir: Any,
@@ -520,6 +566,10 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         plan_dir = os.path.join(output_root, as_of_date)
         os.makedirs(plan_dir, exist_ok=True)
 
+        gate_version_id = str(task.metadata.get("gate_version_id") or "gate_v1_governed_artifacts")
+        task.metadata["gate_version_id"] = gate_version_id
+        prefer_governed_output = bool(gate_version_id == "gate_v1_governed_artifacts")
+
         # 尝试基于同一工作流中的智能选股结果构造统一候选池（仅作为 TP-2 的只读约束输入）。
         # 说明：
         # - 若当前 DataUpdateScheduler 实例中存在 task_type=STOCK_SELECTION、且
@@ -530,6 +580,22 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         selected_symbols_by_trader: dict[str, list[str]] | None = None
         governance_by_trader: dict[str, dict[str, Any]] | None = None
         workflow_id = task.metadata.get("workflow_id")
+        if not workflow_id:
+            inferred = _infer_unique_workflow_id_for_as_of_date(
+                scheduler.completed_tasks,
+                as_of_date=str(as_of_date),
+                preferred_task_types=(
+                    DataUpdateTaskType.SIGNAL_GENERATION,
+                    DataUpdateTaskType.STOCK_SELECTION,
+                ),
+            )
+            if inferred:
+                workflow_id = inferred
+                # 仅在缺失场景下补齐，降低 A/B 对照 join 不上的风险
+                task.metadata["workflow_id"] = str(workflow_id)
+                task.metadata["workflow_id_source"] = "inferred_from_completed_tasks"
+            else:
+                task.metadata["workflow_id_source"] = "missing"
         if workflow_id:
             try:
                 selected_symbols, selected_symbols_by_trader = (
@@ -573,6 +639,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             selected_symbols_by_trader=selected_symbols_by_trader,
             governance_by_trader=governance_by_trader,
             account_config=task.metadata.get("account_config"),
+            prefer_governed_output=prefer_governed_output,
             generate_trading_plan_for_date=generate_trading_plan_for_date,
             trace_id=trace_id,
             logger=logger,
@@ -617,7 +684,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 workflow_id=str(workflow_id) if workflow_id else None,
             )
             plan_summary_for_gate = _build_plan_summary_for_gate(plan_files=plan_files)
-            svc = TradeGateService(gate_version_id="gate_v1_preview")
+            svc = TradeGateService(gate_version_id=gate_version_id)
             decision = svc.decide(
                 as_of_date=str(as_of_date),
                 trader_type=str((trader_types or ["default"])[0]),
@@ -638,7 +705,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             write_json(gate_paths["cache_history"], payload)
             task.metadata["trade_gate_pre_execution"] = {
                 "generated": True,
-                "gate_version_id": "gate_v1_preview",
+                "gate_version_id": str(gate_version_id),
                 "output_path": str(gate_paths["runtime_latest"]).replace("\\", "/"),
                 "history_path": str(gate_paths["runtime_history"]).replace("\\", "/"),
                 "cache_output_path": str(gate_paths["cache_latest"]).replace("\\", "/"),
@@ -653,7 +720,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             )
             task.metadata["trade_gate_pre_execution"] = {
                 "generated": False,
-                "gate_version_id": "gate_v1_preview",
+                "gate_version_id": str(gate_version_id),
                 "error": str(exc),
             }
 

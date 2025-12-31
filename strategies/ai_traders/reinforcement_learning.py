@@ -25,6 +25,8 @@ class EvolutionManager:
         self.state_size = state_size
         self.action_size = action_size
         self.population_size = population_size
+        self.window_size = int(self.config.get("window_size") or 20)
+        self.initial_balance = float(self.config.get("initial_balance") or 1_000_000.0)
         self._initialize_population()
 
     def _initialize_population(self):
@@ -71,7 +73,12 @@ class EvolutionManager:
     def evaluate_trader(self, trader, market_data):
         """评估交易员表现，使用推理模式代替随机动作"""
         # 为每个交易员创建一个隔离的推理环境
-        eval_env = TradingEnv(market_data)
+        eval_env = TradingEnv(
+            market_data,
+            window_size=self.window_size,
+            initial_balance=self.initial_balance,
+            trader_id=str(getattr(trader, "trader_id", trader.__class__.__name__)),
+        )
         state, _ = eval_env.reset()
         done = False
 
@@ -142,7 +149,12 @@ class EvolutionManager:
     def _train_trader(self, trader, market_data, episodes=10):
         """使用强化学习训练单个交易员"""
         self.logger.info(f"Starting training for trader: {trader.__class__.__name__}")
-        train_env = TradingEnv(market_data)
+        train_env = TradingEnv(
+            market_data,
+            window_size=self.window_size,
+            initial_balance=self.initial_balance,
+            trader_id=str(getattr(trader, "trader_id", trader.__class__.__name__)),
+        )
 
         for e in range(episodes):
             state, _ = train_env.reset()
@@ -207,9 +219,18 @@ if __name__ == "__main__":
         market_data[feature] = np.random.rand(len(dates)) * 10
 
     # 实例化一个环境以获取 state_size 和 action_size
-    temp_env = TradingEnv(market_data)
-    state_size = temp_env.observation_space.shape[0]
-    action_size = temp_env.action_space.n
+    temp_env = TradingEnv(
+        market_data,
+        window_size=20,
+        initial_balance=1_000_000.0,
+        trader_id="test",
+    )
+    obs_shape = getattr(temp_env.observation_space, "shape", None)
+    assert obs_shape is not None and len(obs_shape) > 0
+    state_size = int(obs_shape[0])
+    action_n = getattr(temp_env.action_space, "n", None)
+    assert action_n is not None
+    action_size = int(action_n)
 
     # 进化管理器配置
     evo_config = {

@@ -32,7 +32,7 @@ def start_web_interface():
             "-m",
             "streamlit",
             "run",
-            "dashboard.py",
+            "web_ui.py",
             f"--server.port={server_port}",
             f"--server.address={server_address}",
         ]

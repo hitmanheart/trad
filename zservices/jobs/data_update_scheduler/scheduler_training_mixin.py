@@ -313,9 +313,8 @@ class DataUpdateSchedulerTrainingMixin:
             lookback_calendar_days = int(task.metadata.get("lookback_calendar_days", 45) or 45)
             min_samples = int(task.metadata.get("min_samples", 15) or 15)
 
-            # 默认不自动晋升（避免在未建立收益评估口径前引入不可控行为变更），
-            # 但保留 dry_run 以便应急排查
-            dry_run = bool(task.metadata.get("dry_run", False))
+            # 默认仅做评估与落盘，不自动晋升（readiness gate 复杂度过高；需要人工决策）。
+            dry_run = bool(task.metadata.get("dry_run", True))
 
             # 确保注册表已 bootstrap（无文件时也能生成 baseline/challenger）
             reg = get_candidate_generation_config_registry(bootstrap=True)

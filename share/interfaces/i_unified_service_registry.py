@@ -6,11 +6,9 @@
 from abc import ABC, abstractmethod
 from typing import Generic, TypeVar
 
-# 导入非泛型版本的枚举
-from share.types import ServiceLifecycleState, ServiceType
-
-# 导入泛型版本的ServiceRegistration
-from share.types.service_types import ServiceRegistration
+# 该接口用于“DI/Factory 风格”的统一服务注册表：以 ServiceRegistration(factory) 为 SSOT。
+# 因此类型必须来自 share.types.service_types（避免与 share.types.system.service_types 混用）。
+from share.types.service_types import ServiceLifecycleState, ServiceRegistration, ServiceType
 
 T = TypeVar("T")
 

@@ -207,6 +207,8 @@
 - [x] 在 `SIGNAL_GENERATION` 追加 gate 调用，落盘 `trade_gate_post_signal` facts（与现有 `trade_gate` 区分）。
 - [x] 在 `TRADER_PLAN_EXPORT` 追加 gate 调用，落盘 `trade_gate_pre_execution` facts（最终 SSOT，不改变行为）。
 - [x] 统一审计：所有 gate facts 包含 `trace_id`/`workflow_id`（若可得）以便串联回放。
+- [x] 风险处理（离线对照 join 兜底）：当 A/B 的 workflow_id 无法 exact 对齐时，仅在同一 as_of_date 下 A 与 B 都各自唯一（且该日无任何 exact join）时，允许按日期兜底 join；否则不 join（避免误关联）。
+- [x] 风险处理（A/B 对齐）：当 TRADER_PLAN_EXPORT 的 workflow_id 缺失时，安全推断并绑定到同一调度器实例内、同一 as_of_date 的唯一 workflow_id，降低离线对照 join 不上的风险。
 - [x] 为信号 CSV 写入带日期的历史快照（`signals_history/`），确保离线对照可回放（不影响默认消费者路径）。
 - 验收：
   - Gate facts 可被回放读取（路径固定、格式稳定）。
@@ -223,10 +225,24 @@
 - 验收：
   - governed 产物与原始产物可同时生成，且字段契约一致。
 
-### 阶段4：小流量 enforce（真正改变行为）
+### 阶段4：enforce 能力准备（可影响行为，但默认不启用）
 
-- [x] 实现 `gate_v1_enforce` 的最小拦截能力（代码已具备，但不在生产链路启用）。
-- [x] enforce 不依赖“开关级回滚/回灌”（已在 DESIGN.md 固化为禁止项）。
+- [x] 实现 gate_v1_enforce 的最小拦截能力（代码已具备，但默认不在生产链路启用）。
+- [x] enforce 不依赖开关级回滚/回灌（已在 DESIGN.md 固化为禁止项）。
+- 验收：
+  - gate_v1_enforce 可复现为何拦截/为何限仓，并能被回测对照；
+  - 回滚后（revert 或版本回退）行为恢复到阶段3（governed artifacts 并行产物，不破坏默认消费者）。
+
+### 阶段5：发布级切换默认消费者到 governed artifacts（行为变更：限仓/降权）
+
+- [x] 发布级决策：本次选择 A（只切换默认消费者到 governed artifacts，不做 BLOCK 拦截）。
+- [x] 全 trader 一致性：当同一工作流存在 cap_factor 治理建议时，所有 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
+- [x] 计划文件契约（SSOT 行为口径）：
+  - 默认消费（会被 paper/执行侧读取）：	rading_plan_{trader_type}.json 写入 governed 计划（plan_metadata.governed=true）。
+  - baseline 证据备份：	rading_plan_baseline_{trader_type}.json（仅在 prefer_governed_output 且 cap_factor 生效时写入）。
+- [ ] 验收（人工/可回放）：同一天同一 trader 同时存在 canonical(governed) 与 baseline 备份文件，且 orders/total_value 显著按 cap_factor 缩放。
+
+### 阶段6：发布级推进到 enforce（真正禁止交易）
 - [ ] 启用策略（代码发布级）：
   - 通过 gate_version_id 从 gate_v1_governed_artifacts 推进到 gate_v1_enforce；
   - 严格要求离线对照证据充分，否则禁止推进。
@@ -256,9 +272,6 @@
 - [ ] 回滚策略（默认）：
   - 代码回滚：git revert；
   - 或将 gate_version_id 回退到上一版本（发布级回退）。
-- 验收：
-  - gate_v1_enforce 可复现“为何拦截/为何限仓”，并能被回测对照；
-  - 回滚后（revert 或版本回退）行为恢复到阶段3（governed artifacts 并行产物，不破坏默认消费者）。
 
 ## 高价值顺手优化（纳入计划，但不与 Gate 主线耦合）
 
@@ -273,7 +286,8 @@
 - [x] 阶段0/阶段1：已落地（DESIGN 约束固化 + 闭环硬依赖缺失修复）。
 - [x] 阶段2：TradeGate v1 preview（A/B 两个证据点）已落地（不改变行为）。
 - [x] 阶段3：governed artifacts 并行产物已落地（不切换默认消费者）。
-- [ ] 阶段4：enforce 启用（行为变更）尚未推进（必须以离线对照证据充分为前置）。
+- [x] 阶段4：enforce 能力准备已落地（默认不启用生产行为变更）。
+- [ ] 阶段5：enforce 启用（行为变更）尚未推进（必须以离线对照证据充分为前置）。
 
 ## 职责边界与契约（无歧义，Contract-First）
 

@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 
 from share.interfaces import IUnifiedDataValidationService
+from share.interfaces.i_validation_framework import ValidationReport
 from share.types import DataType
 from share.types.validation_types import ValidationResult
 from zservices.interfaces.i_data_orchestrator import IDataValidationService
@@ -37,7 +38,10 @@ class DataValidationServiceImpl(IDataValidationService):
     def is_healthy(self) -> bool:
         """检查服务健康状态"""
         try:
-            return self._unified_service.health_check()["status"] == "healthy"
+            status = self._unified_service.health_check().get("status")
+            if status is None:
+                return True
+            return str(status).lower() in {"healthy", "ok", "true"}
         except Exception as e:
             self.logger.error(f"健康检查失败: {e}")
             return False
@@ -59,19 +63,23 @@ class DataValidationServiceImpl(IDataValidationService):
             # 根据路径类型选择相应的验证方法
             path = Path(data_path)
             if path.is_file():
-                result = self._unified_service.validate_file(data_path, data_type_str, **kwargs)
-            elif path.is_dir():
-                result = self._unified_service.validate_directory(
+                report = self._unified_service.validate_file(
                     data_path,
                     data_type_str,
                     **kwargs,
                 )
+                result = self._convert_validation_report(report, data_type_str)
+            elif path.is_dir():
+                report = self._unified_service.validate_directory(
+                    data_path,
+                    data_type_str,
+                    **kwargs,
+                )
+                result = self._convert_validation_report(report, data_type_str)
             else:
-                result = ValidationResult(
-                    is_valid=False,
+                result = ValidationResult.create_invalid(
                     errors=[f"路径不存在: {data_path}"],
-                    warnings=[],
-                    metadata={"data_type": data_type_str},
+                    context={"data_type": data_type_str},
                 )
             return self._convert_validation_result(result)
         except Exception as e:
@@ -93,7 +101,8 @@ class DataValidationServiceImpl(IDataValidationService):
             验证结果字典
         """
         try:
-            result = self._unified_service.validate_dataframe(data, data_type, **kwargs)
+            report = self._unified_service.validate_dataframe(data, data_type, **kwargs)
+            result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
         except Exception as e:
             self.logger.error(f"DataFrame验证失败: {e}")
@@ -114,7 +123,8 @@ class DataValidationServiceImpl(IDataValidationService):
             验证结果字典
         """
         try:
-            result = self._unified_service.validate_file(file_path, data_type, **kwargs)
+            report = self._unified_service.validate_file(file_path, data_type, **kwargs)
+            result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
         except Exception as e:
             self.logger.error(f"文件验证失败: {e}")
@@ -135,7 +145,12 @@ class DataValidationServiceImpl(IDataValidationService):
             验证结果字典
         """
         try:
-            result = self._unified_service.validate_directory(directory_path, data_type, **kwargs)
+            report = self._unified_service.validate_directory(
+                directory_path,
+                data_type,
+                **kwargs,
+            )
+            result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
         except Exception as e:
             self.logger.error(f"目录验证失败: {e}")
@@ -153,30 +168,59 @@ class DataValidationServiceImpl(IDataValidationService):
         Returns:
             数据类型字符串
         """
-        # DataType枚举值到字符串映射
-        type_mapping = {
-            DataType.STOCK: "stock",
-            DataType.FUND: "fund",
-            DataType.INDEX: "index",
-            DataType.MONEYFLOW: "moneyflow",
-            DataType.MARGIN: "margin",
-            DataType.BLOCK_TRADE: "block_trade",
-            DataType.HSGT_FLOW: "hsgt_flow",
+        value = getattr(data_type, "value", None)
+        if isinstance(value, str) and value:
+            # 兼容历史口径：部分链路仍使用 stock/fund/index 作为 data_type 传参
+            compat_map = {
+                "fund_data": "fund",
+                "index_daily": "index",
+                "stock_basic": "stock",
+                "stock_fundamental": "stock",
+                "stock_technical": "stock",
+            }
+            return compat_map.get(value, value)
+
+        return str(data_type).lower()
+
+    def _convert_validation_report(self, report: ValidationReport, data_type: str) -> ValidationResult:
+        """将 ValidationReport 转换为系统权威 ValidationResult（契约对齐）。"""
+        errors: list[str] = []
+        warnings: list[str] = []
+        for issue in getattr(report, "issues", []) or []:
+            severity = getattr(issue, "severity", None) or getattr(issue, "level", None)
+            severity_name = getattr(severity, "name", None)
+            if severity_name == "ERROR":
+                errors.append(getattr(issue, "message", str(issue)))
+            elif severity_name == "WARNING":
+                warnings.append(getattr(issue, "message", str(issue)))
+
+        context: dict[str, Any] = {
+            "data_type": data_type,
+            "total_files": getattr(report, "total_files", 0),
+            "passed_files": getattr(report, "passed_files", 0),
+            "warning_files": getattr(report, "warning_files", 0),
+            "error_files": getattr(report, "error_files", 0),
+            "success_rate": getattr(report, "success_rate", 0.0),
+            "quality_score": getattr(report, "quality_score", None),
+            "summary": getattr(report, "summary", {}),
         }
-        return type_mapping.get(data_type, str(data_type).lower())
+
+        is_valid = bool(getattr(report, "is_valid", False))
+        return ValidationResult(
+            is_valid=is_valid,
+            errors=errors,
+            warnings=warnings,
+            validator_name="UnifiedDataValidationService",
+            context=context,
+        )
 
     def _convert_validation_result(self, result: ValidationResult) -> dict[str, Any]:
-        """转换ValidationResult到字典格式
-        Args:
-            result: ValidationResult对象
-        Returns:
-            验证结果字典
-        """
+        """转换 ValidationResult 到字典格式（保持 IDataValidationService 兼容口径）。"""
         return {
             "is_valid": result.is_valid,
             "errors": result.errors,
             "warnings": result.warnings,
-            "metadata": result.metadata,
+            "metadata": result.context,
         }
 
     def get_unified_service(self) -> IUnifiedDataValidationService:

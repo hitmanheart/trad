@@ -126,9 +126,11 @@ class DataConfigManager:
         config = DEFAULT_DATA_CONFIG.copy()
 
         # 应用环境特定配置
-        if current_env in config["environment"]:
-            env_config = config["environment"][current_env]
-            config.update(env_config)
+        env_map = config.get("environment")
+        if isinstance(env_map, dict) and current_env in env_map:
+            env_config = env_map[current_env]
+            if isinstance(env_config, dict):
+                config.update(env_config)
 
         if current_env == "testing":
             if config.get("data_root") is None:

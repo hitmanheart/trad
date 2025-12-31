@@ -235,10 +235,17 @@ class TestUnifiedTrainingEvaluator:
 
     def test_evaluate_with_ssot_evaluator(self, evaluator, sample_request):
         """测试SSOT评估器路由"""
-        # 设置固定随机种子确保结果可重用
-        import numpy as np
-
-        np.random.seed(42)
+        # 注入 stub evaluator，禁止走“随机/模拟数据兜底”路径
+        stub = Mock()
+        stub.evaluate.return_value = {
+            "success": True,
+            "performance_metrics": PerformanceMetrics().to_dict(),
+            "portfolio_history": [{"timestamp": "2023-01-01T00:00:00", "equity": 100000.0}],
+            "trade_history": [
+                {"timestamp": "2023-01-02T09:30:00", "symbol": "000001.SZ", "side": "buy", "qty": 1, "price": 10.0}
+            ],
+        }
+        evaluator._ssot_evaluator = stub
 
         response = evaluator.evaluate(sample_request)
 
@@ -307,8 +314,17 @@ class TestUnifiedTrainingEvaluator:
         sample_config.evaluator_type = EvaluatorType.BACKTEST
         request = EvaluationRequest(config=sample_config)
 
-        # 设置随机种子以确保测试结果可重现
-        np.random.seed(42)
+        # 注入 stub backtest engine，禁止走“随机/模拟数据兜底”路径
+        stub = Mock()
+        stub.run_backtest.return_value = {
+            "success": True,
+            "performance_metrics": PerformanceMetrics().to_dict(),
+            "portfolio_history": [{"timestamp": "2023-01-01T00:00:00", "equity": 100000.0}],
+            "trade_history": [
+                {"timestamp": "2023-01-02T09:30:00", "symbol": "000001.SZ", "side": "buy", "qty": 1, "price": 10.0}
+            ],
+        }
+        evaluator._backtest_engine = stub
 
         response = evaluator.evaluate(request)
 
@@ -347,8 +363,17 @@ class TestUnifiedTrainingEvaluator:
         sample_config.evaluator_type = EvaluatorType.AUTOGEN
         request = EvaluationRequest(config=sample_config)
 
-        # 设置随机种子以确保测试结果可重现
-        np.random.seed(42)
+        # 注入 stub evaluator，禁止走“随机/模拟数据兜底”路径
+        stub = Mock()
+        stub.evaluate.return_value = {
+            "success": True,
+            "performance_metrics": PerformanceMetrics().to_dict(),
+            "portfolio_history": [{"timestamp": "2023-01-01T00:00:00", "equity": 100000.0}],
+            "trade_history": [
+                {"timestamp": "2023-01-02T09:30:00", "symbol": "000001.SZ", "side": "buy", "qty": 1, "price": 10.0}
+            ],
+        }
+        evaluator._autogen_evaluator = stub
 
         response = evaluator.evaluate(request)
 

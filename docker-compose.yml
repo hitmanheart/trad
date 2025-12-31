@@ -22,7 +22,7 @@ services:
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
     working_dir: /app
-    command: ["streamlit", "run", "dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    command: ["streamlit", "run", "web_ui.py", "--server.port=8501", "--server.address=0.0.0.0"]
     networks:
       - trad-net
     # 健康检查配置

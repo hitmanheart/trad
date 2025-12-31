@@ -263,11 +263,11 @@ def _get_existing_dates(self, symbol, data_type, start_date, end_date):
 | 11 | `zui/pages/data_management_page_modules/simplified_download_tab.py` | ✅ **保留** - 简化的下载UI |
 | 12 | `config/data_download_config.py` | ✅ **保留** - 10种数据类型配置 |
 
-### 第三批：修复dashboard.py
+### 第三批：修复 web_ui.py（原 dashboard.py）
 
 **移除错误的调度器启动**:
 ```python
-# dashboard.py Line 74-81 删除
+# web_ui.py（原 dashboard.py）Line 74-81 删除
 # ===== 启动新的统一数据下载调度器 =====
 try:
     from zservices.data.data_download_scheduler import start_scheduler
@@ -641,10 +641,10 @@ grep -r "from.*trade_calendar_manager import" .
 # ... 等等
 ```
 
-### Step 4: 修复dashboard.py
+### Step 4: 修复 web_ui.py（原 dashboard.py）
 
 ```python
-# dashboard.py
+# web_ui.py（原 dashboard.py）
 # 删除 Line 74-81 的错误调度器启动代码
 ```
 

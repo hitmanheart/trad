@@ -1,154 +1,165 @@
 #!/usr/bin/env python3
-"""服务注册表适配器模块
-提供统一的服务注册表适配器，用于:
-1. 适配现有的各种服务注册表实现
-2. 提供统一的服务注册接口
-3. 提供渐进式迁移路径
-4. 维护服务生命周期管理的一致性
+"""
+文件路径: zservices/registry/service_registry_adapters.py
+文件名: service_registry_adapters.py
+主要功能:
+- 适配 `share.interfaces.i_unified_service_registry.IUnifiedServiceRegistry` 的契约；
+- 以 `share.types.service_types.ServiceRegistration(factory)` 为 SSOT，提供注册/解析/状态管理；
+- 对 legacy registry 做 best-effort 桥接（不引入新业务规则，不静默吞错）。
 
-适配类型:
-1. DataServiceRegistryAdapter: 适配现有数据服务注册表
-2. UIServiceRegistryAdapter: 适配现有UI服务注册表
-3. StrategyRegistryAdapter: 适配现有策略注册表
-4. LegacyServiceRegistryAdapter: 适配遗留服务注册表
-
-注意：这些不完全是适配器，而是服务架构统一的重要组件。
-
-Author: AI Assistant
-Date: 2024-12-19
+说明:
+- 本模块属于 “share 风格”统一服务注册表（ServiceRegistration 包含 factory/metadata(dict)）。
+- `zservices.interfaces.i_unified_service_registry` 是另一套“zservices 风格”契约（ServiceMetadata +
+  service_instance/state）。两者不可混用；本模块严格对齐 share 风格契约，避免重复/脑裂。
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from share.exceptions import ServiceRegistrationError
-from share.interfaces import IUnifiedServiceRegistry
-
-# 导入非泛型枚举
-from share.types import ServiceLifecycleState, ServiceType
-
-# 导入泛型版本的ServiceRegistration
-from share.types.service_types import ServiceRegistration
+from share.interfaces.i_unified_service_registry import IUnifiedServiceRegistry
+from share.types.service_types import ServiceLifecycleState, ServiceRegistration, ServiceType
 
 logger = logging.getLogger(__name__)
 
+T = TypeVar('T')
 
-class DataServiceRegistryAdapter(IUnifiedServiceRegistry[Any]):
-    """数据服务注册表适配器
 
-    适配现有DataServiceRegistry到统一接口
-    保持与现有数据服务的兼容性
-    """
+def _make_key(service_type: ServiceType, name: str | None) -> str:
+    return f"{service_type.value}:{name or ''}"
 
-    def __init__(self, legacy_registry=None):
-        """初始化适配器
 
-        Args:
-            legacy_registry: 现有的数据服务注册表实例
+def _service_id_from_registration(registration: ServiceRegistration[Any]) -> str:
+    metadata = registration.metadata or {}
+    candidate = metadata.get('service_id')
+    if candidate is not None:
+        return str(candidate)
+    return _make_key(registration.service_type, registration.name)
 
-        """
+
+class DataServiceRegistryAdapter(IUnifiedServiceRegistry[T], Generic[T]):
+    """share 风格统一服务注册表适配器（factory/metadata(dict)）。"""
+
+    def __init__(self, legacy_registry: Any | None = None):
         self._legacy_registry = legacy_registry
-        self._service_mappings: dict[str, ServiceRegistration[Any]] = {}
-        logger.info("数据服务注册表适配器初始化完成")
+        self._registrations: dict[str, ServiceRegistration[T]] = {}
+        self._instances: dict[str, T] = {}
+        self._states: dict[str, ServiceLifecycleState] = {}
+        logger.info('share 风格 DataServiceRegistryAdapter 初始化完成')
 
-    def register_service(self, registration: ServiceRegistration[Any]) -> bool:
-        """注册服务
+    # --- share.interfaces.i_unified_service_registry 契约实现 ---
 
-        Args:
-            registration: 服务注册信息
-        Returns:
-            bool: 注册是否成功
-
-        """
+    def register(self, registration: ServiceRegistration[T]) -> bool:
         try:
-            service_id = registration.metadata.service_id
-            # 如果存在旧注册表,同时注册到旧注册表
-            if self._legacy_registry is not None:
-                if hasattr(self._legacy_registry, "register_service"):
-                    self._legacy_registry.register_service(
-                        service_id,
-                        registration.service_instance,
-                    )
-                elif hasattr(self._legacy_registry, "register"):
-                    self._legacy_registry.register(service_id, registration.service_instance)
-
-            # 存储到适配器映射中
-            self._service_mappings[service_id] = registration
-            logger.info(f"数据服务注册成功: {service_id}")
+            key = _make_key(registration.service_type, registration.name)
+            self._registrations[key] = registration
+            self._states[key] = ServiceLifecycleState.REGISTERED
             return True
         except Exception as e:
-            logger.error(f"数据服务注册失败 {registration.metadata.service_id}: {e!s}")
-            raise ServiceRegistrationError(f"Failed to register data service: {e!s}") from e
+            raise ServiceRegistrationError(f'Failed to register service: {e!s}') from e
+
+    def unregister(self, service_type: ServiceType, name: str | None = None) -> bool:
+        key = _make_key(service_type, name)
+        registration = self._registrations.pop(key, None)
+        self._instances.pop(key, None)
+        self._states.pop(key, None)
+
+        if registration is None:
+            return False
+
+        if self._legacy_registry is not None:
+            service_id = _service_id_from_registration(registration)
+            try:
+                if hasattr(self._legacy_registry, 'unregister_service'):
+                    self._legacy_registry.unregister_service(service_id)
+                elif hasattr(self._legacy_registry, 'unregister'):
+                    self._legacy_registry.unregister(service_id)
+            except Exception as e:
+                raise ServiceRegistrationError(
+                    f'Failed to unregister legacy service: {service_id}: {e!s}'
+                ) from e
+
+        return True
+
+    def resolve(self, service_type: ServiceType, name: str | None = None) -> T | None:
+        key = _make_key(service_type, name)
+        registration = self._registrations.get(key)
+        if registration is None:
+            return None
+
+        if registration.singleton and key in self._instances:
+            return self._instances[key]
+
+        try:
+            instance = registration.factory()
+        except Exception as e:
+            self._states[key] = ServiceLifecycleState.ERROR
+            raise ServiceRegistrationError(
+                f'Failed to create service instance: {service_type.value}:{name}: {e!s}'
+            ) from e
+
+        self._states[key] = ServiceLifecycleState.ACTIVE
+        if registration.singleton:
+            self._instances[key] = instance
+
+        if self._legacy_registry is not None and registration.singleton:
+            service_id = _service_id_from_registration(registration)
+            try:
+                if hasattr(self._legacy_registry, 'register_service'):
+                    self._legacy_registry.register_service(service_id, instance)
+                elif hasattr(self._legacy_registry, 'register'):
+                    self._legacy_registry.register(service_id, instance)
+            except Exception as e:
+                raise ServiceRegistrationError(
+                    f'Failed to register legacy service: {service_id}: {e!s}'
+                ) from e
+
+        return instance
+
+    def get_registrations(
+        self, service_type: ServiceType | None = None
+    ) -> list[ServiceRegistration[T]]:
+        registrations = list(self._registrations.values())
+        if service_type is None:
+            return registrations
+        return [r for r in registrations if r.service_type == service_type]
+
+    def get_state(
+        self, service_type: ServiceType, name: str | None = None
+    ) -> ServiceLifecycleState | None:
+        return self._states.get(_make_key(service_type, name))
+
+    def set_state(
+        self,
+        service_type: ServiceType,
+        state: ServiceLifecycleState,
+        name: str | None = None,
+    ) -> bool:
+        key = _make_key(service_type, name)
+        if key not in self._registrations:
+            return False
+        self._states[key] = state
+        return True
+
+    def validate_dependencies(self) -> list[str]:
+        errors: list[str] = []
+        for key, registration in self._registrations.items():
+            dependencies = registration.dependencies or {}
+            for dep_name, dep_type in dependencies.items():
+                dep_key = _make_key(dep_type, dep_name)
+                if dep_key not in self._registrations:
+                    errors.append(f'{key} missing dependency: {dep_type.value}:{dep_name}')
+        return errors
+
+    # --- 兼容 API：避免外部历史调用直接崩（薄委托，不新增规则） ---
+
+    def register_service(self, registration: ServiceRegistration[T]) -> bool:
+        return self.register(registration)
 
     def unregister_service(self, service_id: str) -> bool:
-        """注销服务"""
-        try:
-            # 从旧注册表注销
-            if self._legacy_registry is not None:
-                if hasattr(self._legacy_registry, "unregister_service"):
-                    self._legacy_registry.unregister_service(service_id)
-                elif hasattr(self._legacy_registry, "unregister"):
-                    self._legacy_registry.unregister(service_id)
-
-            # 从适配器映射中移除
-            if service_id in self._service_mappings:
-                del self._service_mappings[service_id]
-                logger.info(f"数据服务注销成功: {service_id}")
-                return True
-            return False
-        except Exception as e:
-            logger.error(f"数据服务注销失败 {service_id}: {e!s}")
-            return False
-
-    def get_service(self, service_id: str) -> ServiceRegistration[Any] | None:
-        """获取服务注册信息"""
-        return self._service_mappings.get(service_id)
-
-    def list_services(
-        self,
-        service_type: ServiceType | None = None,
-    ) -> list[ServiceRegistration[Any]]:
-        """列出服务"""
-        services = list(self._service_mappings.values())
-        if service_type is not None:
-            services = [s for s in services if s.metadata.service_type == service_type]
-        return services
-
-    def update_service_state(self, service_id: str, state: ServiceLifecycleState) -> bool:
-        """更新服务状态"""
-        if service_id in self._service_mappings:
-            self._service_mappings[service_id].state = state
-            return True
+        for _key, registration in list(self._registrations.items()):
+            if _service_id_from_registration(registration) == service_id:
+                return self.unregister(registration.service_type, registration.name)
         return False
-
-    def health_check(self, service_id: str) -> bool:
-        """服务健康检查"""
-        if service_id not in self._service_mappings:
-            return False
-        registration = self._service_mappings[service_id]
-
-        # 检查旧注册表的健康状态
-        if self._legacy_registry is not None:
-            if hasattr(self._legacy_registry, "health_check"):
-                return self._legacy_registry.health_check(service_id)
-            if hasattr(self._legacy_registry, "is_service_healthy"):
-                return self._legacy_registry.is_service_healthy(service_id)
-
-        # 默认检查服务状态
-        return registration.state in [ServiceLifecycleState.READY, ServiceLifecycleState.RUNNING]
-
-    def clear_all(self) -> bool:
-        """清空服务注册信息"""
-        try:
-            if self._legacy_registry is not None and hasattr(self._legacy_registry, "clear_all"):
-                self._legacy_registry.clear_all()
-            self._service_mappings.clear()
-            logger.info("数据服务注册表已清空")
-            return True
-        except Exception as e:
-            logger.error(f"清空数据服务注册表失败: {e!s}")
-            return False
-
-    def get_service_count(self) -> int:
-        """获取已注册服务数量"""
-        return len(self._service_mappings)

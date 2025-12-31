@@ -426,7 +426,7 @@ def _scan_csv_metadata(self, csv_path: Path) -> dict:
 **验证步骤**:
 ```bash
 # 1. 启动 Web UI（Streamlit）
-streamlit run dashboard.py
+streamlit run web_ui.py
 
 # 2. 进入"数据管理"页面
 

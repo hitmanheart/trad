@@ -12,7 +12,7 @@
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).parent.parent))
 
@@ -21,6 +21,13 @@ import pandas as pd
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+class DownloadResult(TypedDict):
+    success_count: int
+    failed_count: int
+    total_rows: int
+    details: list[dict[str, Any]]
 
 
 class SingleModeDataDownloader:
@@ -111,7 +118,7 @@ class SingleModeDataDownloader:
 
     def download_stock_daily(
         self, symbols: list[str], start_date: str, end_date: str
-    ) -> dict[str, Any]:
+    ) -> DownloadResult:
         """下载股票日线数据（单一模式）
 
         Args:
@@ -125,7 +132,12 @@ class SingleModeDataDownloader:
         if not self.tushare_pro:
             self._init_tushare()
 
-        results = {"success_count": 0, "failed_count": 0, "total_rows": 0, "details": []}
+        results: DownloadResult = {
+            "success_count": 0,
+            "failed_count": 0,
+            "total_rows": 0,
+            "details": [],
+        }
 
         print("\n📥 下载股票日线数据 (单一模式)")
         print(f"  标的数量: {len(symbols)}")
@@ -179,12 +191,17 @@ class SingleModeDataDownloader:
 
     def download_index_daily(
         self, symbols: list[str], start_date: str, end_date: str
-    ) -> dict[str, Any]:
+    ) -> DownloadResult:
         """下载指数日线数据（单一模式）"""
         if not self.tushare_pro:
             self._init_tushare()
 
-        results = {"success_count": 0, "failed_count": 0, "total_rows": 0, "details": []}
+        results: DownloadResult = {
+            "success_count": 0,
+            "failed_count": 0,
+            "total_rows": 0,
+            "details": [],
+        }
 
         print("\n📥 下载指数日线数据 (单一模式)")
         print(f"  标的数量: {len(symbols)}")
@@ -233,7 +250,7 @@ class SingleModeDataDownloader:
         print("验证存储模式（禁止双模式混用）")
         print("=" * 80)
 
-        issues = []
+        issues: list[dict[str, Any]] = []
 
         # 检查股票日线目录
         stock_daily_dir = self.data_root / "stock/daily"

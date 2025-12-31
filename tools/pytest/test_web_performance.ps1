@@ -47,4 +47,4 @@ Write-Host "   按 Ctrl+C 停止" -ForegroundColor Cyan
 Write-Host ""
 
 # 在容器内启动streamlit
-docker compose exec app sh -lc "streamlit run dashboard.py --server.port=8501 --server.address=0.0.0.0"
+docker compose exec app sh -lc "streamlit run web_ui.py --server.port=8501 --server.address=0.0.0.0"

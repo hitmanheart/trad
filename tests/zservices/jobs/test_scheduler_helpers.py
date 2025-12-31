@@ -17,8 +17,10 @@ from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _aggregate_orders,
     _build_plan_inputs_default,
+    _infer_unique_workflow_id_for_as_of_date,
     _resolve_trader_type_label,
 )
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 from zservices.jobs.data_update_scheduler.snapshot_utils import get_runtime_dir
 
 
@@ -139,3 +141,67 @@ def test_aggregate_orders_groups_by_trader_and_action() -> None:
     assert groups[("stable", "buy")]["orders_count"] == 1
     assert groups[("stable", "sell")]["orders_count"] == 1
     assert groups[("trend", "buy")]["total_value"] == 7.0
+
+
+def test_infer_unique_workflow_id_prefers_signal_generation() -> None:
+    completed = {
+        "t1": SimpleNamespace(
+            task_type=DataUpdateTaskType.SIGNAL_GENERATION,
+            metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
+        )
+    }
+    assert (
+        _infer_unique_workflow_id_for_as_of_date(
+            completed,
+            as_of_date="2025-01-01",
+            preferred_task_types=(
+                DataUpdateTaskType.SIGNAL_GENERATION,
+                DataUpdateTaskType.STOCK_SELECTION,
+            ),
+        )
+        == "wf_1"
+    )
+
+
+def test_infer_unique_workflow_id_returns_none_when_ambiguous() -> None:
+    completed = {
+        "t1": SimpleNamespace(
+            task_type=DataUpdateTaskType.SIGNAL_GENERATION,
+            metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
+        ),
+        "t2": SimpleNamespace(
+            task_type=DataUpdateTaskType.STOCK_SELECTION,
+            metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_2"},
+        ),
+    }
+    assert (
+        _infer_unique_workflow_id_for_as_of_date(
+            completed,
+            as_of_date="2025-01-01",
+            preferred_task_types=(
+                DataUpdateTaskType.SIGNAL_GENERATION,
+                DataUpdateTaskType.STOCK_SELECTION,
+            ),
+        )
+        is None
+    )
+
+
+def test_infer_unique_workflow_id_falls_back_to_any_task_types() -> None:
+    completed = {
+        "t1": SimpleNamespace(
+            task_type=DataUpdateTaskType.OPPONENT_ANALYSIS,
+            metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
+        )
+    }
+    assert (
+        _infer_unique_workflow_id_for_as_of_date(
+            completed,
+            as_of_date="2025-01-01",
+            preferred_task_types=(
+                DataUpdateTaskType.SIGNAL_GENERATION,
+                DataUpdateTaskType.STOCK_SELECTION,
+            ),
+        )
+        == "wf_1"
+    )

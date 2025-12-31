@@ -111,17 +111,11 @@ class StrategyEvaluator:
         # 注意:这里需要根据实际的策略类型和市场数据类进行适配
         try:
             # 使用默认参数调用回测引擎
-            # 这里暂时返回模拟结果,避免参数不匹配问题
-            portfolio_history = pd.DataFrame(
-                {
-                    "date": pd.date_range(start_date, end_date, freq="D"),
-                    "total_value": [100000] * len(pd.date_range(start_date, end_date, freq="D")),
-                }
+            raise RuntimeError(
+                "AutoGen StrategyEvaluator._run_backtest 尚未接入逐日回测引擎；"
+                "为避免业务误导，已禁止返回任何模拟/兜底结果。"
             )
-            return {
-                "portfolio_history": portfolio_history,
-                "trade_history": [],
-            }
+
         except Exception as e:
             print(f"回测失败: {e}")
             return None

@@ -340,7 +340,7 @@ except Exception as e:
 
 ### Phase 4: Web UI 集成（Streamlit） (✅ 已完成)
 
-**文件**: `dashboard.py`
+**文件**: `web_ui.py`
 
 ```python
 def _start_services_async():
@@ -528,7 +528,7 @@ find . -type d -name "__pycache__" -delete
 
 | 文件 | 修改内容 | 影响 |
 |------|----------|------|
-| `dashboard.py` | 添加调度器启动 | +8行 |
+| `web_ui.py` | 添加调度器启动 | +8行 |
 | `share/types/business/data_types.py` | 删除STOCK_MINUTE | -2行 |
 | **合计** | **2个文件** | **+6行** |
 
@@ -666,7 +666,7 @@ mkdir -p data
 mkdir -p config/cache
 
 # 4. 启动 Web UI（Streamlit）
-streamlit run dashboard.py
+streamlit run web_ui.py
 ```
 
 ### 初始化数据

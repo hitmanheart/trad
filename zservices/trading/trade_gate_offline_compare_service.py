@@ -98,6 +98,8 @@ def _load_signals_for_day(csv_path: str) -> list[dict[str, Any]]:
 class JoinedDay:
     as_of_date: str
     workflow_id: str
+    join_mode: str
+    post_workflow_id: str | None
     signals_csv: str
     block_recommended: bool
     cap_factor: float | None
@@ -152,7 +154,14 @@ def compute_basic_metrics(results: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def join_days(*, window_days: int) -> list[JoinedDay]:
+def _join_days_internal(
+    *,
+    window_days: int,
+    allow_date_fallback: bool,
+) -> tuple[list[JoinedDay], dict[str, Any]]:
+    def _dedup_keep_order(items: list[str]) -> list[str]:
+        return list(dict.fromkeys(items))
+
     post: dict[tuple[str, str], tuple[str, str, float | None]] = {}
     for p in sorted(A_POST_SIGNAL_HISTORY_DIR.glob("*.json")):
         parsed = _parse_history_filename(p.name, suffix="trade_gate_post_signal")
@@ -206,6 +215,8 @@ def join_days(*, window_days: int) -> list[JoinedDay]:
             JoinedDay(
                 as_of_date=as_of,
                 workflow_id=wid,
+                join_mode="exact",
+                post_workflow_id=None,
                 signals_csv=csv_path,
                 block_recommended=block,
                 cap_factor=cap_factor,
@@ -214,10 +225,76 @@ def join_days(*, window_days: int) -> list[JoinedDay]:
             )
         )
 
+    # Conservative fallback: only when a date has exactly one A and exactly one B
+    # but their workflow_ids differ, and there are no exact matches for that date.
+    fallback_joined = 0
+    ambiguous_unjoined = 0
+
+    post_by_date: dict[str, list[str]] = {}
+    for as_of, wid in post.keys():
+        post_by_date.setdefault(as_of, []).append(wid)
+    pre_by_date: dict[str, list[str]] = {}
+    for as_of, wid in pre.keys():
+        pre_by_date.setdefault(as_of, []).append(wid)
+
+    post_dates = set(post_by_date.keys())
+    pre_dates = set(pre_by_date.keys())
+    missing_counterpart = int(len((post_dates ^ pre_dates)))
+
+    exact_by_date: dict[str, int] = {}
+    for d in joined:
+        exact_by_date[d.as_of_date] = int(exact_by_date.get(d.as_of_date, 0)) + 1
+
+    if allow_date_fallback:
+        for as_of in sorted(post_dates & pre_dates):
+            if exact_by_date.get(as_of, 0) > 0:
+                continue
+            post_wids = _dedup_keep_order(post_by_date.get(as_of, []))
+            pre_wids = _dedup_keep_order(pre_by_date.get(as_of, []))
+            if len(post_wids) == 1 and len(pre_wids) == 1:
+                post_wid = post_wids[0]
+                pre_wid = pre_wids[0]
+                if post_wid == pre_wid:
+                    continue
+                csv_path, post_path, cap_factor = post[(as_of, post_wid)]
+                block, pre_path = pre[(as_of, pre_wid)]
+                joined.append(
+                    JoinedDay(
+                        as_of_date=as_of,
+                        # B is the final SSOT for workflow_id
+                        workflow_id=pre_wid,
+                        join_mode="date_only_unique",
+                        post_workflow_id=post_wid,
+                        signals_csv=csv_path,
+                        block_recommended=block,
+                        cap_factor=cap_factor,
+                        pre_exec_path=pre_path,
+                        post_signal_path=post_path,
+                    )
+                )
+                fallback_joined += 1
+            else:
+                ambiguous_unjoined += 1
+
     joined_sorted = sorted(joined, key=lambda x: x.as_of_date)
     if window_days > 0 and len(joined_sorted) > window_days:
         joined_sorted = joined_sorted[-window_days:]
-    return joined_sorted
+
+    stats: dict[str, Any] = {
+        "date_fallback_enabled": bool(allow_date_fallback),
+        "exact_joined_days": int(sum(1 for d in joined_sorted if d.join_mode == "exact")),
+        "date_fallback_joined_days": int(
+            sum(1 for d in joined_sorted if d.join_mode == "date_only_unique")
+        ),
+        "ambiguous_unjoined_dates": int(ambiguous_unjoined),
+        "missing_counterpart_dates": int(missing_counterpart),
+    }
+    return joined_sorted, stats
+
+
+def join_days(*, window_days: int) -> list[JoinedDay]:
+    joined, _stats = _join_days_internal(window_days=window_days, allow_date_fallback=True)
+    return joined
 
 
 def _previous_full_calendar_month_utc() -> tuple[str, str]:
@@ -266,14 +343,16 @@ def generate_trade_gate_offline_compare_report(
     window_days: int = 20,
     window_mode: str = "calendar_month_last_full",
     initial_capital: float = 100000.0,
-    commission: float = 0.001,
-    slippage: float = 0.001,
+    commission: float = 0.00015,
+    slippage: float = 0.0002,
     write: bool = True,
 ) -> dict[str, Any]:
-    days = join_days(window_days=0)  # filter later by window_mode
+    days, join_stats = _join_days_internal(window_days=0, allow_date_fallback=True)  # filter later by window_mode
     if not days:
         raise RuntimeError(
-            "No joined history days found. Need both A and B histories with matching (date, workflow_id)."
+            "No joined history days found. Need both A and B histories; exact match on "
+            "(date, workflow_id) is preferred. Date-only fallback join is allowed only "
+            "when a day has exactly one A and exactly one B."
         )
 
     if window_mode == "calendar_month_last_full":
@@ -313,6 +392,8 @@ def generate_trade_gate_offline_compare_report(
             {
                 "as_of_date": d.as_of_date,
                 "workflow_id": d.workflow_id,
+                "join_mode": d.join_mode,
+                "post_workflow_id": d.post_workflow_id,
                 "signals_csv": d.signals_csv,
                 "block_recommended": bool(d.block_recommended),
                 "cap_factor": d.cap_factor,
@@ -359,6 +440,7 @@ def generate_trade_gate_offline_compare_report(
             "post_signal_history_dir": str(A_POST_SIGNAL_HISTORY_DIR).replace("\\", "/"),
             "pre_execution_history_dir": str(B_PRE_EXEC_HISTORY_DIR).replace("\\", "/"),
             "joined_days": per_day,
+            "join_stats": join_stats,
         },
         "baseline": {},
         "candidates": {},

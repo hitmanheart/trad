@@ -105,8 +105,8 @@ class TestUnifiedEvaluationPipeline:
             start_date="2023-07-01",
             end_date="2023-12-31",
             initial_capital=100000.0,
-            commission=0.001,
-            slippage=0.001,
+            commission=0.00015,
+            slippage=0.0002,
             save_portfolio_history=True,
             save_trade_history=True,
         )

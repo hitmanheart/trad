@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Any, cast
 
 import streamlit as st
@@ -87,11 +88,18 @@ class NewsPolicyTrainingPage(ZBasePage):
         with col1:
             for config in model_selection_config:
                 if config["type"] == "selectbox":
+                    label = cast(str, config["label"])
+                    options = cast(list[str], config["options"])
+                    format_func = cast(Callable[[str], str], config["format_func"])
+                    help_text = cast(str, config["help"])
+                    key = cast(str, config["key"])
+
                     model_id = st.selectbox(
-                        config["label"],
-                        config["options"],
-                        format_func=config["format_func"],
-                        help=config["help"],
+                        label,
+                        options,
+                        format_func=format_func,
+                        help=help_text,
+                        key=key,
                     )
 
         with col2:
@@ -166,7 +174,9 @@ class NewsPolicyTrainingPage(ZBasePage):
             with cols[i % 3]:
                 key = str(config["key"])
                 if config["type"] == "selectbox":
-                    param_values[key] = st.selectbox(config["label"], config["options"])
+                    label = cast(str, config["label"])
+                    options = cast(list[str], config["options"])
+                    param_values[key] = st.selectbox(label, options)
                 elif config["type"] == "number_input":
                     label = str(config["label"])
                     min_value = cast(int | float, config["min_value"])
@@ -214,13 +224,19 @@ class NewsPolicyTrainingPage(ZBasePage):
                             help=help_text,
                         )
                 elif config["type"] == "slider":
+                    label = cast(str, config["label"])
+                    min_value = cast(float, config["min_value"])
+                    max_value = cast(float, config["max_value"])
+                    value = cast(float, config["value"])
+                    step = cast(float, config["step"])
+                    help_text = cast(str, config["help"])
                     param_values[key] = st.slider(
-                        config["label"],
-                        min_value=config["min_value"],
-                        max_value=config["max_value"],
-                        value=config["value"],
-                        step=config["step"],
-                        help=config["help"],
+                        label,
+                        min_value=min_value,
+                        max_value=max_value,
+                        value=value,
+                        step=step,
+                        help=help_text,
                     )
 
         # 提取参数值
@@ -352,26 +368,40 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         # 渲染训练环境配置（2列布局）
         cols = st.columns(2)
-        env_values = {}
+        env_values: dict[str, Any] = {}
 
         for i, config in enumerate(training_env_config):
             with cols[i % 2]:
                 if config["type"] == "checkbox":
-                    env_values[config["key"]] = st.checkbox(config["label"], value=config["value"])
+                    key = cast(str, config["key"])
+                    label = cast(str, config["label"])
+                    checked_value = cast(bool, config["value"])
+                    env_values[key] = st.checkbox(label, value=checked_value)
                 elif config["type"] == "number_input":
-                    env_values[config["key"]] = st.number_input(
-                        config["label"],
-                        min_value=config["min_value"],
-                        max_value=config["max_value"],
-                        value=config["value"],
-                        help=config["help"],
+                    key = cast(str, config["key"])
+                    label = cast(str, config["label"])
+                    min_value = cast(int, config["min_value"])
+                    max_value = cast(int, config["max_value"])
+                    input_value = cast(int, config["value"])
+                    help_text = cast(str, config["help"])
+                    env_values[key] = st.number_input(
+                        label,
+                        min_value=min_value,
+                        max_value=max_value,
+                        value=input_value,
+                        help=help_text,
                     )
                 elif config["type"] == "selectbox":
-                    env_values[config["key"]] = st.selectbox(
-                        config["label"],
-                        config["options"],
-                        index=config["index"],
-                        help=config["help"],
+                    key = cast(str, config["key"])
+                    label = cast(str, config["label"])
+                    options = cast(list[str], config["options"])
+                    index = cast(int, config["index"])
+                    help_text = cast(str, config["help"])
+                    env_values[key] = st.selectbox(
+                        label,
+                        options,
+                        index=index,
+                        help=help_text,
                     )
 
         # 数据预处理配置
@@ -419,25 +449,41 @@ class NewsPolicyTrainingPage(ZBasePage):
             with cols[i % 2]:
                 key = str(config["key"])
                 if config["type"] == "multiselect":
+                    label = cast(str, config["label"])
+                    options = cast(list[str], config["options"])
+                    default = cast(list[str], config["default"])
                     preprocessing_values[key] = st.multiselect(
-                        config["label"], config["options"], default=config["default"]
+                        label,
+                        options,
+                        default=default,
                     )
                 elif config["type"] == "number_input":
+                    label = cast(str, config["label"])
+                    min_value = cast(int, config["min_value"])
+                    max_value = cast(int, config["max_value"])
+                    input_value = cast(int, config["value"])
+                    help_text = cast(str, config["help"])
                     preprocessing_values[key] = st.number_input(
-                        config["label"],
-                        min_value=config["min_value"],
-                        max_value=config["max_value"],
-                        value=config["value"],
-                        help=config["help"],
+                        label,
+                        min_value=min_value,
+                        max_value=max_value,
+                        value=input_value,
+                        help=help_text,
                     )
                 elif config["type"] == "checkbox":
-                    preprocessing_values[key] = st.checkbox(config["label"], value=config["value"])
+                    label = cast(str, config["label"])
+                    checked_value = cast(bool, config["value"])
+                    preprocessing_values[key] = st.checkbox(label, value=checked_value)
                 elif config["type"] == "selectbox":
+                    label = cast(str, config["label"])
+                    options = cast(list[str], config["options"])
+                    index = cast(int, config["index"])
+                    help_text = cast(str, config["help"])
                     preprocessing_values[key] = st.selectbox(
-                        config["label"],
-                        config["options"],
-                        index=config["index"],
-                        help=config["help"],
+                        label,
+                        options,
+                        index=index,
+                        help=help_text,
                     )
 
         # 模型配置
@@ -499,23 +545,33 @@ class NewsPolicyTrainingPage(ZBasePage):
 
             # 渲染NLP模型配置（2列布局）
             cols = st.columns(2)
-            config_values = {}
+            config_values: dict[str, Any] = {}
 
             for i, config in enumerate(nlp_config):
                 with cols[i % 2]:
                     if config["type"] == "number_input":
-                        config_values[config["key"]] = st.number_input(
-                            config["label"],
-                            min_value=config["min_value"],
-                            max_value=config["max_value"],
-                            value=config["value"],
+                        key = cast(str, config["key"])
+                        label = cast(str, config["label"])
+                        min_value_int = cast(int, config["min_value"])
+                        max_value_int = cast(int, config["max_value"])
+                        value_int = cast(int, config["value"])
+                        config_values[key] = st.number_input(
+                            label,
+                            min_value=min_value_int,
+                            max_value=max_value_int,
+                            value=value_int,
                         )
                     elif config["type"] == "slider":
-                        config_values[config["key"]] = st.slider(
-                            config["label"],
-                            min_value=config["min_value"],
-                            max_value=config["max_value"],
-                            value=config["value"],
+                        key = cast(str, config["key"])
+                        label = cast(str, config["label"])
+                        min_value_float = cast(float, config["min_value"])
+                        max_value_float = cast(float, config["max_value"])
+                        value_float = cast(float, config["value"])
+                        config_values[key] = st.slider(
+                            label,
+                            min_value=min_value_float,
+                            max_value=max_value_float,
+                            value=value_float,
                         )
 
             return config_values
@@ -563,29 +619,42 @@ class NewsPolicyTrainingPage(ZBasePage):
 
             for i, config in enumerate(ml_config):
                 with cols[i % 2]:
-                    key = str(config["key"])
-                    if config["type"] == "number_input":
-                        label = str(config["label"])
-                        min_value = cast(int | float, config["min_value"])
-                        max_value = cast(int | float, config["max_value"])
-                        value = cast(int | float, config["value"])
-                        ml_config_values[key] = st.number_input(
-                            label,
-                            min_value=min_value,
-                            max_value=max_value,
-                            value=value,
-                        )
-                    elif config["type"] == "slider":
-                        label = str(config["label"])
-                        min_value = cast(int | float, config["min_value"])
-                        max_value = cast(int | float, config["max_value"])
-                        value = cast(int | float, config["value"])
-                        ml_config_values[key] = st.slider(
-                            label,
-                            min_value=min_value,
-                            max_value=max_value,
-                            value=value,
-                        )
+                      key = str(config["key"])
+                      if config["type"] == "number_input":
+                          label = cast(str, config["label"])
+                          min_raw = cast(int | float, config["min_value"])
+                          max_raw = cast(int | float, config["max_value"])
+                          value_raw = cast(int | float, config["value"])
+
+                          if (
+                              isinstance(min_raw, int)
+                              and isinstance(max_raw, int)
+                              and isinstance(value_raw, int)
+                          ):
+                              ml_config_values[key] = st.number_input(
+                                  label,
+                                  min_value=min_raw,
+                                  max_value=max_raw,
+                                  value=value_raw,
+                              )
+                          else:
+                              ml_config_values[key] = st.number_input(
+                                  label,
+                                  min_value=float(min_raw),
+                                  max_value=float(max_raw),
+                                  value=float(value_raw),
+                              )
+                      elif config["type"] == "slider":
+                          label = cast(str, config["label"])
+                          min_value = float(cast(int | float, config["min_value"]))
+                          max_value = float(cast(int | float, config["max_value"]))
+                          value = float(cast(int | float, config["value"]))
+                          ml_config_values[key] = st.slider(
+                              label,
+                              min_value=min_value,
+                              max_value=max_value,
+                              value=value,
+                          )
 
             return ml_config_values
 

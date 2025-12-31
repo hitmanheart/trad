@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from enum import Enum
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,6 +31,11 @@ def _plan_path_for(output_dir: str, trader_type: str | None) -> str:
     return os.path.join(output_dir, name)
 
 
+def _baseline_plan_path_for(output_dir: str, trader_type: str | None) -> str:
+    label = trader_type if trader_type else "default"
+    return os.path.join(output_dir, f"trading_plan_baseline_{label}.json")
+
+
 def _governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
     label = trader_type if trader_type else "default"
     return os.path.join(output_dir, f"trading_plan_governed_{label}.json")
@@ -44,6 +50,33 @@ def _dedup_keep_order(symbols: list[str]) -> list[str]:
             seen.add(ss)
             out.append(ss)
     return out
+
+
+def _to_jsonable(obj: Any) -> Any:
+    # Primitive fast path
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+
+    # Enum -> value
+    if isinstance(obj, Enum):
+        return _to_jsonable(obj.value)
+
+    # Numpy/pandas scalar-like -> python scalar
+    item = getattr(obj, "item", None)
+    if callable(item):
+        try:
+            return _to_jsonable(item())
+        except Exception:
+            pass
+
+    if isinstance(obj, dict):
+        return {str(k): _to_jsonable(v) for k, v in obj.items()}
+
+    if isinstance(obj, (list, tuple, set)):
+        return [_to_jsonable(v) for v in obj]
+
+    # Fallback: best-effort string
+    return str(obj)
 
 
 def _build_signals_from_candidates(
@@ -75,6 +108,7 @@ def generate_trading_plan_for_date(
     output_dir: str,
     plan_inputs: dict[str, Any] | None,
     config: TradingPlanGenerationConfig | None = None,
+    prefer_governed_output: bool = False,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
 
@@ -136,18 +170,67 @@ def generate_trading_plan_for_date(
             "trading_plan": trading_plan,
             "plan_inputs": plan_inputs,
         }
+        full_plan = _to_jsonable(full_plan)
 
-        path = _plan_path_for(output_dir, tr_type if tr_type else "default")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(full_plan, f, ensure_ascii=False, indent=2)
+        label = tr_type if tr_type else "default"
+        canonical_path = _plan_path_for(output_dir, label)
+        baseline_backup_path = _baseline_plan_path_for(output_dir, tr_type)
+        governed_path = _governed_plan_path_for(output_dir, tr_type)
 
-        # governed artifacts (stage3): optional extra plan output, not consumed by default
+        cap: float = 1.0
         if governance is not None:
             try:
                 cap = float(governance.get("cap_factor", 1.0) or 1.0)
             except Exception:
                 cap = 1.0
-            if cap > 0.0 and cap < 1.0:
+
+        should_govern = bool(governance is not None and cap > 0.0 and cap < 1.0)
+
+        if prefer_governed_output and should_govern:
+            # Preserve baseline as evidence artifact, but make canonical output governed.
+            with open(baseline_backup_path, "w", encoding="utf-8") as f:
+                json.dump(full_plan, f, ensure_ascii=False, indent=2)
+
+            gov_cfg = TradingPlanGenerationConfig(
+                total_value_default=float(cfg.total_value_default),
+                max_position_size=float(cfg.max_position_size) * float(cap),
+                target_gross_exposure=float(cfg.target_gross_exposure) * float(cap),
+            )
+            gov_planner = Planner(
+                risk_manager=None,
+                position_sizer=None,
+                max_order_size=float(gov_cfg.max_position_size),
+                enable_position_optimization=False,
+            )
+            gov_signals = _build_signals_from_candidates(
+                candidate_symbols=candidate_symbols,
+                cfg=gov_cfg,
+            )
+            gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
+            governed_full_plan = {
+                "plan_metadata": {
+                    "as_of_date": str(as_of_date),
+                    "trader_type": str(tr_type) if tr_type else "default",
+                    "generator_id": "zservices.trading.trading_plan_generation_service:tp_v1_governed",
+                    "governed": True,
+                },
+                "trading_plan": gov_plan,
+                "governance": governance,
+                "plan_inputs": plan_inputs,
+            }
+            governed_full_plan = _to_jsonable(governed_full_plan)
+            with open(canonical_path, "w", encoding="utf-8") as f:
+                json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
+            # Keep a parallel governed artifact for audit/inspection (backward compatible with stage3 tooling).
+            with open(governed_path, "w", encoding="utf-8") as f:
+                json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
+        else:
+            # Baseline canonical output (default behavior).
+            with open(canonical_path, "w", encoding="utf-8") as f:
+                json.dump(full_plan, f, ensure_ascii=False, indent=2)
+
+            # governed artifacts (stage3): optional extra plan output, not consumed by default
+            if should_govern:
                 gov_cfg = TradingPlanGenerationConfig(
                     total_value_default=float(cfg.total_value_default),
                     max_position_size=float(cfg.max_position_size) * float(cap),
@@ -175,8 +258,8 @@ def generate_trading_plan_for_date(
                     "governance": governance,
                     "plan_inputs": plan_inputs,
                 }
-                gov_path = _governed_plan_path_for(output_dir, tr_type if tr_type else "default")
-                with open(gov_path, "w", encoding="utf-8") as f:
+                governed_full_plan = _to_jsonable(governed_full_plan)
+                with open(governed_path, "w", encoding="utf-8") as f:
                     json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
 
 

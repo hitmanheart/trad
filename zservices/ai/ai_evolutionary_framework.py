@@ -141,6 +141,49 @@ class AIEvolutionaryFramework:
 
     # === zservices版本功能 ===
 
+    def get_environment_evaluation_config(self, env: Any) -> dict[str, Any]:
+        """兼容接口：返回环境特定评估配置（供 ZonedEvolutionRunner 使用）。
+
+        说明：当前框架内部尚未提供“环境分区评估”的稳定公共 API，
+        这里提供一个薄适配层，不引入新的业务逻辑，只把环境信息放入 evaluation_config。
+        """
+        env_value = getattr(env, "value", env)
+        return {
+            "evaluation_config": RLEvaluationConfig(
+                environment_config={"market_environment": str(env_value)},
+            )
+        }
+
+    def evaluate_individual_with_environment(
+        self,
+        *,
+        individual: dict[str, Any],
+        env_data: Any,
+        env_tag: Any,
+        evaluation_config: RLEvaluationConfig | None = None,
+        **_extra: Any,
+    ) -> float:
+        """兼容接口：在指定环境下评估个体，返回 fitness。
+
+        约束：不改变既有评估语义；当前实现将环境信息注入 evaluation_config 后复用 RL 评估。
+        """
+        cfg = evaluation_config
+        if cfg is None:
+            tag_value = getattr(env_tag, "value", env_tag)
+            cfg = RLEvaluationConfig(environment_config={"market_environment": str(tag_value)})
+        _ = env_data
+        rl_result = self._evaluate_individual_with_rl(individual, cfg)
+        return float(getattr(rl_result, "fitness_score", 0.0))
+
+    def build_environment_specific_model(self, individual: dict[str, Any], env: Any) -> Any:
+        """兼容接口：构建环境特定模型（供 ZonedEvolutionRunner 使用）。
+
+        当前框架未暴露稳定的“按环境构建模型”公共 API；返回轻量占位对象，
+        以保持调用面可用并避免在运行期抛错。
+        """
+        env_value = getattr(env, "value", env)
+        return {"environment": str(env_value), "individual": dict(individual)}
+
     def _evaluate_individual_with_rl(
         self,
         individual_config: dict[str, Any],

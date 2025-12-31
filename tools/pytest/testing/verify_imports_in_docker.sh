@@ -91,10 +91,10 @@ else
 fi
 echo ""
 
-# 6. 尝试导入dashboard (最终测试)
-echo "6️⃣ 测试 dashboard.py 导入..."
-run_test "dashboard.py 导入" \
-    "python -c 'import sys; sys.path.insert(0, \"/app\"); import dashboard; print(\"OK\")'"
+# 6. 尝试导入 Web UI 入口模块（最终测试）
+echo "6️⃣ 测试 web_ui.py 导入..."
+run_test "web_ui.py 导入" \
+    "python -c 'import sys; sys.path.insert(0, \"/app\"); import web_ui; print(\"OK\")'"
 
 # 7. 契约测试（下载管道入口）
 echo "7️⃣ 运行下载管道契约测试..."

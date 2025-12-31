@@ -213,7 +213,7 @@ class FeatureBuilder:
                 self.fundamental_analyzer = FundamentalAnalyzer(fundamental_config)
                 logger.info("基本面分析器初始化成功")
             except Exception as e:
-                logger.warning(f"基本面分析器初始化失败: {e}，将使用模拟数据")
+                logger.warning(f"基本面分析器初始化失败: {e}，将跳过基本面特征")
                 self.fundamental_analyzer = None
 
         # 初始化情绪特征缓存相关组件
@@ -851,18 +851,9 @@ class FeatureBuilder:
                     logger.warning(f"基本面数据为空 [{stock_code}]")
 
             else:
-                # 基本面分析器不可用时，使用模拟数据
-                logger.warning(f"基本面分析器不可用，使用模拟数据 [{stock_code}]")
-
-                mock_fundamentals = {
-                    "pe_ratio": np.random.uniform(5, 50),
-                    "pb_ratio": np.random.uniform(0.5, 10),
-                    "roe": np.random.uniform(-0.2, 0.3),
-                    "debt_ratio": np.random.uniform(0.1, 0.8),
-                    "revenue_growth": np.random.uniform(-0.5, 2.0),
-                    "profit_margin": np.random.uniform(-0.1, 0.2),
-                }
-                features.update(mock_fundamentals)
+                # 基本面分析器不可用时：禁止使用任何模拟/硬编码数值兜底。
+                # 允许缺失（由 completeness_score/quality_score 反映），供上游决定是否丢弃样本。
+                logger.warning(f"基本面分析器不可用，跳过基本面特征 [{stock_code}]")
 
             # 应用特征注册表中的有效范围限制和元数据
             for feature_name, value in list(features.items()):
@@ -872,17 +863,9 @@ class FeatureBuilder:
 
                     # 处理异常值
                     if pd.isna(value) or np.isinf(value):
-                        # 使用中位数策略处理缺失值
-                        if feature_name == "pe_ratio":
-                            value = 15.0  # PE的合理默认值
-                        elif feature_name == "pb_ratio":
-                            value = 2.0  # PB的合理默认值
-                        elif feature_name == "roe":
-                            value = 0.1  # ROE的合理默认值
-                        elif feature_name == "debt_ratio":
-                            value = 0.4  # 负债率的合理默认值
-                        else:
-                            value = (min_val + max_val) / 2  # 使用范围中位数
+                        # 禁止以“合理默认值”伪造缺失数据：直接丢弃该特征。
+                        del features[feature_name]
+                        continue
 
                     # 应用有效范围限制
                     value = np.clip(value, min_val, max_val)
@@ -894,20 +877,9 @@ class FeatureBuilder:
 
         except Exception as e:
             logger.warning(f"基本面特征计算失败 [{stock_code}]: {e}")
-            # 发生异常时提供默认值
-            default_features = {
-                "pe_ratio": 15.0,
-                "pb_ratio": 2.0,
-                "roe": 0.1,
-                "debt_ratio": 0.4,
-                "revenue_growth": 0.1,
-                "profit_margin": 0.05,
-            }
-
-            for feature_name, default_value in default_features.items():
-                if feature_name in self.feature_registry:
-                    features[feature_name] = default_value
-                    metadata[feature_name] = self.feature_registry[feature_name]
+            # 禁止用默认值伪造特征：异常时返回空特征集合，由上游决定丢弃/降级。
+            features = {}
+            metadata = {}
 
         return features, metadata
 
