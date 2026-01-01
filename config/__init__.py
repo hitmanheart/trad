@@ -1,9 +1,13 @@
 """配置包 - 交易系统的配置管理
-
 提供统一的配置访问接口，包括：
 - 配置验证和加载
 - 环境特定设置
-- 向后兼容性支持
+- 向后兼容性支持（迁移期）
+
+迁移期约束（重要）：
+- 配置 SSOT：优先使用 `UnifiedConfigManagerV2` 及 `zinfra.config.*_settings`。
+- `ConfigManager` 属于旧入口，仅用于迁移兼容：禁止新增业务规则；移除窗口以 `fix-legacy-2.md` 记录为准。
+- 禁止静默降级：若旧入口导入失败，会输出 warning 并回退到新入口。
 
 使用方式：
     from config import get_config, get_redis_config, get_database_config
@@ -15,6 +19,12 @@
     redis_config = get_redis_config()
     db_config = get_database_config()
 """
+
+import logging
+
+_logger = logging.getLogger(__name__)
+
+
 
 # 导入新的统一配置系统
 from . import unified_config_v2 as unified_config_v2  # noqa: F401
@@ -49,7 +59,11 @@ from .unified_config_v2 import (
 # 保持向后兼容的导入
 try:
     from .config_manager import ConfigManager
-except ImportError:
+except ImportError as e:
+    _logger.warning(
+        "config.ConfigManager 导入失败，回退为 UnifiedConfigManagerV2（迁移期兼容）：%s",
+        e,
+    )
     # 如果旧的ConfigManager不存在，使用UnifiedConfigManagerV2作为替代
     ConfigManager = UnifiedConfigManagerV2  # type: ignore[assignment]
 

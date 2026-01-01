@@ -153,6 +153,9 @@
   - 统一、干净方向：
     - 明确 SSOT：以 `zinfra.config.*_settings` / `UnifiedConfigManagerV2` 为唯一事实源
     - `config/*` 逐步降级为只读 façade（必要时仅 re-export），最终移除旧 `ConfigManager`
+  - 处理进度（本轮已做治理增强）：
+    - ✅ 补充 SSOT/迁移期约束声明（明确薄层边界）
+    - ✅ 旧入口导入失败时输出 warning 并回退到新入口（不改变默认行为）
 
 - `config/config_manager.py`
   - 证据：文件头明确“旧版配置管理器”；且依赖 `strategies.ai_traders...`（依赖面偏重，潜在违反训练域边界/分层）
@@ -209,8 +212,9 @@
   - **兼容行为显式化**：把“兼容形态/旧参数名/旧返回格式”写成 contract（最小字段/状态枚举），并用测试锁定
   - **禁止静默降级**：凡遇到“旧行为跳过/吞异常”，必须至少记录日志+计数；关键链路要 fail-fast 或产出明确 `status=no_data/error`
 
-## 待你确认（决定下一步是否进入编码/治理）
+## 已确认（决策记录）
 
-- 是否接受把 `api.*` 兼容入口设为“迁移期薄层”，并计划在某个里程碑完全移除？
-- `indicators/training_utils_adapter.py` 的“未支持 func 跳过”是否属于业务允许的兼容语义？（如果不允许，建议改为 fail-fast 或至少告警+计数）
-- `trad_data/data_mapper_legacy.py` 是否允许删除（当前无引用证据）？若允许，下一步需要走 Git 闭环删除并补最小验证。
+- ✅ 接受将 `api.*` 定义为迁移期薄层，并设定里程碑：2026-02-01 前完成迁移并移除。
+- ✅ `indicators/training_utils_adapter.py`：未支持 func 从静默跳过升级为告警+计数，并提供 `strict=True` 的 fail-fast。
+- ✅ 允许删除 `trad_data/data_mapper_legacy.py`（已走 Git 闭环删除）。
+- 🔄 其余技术债：按“单任务单层 + 最小验证 + Checkpoint 提交”持续推进。
