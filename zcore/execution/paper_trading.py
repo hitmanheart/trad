@@ -338,18 +338,68 @@ class PaperTradingVenue:
         price_offset = self.slippage_model.calculate_slippage(order, self.market_data)
         exec_price = round(base_price + price_offset, 4)
 
-        trade = PaperTradingTrade(
+        # Enforce cash constraint at execution time (T+1 open):
+        # - Do not allow negative cash "silent leverage".
+        # - If insufficient cash, attempt partial fill by reducing to the max affordable
+        #   A-share lot size. If still 0, reject.
+        requested_qty = float(order.quantity)
+        executed_qty = requested_qty
+
+        # First pass fee estimate uses requested quantity.
+        tmp_trade = PaperTradingTrade(
             order=order,
-            executed_quantity=order.quantity,
+            executed_quantity=executed_qty,
             executed_price=exec_price,
             execution_time=self.now,
         )
-        fee = self.fee_model.calculate_fee(trade)
+        fee = float(self.fee_model.calculate_fee(tmp_trade))
+
+        if order.side == "buy":
+            cash = float(self.portfolio.get_cash())
+            required = executed_qty * exec_price + fee
+            if required > cash + 1e-6:
+                # Approximate max affordable quantity under constant fee-rate:
+                # required ~= qty * price * (1 + fee_rate)
+                fee_rate = 0.0
+                if isinstance(self.fee_model, ConstantFeeModel):
+                    fee_rate = float(getattr(self.fee_model, "fee_rate", 0.0) or 0.0)
+                denom = exec_price * (1.0 + fee_rate)
+                if denom <= 0:
+                    order.status = OrderStatus.REJECTED
+                    order.tags["rejection_reason"] = "Insufficient cash"
+                    self.orders[order.order_id] = order
+                    return order.order_id
+
+                max_qty = int(cash / denom)
+                # Round down to A-share lot size for buys.
+                max_qty = int(max_qty // 100 * 100)
+                if max_qty <= 0:
+                    order.status = OrderStatus.REJECTED
+                    order.tags["rejection_reason"] = "Insufficient cash"
+                    self.orders[order.order_id] = order
+                    return order.order_id
+
+                executed_qty = float(min(max_qty, int(requested_qty)))
+                tmp_trade = PaperTradingTrade(
+                    order=order,
+                    executed_quantity=executed_qty,
+                    executed_price=exec_price,
+                    execution_time=self.now,
+                )
+                fee = float(self.fee_model.calculate_fee(tmp_trade))
+
+        trade = PaperTradingTrade(
+            order=order,
+            executed_quantity=executed_qty,
+            executed_price=exec_price,
+            execution_time=self.now,
+        )
         trade.fees = fee
         trade.slippage = round(price_offset, 4)
 
-        order.fill(exec_price, order.quantity, fee)
+        order.fill(exec_price, executed_qty, fee)
         self.orders[order.order_id] = order
         self.trades.append(trade)
+        self.portfolio.update_on_fill(trade)
 
         return order.order_id

@@ -248,14 +248,22 @@ class TradingCalendarService:
             if col is None:
                 return None
 
-            s = df[col].astype(str).str.replace("-", "", regex=False)
-            s = s[s.str.len() >= 8]
-            if s.empty:
+            s_all = df[col].astype(str).str.replace("-", "", regex=False)
+            s_all = s_all[s_all.str.len() >= 8]
+            if s_all.empty:
                 return None
 
             start_ymd = start_date.replace("-", "")
             end_ymd = end_date.replace("-", "")
-            s = s[(s >= start_ymd) & (s <= end_ymd)]
+
+            # 严格覆盖校验：本地日历必须覆盖完整窗口，否则交由上游走 Tushare/离线 fail-fast。
+            all_unique = sorted(set(s_all.tolist()))
+            if not all_unique:
+                return None
+            if start_ymd < all_unique[0] or end_ymd > all_unique[-1]:
+                return None
+
+            s = s_all[(s_all >= start_ymd) & (s_all <= end_ymd)]
             if s.empty:
                 return None
 

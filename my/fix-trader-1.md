@@ -85,7 +85,7 @@
 - P0（本周可完成，恢复正确语义与可观测性）
   - [x] CandidateGeneration：对 stock_pool 先按 request.universe_symbols 做过滤（严格输入对齐）。
   - [x] 调度落盘：记录 universe_source/universe_count/universe_lightweight_mode，并在 CandidateGeneration diagnostics 里记录降级原因。
-    - [x] 完整模式股票池：补齐 loader 接口（市值/最新价/日线成交额），确保完整模式不再等于轻量。
+    - [x] 完整模式股票池：补齐 loader 接口（市值/最新价/日线成交额），确保完整模式不再等于轻量（已对齐 DataLoader.get_market_cap/get_latest_prices 的委托）。
 - P1（能力恢复：trader-aware 候选池）
   - [x] 定义 TraderUniversePolicy（接口+默认实现），为不同 trader_type 提供不同候选生成规则。
   - [x] CandidateGenerationConfigRegistry 扩展：支持 per-trader 策略参数（字段/阈值/权重）。

@@ -110,10 +110,10 @@
 - [x] 灰度哈希稳定：按 trace_id 做 crc32 灰度，避免 Python hash 随机化导致不可复现。
 - [x] 落盘：runtime_data/stock_selection_moe_shadow_history/（与 candidate_generation_shadow 分离）。
 
-#### 后续（Backlog，不在本轮交付）
-- MoE 重构为“融合多个监督模型/风格专家”的层：experts=per-trader/per-signal；gate 学习权重。
-- 统一输出 score/rank（而不是逐只股票 buy/no-buy）。
-- 人工确认后再逐步 rollout（发布级推进/回退，不做运行时开关回滚）。
+#### 状态（2026-01-01）
+- 已完成：Layer-2 输出稳定契约为 scores/diagnostics（无 buy/no-buy 伪接口），下游只消费排序分数。
+- 已决定暂不推进：MoE 多专家+gate 学习权重等复杂重构，待真实数据与评估闭环成熟后再立项（避免复杂但不赚钱）。
+
 ## 停止条件（防止扩大改动/脑裂）
 
 - 任何训练/评估链路只要发现“模拟/假数据”，立即停止推进并 fail-fast。

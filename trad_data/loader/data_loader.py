@@ -499,11 +499,18 @@ class DataLoader(BaseDataLoader):
         """
         import pandas as pd
 
-        # 暂时返回空DataFrame，避免阻塞测试
+        loader = self._get_loader(source or self._default_source)
+        if hasattr(loader, "get_market_cap"):
+            try:
+                return loader.get_market_cap(symbols=symbols, **kwargs)
+            except TypeError:
+                # 兼容旧签名
+                return loader.get_market_cap(symbols, **kwargs)
         logging.getLogger(__name__).warning(
-            f"get_market_cap not implemented for {len(symbols)} stocks",
+            "get_market_cap not supported by loader: %s",
+            type(loader).__name__,
         )
-        return pd.DataFrame()
+        return pd.DataFrame(columns=["symbol", "circ_mv"])
 
     def get_fundamental_data(self, symbol: str, source: str | None = None, **kwargs: Any) -> Any:
         """获取股票基本面数据
@@ -518,64 +525,139 @@ class DataLoader(BaseDataLoader):
 
         """
         _ = source
-        # 严格约束：禁止返回假数据；本方法仅读取本地落盘 fundamental 文件。
+        # 严格约束：禁止返回假数据；本方法仅读取本地落盘 fundamental/share_capital 文件。
         try:
             from datetime import datetime
 
             sym = str(symbol)
-            data_root = Path(__file__).resolve().parent.parent / "unified" / "raw" / "stock" / "fundamental"
-            candidates = [
-                data_root / f"{sym}_fundamental.csv",
-                data_root / "symbol" / f"{sym}_fundamental.csv",
+            as_of = kwargs.get("as_of_date") or kwargs.get("end_date")
+            as_of_ymd: str | None = None
+            if as_of is not None:
+                as_of_ymd = str(as_of).replace("-", "")
+
+            def _pick_latest_daily_csv(dataset_dir: Path, suffix: str) -> Path | None:
+                if not dataset_dir.exists():
+                    return None
+                picked: tuple[str, Path] | None = None
+                for p in dataset_dir.glob(f"*_{suffix}.csv"):
+                    name = p.name
+                    if len(name) < 8:
+                        continue
+                    ymd = name[:8]
+                    if not ymd.isdigit():
+                        continue
+                    if as_of_ymd is not None and ymd > as_of_ymd:
+                        continue
+                    if picked is None or ymd > picked[0]:
+                        picked = (ymd, p)
+                return picked[1] if picked else None
+
+            # 1) 优先：按 symbol 单文件（若存在）
+            per_symbol_root = Path(__file__).resolve().parent.parent / "unified" / "raw" / "stock" / "fundamental"
+            per_symbol_candidates = [
+                per_symbol_root / f"{sym}_fundamental.csv",
+                per_symbol_root / "symbol" / f"{sym}_fundamental.csv",
             ]
-            fp = next((p for p in candidates if p.exists()), None)
+            fp = next((p for p in per_symbol_candidates if p.exists()), None)
+            source_tag = "local_fundamental_csv"
             if fp is None:
+                # 2) 回退：按日期聚合的 fundamental/daily（仓库真实落盘形态）
+                daily_dir = Path("trad_data") / "unified" / "raw" / "stock" / "fundamental" / "daily"
+                fp = _pick_latest_daily_csv(daily_dir, suffix="fundamental")
+                source_tag = "local_fundamental_daily_csv"
+
+            df = pd.DataFrame()
+            if fp is not None and fp.exists():
+                df = pd.read_csv(fp)
+
+            # 3) 再回退：share_capital/daily（可提供市值/估值等字段，但列名不同）
+            if df.empty:
+                sc_dir = Path("trad_data") / "unified" / "raw" / "stock" / "share_capital" / "daily"
+                fp_sc = _pick_latest_daily_csv(sc_dir, suffix="share_capital")
+                if fp_sc is not None and fp_sc.exists():
+                    df = pd.read_csv(fp_sc)
+                    fp = fp_sc
+                    source_tag = "local_share_capital_daily_csv"
+
+            if df.empty or fp is None:
                 return {}
 
-            df = pd.read_csv(fp)
+            # 过滤 symbol
+            if "ts_code" in df.columns:
+                df = df[df["ts_code"].astype(str) == sym]
+            elif "symbol" in df.columns:
+                df = df[df["symbol"].astype(str) == sym]
             if df.empty:
                 return {}
 
-            as_of = kwargs.get("as_of_date") or kwargs.get("end_date")
-            if as_of is not None and "trade_date" in df.columns:
+            # as_of 过滤（若存在日期列）
+            date_col = None
+            for c in ("trade_date", "date"):
+                if c in df.columns:
+                    date_col = c
+                    break
+            if as_of_ymd is not None and date_col is not None:
                 try:
-                    as_of_str = str(as_of).replace("-", "")
-                    df["trade_date"] = df["trade_date"].astype(str)
-                    df = df[df["trade_date"] <= as_of_str]
+                    s = df[date_col].astype(str).str.replace("-", "", regex=False)
+                    df = df[s <= as_of_ymd]
                 except Exception:
                     pass
-
             if df.empty:
                 return {}
 
             last = df.tail(1).iloc[0]
             out: dict[str, Any] = {}
-            for k in (
-                "pe",
-                "pe_ttm",
-                "pb",
-                "ps",
-                "ps_ttm",
-                "dv_ratio",
-                "dv_ttm",
-                "turnover_rate",
-                "volume_ratio",
-                "total_mv",
-                "circ_mv",
-            ):
-                if k not in df.columns:
+
+            # 统一输出键（优先 fundamental 原列名，其次 share_capital 映射）
+            key_pairs: list[tuple[str, str]] = [
+                ("pe", "pe"),
+                ("pe_ttm", "pe_ttm"),
+                ("pb", "pb"),
+                ("ps", "ps"),
+                ("ps_ttm", "ps_ttm"),
+                ("dv_ratio", "dv_ratio"),
+                ("dv_ttm", "dv_ttm"),
+                ("turnover_rate", "turnover_rate"),
+                ("volume_ratio", "volume_ratio"),
+                ("total_mv", "total_mv"),
+                ("circ_mv", "circ_mv"),
+            ]
+            for out_key, in_key in key_pairs:
+                if in_key in df.columns:
+                    try:
+                        v = float(last.get(in_key))
+                        if math.isfinite(v):
+                            out[out_key] = v
+                    except Exception:
+                        continue
+
+            # share_capital/daily 的字段映射（仅在基础键未命中时补齐）
+            sc_map: dict[str, str] = {
+                "pe": "pe_ratio",
+                "pb": "pb_ratio",
+                "ps": "ps_ratio",
+                "dv_ratio": "dv_ratio",
+                "turnover_rate": "turnover_rate",
+                "volume_ratio": "volume_ratio",
+                "total_mv": "total_market_value",
+                "circ_mv": "float_market_value",
+            }
+            for out_key, sc_key in sc_map.items():
+                if out_key in out:
+                    continue
+                if sc_key not in df.columns:
                     continue
                 try:
-                    v = float(last.get(k))
+                    v = float(last.get(sc_key))
                     if math.isfinite(v):
-                        out[k] = v
+                        out[out_key] = v
                 except Exception:
                     continue
 
-            if "trade_date" in df.columns:
-                out["trade_date"] = str(last.get("trade_date"))
+            if date_col is not None:
+                out["trade_date"] = str(last.get(date_col))
             out["symbol"] = sym
-            out["source"] = "local_fundamental_csv"
+            out["source"] = source_tag
             out["path"] = str(fp)
             out["loaded_at"] = datetime.now().isoformat(timespec="seconds")
             return out
@@ -674,11 +756,18 @@ class DataLoader(BaseDataLoader):
         """
         import pandas as pd
 
-        # 暂时返回空DataFrame，避免阻塞测试
+        loader = self._get_loader(source or self._default_source)
+        if hasattr(loader, "get_latest_prices"):
+            try:
+                return loader.get_latest_prices(symbols=symbols, **kwargs)
+            except TypeError:
+                return loader.get_latest_prices(symbols, **kwargs)
+
         logging.getLogger(__name__).warning(
-            f"get_latest_prices not implemented for {len(symbols)} stocks",
+            "get_latest_prices not supported by loader: %s",
+            type(loader).__name__,
         )
-        return pd.DataFrame()
+        return pd.DataFrame(columns=["symbol", "close"])
 
     def get_fund_data(
         self,

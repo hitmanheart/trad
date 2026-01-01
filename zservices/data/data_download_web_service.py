@@ -7,6 +7,8 @@
 
 import logging
 from datetime import datetime, timedelta
+import calendar as _calendar
+from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 
@@ -20,8 +22,20 @@ from share.types import DataType
 from zservices.data.download_status_manager import DownloadStatusManager
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.data.download_facade import DataDownloadFacade
+from zinfra.utils.offline_mode import is_offline_mode
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class TradingCalendarRefreshResult:
+    status: str
+    row_count: int
+    version_date: str
+    time_range: str
+    file_path: str
+    source: str
+    error: str | None = None
 
 
 class DataDownloadWebService:
@@ -144,6 +158,182 @@ class DataDownloadWebService:
                 "status": "error",
                 "error": str(e)
             }
+
+    @staticmethod
+    def _add_months(dt: datetime, months: int) -> datetime:
+        """给定 datetime，按自然月加减 months（不引入额外依赖）。"""
+        year = dt.year + (dt.month - 1 + months) // 12
+        month = (dt.month - 1 + months) % 12 + 1
+        last_day = _calendar.monthrange(year, month)[1]
+        day = min(dt.day, last_day)
+        return dt.replace(year=year, month=month, day=day)
+
+    def refresh_trading_calendar(
+        self,
+        years_past: float = 5.0,
+        months_future: int = 2,
+    ) -> dict[str, Any]:
+        """刷新本地交易日历 SSOT 文件（稳定、可审计）。
+
+        约束：
+        - 离线模式下禁止隐式下载；若本地数据无法覆盖所需范围则返回失败（不造假）。
+        - 在线模式优先通过 Tushare trade_cal 生成完整交易日历（含未来窗口）。
+
+        Returns:
+            dict[str, Any]: 与 scheduler 约定的结果结构
+        """
+        file_path = "trad_data/unified/trading_calendar.csv"
+        version_date = datetime.now().strftime("%Y-%m-%d")
+
+        try:
+            if years_past <= 0:
+                raise ValueError("years_past must be positive")
+            if months_future < 0:
+                raise ValueError("months_future must be >= 0")
+
+            end_dt = self._add_months(datetime.now(), months_future)
+            start_dt = datetime.now() - timedelta(days=int(years_past * 365.25))
+            start_date = start_dt.strftime("%Y-%m-%d")
+            end_date = end_dt.strftime("%Y-%m-%d")
+            time_range = f"{start_date}~{end_date}"
+
+            calendar_service = get_calendar_service()
+
+            # 1) 在线优先：用 Tushare 生成完整交易日历（包含未来窗口）
+            if not is_offline_mode():
+                getter = getattr(calendar_service, "_get_from_tushare", None)
+                if callable(getter):
+                    days: list[str] | None = getter(start_date, end_date)
+                else:
+                    days = None
+                if days:
+                    self._write_trading_calendar_csv(file_path=file_path, trading_days=days)
+                    result = TradingCalendarRefreshResult(
+                        status="success",
+                        row_count=len(days),
+                        version_date=version_date,
+                        time_range=time_range,
+                        file_path=file_path,
+                        source="tushare.trade_cal",
+                        error=None,
+                    )
+                    return result.__dict__
+
+            # 2) 离线/无 token：使用本地 index_daily 文件名派生交易日（仅在覆盖完整范围时允许）
+            days_local = self._derive_trading_days_from_local_index_daily(
+                start_date=start_date,
+                end_date=end_date,
+            )
+            if days_local:
+                time_range = f"{days_local[0]}~{days_local[-1]}"
+                self._write_trading_calendar_csv(file_path=file_path, trading_days=days_local)
+                result = TradingCalendarRefreshResult(
+                    status="success",
+                    row_count=len(days_local),
+                    version_date=version_date,
+                    time_range=time_range,
+                    file_path=file_path,
+                    source="local.index_daily",
+                    error=None,
+                )
+                return result.__dict__
+
+            msg = (
+                "无法刷新交易日历："
+                "离线模式或缺少 Tushare token，且本地 index_daily 不足以覆盖所需时间范围"
+            )
+            result = TradingCalendarRefreshResult(
+                status="error",
+                row_count=0,
+                version_date=version_date,
+                time_range=time_range,
+                file_path=file_path,
+                source="unavailable",
+                error=msg,
+            )
+            return result.__dict__
+        except Exception as e:
+            result = TradingCalendarRefreshResult(
+                status="error",
+                row_count=0,
+                version_date=version_date,
+                time_range="unknown",
+                file_path=file_path,
+                source="error",
+                error=str(e),
+            )
+            return result.__dict__
+
+    @staticmethod
+    def _write_trading_calendar_csv(file_path: str, trading_days: list[str]) -> None:
+        """写入交易日历 SSOT 文件（只写开市日 is_open=1；禁止部分写入）。"""
+        from pathlib import Path
+        import csv
+
+        if not trading_days:
+            raise ValueError("trading_days is empty")
+
+        normalized: list[str] = []
+        for d in trading_days:
+            s = str(d).strip()
+            if not s:
+                continue
+            normalized.append(datetime.strptime(s, "%Y-%m-%d").strftime("%Y%m%d"))
+        normalized = sorted(set(normalized))
+        if not normalized:
+            raise ValueError("no valid trading days after normalization")
+
+        p = Path(file_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        with tmp.open("w", encoding="utf-8", newline="\n") as f:
+            w = csv.writer(f)
+            w.writerow(["cal_date", "is_open"])
+            for d in normalized:
+                w.writerow([d, "1"])
+        tmp.replace(p)
+
+    @staticmethod
+    def _derive_trading_days_from_local_index_daily(
+        start_date: str,
+        end_date: str,
+    ) -> list[str]:
+        """从本地 `trad_data/unified/raw/index/daily` 派生交易日（允许按可用范围裁剪）。
+
+        约束：
+        - 不造假：绝不生成本地不存在的未来交易日；
+        - 若请求范围超出本地数据覆盖，则自动裁剪到本地可用范围（用于尽快恢复可用性）。
+        """
+        from pathlib import Path
+        import re
+
+        start_ymd = start_date.replace("-", "")
+        end_ymd = end_date.replace("-", "")
+        dataset_dir = Path("trad_data") / "unified" / "raw" / "index" / "daily"
+        if not dataset_dir.exists():
+            return []
+
+        dates: list[str] = []
+        pat = re.compile(r"^(\d{8})_index_daily\.csv$")
+        for f in dataset_dir.glob("*.csv"):
+            m = pat.match(f.name)
+            if not m:
+                continue
+            d = m.group(1)
+            dates.append(d)
+
+        if not dates:
+            return []
+
+        dates = sorted(set(dates))
+        min_local, max_local = dates[0], dates[-1]
+        start_eff = max(start_ymd, min_local)
+        end_eff = min(end_ymd, max_local)
+        if start_eff > end_eff:
+            return []
+
+        window = [d for d in dates if start_eff <= d <= end_eff]
+        return [datetime.strptime(d, "%Y%m%d").strftime("%Y-%m-%d") for d in window]
 
     def download_single_day(
         self,

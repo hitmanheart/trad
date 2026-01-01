@@ -97,14 +97,14 @@
 - [x] P3-3：更新 contracts：将“BacktestEngine（实现）”从长期契约中移除或改为“逻辑名（由逐日引擎实现）”。
 
 ## 废弃/清理候选清单（本轮已识别，后续按阶段收敛）
-- 断链/重复入口（建议优先处理）：
-  - `zservices/autogen/run_autogen.py`：导入 `zservices.backtest.backtest_engine` 不存在；需修复为 canonical 或直接废弃。
-- 含 mock/模拟数据且容易误入主链路的脚本（建议隔离到 tests/ 或 tools/）：
-  - `backtest/engine/unified_engine_backtest.py`：含 mock_engine/mock_data；建议迁移为 `tests/` 下的验证或删除。
-  - `zservices/backtest/backtest_training_control_center.py`：大量 mock fallback、交互式 input/print；需明确定位（仅工具/不进生产）并治理。
-- 旧实现（待迁移完再删）：
-  - `backtest/engine/backtest_engine.py`：旧事件驱动引擎实现。
-
+- 已核实（2026-01-01）：
+  - zservices/autogen/run_autogen.py：当前导入 zservices.backtest.backtest_engine.BacktestEngine 正常存在（不再断链）。
+  - backtest/engine/unified_engine_backtest.py：文件已不存在（无需再迁移/删除）。
+  - zservices/backtest/backtest_training_control_center.py：文件已不存在（已从仓库生产代码移除）。
+  - backtest/engine/backtest_engine.py：已收敛为兼容 shim，旧事件驱动实现已移除。
+- 已完成（2026-01-01）：
+  - 为逐日引擎补齐单测：tests/backtest/test_real_daily_backtest_engine.py 覆盖 T+1 成交、成本影响、无数据 fail-fast。
+  - 归档隔离实验回测脚本：已将 backtest/engine/monte_carlo_simulator.py 迁移到 tools/experimental/monte_carlo_simulator.py。
 ## 验证清单（每阶段最小可跑）
 - 最小验证（P0 必跑）：
   - 语法检查（无产物）：按 Agents.md 约束执行。

@@ -153,7 +153,7 @@ class DataUpdateSchedulerHandlersMixin:
 
             trace_id = generate_trace_id()
         try:
-            from zservices.data.data_download_web_service.service import DataDownloadWebService
+            from zservices.data.data_download_web_service import DataDownloadWebService
 
             svc = DataDownloadWebService()
             # 与历史设计对齐：回溯 5 年 + 未来 2 个月
