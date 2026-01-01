@@ -228,6 +228,25 @@ class TestCacheCompatibilityAdapter:
         minimal_cache.get.assert_called_once_with("key")
         assert result == "value"
 
+    def test_set_signature_fallback_is_counted(self):
+        """当底层仅支持 set(key,value,ttl) 时，应走 fallback 且可观测计数。"""
+
+        class UnifiedOnlyCache:
+            def __init__(self):
+                self.calls = []
+
+            def set(self, key, value, ttl):  # noqa: ANN001
+                self.calls.append((key, value, ttl))
+                return True
+
+        cache = UnifiedOnlyCache()
+        adapter = CacheCompatibilityAdapter(cache)
+
+        assert adapter._compat_stats["legacy_set_signature_fallback"] == 0
+        assert adapter.set("k", "v") is True
+        assert adapter._compat_stats["legacy_set_signature_fallback"] == 1
+        assert cache.calls == [("k", "v", None)]
+
 
 class TestCacheCompatibilityAdapterIntegration:
     """Integration tests for CacheCompatibilityAdapter"""

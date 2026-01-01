@@ -3,6 +3,7 @@
 提供缓存兼容性适配功能，支持不同缓存实现的兼容性转换。
 """
 
+import logging
 import threading
 from typing import Any
 
@@ -14,6 +15,8 @@ from .persistence.cache_strategy_manager import (
     UnifiedCacheManager,
 )
 from .web_performance.unified_cache_engine import UnifiedCacheEngine
+
+logger = logging.getLogger(__name__)
 
 
 class CacheCompatibilityAdapter:
@@ -59,6 +62,8 @@ class CacheCompatibilityAdapter:
 
         # 线程安全
         self._lock = threading.RLock()
+        # 兼容分支使用统计（治理用，不影响业务语义）
+        self._compat_stats: dict[str, int] = {"legacy_set_signature_fallback": 0}
 
     def _create_cache_manager(self) -> UnifiedCacheManager | UnifiedCacheEngine:
         """创建缓存管理器
@@ -128,6 +133,13 @@ class CacheCompatibilityAdapter:
                     try:
                         return self._cache_manager.set(key, value)
                     except TypeError:
+                        self._compat_stats["legacy_set_signature_fallback"] += 1
+                        logger.debug(
+                            "CacheCompatibilityAdapter.set: fallback to unified signature; "
+                            "key=%s count=%s",
+                            key,
+                            self._compat_stats["legacy_set_signature_fallback"],
+                        )
                         # Fall back to unified signature: set(key, value, ttl)
                         return self._cache_manager.set(key, value, ttl)
 
