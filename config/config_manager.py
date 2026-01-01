@@ -20,7 +20,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-from strategies.ai_traders.role_training_engines import RoleSpecificConfig, RoleType
 
 logger = logging.getLogger(__name__)
 
@@ -333,6 +332,8 @@ class ConfigManager:
 
         """
         try:
+            from strategies.ai_traders.role_training import RoleSpecificConfig, RoleType
+
             # 获取当前MoE配置
             moe_config = self.get_moe_config()
 
