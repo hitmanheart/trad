@@ -94,7 +94,8 @@ class ManualReviewPage(ZBasePage):
                     st.caption(f"更新时间(UTC): {it.updated_at_utc}")
                 if it.detail_hint:
                     st.caption(f"快照文件: {it.detail_hint}")
-                if st.button("打开(系统内省)", key=f"mr_jump_{it.item_id}"):
+                btn_label = "打开(系统内省)" if it.page_key == "system_introspection" else "查看详情"
+                if st.button(btn_label, key=f"mr_jump_{it.item_id}"):
                     st.session_state.current_page = it.page_key
                     st.rerun()
                 st.divider()

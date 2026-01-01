@@ -7,6 +7,7 @@ MoE Coordinator - MoE协调器
 """
 
 import uuid
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -227,6 +228,27 @@ class MoECoordinator:
         except Exception as e:
             logger.warning(f"加载MoE配置失败，使用默认配置: {e}")
 
+    def predict(
+        self,
+        *,
+        market_data: pd.DataFrame,
+        market_env: dict[str, Any],
+        stock_features: dict[str, Any],
+        trace_id: str | None = None,
+    ) -> MoEDecision:
+        """兼容入口：旧调用方使用 `predict(...)`。
+
+        约束：
+        - 不生成任何假数据；
+        - 调用方必须提供 market_env 与 stock_features（缺失应由上游丢弃/空态/失败）。
+        """
+        return self.make_decision(
+            market_data=market_data,
+            market_env=market_env,
+            stock_features=stock_features,
+            trace_id=trace_id,
+        )
+
     def select_stocks(
         self,
         candidate_stocks: list[str],
@@ -404,9 +426,9 @@ class MoECoordinator:
         if self.rollout_percentage >= 100.0:
             return True
 
-        # 基于trace_id的哈希进行灰度发布
-        hash_value = hash(trace_id) % 100
-        return hash_value < self.rollout_percentage
+        # 基于 trace_id 的稳定哈希进行灰度发布（禁止使用 Python hash：跨进程不稳定）
+        h = zlib.crc32(str(trace_id).encode("utf-8")) % 100
+        return float(h) < float(self.rollout_percentage)
 
     @staticmethod
     def _normalize_action_to_int(action: int | ActionType | str) -> int:

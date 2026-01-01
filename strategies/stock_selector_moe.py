@@ -306,38 +306,85 @@ class StockSelector:
                 logger.warning(f"没有候选股票 [trace_id={trace_id}]")
                 return []
 
-            selected_stocks = []
+            # 生成市场环境（真实数据；缺失则由上游/报告显式暴露，不造假）
+            market_env_result = self.market_judge.judge_market_state(market_data)
+            market_env = {
+                "environment": market_env_result.environment.value,
+                "confidence": market_env_result.confidence,
+                "trend_direction": market_env_result.trend_direction.value,
+                "volatility_state": market_env_result.volatility_state.value,
+                "probability_distribution": {
+                    k.value: v for k, v in market_env_result.probability_distribution.items()
+                },
+            }
 
-            # 对每只候选股票进行MoE决策
+            as_of_date = self._as_of_date or datetime.now().strftime("%Y-%m-%d")
+
+            scored: list[tuple[str, float]] = []
+            drop_reasons: dict[str, int] = {}
+
+            # 对每只候选股票进行 MoE 决策（真实特征；缺失则丢弃并计数）
             for stock_code in candidate_stocks:
                 try:
-                    # 准备单只股票的数据
-                    stock_data = self._prepare_stock_data(market_data, stock_code)
+                    stock_features = self._build_moe_stock_features(
+                        str(stock_code),
+                        as_of_date=str(as_of_date),
+                    )
+                    if stock_features is None:
+                        drop_reasons["missing_stock_features"] = drop_reasons.get(
+                            "missing_stock_features", 0
+                        ) + 1
+                        continue
 
-                    # 使用MoE协调器进行预测
-                    moe_decision = coordinator.predict(
-                        stock_data=stock_data,
-                        trader_type=trader_type,
+                    # 补充快照字段（若存在；不强制要求）
+                    try:
+                        row = market_data.loc[str(stock_code)]
+                        if hasattr(row, "get"):
+                            if "close" in row.index:
+                                stock_features["snapshot_close"] = float(row.get("close"))
+                            if "volume" in row.index:
+                                stock_features["snapshot_volume"] = float(row.get("volume"))
+                    except Exception:
+                        pass
+
+                    moe_decision = coordinator.make_decision(
+                        market_data=market_data,
+                        market_env=market_env,
+                        stock_features=stock_features,
                         trace_id=f"{trace_id}_{stock_code}",
                     )
 
-                    # 根据MoE决策判断是否选择该股票
-                    if self._should_select_stock(moe_decision, trader_type):
-                        selected_stocks.append(stock_code)
-                        logger.debug(
-                            f"选择股票 {stock_code}: action={moe_decision.action}, "
-                            f"confidence={moe_decision.confidence:.3f} [trace_id={trace_id}]",
-                        )
+                    score = float(moe_decision.expected_return) * float(moe_decision.confidence)
+                    if not math.isfinite(score):
+                        drop_reasons["non_finite_score"] = drop_reasons.get("non_finite_score", 0) + 1
+                        continue
 
-                except Exception as e:
-                    logger.error(f"处理股票 {stock_code} 时出错 [trace_id={trace_id}]: {e}")
+                    if self._should_select_stock(moe_decision, trader_type):
+                        scored.append((str(stock_code), score))
+                except Exception:
+                    drop_reasons["exception"] = drop_reasons.get("exception", 0) + 1
                     continue
+
+            scored.sort(key=lambda x: x[1], reverse=True)
+            selected_stocks = [s for s, _ in scored]
+            score_list = [float(v) for _s, v in scored]
+
+            diagnostics = {
+                "mode": "moe",
+                "as_of_date": str(as_of_date),
+                "candidate_count": int(len(candidate_stocks)),
+                "selected_count": int(len(selected_stocks)),
+                "score_kind": "expected_return*confidence",
+                "drop_reasons": drop_reasons,
+            }
+            self._pending_scores = score_list
+            self._pending_diagnostics = diagnostics
+            self._pending_used_supervised = False
 
             logger.info(
                 f"MoE选股完成: 候选{len(candidate_stocks)}只，选中{len(selected_stocks)}只 "
                 f"[trader_type={trader_type}, trace_id={trace_id}]",
             )
-
             return selected_stocks
 
         except Exception as e:
@@ -597,10 +644,62 @@ class StockSelector:
         stock_data = market_data.loc[[stock_code]].copy()
         return stock_data
 
+    def _build_moe_stock_features(self, stock_code: str, *, as_of_date: str) -> dict[str, Any] | None:
+        """为 MoE 构造单只股票特征（真实数据；缺失则返回 None）。
+
+        说明：当前 MoE 迁移期优先复用监督学习特征（训练/生产共用的真实口径），避免引入假数据。
+        """
+        dt = parse_date_ymd(as_of_date)
+        if dt is None:
+            return None
+
+        if self.data_manager is None:
+            return None
+
+        start_date = (dt - timedelta(days=200)).strftime("%Y-%m-%d")
+        end_date = dt.strftime("%Y-%m-%d")
+
+        raw: pd.DataFrame | None = None
+        try:
+            if hasattr(self.data_manager, "get_stock_data"):
+                raw = self.data_manager.get_stock_data(
+                    symbol=str(stock_code),
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+            elif hasattr(self.data_manager, "load_stock_data"):
+                raw = self.data_manager.load_stock_data(
+                    symbol=str(stock_code),
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+        except TypeError:
+            try:
+                raw = self.data_manager.get_stock_data(str(stock_code), start_date, end_date)
+            except Exception:
+                raw = None
+        except Exception:
+            raw = None
+
+        if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
+            return None
+
+        feats = build_supervised_features(ohlcv_df=raw, as_of_date=str(as_of_date))
+        if feats is None:
+            return None
+
+        out: dict[str, Any] = dict(feats)
+        out["symbol"] = str(stock_code)
+        return out
+
     def _should_select_stock(self, moe_decision: "MoEDecision", trader_type: str) -> bool:
         """根据MoE决策判断是否选择股票"""
         # 基本条件：动作为买入且置信度足够高
-        if moe_decision.action != "buy":
+        try:
+            action_int = int(getattr(moe_decision, "final_action", moe_decision.action))
+        except Exception:
+            action_int = 0
+        if action_int != 1:
             return False
 
         # 根据交易员类型设置不同的置信度阈值
