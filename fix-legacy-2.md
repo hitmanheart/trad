@@ -13,7 +13,7 @@
   - `zinfra/cache_compatibility_adapter.py` 的 **旧/新缓存签名兼容分支**（可长期保留，但应收敛调用口径与移除窗口）；
   - `config/config_manager.py` 的 **旧版配置管理器**（体量大、依赖面重，属于高成本技术债，建议分阶段退场）。
 - 发现至少一处“兼容层不够薄”的实现风险：`trad_data/data_mapper_legacy.py` 曾以 raw string 保留整段旧源码（即使不执行，也造成文件规模与维护噪音）；已在确认无引用后删除（走 Git 闭环）。
-- `tools/checks/track_legacy_code.py` 目前是空壳（返回空 registry），与 `docs/legacy_code_progress.json` 的“findings=93 但 progress=0”不一致，属于“治理工具技术债”，会影响后续 legacy 清理闭环的可信度。
+- `tools/checks/track_legacy_code.py` 已补齐为最小可用扫描器，并可再生生成 `docs/legacy_code_progress.json`（避免“findings 与 progress 不一致”的假治理）。
 
 ## 扫描方法（可复现）
 
