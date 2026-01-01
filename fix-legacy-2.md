@@ -103,6 +103,9 @@
   - 统一、干净方向：
     - 将兼容参数名映射收敛到“最靠近入口”的位置（建议只在 `__init__` / factory 做一次），避免散落到多处
     - 为兼容参数名增加契约测试（避免“映射错但不崩”）
+  - 处理进度（本轮已做治理增强）：
+    - ✅ `db_name` 覆盖 `database_name` 时输出 warning（不改变默认选择）
+    - ✅ 新增契约测试：`tests/autogen/persistence/test_mongo_adapter_compatibility.py`
 
 - `autogen/persistence/result_persistence.py`
   - 证据：`save_generation_results_legacy`；且存在 `print(...)` 调试输出

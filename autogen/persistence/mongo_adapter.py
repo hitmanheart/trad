@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from datetime import datetime
 from typing import Any
@@ -9,6 +10,8 @@ from bson.objectid import ObjectId
 from pymongo import MongoClient
 
 from .base_adapter import BaseAdapter, PersistenceError
+
+_logger = logging.getLogger(__name__)
 
 
 class MongoPersistenceAdapter(BaseAdapter):
@@ -30,6 +33,12 @@ class MongoPersistenceAdapter(BaseAdapter):
         """
         # 向后兼容：如果提供了db_name，使用它作为database_name
         if db_name is not None:
+            if database_name != db_name:
+                _logger.warning(
+                    "MongoPersistenceAdapter: db_name(legacy)=%r overrides database_name=%r",
+                    db_name,
+                    database_name,
+                )
             database_name = db_name
 
         if connection_string:
