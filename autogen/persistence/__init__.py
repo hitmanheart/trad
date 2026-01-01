@@ -25,13 +25,29 @@
 创建时间: 2024-09
 """
 
+from __future__ import annotations
+
+import warnings
+
 from .base_adapter import BaseAdapter, PersistenceError
 from .file_adapter import FileSystemAdapter
 from .mongo_adapter import MongoPersistenceAdapter
 from .result_persistence import ResultPersistence
 
-# 向后兼容的别名
-MongoAdapter = MongoPersistenceAdapter
+def __getattr__(name: str):  # pragma: no cover
+    if name != "MongoAdapter":
+        raise AttributeError(name)
+
+    warnings.warn(
+        "autogen.persistence.MongoAdapter 是迁移期兼容别名；请迁移为 MongoPersistenceAdapter。",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return MongoPersistenceAdapter
+
+
+def __dir__() -> list[str]:  # pragma: no cover
+    return sorted(set(globals().keys()) | {"MongoAdapter"})
 
 __all__ = [
     "BaseAdapter",

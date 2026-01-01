@@ -96,6 +96,9 @@
   - 统一、干净方向：保留“别名 re-export”，但要求：
     - 不新增行为差异
     - 给出移除窗口（当 legacy scripts 不再 import `MongoAdapter`）
+  - 处理进度（本轮已做治理增强）：
+    - ✅ 将 legacy alias 升级为按需解析：仅访问 `MongoAdapter` 时输出 DeprecationWarning（导入模块不告警）
+    - ✅ 契约测试覆盖：`tests/autogen/persistence/test_mongo_adapter_compatibility.py`（导入不告警/访问告警/别名一致性）
 
 - `autogen/persistence/mongo_adapter.py`
   - 证据：对 `db_name` 的向后兼容参数名映射；存在 `MongoAdapter` legacy alias 注释
