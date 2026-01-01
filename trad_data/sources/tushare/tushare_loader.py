@@ -305,15 +305,57 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         当请求的数据范围无数据时，会自动尝试获取最近30天的数据
 
         """
-        # 主脚本模式：调用子模块实现
-        from .tushare_loader_stock import load_stock_daily_impl
-
         if start_date is None or end_date is None:
             end_date = end_date or datetime.now().strftime("%Y%m%d")
             start_date = start_date or (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
 
         start_date = self._normalize_yyyymmdd(start_date) or start_date
         end_date = self._normalize_yyyymmdd(end_date) or end_date
+
+        # 0) 本地优先：读取 unified/raw 的 per-symbol 文件，避免评估/回测链路隐式下载
+        ts_code = self._to_ts_symbol(str(symbol))
+        try:
+            sym_path = self._unified_raw_stock_dir() / "stock_daily" / "symbol" / f"{ts_code}_stock_daily.csv"
+            if sym_path.exists():
+                df_local = pd.read_csv(sym_path)
+                if not df_local.empty:
+                    if "trade_date" in df_local.columns:
+                        td = pd.to_datetime(df_local["trade_date"].astype(str), errors="coerce")
+                        df_local = df_local.assign(trade_date=td)
+                        if start_date:
+                            sd = pd.to_datetime(str(start_date), errors="coerce")
+                            df_local = df_local[df_local["trade_date"] >= sd]
+                        if end_date:
+                            ed = pd.to_datetime(str(end_date), errors="coerce")
+                            df_local = df_local[df_local["trade_date"] <= ed]
+                    return df_local
+        except Exception:
+            pass
+
+        try:
+            alt = self._unified_raw_stock_dir() / "daily" / f"{ts_code}_daily.csv"
+            if alt.exists():
+                df_local = pd.read_csv(alt)
+                if not df_local.empty:
+                    if "date" in df_local.columns:
+                        d = pd.to_datetime(df_local["date"], errors="coerce")
+                        df_local = df_local.assign(date=d)
+                        if start_date:
+                            sd = pd.to_datetime(str(start_date), errors="coerce")
+                            df_local = df_local[df_local["date"] >= sd]
+                        if end_date:
+                            ed = pd.to_datetime(str(end_date), errors="coerce")
+                            df_local = df_local[df_local["date"] <= ed]
+                    return df_local
+        except Exception:
+            pass
+
+        # 离线模式下禁止网络请求：本地没有则直接返回空
+        if getattr(self, "offline_mode", False):
+            return pd.DataFrame()
+
+        # 在线回退：调用子模块实现
+        from .tushare_loader_stock import load_stock_daily_impl
 
         return load_stock_daily_impl(
             symbol=symbol,
@@ -503,6 +545,53 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             pd.DataFrame: 股票基本信息DataFrame
 
         """
+        _ = kwargs
+
+        # 0) 本地优先（强约束：评估/回测链路禁止隐式下载）
+        # - 离线模式：仅允许读取本地落盘；
+        # - 在线模式：仍优先复用本地，避免不必要的 API 调用。
+        try:
+            basic_dir = self._unified_raw_stock_dir() / "basic"
+            if basic_dir.exists():
+                candidates = sorted(
+                    [p for p in basic_dir.glob("*_stock_basic.csv") if p.is_file() and p.name[:8].isdigit()],
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                if candidates:
+                    local_df = pd.read_csv(candidates[0], dtype=str)
+                    if not local_df.empty:
+                        df = local_df.copy()
+                        if "ts_code" in df.columns:
+                            df["symbol"] = df["ts_code"].astype(str)
+                        elif "symbol" in df.columns:
+                            df["symbol"] = df["symbol"].astype(str)
+
+                        if "exchange" not in df.columns and "symbol" in df.columns:
+                            def _infer_exchange(sym: str) -> str:
+                                s = str(sym or "")
+                                if s.endswith(".SZ"):
+                                    return "SZSE"
+                                if s.endswith(".SH"):
+                                    return "SSE"
+                                return ""
+
+                            df["exchange"] = df["symbol"].map(_infer_exchange)
+
+                        keep = [
+                            c
+                            for c in ["symbol", "name", "area", "industry", "list_date", "market", "exchange"]
+                            if c in df.columns
+                        ]
+                        if keep and "symbol" in keep:
+                            return df.loc[:, keep].copy()
+        except Exception:
+            pass
+
+        # 离线模式下禁止网络请求：本地没有则直接返回空
+        if getattr(self, "offline_mode", False):
+            return pd.DataFrame()
+
         max_attempts = self.rate_limit_retry_count
         fields = "ts_code,symbol,name,area,industry,list_date,market,exchange"
 
@@ -749,7 +838,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
 
                 # 统一日期过滤口径：start_date/end_date 允许 YYYYMMDD 或 YYYY-MM-DD
                 if "trade_date" in df.columns:
-                    td = pd.to_datetime(df["trade_date"], errors="coerce")
+                    td = pd.to_datetime(df["trade_date"].astype(str), errors="coerce")
                     df = df.assign(trade_date=td)
                     if start_date:
                         sd = pd.to_datetime(str(start_date), errors="coerce")

@@ -1,4 +1,5 @@
 import logging
+import math
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Optional
@@ -7,6 +8,7 @@ import pandas as pd
 
 from zinfra.base.base_data_loader import BaseDataLoader
 from zinfra.persistence.unified_data_manager import UnifiedDataManager
+from zinfra.utils.offline_mode import is_offline_mode
 
 # 导入统一数据管理器
 
@@ -222,6 +224,9 @@ class DataLoader(BaseDataLoader):
     def _get_loader(self, source: str | None) -> Any:
         """获取数据源加载器"""
         try:
+            if is_offline_mode() and source in {"akshare", "baostock"}:
+                raise ValueError(f"offline_mode: disallow source={source}")
+
             if source == "tushare" or source is None:  # 默认使用tushare
                 from trad_data.sources.tushare.tushare_config import TushareConfig
                 from trad_data.sources.tushare.tushare_loader import TushareLoader
@@ -447,6 +452,13 @@ class DataLoader(BaseDataLoader):
             股票基本信息DataFrame
 
         """
+        if is_offline_mode():
+            # 离线模式下强制走本地，避免触发 tushare stock_basic API。
+            try:
+                return self._get_loader("local").get_stock_basic(**kwargs)
+            except Exception:
+                return pd.DataFrame()
+
         loader = self._get_loader(source or self._default_source)
         return loader.get_stock_basic(**kwargs)
 
@@ -505,43 +517,71 @@ class DataLoader(BaseDataLoader):
             基本面数据字典或DataFrame
 
         """
+        _ = source
+        # 严格约束：禁止返回假数据；本方法仅读取本地落盘 fundamental 文件。
         try:
-            # 使用TushareLoader获取真实基本面数据
-            from trad_data.sources.tushare.tushare_config import TushareConfig
-            from trad_data.sources.tushare.tushare_loader import TushareLoader
+            from datetime import datetime
 
-            # 创建TushareLoader实例
-            tushare_config = TushareConfig()
-            tushare_loader = TushareLoader(tushare_config)
+            sym = str(symbol)
+            data_root = Path(__file__).resolve().parent.parent / "unified" / "raw" / "stock" / "fundamental"
+            candidates = [
+                data_root / f"{sym}_fundamental.csv",
+                data_root / "symbol" / f"{sym}_fundamental.csv",
+            ]
+            fp = next((p for p in candidates if p.exists()), None)
+            if fp is None:
+                return {}
 
-            # 获取每日基本面数据（包含PE、PB等估值指标）
-            daily_basic = tushare_loader.get_share_capital_data(
-                symbols=[symbol],
-                data_types=["daily_basic"],
-                **kwargs,
-            ).get("daily_basic", pd.DataFrame())
+            df = pd.read_csv(fp)
+            if df.empty:
+                return {}
 
-            if daily_basic.empty:
-                logging.getLogger(__name__).warning(f"未获取到{symbol}的基本面数据，使用默认值")
-                return {"pe_ttm": 15.5, "pb": 1.2, "dv_ratio": 0.03, "debt_to_assets": 0.4}
+            as_of = kwargs.get("as_of_date") or kwargs.get("end_date")
+            if as_of is not None and "trade_date" in df.columns:
+                try:
+                    as_of_str = str(as_of).replace("-", "")
+                    df["trade_date"] = df["trade_date"].astype(str)
+                    df = df[df["trade_date"] <= as_of_str]
+                except Exception:
+                    pass
 
-            # 获取最新数据
-            latest_data = daily_basic.iloc[-1]
+            if df.empty:
+                return {}
 
-            return {
-                "pe_ttm": latest_data.get("pe_ttm", 15.5),
-                "pb": latest_data.get("pb", 1.2),
-                "dv_ratio": latest_data.get("dv_ratio", 0.03),
-                "debt_to_assets": latest_data.get("debt_to_assets", 0.4),
-                "ps_ttm": latest_data.get("ps_ttm", 2.0),
-                "total_mv": latest_data.get("total_mv", 0),
-                "circ_mv": latest_data.get("circ_mv", 0),
-            }
+            last = df.tail(1).iloc[0]
+            out: dict[str, Any] = {}
+            for k in (
+                "pe",
+                "pe_ttm",
+                "pb",
+                "ps",
+                "ps_ttm",
+                "dv_ratio",
+                "dv_ttm",
+                "turnover_rate",
+                "volume_ratio",
+                "total_mv",
+                "circ_mv",
+            ):
+                if k not in df.columns:
+                    continue
+                try:
+                    v = float(last.get(k))
+                    if math.isfinite(v):
+                        out[k] = v
+                except Exception:
+                    continue
 
+            if "trade_date" in df.columns:
+                out["trade_date"] = str(last.get("trade_date"))
+            out["symbol"] = sym
+            out["source"] = "local_fundamental_csv"
+            out["path"] = str(fp)
+            out["loaded_at"] = datetime.now().isoformat(timespec="seconds")
+            return out
         except Exception as e:
-            logging.getLogger(__name__).error(f"获取{symbol}基本面数据失败: {e}")
-            # 降级返回默认值
-            return {"pe_ttm": 15.5, "pb": 1.2, "dv_ratio": 0.03, "debt_to_assets": 0.4}
+            logging.getLogger(__name__).error(f"获取{symbol}基本面数据失败(本地): {e}")
+            return {}
 
     def get_news_sentiment_data(
         self,
@@ -562,23 +602,11 @@ class DataLoader(BaseDataLoader):
             新闻情感数据DataFrame
 
         """
-        import numpy as np
-        import pandas as pd
-
-        # 暂时返回模拟数据，避免阻塞测试
-        # TODO: 实现真实的新闻情感数据获取逻辑
+        # 严格约束：禁止返回模拟/随机数据。
         logging.getLogger(__name__).warning(
-            f"get_news_sentiment_data not fully implemented for {symbol}",
+            f"get_news_sentiment_data not implemented (no-fake policy): {symbol}",
         )
-
-        # 返回模拟的新闻情感数据
-        mock_data = pd.DataFrame(
-            {
-                "sentiment_score": np.random.uniform(-1, 1, 5),  # 5条模拟新闻的情感分数
-                "news_count": [1, 1, 1, 1, 1],
-            },
-        )
-        return mock_data
+        return pd.DataFrame()
 
     def get_all_fundamental_data(
         self,
@@ -597,26 +625,11 @@ class DataLoader(BaseDataLoader):
             基本面数据DataFrame
 
         """
-        import numpy as np
-        import pandas as pd
-
-        # 暂时返回模拟数据，避免阻塞测试
-        # TODO: 实现真实的批量基本面数据获取逻辑
+        # 严格约束：禁止返回模拟/随机数据。
         logging.getLogger(__name__).warning(
-            f"get_all_fundamental_data not fully implemented for {len(symbols)} stocks",
+            f"get_all_fundamental_data not implemented (no-fake policy): {len(symbols)}",
         )
-
-        # 返回模拟的批量基本面数据
-        mock_data = pd.DataFrame(
-            {
-                "symbol": symbols,
-                "pe_ttm": np.random.uniform(5, 50, len(symbols)),
-                "pb": np.random.uniform(0.5, 5, len(symbols)),
-                "dv_ratio": np.random.uniform(0, 0.1, len(symbols)),
-                "debt_to_assets": np.random.uniform(0.1, 0.8, len(symbols)),
-            },
-        )
-        return mock_data
+        return pd.DataFrame()
 
     def get_daily_data(
         self,

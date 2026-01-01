@@ -415,6 +415,7 @@ trad_data/environment_partitions/
 # ---------------------------
 # Root markdown policy
 #   - Track only: README.md, readme2.md, Agents.md, DESIGN.md
+#   - Track root-level fix plans: fix-*.md
 #   - Ignore all other root-level *.md
 # ---------------------------
 /*.md
@@ -423,3 +424,4 @@ trad_data/environment_partitions/
 !/readme2.md
 !/Agents.md
 !/DESIGN.md
+!/fix-*.md

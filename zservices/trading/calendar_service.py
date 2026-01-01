@@ -9,8 +9,11 @@
 import logging
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 import pandas as pd
+
+from zinfra.utils.offline_mode import is_offline_mode
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +21,7 @@ logger = logging.getLogger(__name__)
 class CalendarSource(Enum):
     """交易日历数据源枚举"""
 
+    LOCAL_FILE = "local_file"
     LOCAL_CACHE = "local_cache"
     TUSHARE = "tushare"
     WORKDAY_FALLBACK = "workday_fallback"
@@ -97,6 +101,25 @@ class TradingCalendarService:
                     source=CalendarSource.LOCAL_CACHE,
                     cache_hit=True,
                     error_message=None,
+                )
+
+            local_days = self._get_from_local_file(start_date, end_date)
+            if local_days:
+                self._memory_cache[cache_key] = local_days
+                return TradingDaysResult(
+                    trading_days=local_days,
+                    source=CalendarSource.LOCAL_FILE,
+                    cache_hit=False,
+                    error_message=None,
+                )
+
+            if is_offline_mode():
+                # 强制离线：禁止隐式网络访问；若本地日历缺失则返回空（由上游 fail-fast）。
+                return TradingDaysResult(
+                    trading_days=[],
+                    source=CalendarSource.LOCAL_FILE,
+                    cache_hit=False,
+                    error_message="offline_mode_no_local_calendar",
                 )
 
             tushare_days = self._get_from_tushare(start_date, end_date)
@@ -203,6 +226,48 @@ class TradingCalendarService:
             return None
         except Exception as e:
             logger.warning(f"从Tushare获取交易日失败: {e}")
+            return None
+
+    def _get_from_local_file(self, start_date: str, end_date: str) -> list[str] | None:
+        """从本地统一落盘读取交易日历（SSOT）。"""
+        try:
+            p = Path("trad_data") / "unified" / "trading_calendar.csv"
+            if not p.exists():
+                return None
+
+            df = pd.read_csv(p, dtype=str)
+            if df.empty:
+                return None
+
+            # 兼容列名：优先 trade_date，其次 date/cal_date
+            col = None
+            for c in ("trade_date", "date", "cal_date"):
+                if c in df.columns:
+                    col = c
+                    break
+            if col is None:
+                return None
+
+            s = df[col].astype(str).str.replace("-", "", regex=False)
+            s = s[s.str.len() >= 8]
+            if s.empty:
+                return None
+
+            start_ymd = start_date.replace("-", "")
+            end_ymd = end_date.replace("-", "")
+            s = s[(s >= start_ymd) & (s <= end_ymd)]
+            if s.empty:
+                return None
+
+            # 输出统一 YYYY-MM-DD
+            out: list[str] = []
+            for x in s.tolist():
+                try:
+                    out.append(pd.to_datetime(str(x)).strftime("%Y-%m-%d"))
+                except Exception:
+                    continue
+            return out
+        except Exception:
             return None
 
     def _init_tushare(self):

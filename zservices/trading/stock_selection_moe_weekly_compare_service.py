@@ -21,6 +21,8 @@ from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from share.utils.stock_selection_supervised_features import build_forward_return_label, parse_date_ymd
 from zinfra.logging import get_logger
 from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+from zservices.preflight.local_data_coverage_service import preflight_local_stock_daily_coverage
+from zinfra.utils.offline_mode import enforce_offline_env
 
 logger = get_logger(__name__)
 
@@ -77,11 +79,12 @@ def generate_stock_selection_moe_weekly_compare_report(
     end_date = end_dt.isoformat()
 
     # --- trading calendar & weeks ---
-    cal = ensure_trading_calendar_ready(
-        start_date=start_date,
-        end_date=end_date,
-        context={"service": "stock_selection_moe_weekly_compare", "trace_id": run_trace},
-    )
+    with enforce_offline_env(reason="moe_weekly_compare_calendar", enabled=True):
+        cal = ensure_trading_calendar_ready(
+            start_date=start_date,
+            end_date=end_date,
+            context={"service": "stock_selection_moe_weekly_compare", "trace_id": run_trace},
+        )
     if not cal:
         report = {
             "success": False,
@@ -112,6 +115,7 @@ def generate_stock_selection_moe_weekly_compare_report(
 
     deep_bt: dict[str, dict[str, Any]] = {}
     signal_weekly: dict[str, dict[str, Any]] = {}
+    symbols_seen: set[str] = set()
 
     for tt in trader_types:
         signal_weekly[tt] = {"sl": [], "moe": []}
@@ -137,38 +141,44 @@ def generate_stock_selection_moe_weekly_compare_report(
             sel_sl = _load_selection_from_history(as_of_date=week_start, trader_type=tt, kind="sl")
             sel_moe = _load_selection_from_history(as_of_date=week_start, trader_type=tt, kind="moe_shadow")
             if recompute:
-                if not bool(sel_sl.get("success", False)):
-                    sel_sl = _run_selection(
-                        as_of_date=week_start,
-                        trader_type=tt,
-                        mode="sl",
-                        trace_id=f"{run_trace}:{week_key}:{tt}:sl",
-                    )
-                    sel_sl["selection_source"] = "recompute"
-                if not bool(sel_moe.get("success", False)):
-                    sel_moe = _run_selection(
-                        as_of_date=week_start,
-                        trader_type=tt,
-                        mode="moe_shadow",
-                        trace_id=f"{run_trace}:{week_key}:{tt}:moe",
-                    )
-                    sel_moe["selection_source"] = "recompute"
+                # 强制离线：recompute 过程中禁止隐式下载；缺数据将反映为 selection 失败或样本缩减
+                with enforce_offline_env(reason="moe_weekly_compare_recompute", enabled=True):
+                    if not bool(sel_sl.get("success", False)):
+                        sel_sl = _run_selection(
+                            as_of_date=week_start,
+                            trader_type=tt,
+                            mode="sl",
+                            trace_id=f"{run_trace}:{week_key}:{tt}:sl",
+                        )
+                        sel_sl["selection_source"] = "recompute"
+                    if not bool(sel_moe.get("success", False)):
+                        sel_moe = _run_selection(
+                            as_of_date=week_start,
+                            trader_type=tt,
+                            mode="moe_shadow",
+                            trace_id=f"{run_trace}:{week_key}:{tt}:moe",
+                        )
+                        sel_moe["selection_source"] = "recompute"
+
+            symbols_seen.update([str(x) for x in (sel_sl.get("selected_symbols") or []) if str(x).strip()])
+            symbols_seen.update([str(x) for x in (sel_moe.get("selected_symbols") or []) if str(x).strip()])
 
             # 2) signal quality: 10 trading days forward return (per-stock)
-            sig_sl = _calc_signal_quality(
-                as_of_date=week_start,
-                selected_symbols=sel_sl.get("selected_symbols") or [],
-                horizon_days=int(pol.signal_horizon_trading_days),
-                commission=float(pol.commission),
-                slippage=float(pol.slippage),
-            )
-            sig_moe = _calc_signal_quality(
-                as_of_date=week_start,
-                selected_symbols=sel_moe.get("selected_symbols") or [],
-                horizon_days=int(pol.signal_horizon_trading_days),
-                commission=float(pol.commission),
-                slippage=float(pol.slippage),
-            )
+            with enforce_offline_env(reason="moe_weekly_compare_signal_quality", enabled=True):
+                sig_sl = _calc_signal_quality(
+                    as_of_date=week_start,
+                    selected_symbols=sel_sl.get("selected_symbols") or [],
+                    horizon_days=int(pol.signal_horizon_trading_days),
+                    commission=float(pol.commission),
+                    slippage=float(pol.slippage),
+                )
+                sig_moe = _calc_signal_quality(
+                    as_of_date=week_start,
+                    selected_symbols=sel_moe.get("selected_symbols") or [],
+                    horizon_days=int(pol.signal_horizon_trading_days),
+                    commission=float(pol.commission),
+                    slippage=float(pol.slippage),
+                )
             signal_weekly[tt]["sl"].append({"week": week_key, "as_of_date": week_start, **sig_sl})
             signal_weekly[tt]["moe"].append({"week": week_key, "as_of_date": week_start, **sig_moe})
 
@@ -179,11 +189,12 @@ def generate_stock_selection_moe_weekly_compare_report(
             for mode, sel in (("sl", sel_sl), ("moe", sel_moe)):
                 key = (tt, mode)
                 symbols = list(sel.get("selected_symbols") or [])
-                filt = _filter_symbols_with_full_week_data(
-                    symbols=symbols,
-                    week_start=week_start,
-                    week_end=week_end,
-                )
+                with enforce_offline_env(reason="moe_weekly_compare_week_data_filter", enabled=True):
+                    filt = _filter_symbols_with_full_week_data(
+                        symbols=symbols,
+                        week_start=week_start,
+                        week_end=week_end,
+                    )
                 if not filt:
                     deep_bt[tt][mode].append(
                         {
@@ -213,7 +224,8 @@ def generate_stock_selection_moe_weekly_compare_report(
                 )
                 strategy = _WeeklyRebalanceStrategy(week_start_date=week_start, target_weights=w)
                 try:
-                    raw = engine.run_backtest(cfg, strategy_instance=strategy)
+                    with enforce_offline_env(reason="moe_weekly_compare_deep_backtest", enabled=True):
+                        raw = engine.run_backtest(cfg, strategy_instance=strategy)
                     cap1 = _extract_last_portfolio_value(raw)
                     if cap1 is None or not math.isfinite(cap1) or cap0 <= 0.0:
                         raise ValueError("invalid_portfolio_value")
@@ -247,6 +259,13 @@ def generate_stock_selection_moe_weekly_compare_report(
 
     # --- summarize ---
     summary = _summarize(signal_weekly=signal_weekly, deep_bt=deep_bt, policy=pol)
+    preflight = preflight_local_stock_daily_coverage(
+        symbols=sorted(symbols_seen),
+        start_date=start_date,
+        end_date=end_date,
+        required_columns=("open", "high", "low", "close", "volume", "amount"),
+        sample_limit=200,
+    )
     report: dict[str, Any] = {
         "success": True,
         "generated_at": datetime.now().isoformat(),
@@ -268,6 +287,7 @@ def generate_stock_selection_moe_weekly_compare_report(
         "deep_backtest_weekly": deep_bt,
         "summary": summary,
         "recommendation": _recommend(summary),
+        "data_preflight": preflight.stats,
     }
 
     if write:

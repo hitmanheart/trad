@@ -130,7 +130,12 @@ class LocalLoader(BaseDataLoader):
             basic_dir = self.data_root / "stock" / "basic"
 
             if basic_dir.exists():
-                stock_basic_files = list(basic_dir.glob("stock_basic_*.csv"))
+                # 仅使用“按日期落盘”的全量文件，避免误用 stock_basic_test.csv 等小样本文件
+                stock_basic_files = [
+                    p
+                    for p in basic_dir.glob("*_stock_basic.csv")
+                    if p.is_file() and p.name[:8].isdigit()
+                ]
                 if stock_basic_files:
                     latest_file = max(stock_basic_files, key=lambda f: f.stat().st_mtime)
                     logger.info("Loading stock basic info from %s", latest_file.name)
@@ -198,12 +203,9 @@ class LocalLoader(BaseDataLoader):
                         {
                             "symbol": symbol,
                             "code": code,
-                            "name": f"股票{code}",
                             "exchange": exchange,
                             "market": market,
                             "area": area,
-                            "list_status": "L",
-                            "is_hs": "N",
                         }
                     )
 
