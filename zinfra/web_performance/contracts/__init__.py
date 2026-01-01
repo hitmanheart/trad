@@ -1,13 +1,17 @@
-"""Web性能管理契约接口定义
+"""Web性能管理契约接口定义（惰性加载版）
 
-定义所有性能组件的统一接口规范，确保组件间的一致性和可替换性。
+为避免 IOptimizer 与实现层的循环导入，运行时按需加载。
 """
+from __future__ import annotations
 
-from .i_cache_manager import ICacheManager
-from .i_optimizer import IOptimizer
-from .i_performance_monitor import IPerformanceMonitor
-from .i_refresh_manager import IRefreshManager
-from .i_web_performance_manager import IWebPerformanceManager
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .i_cache_manager import ICacheManager
+    from .i_optimizer import IOptimizer
+    from .i_performance_monitor import IPerformanceMonitor
+    from .i_refresh_manager import IRefreshManager
+    from .i_web_performance_manager import IWebPerformanceManager
 
 __all__ = [
     "ICacheManager",
@@ -16,3 +20,22 @@ __all__ = [
     "IRefreshManager",
     "IWebPerformanceManager",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "ICacheManager":
+        from .i_cache_manager import ICacheManager as _t
+        return _t
+    if name == "IOptimizer":
+        from .i_optimizer import IOptimizer as _t
+        return _t
+    if name == "IPerformanceMonitor":
+        from .i_performance_monitor import IPerformanceMonitor as _t
+        return _t
+    if name == "IRefreshManager":
+        from .i_refresh_manager import IRefreshManager as _t
+        return _t
+    if name == "IWebPerformanceManager":
+        from .i_web_performance_manager import IWebPerformanceManager as _t
+        return _t
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -9,6 +9,7 @@ from .data_meta_manager import DataMetaManager
 from .dragon_tiger_list_meta_manager import DragonTigerListMetaManager
 from .fund_data_meta_manager import FundDataMetaManager
 from .institutional_flow_meta_manager import InstitutionalFlowMetaManager
+from .index_daily_data_meta_manager import IndexDailyDataMetaManager
 from .news_data_meta_manager import NewsDataMetaManager
 from .policy_data_meta_manager import PolicyDataMetaManager
 from .share_capital_data_meta_manager import ShareCapitalDataMetaManager
@@ -40,6 +41,7 @@ class MetaManagerFactory:
         "news": NewsDataMetaManager,
         "policy": PolicyDataMetaManager,
         "fund_data": FundDataMetaManager,
+        "index_daily": IndexDailyDataMetaManager,
         "share_capital": ShareCapitalDataMetaManager,
         # 新增资金增强数据管理器（AI角色数据增强）
         "dragon_tiger_list": DragonTigerListMetaManager,
@@ -72,30 +74,7 @@ class MetaManagerFactory:
         # 如果实例不存在，创建新实例
         if data_type_key not in cls._instances:
             manager_class = cls._manager_classes[data_type_key]
-
-            # 对于统一架构的管理器，需要传入DataType参数
-            if manager_class in [
-                UnifiedStockDataMetaManager,
-                UnifiedFundDataMetaManager,
-                UnifiedIndexDataMetaManager,
-            ]:
-                try:
-                    # 将字符串转换为DataType枚举
-                    data_type_enum = DataType(data_type_key)
-                    cls._instances[data_type_key] = manager_class(data_type=data_type_enum)
-                except ValueError:
-                    # 如果转换失败，尝试使用默认的数据类型
-                    if manager_class == UnifiedStockDataMetaManager:
-                        cls._instances[data_type_key] = manager_class(data_type=DataType.STOCK)
-                    elif manager_class == UnifiedFundDataMetaManager:
-                        cls._instances[data_type_key] = manager_class(data_type=DataType.FUND_DATA)
-                    elif manager_class == UnifiedIndexDataMetaManager:
-                        cls._instances[data_type_key] = manager_class(data_type=DataType.INDEX_DAILY)
-                    else:
-                        return None
-            else:
-                # 原有管理器使用默认构造
-                cls._instances[data_type_key] = manager_class()
+            cls._instances[data_type_key] = manager_class()
 
         return cls._instances[data_type_key]
 

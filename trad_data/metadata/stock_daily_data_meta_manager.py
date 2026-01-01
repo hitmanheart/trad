@@ -14,6 +14,8 @@ from typing import Any, cast
 
 import pandas as pd
 
+from config.path_manager import get_path_manager
+
 from .data_meta_manager import DataMetaManager
 from .metadata_config import DATA_TYPE_CONFIGS
 
@@ -35,7 +37,13 @@ class StockDailyDataMetaManager(DataMetaManager):
         data_directory = config.get("data_directory")
         if not isinstance(data_directory, str) or not data_directory:
             data_directory = "/app/trad_data/unified/raw/stock/daily"
-        self.data_root = Path(data_directory)
+        # 统一口径：metadata_config 中允许使用 unified/* 相对路径（由 PathManager 解析到 /app/trad_data/unified）
+        if data_directory.startswith("unified/"):
+            sub_path = data_directory.removeprefix("unified/")
+            self.data_root = get_path_manager().get_data_path(sub_path)
+        else:
+            p = Path(data_directory)
+            self.data_root = p if p.is_absolute() else get_path_manager().get_data_path(data_directory)
 
         # 支持的文件模式
         file_patterns = config.get("file_patterns")

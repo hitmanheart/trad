@@ -322,22 +322,39 @@ class DataOperationsComponent(BaseUIComponent):
 
         # 清理按钮
         if st.button("开始清理", type="primary"):
-            self._execute_data_cleanup(cleanup_options, data_types, preview_mode)
-    def _execute_data_cleanup(
-            self,
-            cleanup_type: str,
-            clean_temp_files: bool,
-            reset_cache: bool,
-            cleanup_logs: bool,
-            archive_old_data: bool,
-        ):
-            """执行数据清理（已移除演示/模拟实现）"""
-            _ = (clean_temp_files, reset_cache, cleanup_logs, archive_old_data)
-            st.error(
-                f"数据清理未接入真实实现（已移除演示/模拟数据）。类型={cleanup_type}。"
+            self._execute_data_cleanup(
+                cleanup_options=cleanup_options,
+                data_types=data_types,
+                preview_mode=preview_mode,
             )
-            st.info("建议：通过后台任务/服务层实现真实清理后再启用。")
-            return
+
+    def _execute_data_cleanup(
+        self,
+        cleanup_options: list[str] | tuple[str, ...] | str | None = None,
+        data_types: list[str] | tuple[str, ...] | str | None = None,
+        preview_mode: bool = True,
+        *,
+        clean_temp_files: bool | None = None,
+        reset_cache: bool | None = None,
+        cleanup_logs: bool | None = None,
+        archive_old_data: bool | None = None,
+    ):
+        """执行数据清理（当前为占位实现，避免 UI/测试抛异常）。
+
+        业务语义未落地，保留占位提示，避免误导为已实现。
+        """
+        _ = (
+            cleanup_options,
+            data_types,
+            preview_mode,
+            clean_temp_files,
+            reset_cache,
+            cleanup_logs,
+            archive_old_data,
+        )
+        st.warning("数据清理功能尚未接入生产实现（当前仅占位）。")
+        st.info("建议：由后台任务/服务层提供真实清理能力后再启用 UI。")
+        return
 
 
 
