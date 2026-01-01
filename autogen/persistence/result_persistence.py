@@ -1,5 +1,6 @@
 import dataclasses
 import datetime
+import logging
 from typing import Any
 
 import numpy as np
@@ -8,6 +9,8 @@ from deap import tools
 
 from .base_adapter import BaseAdapter, PersistenceError
 from .mongo_adapter import MongoPersistenceAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class ResultPersistence(BaseAdapter):
@@ -109,14 +112,19 @@ class ResultPersistence(BaseAdapter):
 
     # 保留原有的便利方法用于向后兼容
     def save_generation_results_legacy(self, generation, best_strategies, population_by_trader):
-        """使用适配器保存一代的结果（向后兼容方法）。"""
+        """使用适配器保存一代的结果（向后兼容方法）。
+
+        约束：
+        - 本方法仅用于迁移期兼容旧脚本/旧测试；请优先使用 `save_generation_results`。
+        - 禁止使用 print；统一走 logger，避免污染生产日志与测试输出。
+        """
         generation_data = {
             "generation": generation,
             "best_strategies_by_trader": self._prepare_data(best_strategies),
             "population_by_trader": self._prepare_data(population_by_trader),
         }
         result_id = self.save_generation_results(generation_data)
-        print(f"第 {generation} 代的结果已通过适配器保存，ID: {result_id}")
+        logger.info("第 %s 代的结果已通过适配器保存，ID: %s", generation, result_id)
         return result_id
 
     def _prepare_data(self, data):
@@ -167,8 +175,9 @@ class ResultPersistence(BaseAdapter):
         if isinstance(data, (str, int, float, bool, type(None))):
             return data
         # Fallback for any other type
-        print(
-            f"[DEBUG] _prepare_data: Fallback to str() for type {type(data)} "
-            f"with value: {str(data)[:200]}",
+        logger.debug(
+            "_prepare_data fallback: type=%s value_preview=%s",
+            type(data),
+            str(data)[:200],
         )
         return str(data)

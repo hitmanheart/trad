@@ -107,10 +107,13 @@
 - `autogen/persistence/result_persistence.py`
   - 证据：`save_generation_results_legacy`；且存在 `print(...)` 调试输出
   - 技术债判定：是（legacy 便利方法 + 禁用的打印日志模式）
-  - 统一、干净方向：
-    - 将测试与调用方迁移到 canonical 方法（例如 `save_generation_results` 接收统一结构）
-    - 删除 `*_legacy` 方法后，以契约测试确保下游期望的数据结构仍被满足
-    - 将 `print` 全部替换为统一 logger（生产代码禁止 `print()`）
+  - 处理进度（已完成一部分）：
+    - ✅ 已将 `print` 替换为统一 logger（不改变返回值与落盘结构）
+    - ✅ 修复该模块的历史缩进问题，确保测试可导入与可收集
+    - ⏳ `*_legacy` 方法是否删除：暂不删除（避免影响外部脚本/测试），后续以“调用方清零”为前置条件再移除
+  - 后续统一方向：
+    - 将调用方逐步迁移到 canonical 方法（例如 `save_generation_results` 接收统一结构）
+    - 当 `save_generation_results_legacy` 无引用后再删除，并以契约测试确保下游期望的数据结构仍被满足
   - 验证命令：
     - `git grep -n 'save_generation_results_legacy' -- '*.py'`
 
