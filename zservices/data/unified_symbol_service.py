@@ -83,6 +83,18 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             self._universe_resolver = UniverseResolver()
         return self._universe_resolver
 
+    @staticmethod
+    def _normalize_symbol(symbol: str) -> str:
+        """清洗符号：去重后缀、填充位数、统一大写，保证匹配 ^\\d{6}\\.[A-Z]{2}$。"""
+        try:
+            parts = str(symbol).strip().split(".")
+            code = parts[0].zfill(6) if parts else ""
+            exch = parts[1] if len(parts) > 1 else ""
+            exch = exch.upper()[:2] if exch else "SZ"
+            return f"{code}.{exch}"
+        except Exception:
+            return str(symbol)
+
     def _get_index_symbols_from_source(self, config: SymbolServiceConfig | None) -> list[str]:
         """从指定数据源获取指数符号，便于测试 patch。"""
         resolver = self._get_universe_resolver()
@@ -161,6 +173,9 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             else:
                 logger.error("股票数据中未找到符号字段")
                 return self._build_fallback_stock_symbols(cached=False)
+
+            # 规范化符号，避免出现重复后缀（如 000001.SZ.SZ），并统一补全/截断交易所后缀
+            symbols = [self._normalize_symbol(sym) for sym in symbols]
 
             # 过滤ST股票（根据配置要求）
             if config.filter_st_stocks:

@@ -156,6 +156,26 @@ class TestFeatureEngineering(unittest.TestCase):
         actual_mean_3 = rolling_features["price_rolling_3_mean"]
         np.testing.assert_array_equal(actual_mean_3.values, expected_mean_3.values)
 
+    def test_create_rolling_features_unsupported_func(self):
+        """Test unsupported rolling func handling."""
+        rolling_features = FeatureEngineering.create_rolling_features(
+            self.data,
+            columns=["price"],
+            windows=[3],
+            functions=["mean", "not_supported"],
+        )
+        self.assertIn("price_rolling_3_mean", rolling_features.columns)
+        self.assertNotIn("price_rolling_3_not_supported", rolling_features.columns)
+
+        with self.assertRaises(ValueError):
+            FeatureEngineering.create_rolling_features(
+                self.data,
+                columns=["price"],
+                windows=[3],
+                functions=["mean", "not_supported"],
+                strict=True,
+            )
+
     def test_create_rolling_correlation(self):
         """Test rolling correlation calculation."""
         rolling_features = FeatureEngineering.create_rolling_features(

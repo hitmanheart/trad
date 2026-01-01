@@ -56,7 +56,7 @@ class ValidationServiceFactory:
                 RequiredFieldsRule,
             )
         except ImportError:
-            self.logger.warning("无法导入基础验证规则")
+            self.logger.debug("无法导入基础验证规则（可选模块，测试环境允许缺失）")
 
         try:
             from zinfra.persistence.validation_rules.quality_validation_rules import (
@@ -64,14 +64,14 @@ class ValidationServiceFactory:
                 OutlierDetectionRule,
             )
         except ImportError:
-            self.logger.warning("无法导入质量验证规则")
+            self.logger.debug("无法导入质量验证规则（可选模块，测试环境允许缺失）")
 
         try:
             from zinfra.persistence.validation_rules.time_series_validation_rules import (
                 TimeSeriesValidationRule,
             )
         except ImportError:
-            self.logger.warning("无法导入时间序列验证规则")
+            self.logger.debug("无法导入时间序列验证规则（可选模块，测试环境允许缺失）")
 
         try:
             from zinfra.persistence.validation_rules.business_validation_rules import (
@@ -80,7 +80,7 @@ class ValidationServiceFactory:
                 StockDataBusinessRule,
             )
         except ImportError:
-            self.logger.warning("无法导入业务验证规则")
+            self.logger.debug("无法导入业务验证规则（可选模块，测试环境允许缺失）")
 
         try:
             from zinfra.persistence.validation_rules.legacy_validation_rules import (
@@ -89,14 +89,14 @@ class ValidationServiceFactory:
                 LegacyStockValidationRule,
             )
         except ImportError:
-            self.logger.warning("无法导入遗留验证规则")
+            self.logger.debug("无法导入遗留验证规则（可选模块，测试环境允许缺失）")
 
         try:
             from zinfra.persistence.validation_rules.enhanced_validation_rules import (
                 EnhancedStockValidationRule,
             )
         except ImportError:
-            self.logger.warning("无法导入增强验证规则")
+            self.logger.debug("无法导入增强验证规则（可选模块，测试环境允许缺失）")
 
     def create_validation_service(
         self,

@@ -4,6 +4,7 @@
 包括FeatureEngineering、DataPreprocessing、RiskMetrics、ModelUtils等。
 """
 
+from collections import Counter
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -14,6 +15,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 logger = logging.getLogger(__name__)
+_UNSUPPORTED_ROLLING_FUNCTIONS: Counter[str] = Counter()
 
 
 class TechnicalIndicators:
@@ -127,6 +129,7 @@ class FeatureEngineering:
         functions: list[str] | None = None,
         *,
         features: list[str] | None = None,
+        strict: bool = False,
     ) -> pd.DataFrame:
         """创建滚动窗口特征（兼容旧接口）。
 
@@ -159,7 +162,14 @@ class FeatureEngineering:
                         elif func == "max":
                             result[f"max_{window}"] = s.rolling(window=window).max().fillna(0)
                         else:
-                            # 未支持的 func：跳过（保持兼容，不抛异常）
+                            _UNSUPPORTED_ROLLING_FUNCTIONS[func] += 1
+                            if strict:
+                                raise ValueError(f"不支持的 rolling func: {func}")
+                            logger.warning(
+                                "未支持的 rolling func=%s，已跳过（兼容模式）。count=%s",
+                                func,
+                                _UNSUPPORTED_ROLLING_FUNCTIONS[func],
+                            )
                             continue
                 return result
 
@@ -187,9 +197,19 @@ class FeatureEngineering:
                         elif func == "max":
                             result_data[feature_name] = df[col].rolling(window=window).max().fillna(0)
                         else:
+                            _UNSUPPORTED_ROLLING_FUNCTIONS[func] += 1
+                            if strict:
+                                raise ValueError(f"不支持的 rolling func: {func}")
+                            logger.warning(
+                                "未支持的 rolling func=%s，已跳过（兼容模式）。count=%s",
+                                func,
+                                _UNSUPPORTED_ROLLING_FUNCTIONS[func],
+                            )
                             continue
             return result_data
         except Exception as e:
+            if strict:
+                raise
             logger.error(f"创建滚动特征失败: {e}")
             return data.to_frame() if isinstance(data, pd.Series) else data.copy()
 

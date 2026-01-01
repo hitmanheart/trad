@@ -87,7 +87,13 @@ class DataOperationsComponent(BaseUIComponent):
         """使用上下文渲染（统一架构）"""
         try:
             # 可以根据上下文信息调整渲染行为
-            page_name = getattr(context, "page_name", None) or getattr(context, "get", lambda *a, **k: None)("page_name", None) or "unknown"
+            # RenderContext 可能被测试用例用 Mock 替代，这里做宽容取值，避免期望字符串却拿到 Mock 时报错
+            page_name = None
+            if hasattr(context, "page_name"):
+                page_name = context.page_name
+            elif hasattr(context, "get"):
+                page_name = context.get("page_name", None)  # type: ignore[call-arg]
+            page_name = page_name if isinstance(page_name, str) else "unknown"
             self.logger.info(f"使用上下文渲染数据操作组件: {page_name}")
             self._render_data_operations()
             return {"status": "success", "component": "data_operations"}

@@ -43,18 +43,35 @@ class TechnicalIndicators:
     """技术指标计算工具类 - 适配器模式"""
 
     @staticmethod
+    def _to_series(prices: Any) -> pd.Series:
+        """宽容地把输入转成 Series，兼容标量/列表/ndarray。"""
+        if isinstance(prices, pd.DataFrame):
+            if "close" in prices.columns:
+                return prices["close"]
+            # 取第一个列作为价格列
+            first_col = prices.columns[0]
+            return prices[first_col]
+        if isinstance(prices, pd.Series):
+            return prices
+        try:
+            return pd.Series(prices)
+        except Exception:
+            return pd.Series([prices])
+
+    @staticmethod
     def calculate_rsi(prices: pd.Series, period: int = 14) -> pd.Series:
         """计算RSI指标"""
         try:
-            # 构造DataFrame格式以适配indicators系统
-            data = pd.DataFrame({"close": prices})
+            series = TechnicalIndicators._to_series(prices)
+            clean = pd.to_numeric(series, errors="coerce")
+            data = pd.DataFrame({"close": clean.fillna(method="ffill").fillna(0.0)})
             rsi_indicator = RSI(period=period)
             result = rsi_indicator.calculate(data)
             key = f"rsi_{period}"
             return result.get(key, result.get("rsi", pd.Series(dtype=float, index=prices.index)))
         except Exception as e:
-            logger.error(f"计算RSI失败: {e}")
-            return pd.Series(dtype=float, index=prices.index)
+            logger.debug(f"计算RSI失败(降级为空Series): {e}")
+            return pd.Series(dtype=float, index=getattr(prices, "index", None))
 
     @staticmethod
     def calculate_macd(
@@ -65,9 +82,11 @@ class TechnicalIndicators:
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """计算MACD指标"""
         try:
+            series = TechnicalIndicators._to_series(prices)
+            clean = pd.to_numeric(series, errors="coerce").fillna(method="ffill").fillna(0.0)
             # 计算快速和慢速EMA
-            ema_fast = prices.ewm(span=fast).mean()
-            ema_slow = prices.ewm(span=slow).mean()
+            ema_fast = clean.ewm(span=fast).mean()
+            ema_slow = clean.ewm(span=slow).mean()
 
             # MACD线
             macd_line = ema_fast - ema_slow
@@ -80,8 +99,8 @@ class TechnicalIndicators:
 
             return macd_line, signal_line, histogram
         except Exception as e:
-            logger.error(f"计算MACD失败: {e}")
-            empty_series = pd.Series(dtype=float, index=prices.index)
+            logger.debug(f"计算MACD失败(降级为空Series): {e}")
+            empty_series = pd.Series(dtype=float, index=getattr(prices, "index", None))
             return empty_series, empty_series, empty_series
 
     @staticmethod
@@ -100,8 +119,9 @@ class TechnicalIndicators:
             if num_std is not None:
                 std_dev = float(num_std)
 
-            # 构造DataFrame格式以适配indicators系统
-            data = pd.DataFrame({"close": prices})
+            series = TechnicalIndicators._to_series(prices)
+            clean = pd.to_numeric(series, errors="coerce")
+            data = pd.DataFrame({"close": clean.fillna(method="ffill").fillna(0.0)})
             num_std_value = float(std_dev)
             num_std_label = f"{num_std_value:.1f}"
             bb_indicator = BB(window=period, num_std=num_std_value)
@@ -116,8 +136,8 @@ class TechnicalIndicators:
                 result.get(lower_key, empty_series),
             )
         except Exception as e:
-            logger.error(f"计算布林带失败: {e}")
-            empty_series = pd.Series(dtype=float, index=prices.index)
+            logger.debug(f"计算布林带失败(降级为空Series): {e}")
+            empty_series = pd.Series(dtype=float, index=getattr(prices, "index", None))
             return empty_series, empty_series, empty_series
 
     @staticmethod

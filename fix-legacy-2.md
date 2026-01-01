@@ -1,0 +1,211 @@
+# fix-legacy-2.md
+
+- 生成日期：2026-01-01
+- 目标：通过关键字扫描（“兼容、旧、legacy、adapter、薄层、向后”）定位代码中的迁移/向后兼容痕迹，逐条判定技术债，并给出“统一、干净”的优化设计方向（仅记录，不在本次直接改代码）。
+
+## 结论小结
+
+- 当前仓库内“adapter”是架构常用命名（命中面极大），**不能将所有 adapter 一概视为技术债**；真正的技术债主要集中在“迁移期兼容包/向后兼容别名/旧接口兜底/签名兼容/静默吞错”这类“兼容语义”上。
+- 最显著的“可统一、可干净收敛”的技术债面：
+  - `api/*` + `zapi/endpoints/*` 的 **patch 点双入口**（`api.endpoints.get_db_adapter` vs `zapi.endpoints.evolution.get_db_adapter`）；
+  - `autogen/*` 中针对 legacy scripts 的 **Backward-compatible alias / wrapper**；
+  - `autogen/persistence/result_persistence.py` 的 **legacy 便利方法 + print 调试输出**；
+  - `zinfra/cache_compatibility_adapter.py` 的 **旧/新缓存签名兼容分支**（可长期保留，但应收敛调用口径与移除窗口）；
+  - `config/config_manager.py` 的 **旧版配置管理器**（体量大、依赖面重，属于高成本技术债，建议分阶段退场）。
+- 发现至少一处“兼容层不够薄”的实现风险：`trad_data/data_mapper_legacy.py` 曾以 raw string 保留整段旧源码（即使不执行，也造成文件规模与维护噪音）；已在确认无引用后删除（走 Git 闭环）。
+- `tools/checks/track_legacy_code.py` 目前是空壳（返回空 registry），与 `docs/legacy_code_progress.json` 的“findings=93 但 progress=0”不一致，属于“治理工具技术债”，会影响后续 legacy 清理闭环的可信度。
+
+## 扫描方法（可复现）
+
+- 扫描入口（容器内执行）：
+  - `git ls-files | grep -E '(兼容|旧|legacy|adapter|薄层|向后)'`（文件名命中）
+  - `git ls-files '*.py' | xargs grep -nH -E '(兼容|旧|legacy|adapter|薄层|向后|Backward)'`（代码注释/字符串命中）
+- 现实约束（必须说明）：
+  - 由于 “adapter” 广泛用于架构分层/边界适配命名，导致命中数量极大；本文件采用 **“先判定是否为兼容语义，再判定是否为技术债”** 的筛选原则：
+    - **优先分析**：文件名包含 `legacy`/`compatibility`/`_legacy`，或注释/文档串明确写明 `迁移期` / `Backward-compatible` / `向后兼容` / `旧版` / `薄层` 的条目；
+    - **仅归类不逐行展开**：纯粹因为叫 `*adapter*` 而命中的常规适配器（属于架构模式，默认非技术债）。
+
+## 条目分析（逐条：证据 → 技术债判定 → 统一/干净方向）
+
+### A. 明确的迁移期兼容入口（技术债：是，建议收敛）
+
+- `api/__init__.py`
+  - 证据：注释明确“迁移期 `api.*` 兼容包入口，供测试与旧导入路径使用”
+  - 技术债判定：是（迁移 shim / 旧 import surface）
+  - 统一、干净方向：
+    - **收敛 patch 点**到 canonical：`zapi.endpoints.evolution.get_db_adapter`
+    - `api.*` 仅保留“薄层 re-export/委托”，并设定移除窗口（见本节末）
+  - 停止条件：若发现生产/测试仍大量 patch `api.endpoints.*`，先迁移测试再删
+  - 验证命令：
+    - `git grep -nE 'from api\\b|import api\\b' -- '*.py'`
+
+- `api/endpoints.py`
+  - 证据：`api.endpoints.get_db_adapter` 被设计为旧 patch 路径
+  - 技术债判定：是（迁移 shim）
+  - 风险点：patch 入口越多，越难保证“唯一事实源/唯一依赖入口”
+  - 统一、干净方向：
+    - 让所有测试/调用方只 patch `zapi.endpoints.evolution.get_db_adapter`
+    - `api.endpoints.get_db_adapter` 退化为简单委托：`return zapi...get_db_adapter()`
+
+- `zapi/endpoints/__init__.py`
+  - 证据：`from api import endpoints as legacy_endpoints`（启动时加载 legacy 兼容路径）
+  - 技术债判定：是（为兼容引入额外导入边）
+  - 统一、干净方向：
+    - 分阶段移除该 import（前置：所有 patch/导入迁移完毕）
+    - 删除前必须跑 import-linter（分层合约）与关键测试子集
+
+- `zapi/endpoints/evolution.py`
+  - 证据：`get_db_adapter()` 内通过 `import_module("api.endpoints")` 优先尊重 legacy patch
+  - 技术债判定：是（双入口兼容逻辑，且引入运行期动态导入分支）
+  - 统一、干净方向：
+    - 第一阶段：保留兼容，但在测试侧新增“只 patch 新入口”的契约测试
+    - 第二阶段：删除 `import_module("api.endpoints")` 逻辑（移除动态分支），只保留本地单例/DI 覆盖
+
+- 移除窗口（已确认）
+  - 里程碑：2026-02-01 前完成迁移并移除 `api/*` 兼容包（到期前需完成测试迁移与验证闭环）
+  - 当前进度：已将 `tests/api/test_endpoints.py` 的 patch 点迁移到 `zapi.endpoints.evolution.get_db_adapter`
+  - 最小验证：
+    - `git grep -nE 'api\\.endpoints' -- '*.py'`
+    - `docker compose exec -T app sh -lc "cd /app && lint-imports --config pyproject.toml"`
+
+### B. legacy scripts / backward-compatible 别名（技术债：是，建议集中治理）
+
+- `autogen/evolution_zoned.py`
+  - 证据：`Backward-compatible alias for legacy scripts.`（`env_type` / `strategies` 属性别名）
+  - 技术债判定：是（面向旧脚本的别名）
+  - 统一、干净方向：
+    - 将“旧脚本兼容字段/别名”统一约束为：只允许 **只读别名**（property re-export），禁止在别名里加新业务规则
+    - 在 `autogen` 的 README 或 fix 文档中列出：哪些旧脚本仍在依赖这些字段（否则无法设定移除窗口）
+
+- `autogen/generator.py`（存在 legacy alias 注释）
+  - 技术债判定：是（旧 import surface）
+  - 统一、干净方向：与上条一致，要求“薄层 re-export/委托 + 可检索移除窗口”
+
+- `autogen/monitor.py`
+  - 证据：`Backward-compatible wrapper for legacy scripts.`
+  - 技术债判定：是（legacy wrapper）
+  - 风险点：wrapper 容易在“方便修”时悄悄承载新逻辑，违反 DESIGN.md 的迁移 shim 限制
+  - 统一、干净方向：
+    - 强制 wrapper 仅委托到 canonical 服务（zservices 或更下层），并在 wrapper 处 fail-fast（导入失败/依赖缺失不静默降级）
+
+### C. autogen 持久化兼容（技术债：是，建议收敛并去除 print）
+
+- `autogen/persistence/__init__.py`
+  - 证据：`# 向后兼容的别名` + `MongoAdapter`
+  - 技术债判定：是（历史别名）
+  - 统一、干净方向：保留“别名 re-export”，但要求：
+    - 不新增行为差异
+    - 给出移除窗口（当 legacy scripts 不再 import `MongoAdapter`）
+
+- `autogen/persistence/mongo_adapter.py`
+  - 证据：对 `db_name` 的向后兼容参数名映射；存在 `MongoAdapter` legacy alias 注释
+  - 技术债判定：是（参数口径兼容）
+  - 统一、干净方向：
+    - 将兼容参数名映射收敛到“最靠近入口”的位置（建议只在 `__init__` / factory 做一次），避免散落到多处
+    - 为兼容参数名增加契约测试（避免“映射错但不崩”）
+
+- `autogen/persistence/result_persistence.py`
+  - 证据：`save_generation_results_legacy`；且存在 `print(...)` 调试输出
+  - 技术债判定：是（legacy 便利方法 + 禁用的打印日志模式）
+  - 统一、干净方向：
+    - 将测试与调用方迁移到 canonical 方法（例如 `save_generation_results` 接收统一结构）
+    - 删除 `*_legacy` 方法后，以契约测试确保下游期望的数据结构仍被满足
+    - 将 `print` 全部替换为统一 logger（生产代码禁止 `print()`）
+  - 验证命令：
+    - `git grep -n 'save_generation_results_legacy' -- '*.py'`
+
+### D. 回测兼容入口（技术债：低；属于“良性兼容”，建议保留但监控）
+
+- `backtest/engine/backtest_engine.py`
+  - 证据：明确写明“唯一真实实现委托给 RealDailyBacktestEngine”“fail-fast 禁止假数据”
+  - 技术债判定：弱（更像“兼容壳”，但语义清晰、单一真实实现、fail-fast）
+  - 统一、干净方向：
+    - 继续保持：旧类名只是入口壳；核心语义/实现只存在于 `RealDailyBacktestEngine`
+    - 任何新能力只加在真实实现，不在壳里加业务规则
+
+### E. 训练域兼容（技术债：中；重点关注“静默吞错/跳过”）
+
+- `indicators/training_utils_adapter.py`
+  - 证据：`未支持的 func：跳过（保持兼容，不抛异常）`；异常捕获后返回原数据副本
+  - 技术债判定：是（静默降级风险：算错但不崩）
+  - 统一、干净方向（两阶段）：
+    - 最小入侵：对“未支持 func”至少 `logger.warning + 计数`，并在训练评估报告中落盘（便于治理）
+    - 长期最优：拆分为
+      - `*_legacy_*`：只服务旧调用形态（Series 模式），允许有限默认值，但必须记录 evidence；
+      - `*_strict_*`：新口径严格校验 functions 列表，未支持即 fail-fast（由调用方显式选择）
+  - 停止条件：如果训练域依赖“跳过不抛”的行为（业务上需要确认），先固化契约再改
+
+- `indicators/training_adapter.py` / `indicators/manager.py`
+  - 证据：多处“保持向后兼容性”“兼容两种调用形态/旧行为”
+  - 技术债判定：中（若仅做参数别名/形态兼容可接受；若包含 silent fallback 则为高风险）
+  - 统一、干净方向：
+    - 把“兼容形态”收敛为 1 个明确入口（推荐在 service 层），并用契约测试锁定 I/O
+    - 对空仓库/空数据等场景坚持 fail-fast 或显式返回 `no_data` 状态，禁止“看起来像真的”
+
+### F. 配置系统旧入口（技术债：高；建议分阶段退场）
+
+- `config/__init__.py`
+  - 证据：同时导出 `unified_config_v2` 与 `ConfigManager`（旧入口）
+  - 技术债判定：是（双入口长期并存会造成 SSOT 漂移）
+  - 统一、干净方向：
+    - 明确 SSOT：以 `zinfra.config.*_settings` / `UnifiedConfigManagerV2` 为唯一事实源
+    - `config/*` 逐步降级为只读 façade（必要时仅 re-export），最终移除旧 `ConfigManager`
+
+- `config/config_manager.py`
+  - 证据：文件头明确“旧版配置管理器”；且依赖 `strategies.ai_traders...`（依赖面偏重，潜在违反训练域边界/分层）
+  - 技术债判定：是（高成本维护点）
+  - 统一、干净方向：
+    - 最小入侵：冻结旧 manager（只修 bug，不加功能），并记录“仍在使用它的调用方”
+    - 长期最优：迁移所有调用方到 `UnifiedConfigManagerV2` / `zinfra.config.*`，旧 manager 只保留迁移期 shim（薄层委托）
+
+### G. 数据映射 legacy shim（技术债：是；已删除闭环）
+
+- `trad_data/data_mapper_legacy.py`
+  - 证据：文件头写明 `Legacy compatibility shim`，真实实现位于 `trad_data.data_mapper.DataSourceMapper`；但同时保留大段 `_LEGACY_SOURCE` raw string
+  - 技术债判定：是（兼容层不够薄 + 文件规模噪音）
+  - 现状证据：未发现 python 引用点（`git grep -n data_mapper_legacy` 为空）
+  - 统一、干净方向：
+    - 已执行：删除该文件（走 Git 闭环）
+    - 若外部生态仍引用：保留为薄层 `from .data_mapper import DataSourceMapper` + `__all__`，并设移除窗口
+
+### H. 缓存兼容适配器（技术债：中；可长期保留但需治理）
+
+- `zinfra/cache_compatibility_adapter.py`
+  - 证据：对 legacy `set(key, value)` vs unified `set(key, value, ttl)` 做 TypeError fallback
+  - 技术债判定：是（签名兼容分支）
+  - 统一、干净方向：
+    - 明确“统一缓存接口”契约（只允许一种签名），兼容逻辑仅在单点保留
+    - 给出移除窗口：当所有 cache manager 实现都支持统一签名后，删除 fallback
+  - 证据链：生产代码与大量测试在用（不能直接删）
+
+### I. legacy 治理工具（技术债：是；影响清理闭环可信度）
+
+- `tools/checks/track_legacy_code.py`
+  - 证据：`collect_legacy_files(...)` 返回空 registry；`analyze_legacy_config` 仅收集字符串任务
+  - 技术债判定：是（治理工具不工作/无产出）
+  - 风险点：无法提供“遗留项清单/阶段进度/回归守门”，会导致 legacy 清理缺少证据闭环
+  - 统一、干净方向：
+    - 要么补齐实现（输出稳定 JSON/Markdown 报告，并与 `docs/legacy_code_progress.json` 对齐）
+    - 要么删除该工具与对应文档（避免“看起来有治理但实际上没有”）
+
+- `docs/legacy_code_progress.json`
+  - 证据：summary 显示 `total_findings=93`，但 progress 各 phase 的 item 全为 0
+  - 技术债判定：是（治理度量不可用/不一致）
+
+## “统一、干净”的优化设计建议（不写代码版）
+
+- 设计目标（与 `DESIGN.md` 对齐）：
+  - 单一事实源（SSOT）：配置/门禁/计划产物等必须从 canonical 入口产生，兼容层只做薄委托
+  - 兼容层必须“薄”：只允许 re-export / alias / 简单委托；禁止新业务规则、禁止静默吞错
+  - 分层合约优先：任何收敛/迁移必须不破坏 import-linter 分层方向；跨层装配只在 `bootstrap_app_services.py`
+
+- 统一策略（建议作为后续任务的“工作条款”）：
+  - **兼容入口收敛**：每个领域只允许 1 个 canonical 入口；旧入口必须声明“移除窗口 + 验证命令”
+  - **兼容行为显式化**：把“兼容形态/旧参数名/旧返回格式”写成 contract（最小字段/状态枚举），并用测试锁定
+  - **禁止静默降级**：凡遇到“旧行为跳过/吞异常”，必须至少记录日志+计数；关键链路要 fail-fast 或产出明确 `status=no_data/error`
+
+## 待你确认（决定下一步是否进入编码/治理）
+
+- 是否接受把 `api.*` 兼容入口设为“迁移期薄层”，并计划在某个里程碑完全移除？
+- `indicators/training_utils_adapter.py` 的“未支持 func 跳过”是否属于业务允许的兼容语义？（如果不允许，建议改为 fail-fast 或至少告警+计数）
+- `trad_data/data_mapper_legacy.py` 是否允许删除（当前无引用证据）？若允许，下一步需要走 Git 闭环删除并补最小验证。

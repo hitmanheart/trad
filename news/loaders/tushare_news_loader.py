@@ -3,6 +3,7 @@ from typing import Any
 
 import pandas as pd
 import tushare as ts
+import os
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from zinfra.logging.log_config import get_logger
@@ -34,7 +35,10 @@ class TushareNewsLoader(BaseNewsLoader):
                     config = json.load(f)
                 self.token = config["data_sources"]["tushare"]["token"]
                 if not self.token:
-                    raise ValueError("配置文件中未找到tushare token")
+                    # 允许通过环境变量注入（避免把真实 token 写入仓库）
+                    self.token = os.getenv("TUSHARE_TOKEN", "")
+                if not self.token:
+                    raise ValueError("未找到 tushare token（请设置环境变量 TUSHARE_TOKEN）")
             except FileNotFoundError:
                 raise ValueError(f"配置文件 {config_path} 不存在") from None
             except KeyError as e:

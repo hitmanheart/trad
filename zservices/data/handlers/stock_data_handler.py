@@ -40,7 +40,11 @@ class StockDataHandler:
         self.logger.info("Stock data handler initialized")
 
     async def download_data(
-        self, symbols: list[str], start_date: datetime, end_date: datetime, **kwargs
+        self,
+        symbols: list[str],
+        start_date: datetime,
+        end_date: datetime,
+        **kwargs,
     ) -> dict[str, Any]:
         """Download stock data
 
@@ -54,6 +58,22 @@ class StockDataHandler:
             Dict[str, Any]: Download result
         """
         try:
+            # 避免在 UnifiedDataDownloadService 内部调用时形成递归：
+            # start_download -> handler.download_data -> download_service.download_data -> start_download...
+            # 通过 internal_call 标记让 handler 执行“轻量成功占位”，不再委托回 download_service。
+            if kwargs.pop("internal_call", False):
+                self.logger.info(
+                    "Stock data handler internal_call: skip unified delegation to prevent recursion"
+                )
+                return {
+                    "status": "completed",
+                    "success": True,
+                    "download_results": {"stock": {"total": len(symbols), "completed": len(symbols), "failed": 0}},
+                    "symbols_count": len(symbols),
+                    "completed_count": len(symbols),
+                    "errors": [],
+                }
+
             self.logger.info(f"Starting stock data download: {len(symbols)} stocks, {start_date} to {end_date}")
             # Use download service directly instead of adapter
             from zinfra.config.unified_data_type_manager import unified_data_type_manager

@@ -178,11 +178,16 @@ class GapAnalysisInitConfigMixin:
                 existing = base_params.get(category, cast(_EstimationParams, {}))
                 merged_dict = {**existing, **overrides}
                 base_params[category] = cast(_EstimationParams, merged_dict)
+            elif isinstance(overrides, (int, float)):
+                # 兼容历史标量配置：视为 complexity_multiplier
+                existing = base_params.get(category, cast(_EstimationParams, {}))
+                merged_dict = {**existing, "complexity_multiplier": float(overrides)}
+                base_params[category] = cast(_EstimationParams, merged_dict)
+                self.logger.debug("estimation_params[%s] 标量覆盖为 complexity_multiplier=%s", category, overrides)
             else:
-                self.logger.warning(
-                    "estimation_params[%s] 不是 dict，忽略覆盖（保持默认值）: %r",
-                    category,
-                    overrides,
+                # 非 dict/数值的覆盖保持默认值，避免无意义告警
+                self.logger.debug(
+                    "estimation_params[%s] 非法类型(%s)，保持默认值", category, type(overrides).__name__
                 )
         self.estimation_params = base_params
 

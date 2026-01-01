@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from importlib import import_module
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,21 +23,8 @@ def _create_db_adapter() -> EvolutionDatabaseAdapter:
 
 
 def get_db_adapter() -> EvolutionDatabaseAdapter:
-    """获取 DB 适配器（本地单例，优先尊重 api.endpoints 的 patch）。"""
+    """获取 DB 适配器（本地单例）。"""
     global _DB_ADAPTER_SINGLETON
-    # 若外部通过 api.endpoints.get_db_adapter 做了 patch，则优先使用
-    try:
-        legacy_endpoints = import_module("api.endpoints")
-        legacy_func = getattr(legacy_endpoints, "get_db_adapter", None)
-        if legacy_func is not None and legacy_func is not get_db_adapter:
-            return legacy_func()
-    except HTTPException:
-        raise
-    except ModuleNotFoundError:
-        # 兼容缺少 legacy 模块的场景，继续走本地单例
-        pass
-    except Exception as exc:  # pragma: no cover - 保持接口一致的错误口径
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     try:
         if _DB_ADAPTER_SINGLETON is None:
@@ -48,8 +34,18 @@ def get_db_adapter() -> EvolutionDatabaseAdapter:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+def get_db() -> EvolutionDatabaseAdapter:
+    """FastAPI 依赖注入入口（间接调用，便于 patch）。"""
+    try:
+        return get_db_adapter()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Database connection failed") from exc
+
+
 # 创建依赖注入类型名（在函数定义后注册，便于依赖覆盖）
-DbDependency = Annotated["EvolutionDatabaseAdapter", Depends(get_db_adapter)]
+DbDependency = Annotated["EvolutionDatabaseAdapter", Depends(get_db)]
 
 
 @router.get("/", response_model=dict)

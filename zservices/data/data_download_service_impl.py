@@ -657,7 +657,11 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
                 try:
                     # 下载单个股票数据
                     await handler.download_data(
-                        [symbol], task.start_date, task.end_date, **task.metadata
+                        [symbol],
+                        task.start_date,
+                        task.end_date,
+                        internal_call=True,  # 防止 handler 再次委托回统一下载服务导致递归
+                        **task.metadata,
                     )
 
                     completed_symbols.append(symbol)

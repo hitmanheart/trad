@@ -20,13 +20,6 @@ from .stock_fundamental_data_meta_manager import StockFundamentalDataMetaManager
 from .stock_minute_data_meta_manager import StockMinuteDataMetaManager
 from .stock_technical_data_meta_manager import StockTechnicalDataMetaManager
 
-# 新的统一架构管理器
-from .typed_data_meta_managers import (
-    FundDataMetaManager as UnifiedFundDataMetaManager,
-    IndexDataMetaManager as UnifiedIndexDataMetaManager,
-    StockDataMetaManager as UnifiedStockDataMetaManager,
-)
-
 
 class MetaManagerFactory:
     """元数据管理器工厂类
@@ -51,16 +44,6 @@ class MetaManagerFactory:
         # 新增资金增强数据管理器（AI角色数据增强）
         "dragon_tiger_list": DragonTigerListMetaManager,
         "institutional_flow": InstitutionalFlowMetaManager,
-        # 新的统一架构管理器（基于DataType枚举）
-        DataType.STOCK.value: UnifiedStockDataMetaManager,
-        DataType.STOCK_BASIC.value: UnifiedStockDataMetaManager,
-        # DataType.STOCK_MINUTE.value: UnifiedStockDataMetaManager,  # 已删除 - 无消费者
-        DataType.STOCK_FUNDAMENTAL.value: UnifiedStockDataMetaManager,
-        DataType.STOCK_TECHNICAL.value: UnifiedStockDataMetaManager,
-        DataType.FUND_DATA.value: UnifiedFundDataMetaManager,
-        DataType.INDEX_DAILY.value: UnifiedIndexDataMetaManager,
-        DataType.DRAGON_TIGER_LIST.value: DragonTigerListMetaManager,
-        DataType.INSTITUTIONAL_FLOW.value: InstitutionalFlowMetaManager,
     }
 
     # 管理器实例缓存

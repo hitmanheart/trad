@@ -105,7 +105,8 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         try:
             # 确保DataOperationService已初始化
             service = self._get_service()
-            return service.is_initialized()
+            # BaseManager/UnifiedManager 的初始化状态是属性（bool），不是可调用方法
+            return bool(getattr(service, "is_initialized", False))
         except Exception as e:
             self.logger.error(f"DataOperationService适配器初始化失败: {e}")
             return False
@@ -137,7 +138,8 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                 self._service = DataOperationService(config_manager=self.config_manager)
 
                 # 确保DataOperationService已正确初始化
-                if not self._service.is_initialized():
+                # 统一口径：BaseManager/UnifiedManager 使用 `is_initialized: bool` 属性
+                if not bool(getattr(self._service, "is_initialized", False)):
                     raise RuntimeError("DataOperationService初始化状态异常")
 
                 # 审计服务初始化
@@ -147,7 +149,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                         "service_type": "DataOperationService",
                         "initialization_time": datetime.now().isoformat(),
                         "config_keys": list(self._service_config.keys()),
-                        "service_initialized": self._service.is_initialized(),
+                        "service_initialized": bool(
+                            getattr(self._service, "is_initialized", False)
+                        ),
                     },
                 )
 
