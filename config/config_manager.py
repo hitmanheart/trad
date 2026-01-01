@@ -12,6 +12,12 @@
 
 Author: AI Assistant
 Date: 2024-12-19
+
+
+迁移声明（强约束）：
+- 本模块为向后兼容保留，建议新代码使用 UnifiedConfigManagerV2 / zinfra.config.* 作为 SSOT。
+- 禁止在此模块继续扩张新能力；仅允许做兼容与最小修复。
+- 移除窗口：待调用方清零后再移除（以 fix-legacy-2.md 为准）。
 """
 
 import json
@@ -332,7 +338,12 @@ class ConfigManager:
 
         """
         try:
-            from strategies.ai_traders.role_training import RoleSpecificConfig, RoleType
+            try:
+                from strategies.ai_traders.role_training import RoleSpecificConfig, RoleType
+            except ImportError as e:
+                logger.error(f"无法导入 role_training 类型（迁移期依赖缺失）: {e}")
+                return False
+
 
             # 获取当前MoE配置
             moe_config = self.get_moe_config()
