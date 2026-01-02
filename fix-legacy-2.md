@@ -87,6 +87,9 @@
   - 风险点：wrapper 容易在“方便修”时悄悄承载新逻辑，违反 DESIGN.md 的迁移 shim 限制
   - 统一、干净方向：
     - 强制 wrapper 仅委托到 canonical 服务（zservices 或更下层），并在 wrapper 处 fail-fast（导入失败/依赖缺失不静默降级）
+  - 处理进度（本轮已做治理增强）：
+    - ✅ EvolutionMonitor 首次初始化输出 warning + 计数（避免静默继续使用 legacy wrapper）
+    - ✅ 契约测试覆盖：tests/autogen/test_monitor_compatibility.py
 
 ### C. autogen 持久化兼容（技术债：是，建议收敛并去除 print）
 
