@@ -247,6 +247,7 @@ class TestMonitoringPersistenceIntegration:
         self,
         mock_client,
         sample_generation_data,
+        caplog,
     ):
         """测试ResultPersistence兼容性集成"""
         # 设置Mock
@@ -272,9 +273,18 @@ class TestMonitoringPersistenceIntegration:
         result_id = adapter.save_generation_results(sample_generation_data)
         assert result_id == "507f1f77bcf86cd799439012"
 
-        # 测试兼容性接口（使用legacy方法）
+        # 测试兼容性接口（使用legacy方法）：应输出迁移期告警（至少一次）
+        caplog.clear()
         legacy_result = adapter.save_generation_results_legacy(
             1, {"trader1": "strategy1"}, {"trader1": ["pop1"]}
+        )
+        assert any(
+            (
+                rec.levelname == "WARNING"
+                and rec.name == "autogen.persistence.result_persistence"
+                and "save_generation_results_legacy" in rec.getMessage()
+            )
+            for rec in caplog.records
         )
         assert legacy_result == "507f1f77bcf86cd799439012"
 

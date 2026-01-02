@@ -12,6 +12,8 @@ from .mongo_adapter import MongoPersistenceAdapter
 
 logger = logging.getLogger(__name__)
 
+_legacy_save_generation_results_calls = 0
+
 
 class ResultPersistence(BaseAdapter):
     """管理进化结果的持久化，支持多种后端（当前为MongoDB）。"""
@@ -118,6 +120,15 @@ class ResultPersistence(BaseAdapter):
         - 本方法仅用于迁移期兼容旧脚本/旧测试；请优先使用 `save_generation_results`。
         - 禁止使用 print；统一走 logger，避免污染生产日志与测试输出。
         """
+        global _legacy_save_generation_results_calls
+        _legacy_save_generation_results_calls += 1
+        if _legacy_save_generation_results_calls == 1:
+            logger.warning(
+                "ResultPersistence.save_generation_results_legacy 为迁移期兼容方法，"
+                "请迁移为 save_generation_results；calls=%s",
+                _legacy_save_generation_results_calls,
+            )
+
         generation_data = {
             "generation": generation,
             "best_strategies_by_trader": self._prepare_data(best_strategies),

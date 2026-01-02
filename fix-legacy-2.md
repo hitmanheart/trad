@@ -117,6 +117,8 @@
   - 处理进度（已完成一部分）：
     - ✅ 已将 `print` 替换为统一 logger（不改变返回值与落盘结构）
     - ✅ 修复该模块的历史缩进问题，确保测试可导入与可收集
+    - ✅ `save_generation_results_legacy` 首次调用输出 warning + 计数（避免静默继续用旧口径）
+    - ✅ 集成测试断言该 warning 存在：`tests/autogen/persistence/test_monitoring_persistence_integration.py`
     - ⏳ `*_legacy` 方法是否删除：暂不删除（避免影响外部脚本/测试），后续以“调用方清零”为前置条件再移除
   - 后续统一方向：
     - 将调用方逐步迁移到 canonical 方法（例如 `save_generation_results` 接收统一结构）
