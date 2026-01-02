@@ -1,7 +1,10 @@
 # fix-legacy-2.md
 
 - 生成日期：2026-01-01
-- 目标：通过关键字扫描（“兼容、旧、legacy、adapter、薄层、向后”）定位代码中的迁移/向后兼容痕迹，逐条判定技术债，并给出“统一、干净”的优化设计方向（仅记录，不在本次直接改代码）。
+- 目标：通过关键字扫描（兼容/旧/legacy/adapter/薄层/向后）定位迁移痕迹，
+  - 前提：不影响业务能力（语义正确优先）。
+  - 方向：统一设计 + 单一入口（SSOT/canonical）+ 最终零 legacy。
+  - 方法：证据闭环（任务/线上/脚本/测试）达成后再删除。
 
 ## 结论小结
 
@@ -14,6 +17,46 @@
   - `config/config_manager.py` 的 **旧版配置管理器**（体量大、依赖面重，属于高成本技术债，建议分阶段退场）。
 - 发现至少一处“兼容层不够薄”的实现风险：`trad_data/data_mapper_legacy.py` 曾以 raw string 保留整段旧源码（即使不执行，也造成文件规模与维护噪音）；已在确认无引用后删除（走 Git 闭环）。
 - `tools/checks/track_legacy_code.py` 已补齐为最小可用扫描器，并可再生生成 `docs/legacy_code_progress.json`（避免“findings 与 progress 不一致”的假治理）。
+
+## 当前清债状态（2026-01-02，口径：以“零 legacy”为终局）
+
+- 说明：本文件的“处理”分两层口径：
+  - “已治理”：已把兼容点收敛为薄层（re-export/委托）+ 可观测（warning+计数）+ 契约测试/最小验证。
+  - “已清零”：兼容层/旧入口/legacy 别名已满足证据闭环并删除（仓库内不再存在 legacy 内容）。
+- 本文件显式条目涉及文件数：19
+  - ✅ 已清零（已删除闭环）：1（`trad_data/data_mapper_legacy.py`）
+  - 🟡 良性兼容壳（不引入 legacy 语义，建议最后处理）：1（`backtest/engine/backtest_engine.py`）
+  - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：2
+    - `config/config_manager.py`
+    - `indicators/training_adapter.py` / `indicators/manager.py`
+  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：15
+
+## 共同目标与决策（2026-01-02）
+
+- 终极目标：仓库内不再存在兼容层/薄层/向后适配/legacy 内容。
+- 删除策略（外部证据强约束）：删除前必须同时满足：
+  - 运行任务清单已迁移（若存在 Job/调度入口）。
+  - 线上入口已迁移（服务/接口/装配点不再依赖旧入口）。
+  - 脚本入口已迁移（scripts/*、scripts/ai/*、run_*.py 等）。
+  - 仓内引用点清零（git grep 证据）。
+  - 必跑验证清单全绿（见下节）。
+- 时间目标：无硬截止，尽早；但以证据闭环为前置，不为清零牺牲业务。
+- 工作准则：兼容层不得新增业务规则；不确定先补证据与契约测试。
+
+## 风险与规避（强制）
+
+- 风险：误删旧入口导致线上/脚本崩溃；SSOT 漂移；静默降级。
+- 规避：证据闭环 + 契约测试 + 迁移期首次告警/计数 + git revert 回滚。
+
+## 必跑验证清单（目标：不影响业务能力）
+
+- 基础闸门（每次 Checkpoint 必跑）：
+  - 无产物语法检查（ast.parse 全仓 *.py）。
+- 领域闸门（按改动域至少选 1 个子集）：
+  - API/导入面：lint-imports + 相关 pytest 子集。
+  - autogen/persistence：pytest -q tests/autogen/persistence/*。
+  - indicators/training：pytest -q tests/unit/test_training_utils.py。
+  - scripts：关键脚本 --help 或最小 dry-run（不触网/不写生产）。
 
 ## 扫描方法（可复现）
 
@@ -46,20 +89,29 @@
   - 统一、干净方向：
     - 让所有测试/调用方只 patch `zapi.endpoints.evolution.get_db_adapter`
     - `api.endpoints.get_db_adapter` 退化为简单委托：`return zapi...get_db_adapter()`
+  - 处理进度（本轮已对齐实施）：
+    - ✅ 迁移期薄层：只做委托
+    - ✅ patch 点统一到 zapi.endpoints.evolution
 
 - `zapi/endpoints/__init__.py`
-  - 证据：`from api import endpoints as legacy_endpoints`（启动时加载 legacy 兼容路径）
+  - 证据：仅 re-export evolution/get_db_adapter
   - 技术债判定：是（为兼容引入额外导入边）
   - 统一、干净方向：
     - 分阶段移除该 import（前置：所有 patch/导入迁移完毕）
     - 删除前必须跑 import-linter（分层合约）与关键测试子集
 
+  - 处理进度（本轮已对齐实施）：
+    - ✅ 不再导入 api.*
+    - ✅ 仅导出 canonical 符号
 - `zapi/endpoints/evolution.py`
-  - 证据：`get_db_adapter()` 内通过 `import_module("api.endpoints")` 优先尊重 legacy patch
+  - 证据：get_db_adapter 只使用本地单例
   - 技术债判定：是（双入口兼容逻辑，且引入运行期动态导入分支）
   - 统一、干净方向：
     - 第一阶段：保留兼容，但在测试侧新增“只 patch 新入口”的契约测试
     - 第二阶段：删除 `import_module("api.endpoints")` 逻辑（移除动态分支），只保留本地单例/DI 覆盖
+  - 处理进度（本轮已对齐实施）：
+    - ✅ 已移除 api.endpoints 动态导入分支
+    - ✅ 避免双入口/运行期分岔
 
 - 移除窗口（已确认）
   - 里程碑：2026-02-01 前完成迁移并移除 `api/*` 兼容包（到期前需完成测试迁移与验证闭环）
@@ -153,6 +205,9 @@
   - 统一、干净方向（两阶段）：
     - 最小入侵：对“未支持 func”至少 `logger.warning + 计数`，并在训练评估报告中落盘（便于治理）
     - 长期最优：拆分为
+  - 处理进度（本轮已对齐实施）：
+    - ✅ 默认 warning+计数；可 strict=True fail-fast
+    - ✅ 测试：tests/unit/test_training_utils.py
       - `*_legacy_*`：只服务旧调用形态（Series 模式），允许有限默认值，但必须记录 evidence；
       - `*_strict_*`：新口径严格校验 functions 列表，未支持即 fail-fast（由调用方显式选择）
   - 停止条件：如果训练域依赖“跳过不抛”的行为（业务上需要确认），先固化契约再改
@@ -208,15 +263,18 @@
 ### I. legacy 治理工具（技术债：是；影响清理闭环可信度）
 
 - `tools/checks/track_legacy_code.py`
-  - 证据：`collect_legacy_files(...)` 返回空 registry；`analyze_legacy_config` 仅收集字符串任务
+  - 证据：已实现最小可用扫描器（可再生 JSON）
   - 技术债判定：是（治理工具不工作/无产出）
   - 风险点：无法提供“遗留项清单/阶段进度/回归守门”，会导致 legacy 清理缺少证据闭环
   - 统一、干净方向：
     - 要么补齐实现（输出稳定 JSON/Markdown 报告，并与 `docs/legacy_code_progress.json` 对齐）
     - 要么删除该工具与对应文档（避免“看起来有治理但实际上没有”）
 
+  - 处理进度（本轮已对齐实施）：
+    - ✅ build_legacy_report/collect_legacy_files 可用
+    - ✅ 测试：tests/tools/test_track_legacy_code.py
 - `docs/legacy_code_progress.json`
-  - 证据：summary 显示 `total_findings=93`，但 progress 各 phase 的 item 全为 0
+  - 证据：已再生生成并对齐 schema（total_findings=950）
   - 技术债判定：是（治理度量不可用/不一致）
 
 ## “统一、干净”的优化设计建议（不写代码版）
@@ -237,3 +295,6 @@
 - ✅ `indicators/training_utils_adapter.py`：未支持 func 从静默跳过升级为告警+计数，并提供 `strict=True` 的 fail-fast。
 - ✅ 允许删除 `trad_data/data_mapper_legacy.py`（已走 Git 闭环删除）。
 - 🔄 其余技术债：按“单任务单层 + 最小验证 + Checkpoint 提交”持续推进。
+  - 处理进度（本轮已对齐实施）：
+    - ✅ summary/progress 不再出现 total_findings vs 0
+    - ⚠️ 该 JSON 是扫描度量，不代表清零完成
