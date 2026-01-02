@@ -85,6 +85,9 @@
   - 技术债判定：是（旧 import surface）
   - 统一、干净方向：与上条一致，要求“薄层 re-export/委托 + 可检索移除窗口”
 
+  - 处理进度（本轮已做治理增强）：
+    - ✅ EvolutionGenerator 改为按需解析：访问旧名时输出 DeprecationWarning（导入模块不告警）
+    - ✅ 契约测试覆盖：`tests/autogen/test_generator_legacy_aliases.py`
 - `autogen/monitor.py`
   - 证据：`Backward-compatible wrapper for legacy scripts.`
   - 技术债判定：是（legacy wrapper）
