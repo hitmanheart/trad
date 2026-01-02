@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import warnings
 from datetime import datetime
 from typing import Any
 
@@ -237,5 +238,17 @@ class MongoPersistenceAdapter(BaseAdapter):
             raise PersistenceError(f"Failed to close MongoDB connection: {e}", e) from e
 
 
-# Backward-compatible alias (legacy scripts import MongoAdapter).
-MongoAdapter = MongoPersistenceAdapter
+def __getattr__(name: str):  # pragma: no cover
+    if name != "MongoAdapter":
+        raise AttributeError(name)
+
+    warnings.warn(
+        "autogen.persistence.mongo_adapter.MongoAdapter 是迁移期兼容别名；请迁移为 MongoPersistenceAdapter。",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return MongoPersistenceAdapter
+
+
+def __dir__() -> list[str]:  # pragma: no cover
+    return sorted(set(globals().keys()) | {"MongoAdapter"})

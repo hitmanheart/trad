@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import autogen.persistence as persistence
+import autogen.persistence.mongo_adapter as mongo_adapter_module
 from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
 
 
@@ -66,3 +67,20 @@ def test_mongo_adapter_alias_emits_deprecation_warning_on_access():
         alias = getattr(persistence, "MongoAdapter")
 
     assert alias is MongoPersistenceAdapter
+
+
+def test_mongo_adapter_module_import_does_not_warn_on_legacy_alias():
+    # 仅导入模块不应触发 MongoAdapter deprecate warning（避免噪音）。
+    with pywarnings.catch_warnings(record=True) as captured:
+        pywarnings.simplefilter("always", DeprecationWarning)
+        importlib.reload(mongo_adapter_module)
+
+    assert not any(isinstance(w.message, DeprecationWarning) for w in captured)
+
+
+def test_mongo_adapter_module_alias_emits_deprecation_warning_on_access():
+    with pytest.warns(DeprecationWarning):
+        alias = getattr(mongo_adapter_module, "MongoAdapter")
+
+    # 注意：模块 reload 后类对象会变化，契约应以“同模块内同一符号”为准。
+    assert alias is getattr(mongo_adapter_module, "MongoPersistenceAdapter")

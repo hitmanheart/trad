@@ -109,6 +109,7 @@
   - 处理进度（本轮已做治理增强）：
     - ✅ `db_name` 覆盖 `database_name` 时输出 warning（不改变默认选择）
     - ✅ 新增契约测试：`tests/autogen/persistence/test_mongo_adapter_compatibility.py`
+    - ✅ 将 `autogen.persistence.mongo_adapter.MongoAdapter` 升级为按需解析：访问旧名时输出 DeprecationWarning（导入模块不告警）
 
 - `autogen/persistence/result_persistence.py`
   - 证据：`save_generation_results_legacy`；且存在 `print(...)` 调试输出
