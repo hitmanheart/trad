@@ -1,9 +1,13 @@
 import importlib
 import inspect
 import pkgutil
+import logging
 from typing import Any
 
 import pandas as pd
+
+logger = logging.getLogger(__name__)
+
 
 from .base import BaseIndicator
 
@@ -45,7 +49,7 @@ class IndicatorManager:
                 if isinstance(result, pd.DataFrame):
                     df = pd.concat([df, result], axis=1)
             except Exception as e:
-                print(f"Error calculating indicator {name}: {e}")
+                logger.warning("计算指标失败: %s: %s", name, e)
         return df
 
     def _load_indicators(self) -> dict[str, type[BaseIndicator]]:
@@ -76,9 +80,9 @@ class IndicatorManager:
                             indicator_name = getattr(obj, "name", name.lower())
                             indicators[indicator_name] = obj
                 except Exception as e:
-                    print(f"Error loading indicator from module {module_name}: {e}")
+                    logger.warning("加载指标模块失败: %s: %s", module_name, e)
         except Exception as e:
-            print(f"Error loading indicators package '{self.indicators_package_name}': {e}")
+            logger.warning("加载指标包失败: %s: %s", self.indicators_package_name, e)
         return indicators
 
     def calculate(
@@ -119,9 +123,9 @@ class IndicatorManager:
                     # The calculate method should return a DataFrame with new columns
                     df = pd.concat([df, indicator_data], axis=1)
                 except Exception as e:
-                    print(f"Error calculating indicator {name}: {e}")
+                    logger.warning("计算指标失败: %s: %s", name, e)
             else:
-                print(f"Indicator '{name}' not found.")
+                logger.warning("指标未找到: %s", name)
         return df
 
     def calculate_indicators(
@@ -219,11 +223,11 @@ class IndicatorManager:
                     else:
                         result[indicator_name] = pd.Series(dtype=float, index=data.index)
                 except Exception as e:
-                    print(f"Error calculating indicator {indicator_name}: {e}")
+                    logger.warning("计算指标失败: %s: %s", indicator_name, e)
                     # 返回空Series以保持接口一致性
                     result[indicator_name] = pd.Series(dtype=float)
             else:
-                print(f"Indicator '{base_name}' not found.")
+                logger.warning("指标未找到: %s", base_name)
                 # 返回空Series以保持接口一致性
                 result[indicator_name] = pd.Series(dtype=float)
         return result

@@ -26,10 +26,9 @@
 - 本文件显式条目涉及文件数：19
   - ✅ 已清零（已删除闭环）：1（`trad_data/data_mapper_legacy.py`）
   - 🟡 良性兼容壳（不引入 legacy 语义，建议最后处理）：1（`backtest/engine/backtest_engine.py`）
-  - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：2
+  - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：1
     - `config/config_manager.py`
-    - `indicators/training_adapter.py` / `indicators/manager.py`
-  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：15
+  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：16
 
 ## 共同目标与决策（2026-01-02）
 
@@ -218,6 +217,12 @@
   - 统一、干净方向：
     - 把“兼容形态”收敛为 1 个明确入口（推荐在 service 层），并用契约测试锁定 I/O
     - 对空仓库/空数据等场景坚持 fail-fast 或显式返回 `no_data` 状态，禁止“看起来像真的”
+  - 处理进度（本轮已做治理增强）：
+    - ✅ `indicators/manager.py`：移除 `print()`，统一改为 `logger.warning(...)`（避免静默/非结构化输出）
+    - ✅ `indicators/training_adapter.py`：对 RSI/MACD/BB 的“异常降级为空结果”增加 warning+计数（仍保持返回空结果以不破坏现有链路）
+  - 后续清零路径（外部证据闭环后执行删除）：
+    - 迁移所有调用方：从 `indicators.training_adapter` / `indicators.manager` 收敛到单一 canonical 入口
+    - `git grep` 引用清零 + 必跑验证全绿后，删除上述兼容实现/导出面
 
 ### F. 配置系统旧入口（技术债：高；建议分阶段退场）
 

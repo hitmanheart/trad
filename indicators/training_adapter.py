@@ -1,9 +1,10 @@
 """训练工具适配器
 
 为training_utils.py中的技术指标功能提供适配器，
-实现与indicators系统的无缝集成，保持向后兼容性。
+实现与 indicators 系统的无缝集成。
 """
 
+from collections import Counter
 import logging
 from dataclasses import dataclass
 from enum import Enum
@@ -18,6 +19,26 @@ from .rsi import RSI
 from .sma import SMA
 
 logger = logging.getLogger(__name__)
+_CALCULATION_FALLBACKS: Counter[str] = Counter()
+
+
+def _record_calculation_fallback(func_name: str, exc: Exception) -> None:
+    _CALCULATION_FALLBACKS[func_name] += 1
+    count = _CALCULATION_FALLBACKS[func_name]
+    if count == 1:
+        logger.warning(
+            'TechnicalIndicators.%s 计算失败，已降级为空结果（首次告警）：%s',
+            func_name,
+            exc,
+        )
+    else:
+        logger.debug(
+            'TechnicalIndicators.%s 计算失败，已降级为空结果（累计=%d）：%s',
+            func_name,
+            count,
+            exc,
+        )
+
 
 
 class IndicatorType(Enum):
@@ -70,7 +91,7 @@ class TechnicalIndicators:
             key = f"rsi_{period}"
             return result.get(key, result.get("rsi", pd.Series(dtype=float, index=prices.index)))
         except Exception as e:
-            logger.debug(f"计算RSI失败(降级为空Series): {e}")
+            _record_calculation_fallback("calculate_rsi", e)
             return pd.Series(dtype=float, index=getattr(prices, "index", None))
 
     @staticmethod
@@ -99,7 +120,7 @@ class TechnicalIndicators:
 
             return macd_line, signal_line, histogram
         except Exception as e:
-            logger.debug(f"计算MACD失败(降级为空Series): {e}")
+            _record_calculation_fallback("calculate_macd", e)
             empty_series = pd.Series(dtype=float, index=getattr(prices, "index", None))
             return empty_series, empty_series, empty_series
 
@@ -136,7 +157,7 @@ class TechnicalIndicators:
                 result.get(lower_key, empty_series),
             )
         except Exception as e:
-            logger.debug(f"计算布林带失败(降级为空Series): {e}")
+            _record_calculation_fallback("calculate_bollinger_bands", e)
             empty_series = pd.Series(dtype=float, index=getattr(prices, "index", None))
             return empty_series, empty_series, empty_series
 
