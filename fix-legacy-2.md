@@ -77,6 +77,10 @@
     - 将“旧脚本兼容字段/别名”统一约束为：只允许 **只读别名**（property re-export），禁止在别名里加新业务规则
     - 在 `autogen` 的 README 或 fix 文档中列出：哪些旧脚本仍在依赖这些字段（否则无法设定移除窗口）
 
+  - 处理进度（本轮已做治理增强）：
+    - ✅ env_type/strategies 首次访问输出 warning + 计数（避免静默继续用旧字段名）
+    - ✅ execute_zoned_evolution 首次调用输出 warning + 计数（避免静默继续用旧方法名）
+    - ✅ 契约测试覆盖：`tests/autogen/test_evolution_zoned_compatibility.py`
 - `autogen/generator.py`（存在 legacy alias 注释）
   - 技术债判定：是（旧 import surface）
   - 统一、干净方向：与上条一致，要求“薄层 re-export/委托 + 可检索移除窗口”

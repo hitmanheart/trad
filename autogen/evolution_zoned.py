@@ -17,6 +17,9 @@ from strategies.evolutionary_optimizer import ParameterOptimizer as Evolutionary
 from strategies.strategy_manager import StrategyManager
 
 logger = logging.getLogger(__name__)
+_legacy_env_type_accesses = 0
+_legacy_strategies_accesses = 0
+_legacy_execute_zoned_evolution_calls = 0
 
 
 @dataclass
@@ -33,11 +36,25 @@ class ZonedEvolutionResult:
     @property
     def env_type(self) -> str:
         """Backward-compatible alias for legacy scripts."""
+        global _legacy_env_type_accesses
+        _legacy_env_type_accesses += 1
+        if _legacy_env_type_accesses == 1:
+            logger.warning(
+                "ZonedEvolutionResult.env_type 为迁移期兼容别名；请迁移为 environment；accesses=%s",
+                _legacy_env_type_accesses,
+            )
         return self.environment
 
     @property
     def strategies(self) -> list[dict[str, Any]]:
         """Backward-compatible alias for legacy scripts expecting a strategy list."""
+        global _legacy_strategies_accesses
+        _legacy_strategies_accesses += 1
+        if _legacy_strategies_accesses == 1:
+            logger.warning(
+                "ZonedEvolutionResult.strategies 为迁移期兼容别名；请迁移为 strategy_config；accesses=%s",
+                _legacy_strategies_accesses,
+            )
         return [self.strategy_config] if self.strategy_config else []
 
 
@@ -137,6 +154,13 @@ class ZonedEvolutionRunner:
         parallel: bool = True,
     ) -> list[ZonedEvolutionResult]:
         """Backward-compatible alias for legacy scripts."""
+        global _legacy_execute_zoned_evolution_calls
+        _legacy_execute_zoned_evolution_calls += 1
+        if _legacy_execute_zoned_evolution_calls == 1:
+            logger.warning(
+                "ZonedEvolutionRunner.execute_zoned_evolution 为迁移期兼容方法；请迁移为 run_zoned_evolution；calls=%s",
+                _legacy_execute_zoned_evolution_calls,
+            )
         return self.run_zoned_evolution(
             data=data,
             symbol=symbol,
