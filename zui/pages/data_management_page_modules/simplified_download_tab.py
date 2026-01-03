@@ -160,38 +160,70 @@ def render_simplified_download_tab() -> None:
                 st.metric("预估交易日", f"{days_count} 天")
                 st.metric("预估时间", f"{estimated_minutes} 分钟")
 
-            # 下载按钮
+            # 下载按钮（后台任务）
             if st.button(
                 f"📥 开始下载近{years:.2f}年数据",
                 type="primary",
                 use_container_width=True,
                 key="initial_download",
             ):
-                # 显示进度条占位
-                progress_bar = st.progress(0)
-                status_placeholder = st.empty()
-
-                def progress_callback(current, total, message):
-                    """进度回调"""
-                    progress = current / total if total > 0 else 0
-                    progress_bar.progress(progress)
-                    status_placeholder.text(f"{message} ({current}/{total})")
-
-                with st.spinner("正在下载数据..."):
-                    result = web_service.download_initial_data(
-                        years=years, progress_callback=progress_callback
+                try:
+                    from share.types.business.data_types import DataUpdateTaskType
+                    from zservices.jobs.data_update_scheduler import (
+                        TaskPriority,
+                        get_data_update_scheduler,
                     )
 
-                    status = result.get("status")
-                    if status == "success":
-                        st.success(
-                            f"✅ 数据下载完成！\n\n"
-                            f"总交易日: {result['total_days']} 天\n"
-                            f"成功: {result['success_days']} 天\n"
-                            f"失败: {result['failed_days']} 天"
+                    scheduler = get_data_update_scheduler(required=True)
+                    task_id = scheduler.create_task(
+                        DataUpdateTaskType.STOCK_PRICE,
+                        priority=TaskPriority.HIGH,
+                        metadata={
+                            "download_mode": "initial_download",
+                            "years": years,
+                        },
+                    )
+                    st.session_state["initial_download_task_id"] = task_id
+                    st.success(
+                        f"✅ 已提交后台初始下载任务：{task_id}\n\n"
+                        "💡 现在可以切换到其他页面，下载不会中断；返回此页可继续查看进度。"
+                    )
+                except Exception as e:
+                    st.error(f"❌ 提交后台下载任务失败：{e}")
+
+            # 进度展示（跨页面 rerun 仍可查看：任务在后台线程池运行）
+            task_id = st.session_state.get("initial_download_task_id")
+            if task_id:
+                try:
+                    from zservices.jobs.data_update_scheduler import get_data_update_scheduler
+
+                    scheduler = get_data_update_scheduler(required=True)
+                    info = scheduler.get_task_snapshot(str(task_id))
+                    if not info:
+                        st.warning(f"⚠️ 未找到任务：{task_id}（可能已完成且被清理，或尚未入队）")
+                    else:
+                        st.markdown("#### 📌 后台任务状态")
+                        st.write(
+                            {
+                                "task_id": info.get("task_id"),
+                                "task_type": info.get("task_type"),
+                                "status": info.get("status"),
+                                "error_message": info.get("error_message"),
+                            }
                         )
-                    elif status == "error":
-                        st.error(f"❌ 下载失败: {result.get('error', '未知错误')}")
+                        prog = (info.get("metadata") or {}).get("initial_download") or {}
+                        cur = int(prog.get("current") or 0)
+                        total = int(prog.get("total") or 0)
+                        cur_date = prog.get("current_date")
+                        if total > 0:
+                            st.progress(
+                                min(max(cur / total, 0.0), 1.0),
+                                text=f"{cur_date or ''} ({cur}/{total})",
+                            )
+                        else:
+                            st.info("等待任务开始执行（首次触发可能需要数秒入队）")
+                except Exception as e:
+                    st.warning(f"⚠️ 获取后台任务状态失败：{e}")
 
             st.caption("💡 首次运行建议下载近3年数据，后续通过当日更新维护")
 

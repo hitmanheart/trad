@@ -65,6 +65,55 @@ class DataUpdateSchedulerHandlersMixin:
             svc = DataDownloadWebService()
             mode = str(task.metadata.get("download_mode", "daily"))
 
+            # 初始下载（后台任务）：复用与 UI 按钮一致的 download_initial_data，
+            # 但运行在 DataUpdateScheduler 的线程池中，页面切换/脚本 rerun 不会中断。
+            if mode == "initial_download":
+                # 初始下载是长任务：失败后不应自动重试（避免重复覆盖写盘+重复请求）。
+                task.max_retries = 0
+
+                years = float(task.metadata.get("years", 3.0) or 3.0)
+                if years <= 0:
+                    raise ValueError("years must be positive for initial_download")
+
+                trace_id = None
+                try:
+                    trace_id = getattr(context, "metadata", {}).get("trace_id")
+                except Exception:
+                    trace_id = None
+
+                def _progress(current: int, total: int, current_date: str) -> None:
+                    task.metadata.setdefault("initial_download", {})
+                    task.metadata["initial_download"].update(
+                        {
+                            "mode": mode,
+                            "years": years,
+                            "current": int(current),
+                            "total": int(total),
+                            "current_date": str(current_date),
+                            "trace_id": trace_id,
+                        }
+                    )
+
+                result = svc.download_initial_data(years=years, progress_callback=_progress)
+                task.metadata.setdefault("data_collection", {})
+                task.metadata["data_collection"].update(
+                    {
+                        "mode": mode,
+                        "years": years,
+                        "status": result.get("status"),
+                        "total_days": result.get("total_days"),
+                        "success_days": result.get("success_days"),
+                        "failed_days": result.get("failed_days"),
+                        "trace_id": trace_id,
+                    }
+                )
+
+                if result.get("status") != "success":
+                    raise RuntimeError(
+                        f"initial_download failed: {result.get('error') or 'unknown'}"
+                    )
+                return
+
             if mode == "weekly_redownload":
                 lookback = int(task.metadata.get("weekly_lookback_trading_days", 5) or 5)
                 if lookback <= 0:

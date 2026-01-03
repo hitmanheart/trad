@@ -67,6 +67,7 @@ def initialize_services():
                     from zservices.jobs.data_update_scheduler import (
                         DataUpdateScheduler,
                         DataUpdateSchedulerConfig,
+                        set_data_update_scheduler,
                     )
 
                     scheduler_config = DataUpdateSchedulerConfig(
@@ -76,6 +77,8 @@ def initialize_services():
                     )
                     scheduler = DataUpdateScheduler(scheduler_config)
                     scheduler.start_scheduler()
+                    # 关键：注册进程内单例，供 UI 页面在 rerun/页面切换后继续获取同一实例
+                    set_data_update_scheduler(scheduler)
                     logger.info("DataUpdateScheduler 已启动（10秒检查间隔）")
                 except Exception as e:
                     logger.error(f"启动 DataUpdateScheduler 失败: {e}", exc_info=True)

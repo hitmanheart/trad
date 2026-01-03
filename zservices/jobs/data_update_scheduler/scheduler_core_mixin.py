@@ -419,6 +419,10 @@ class DataUpdateSchedulerCoreMixin:
                 return self._task_to_dict(self.completed_tasks[task_id])
         return None
 
+    def get_task_snapshot(self, task_id: str) -> dict[str, Any] | None:
+        """向后兼容：UI/调试端更偏好 snapshot 命名。"""
+        return self.get_task_status(task_id)
+
     def _task_to_dict(self, task: DataUpdateTask) -> dict[str, Any]:
         return {
             "task_id": task.task_id,
