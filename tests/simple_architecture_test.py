@@ -17,6 +17,7 @@ from pathlib import Path
 # 确保项目根目录在 sys.path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from config.path_manager import get_path_manager
 from share.types.business.data_types import DataType
 from zservices.data.core.gap_detector import GapDetector
 from zservices.data.core.metadata_manager import MetadataManager
@@ -36,7 +37,9 @@ def test_metadata_manager():
     print("=" * 80)
 
     # 初始化
-    metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata_test")
+    metadata_manager = MetadataManager(
+        metadata_root=str(get_path_manager().get_data_dir("metadata_test")),
+    )
 
     # 测试创建元数据
     metadata_manager.update_metadata(
@@ -99,7 +102,9 @@ def test_gap_detector():
     print("=" * 80)
 
     # 初始化
-    metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata_test")
+    metadata_manager = MetadataManager(
+        metadata_root=str(get_path_manager().get_data_dir("metadata_test")),
+    )
     gap_detector = GapDetector(metadata_manager)
 
     # 测试缺口检测（无元数据，应检测到全缺口）
@@ -134,7 +139,9 @@ def test_end_to_end():
 
     try:
         # 1. 初始化组件
-        metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata_test")
+        metadata_manager = MetadataManager(
+            metadata_root=str(get_path_manager().get_data_dir("metadata_test")),
+        )
         handler = TushareDownloadHandler()
 
         # 2. 下载数据

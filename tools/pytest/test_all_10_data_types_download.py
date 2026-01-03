@@ -23,6 +23,7 @@ sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).paren
 
 
 from zinfra.logging import get_logger
+from config.path_manager import get_path_manager
 
 logger = get_logger(__name__)
 
@@ -31,7 +32,7 @@ class MultiTypeDataDownloader:
     """多数据类型下载器"""
 
     def __init__(self):
-        self.data_root = Path("/app/trad_data/unified/raw")
+        self.data_root = get_path_manager().get_data_dir("raw")
         self.tushare_pro = None
         self.results = {}
 
@@ -218,11 +219,17 @@ class MultiTypeDataDownloader:
         output_dir = self.data_root / "stock/share_capital"
         output_dir.mkdir(parents=True, exist_ok=True)
 
+        # share_capital is derived from the daily_basic snapshot (SSOT). This script no longer tests
+        # a direct provider API for it (and must not call share_float).
+        print("share_capital: SKIPPED (derived from daily_basic snapshot)")
+        self.results["share_capital"] = {"success": 0, "total": len(symbols), "skipped": True}
+        return
+
         success_count = 0
         for symbol in symbols:
             try:
-                # 获取股本变动数据
-                df = self.tushare_pro.share_float(ts_code=symbol)
+                # share_capital is derived from the daily_basic snapshot (SSOT); do not call share_float.
+                raise RuntimeError("share_capital is derived; do not call share_float")
 
                 if df is not None and not df.empty:
                     file_path = output_dir / f"{symbol}_share_capital.csv"
@@ -283,7 +290,7 @@ class MultiTypeDataDownloader:
         if not self.tushare_pro:
             self._init_tushare()
 
-        output_dir = self.data_root / "fund/dragon_tiger"
+        output_dir = self.data_root / "dragon_tiger"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
@@ -291,7 +298,7 @@ class MultiTypeDataDownloader:
             df = self.tushare_pro.top_list(trade_date=trade_date)
 
             if df is not None and not df.empty:
-                file_path = output_dir / f"dragon_tiger_{trade_date}.csv"
+                file_path = output_dir / f"{trade_date}_dragon_tiger.csv"
                 df.to_csv(file_path, index=False, encoding="utf-8")
                 print(f"  ✅ {trade_date}: {len(df)}行 → {file_path.name}")
                 self.results["dragon_tiger_list"] = {"success": 1, "total": 1}
@@ -312,15 +319,42 @@ class MultiTypeDataDownloader:
         if not self.tushare_pro:
             self._init_tushare()
 
-        output_dir = self.data_root / "fund/enhanced_money_flow"
+        output_dir = self.data_root / "fund/moneyflow"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            # 使用moneyflow_hsgt（沪深港通资金流）作为增强资金流
-            df = self.tushare_pro.moneyflow_hsgt(trade_date=trade_date)
+            # enhanced_money_flow is derived from moneyflow (not moneyflow_hsgt).
+            df = self.tushare_pro.moneyflow(trade_date=trade_date)
 
             if df is not None and not df.empty:
-                file_path = output_dir / f"enhanced_money_flow_{trade_date}.csv"
+                df = df.rename(
+                    columns={
+                        "trade_date": "date",
+                        "ts_code": "symbol",
+                        "buy_sm_amount": "small_buy",
+                        "sell_sm_amount": "small_sell",
+                        "buy_md_amount": "medium_buy",
+                        "sell_md_amount": "medium_sell",
+                        "buy_lg_amount": "large_buy",
+                        "sell_lg_amount": "large_sell",
+                        "buy_elg_amount": "xlarge_buy",
+                        "sell_elg_amount": "xlarge_sell",
+                    }
+                )
+                cols = [
+                    "date",
+                    "symbol",
+                    "small_buy",
+                    "small_sell",
+                    "medium_buy",
+                    "medium_sell",
+                    "large_buy",
+                    "large_sell",
+                    "xlarge_buy",
+                    "xlarge_sell",
+                ]
+                df = df[[c for c in cols if c in df.columns]]
+                file_path = output_dir / f"{trade_date}_moneyflow.csv"
                 df.to_csv(file_path, index=False, encoding="utf-8")
                 print(f"  ✅ {trade_date}: {len(df)}行 → {file_path.name}")
                 self.results["enhanced_money_flow"] = {"success": 1, "total": 1}
@@ -341,7 +375,7 @@ class MultiTypeDataDownloader:
         if not self.tushare_pro:
             self._init_tushare()
 
-        output_dir = self.data_root / "fund/institutional_flow"
+        output_dir = self.data_root / "fund/institutional_flow/daily"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
@@ -349,7 +383,7 @@ class MultiTypeDataDownloader:
             df = self.tushare_pro.block_trade(trade_date=trade_date)
 
             if df is not None and not df.empty:
-                file_path = output_dir / f"institutional_flow_{trade_date}.csv"
+                file_path = output_dir / f"{trade_date}_institutional_flow.csv"
                 df.to_csv(file_path, index=False, encoding="utf-8")
                 print(f"  ✅ {trade_date}: {len(df)}行 → {file_path.name}")
                 self.results["institutional_flow"] = {"success": 1, "total": 1}

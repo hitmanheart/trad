@@ -157,14 +157,14 @@ class ValidationServiceFactory:
         if NullValueRule:
             service.register_validation_rule(
                 NullValueRule(default_tolerance=0.1),
-                ["stock", "fund", "index", "moneyflow", "margin", "block_trade", "hsgt_flow"],
+                ["stock", "fund", "index", "moneyflow", "margin", "block_trade"],
                 priority=10,
             )
 
         if DataQualityRule:
             service.register_validation_rule(
                 DataQualityRule(),
-                ["stock", "fund", "index", "moneyflow", "margin", "block_trade", "hsgt_flow"],
+                ["stock", "fund", "index", "moneyflow", "margin", "block_trade"],
                 priority=20,
             )
 
@@ -259,7 +259,7 @@ class ValidationServiceFactory:
             fund_required_fields = ["date"]
             service.register_validation_rule(
                 RequiredFieldsRule(fund_required_fields),
-                ["fund", "moneyflow", "margin", "block_trade", "hsgt_flow"],
+                ["fund", "moneyflow", "margin", "block_trade"],
                 priority=5,
             )
 
@@ -273,7 +273,7 @@ class ValidationServiceFactory:
             }
             service.register_validation_rule(
                 DataTypeValidationRule(fund_field_types),
-                ["fund", "moneyflow", "margin", "block_trade", "hsgt_flow"],
+                ["fund", "moneyflow", "margin", "block_trade"],
                 priority=15,
             )
 
@@ -281,7 +281,7 @@ class ValidationServiceFactory:
         if FundDataBusinessRule:
             service.register_validation_rule(
                 FundDataBusinessRule(),
-                ["fund", "moneyflow", "margin", "block_trade", "hsgt_flow"],
+                ["fund", "moneyflow", "margin", "block_trade"],
                 priority=50,
             )
 
@@ -289,7 +289,7 @@ class ValidationServiceFactory:
         if OutlierDetectionRule:
             service.register_validation_rule(
                 OutlierDetectionRule(method="modified_zscore", threshold=3.5),
-                ["fund", "moneyflow", "margin", "block_trade", "hsgt_flow"],
+                ["fund", "moneyflow", "margin", "block_trade"],
                 priority=80,
             )
 
@@ -297,7 +297,7 @@ class ValidationServiceFactory:
         if LegacyFundValidationRule:
             service.register_validation_rule(
                 LegacyFundValidationRule(),
-                ["fund", "moneyflow", "margin", "block_trade", "hsgt_flow"],
+                ["fund", "moneyflow", "margin", "block_trade"],
                 priority=85,
             )
 

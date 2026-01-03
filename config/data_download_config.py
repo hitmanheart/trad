@@ -6,14 +6,25 @@
 
 from share.types import DataType
 
+# 指数日线：默认维护的指数列表（小集合，允许按 ts_code 下载与双存储维护）。
+DEFAULT_INDEX_SYMBOLS = [
+    "000001.SH",
+    "399001.SZ",
+    "000300.SH",
+    "000905.SH",
+    "399006.SZ",
+    "000852.SH",
+]
+
 # ==================== 数据类型分类 ====================
 
-# 每日更新数据类型（7种）
+# 每日更新数据类型（8种）
 DAILY_UPDATE_DATA_TYPES = [
     DataType.STOCK,  # 股票日线
     DataType.STOCK_FUNDAMENTAL,  # 股票基本面
-    DataType.STOCK_TECHNICAL,  # 股票技术指标
+    DataType.SHARE_CAPITAL,  # 股本/市值/估值（复用 daily_basic 快照派生）
     DataType.FUND_DATA,  # 基金流向
+    DataType.ENHANCED_MONEY_FLOW,  # 资金流向（按日快照，后处理派生 symbol 文件）
     DataType.INDEX_DAILY,  # 指数日线
     DataType.DRAGON_TIGER_LIST,  # 龙虎榜
     DataType.INSTITUTIONAL_FLOW,  # 机构资金流
@@ -26,8 +37,8 @@ MONTHLY_UPDATE_DATA_TYPES = [
 ]
 
 # 季度更新数据类型（1种）
-QUARTERLY_UPDATE_DATA_TYPES = [
-    DataType.SHARE_CAPITAL,  # 股本数据
+QUARTERLY_UPDATE_DATA_TYPES: list[DataType] = [
+    # share_capital 已并入每日更新：来源为 stock_fundamental 的 daily_basic 快照派生
 ]
 
 # 待删除数据类型 - 【已删除STOCK_MINUTE】
@@ -53,15 +64,16 @@ BATCH_API_CONFIG = {
     },
     DataType.INDEX_DAILY: {
         "api": "index_daily",
-        "params": {"trade_date": "{date}"},
-        "batch": True,
-        "desc": "单次获取所有指数的日线数据",
+        # 注意：Tushare index_daily 需要 ts_code，无法“按日期单次获取全市场指数”。
+        "params": {"ts_code": "{ts_code}", "trade_date": "{date}"},
+        "batch": False,
+        "desc": "指数日线（按指数代码下载；如需按日快照需对多个 ts_code 聚合）",
     },
     DataType.FUND_DATA: {
-        "api": "moneyflow_hsgt",
+        "api": "moneyflow",
         "params": {"trade_date": "{date}"},
         "batch": False,
-        "desc": "港股通资金流向",
+        "desc": "资金流向（Tushare moneyflow）",
     },
     DataType.DRAGON_TIGER_LIST: {
         "api": "top_list",

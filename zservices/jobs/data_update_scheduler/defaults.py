@@ -22,9 +22,6 @@ DEFAULT_TOP_N_SELECTIONS = 20
 # Cron expressions for built-in tasks
 DEFAULT_SCHEDULE_CONFIG = {
     # 数据更新与每日工作流
-    "daily_basic_update": "0 18 * * 1-5",
-    "stock_price_update": "0 16 * * 1-5",
-    "news_data_update": "0 */6 * * *",
     "daily_workflow": "30 17 * * 1-5",
     "weekly_redownload": "0 3 * * 6",
     "monthly_trading_calendar_update": "0 5 1 * *",

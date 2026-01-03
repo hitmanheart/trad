@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from config.path_manager import get_path_manager
 from trad_data.metadata.metadata_config import DATA_TYPE_CONFIGS, get_data_type_config
 
 
@@ -33,8 +34,10 @@ def test_path_configuration() -> None:
 
     # 2. 检查实际数据存在路径
     print("\\n2. 检查实际数据存在路径:")
+    pm = get_path_manager()
     actual_paths = [
-        "/app/trad_data/unified/raw/stock/daily",
+        str(pm.get_data_dir("raw/stock/daily")),
+        str(pm.get_trad_data_root() / "unified" / "raw" / "stock" / "daily"),
         "./trad_data/unified/raw/stock/daily",
     ]
 
@@ -68,7 +71,7 @@ def test_path_configuration() -> None:
     # 4. 路径配置建议
     print("\\n4. 路径配置建议:")
     print("  推荐配置: 确保路径与实际存在路径一致")
-    print("  推荐路径: /app/trad_data/unified/raw/stock/daily")
+    print(f"  推荐路径: {pm.get_data_dir('raw/stock/daily')}")
     print("  历史错误: /app/data/trad_data/... 这类路径多了'data' 目录")
 
     # 5. 检查所有数据类型的路径配置

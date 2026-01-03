@@ -3,24 +3,21 @@
   "version": "1.0.0",
   "enabled": true,
   "timezone": "Asia/Shanghai",
-
   "workflow_schedule": {
     "start_time": "17:30",
     "start_cron": "30 17 * * 1-5",
     "description": "每个工作日17:30开始数据采集"
   },
-
   "retry_config": {
     "data_collection_retry_interval_minutes": 30,
     "data_collection_max_retries": 5,
     "business_task_retry_interval_minutes": 2,
     "business_task_max_retries": 3
   },
-
   "task_chain": [
     {
       "task_id": "data_collection",
-      "task_type": "stock_price_update",
+      "task_type": "stock_price",
       "description": "数据采集（K线、资金流向）",
       "priority": "high",
       "max_retries": 5,
@@ -33,7 +30,9 @@
       "description": "股票池更新（筛选非垃圾股）",
       "priority": "high",
       "max_retries": 3,
-      "depends_on": ["data_collection"],
+      "depends_on": [
+        "data_collection"
+      ],
       "estimated_duration_minutes": 5
     },
     {
@@ -42,7 +41,9 @@
       "description": "基本面分析（25+财务指标）",
       "priority": "high",
       "max_retries": 3,
-      "depends_on": ["stock_pool_update"],
+      "depends_on": [
+        "stock_pool_update"
+      ],
       "estimated_duration_minutes": 10
     },
     {
@@ -51,7 +52,9 @@
       "description": "对手盘分析（100-450只候选股）",
       "priority": "high",
       "max_retries": 3,
-      "depends_on": ["fundamental_analysis"],
+      "depends_on": [
+        "fundamental_analysis"
+      ],
       "estimated_duration_minutes": 15
     },
     {
@@ -60,7 +63,9 @@
       "description": "智能选股（Top 20）",
       "priority": "high",
       "max_retries": 3,
-      "depends_on": ["opponent_analysis"],
+      "depends_on": [
+        "opponent_analysis"
+      ],
       "estimated_duration_minutes": 5
     },
     {
@@ -69,11 +74,12 @@
       "description": "生成交易信号",
       "priority": "normal",
       "max_retries": 3,
-      "depends_on": ["stock_selection"],
+      "depends_on": [
+        "stock_selection"
+      ],
       "estimated_duration_minutes": 5
     }
   ],
-
   "task_execution_config": {
     "stock_pool_update": {
       "use_lightweight_mode": false,
@@ -81,7 +87,11 @@
       "alert_if_below": 1500
     },
     "fundamental_analysis": {
-      "trader_types": ["stable", "trend", "opportunistic"],
+      "trader_types": [
+        "stable",
+        "trend",
+        "opportunistic"
+      ],
       "min_score": 60,
       "use_parallel": true,
       "max_workers": 4
@@ -99,18 +109,19 @@
     },
     "signal_generation": {
       "save_to_file": true,
-      "notify_channels": ["log", "file"],
+      "notify_channels": [
+        "log",
+        "file"
+      ],
       "output_path": "runtime_data/daily_signals"
     }
   },
-
   "monitoring": {
     "enable_progress_tracking": true,
     "enable_performance_metrics": true,
     "alert_on_failure": true,
     "alert_on_timeout": true
   },
-
   "performance_targets": {
     "total_workflow_max_minutes": 60,
     "data_collection_max_minutes": 15,

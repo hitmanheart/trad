@@ -11,6 +11,7 @@
 6. 验证缓存策略工作
 """
 
+import os
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -19,9 +20,14 @@ sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).paren
 
 import pandas as pd
 
+from config.path_manager import get_path_manager
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _get_raw_root() -> Path:
+    return get_path_manager().get_data_dir("raw")
 
 
 def test_stock_daily_download():
@@ -53,7 +59,7 @@ def test_stock_daily_download():
 
         if df is not None and not df.empty:
             # 保存到目标目录
-            output_dir = Path("/app/trad_data/unified/raw/stock/daily")
+            output_dir = get_path_manager().get_data_dir("raw/stock/daily")
             output_dir.mkdir(parents=True, exist_ok=True)
             output_file = output_dir / f"{test_symbol}_daily_test.csv"
 
@@ -113,7 +119,7 @@ def test_index_daily_download():
         df = pro.index_daily(ts_code=test_symbol, start_date=start_date, end_date=end_date)
 
         if df is not None and not df.empty:
-            output_dir = Path("/app/trad_data/unified/raw/index/daily")
+            output_dir = get_path_manager().get_data_dir("raw/index/daily")
             output_dir.mkdir(parents=True, exist_ok=True)
             output_file = output_dir / f"{test_symbol}_daily_test.csv"
 
@@ -171,7 +177,7 @@ def test_fund_flow_download():
         df = pro.moneyflow(ts_code=test_symbol, start_date=start_date, end_date=end_date)
 
         if df is not None and not df.empty:
-            output_dir = Path("/app/trad_data/unified/raw/fund/flow")
+            output_dir = get_path_manager().get_data_dir("raw/fund/flow")
             output_dir.mkdir(parents=True, exist_ok=True)
             output_file = output_dir / f"{test_symbol}_flow_test.csv"
 
@@ -223,7 +229,7 @@ def test_stock_basic_download():
         df = pro.stock_basic(exchange="", list_status="L", limit=10)
 
         if df is not None and not df.empty:
-            output_dir = Path("/app/trad_data/unified/raw/stock/basic")
+            output_dir = get_path_manager().get_data_dir("raw/stock/basic")
             output_dir.mkdir(parents=True, exist_ok=True)
             output_file = output_dir / "stock_basic_test.csv"
 
@@ -318,7 +324,7 @@ def verify_host_access():
     print("=" * 80)
 
     try:
-        data_root = Path("/app/trad_data/unified/raw")
+        data_root = _get_raw_root()
 
         # 检查各数据类型目录
         test_dirs = [
@@ -371,7 +377,7 @@ def cleanup_test_files():
     print("=" * 80)
 
     try:
-        data_root = Path("/app/trad_data/unified/raw")
+        data_root = _get_raw_root()
 
         # 查找所有测试文件
         test_patterns = ["*_test.csv", "*test*.csv"]

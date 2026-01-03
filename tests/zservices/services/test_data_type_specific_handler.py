@@ -413,16 +413,6 @@ class TestFundDataTypeHandler(unittest.TestCase):
         no_block_data = {"volume": 1000000}
         self.assertTrue(self.handler._validate_block_trade_logic(no_block_data))
 
-    def test_check_hsgt_flow_continuity(self):
-        """Test hsgt flow continuity check"""
-        # Normal data
-        data = {"hsgt_flow": 50000000, "date": "2023-01-01"}
-        self.assertTrue(self.handler._check_hsgt_flow_continuity(data))
-
-        # No HSGT data
-        no_hsgt_data = {"date": "2023-01-01"}
-        self.assertTrue(self.handler._check_hsgt_flow_continuity(no_hsgt_data))
-
     def test_calculate_priority_score(self):
         """Test fund priority score"""
         gap = EnhancedGapInfo(
@@ -444,7 +434,6 @@ class TestFundDataTypeHandler(unittest.TestCase):
             "validate_fund_flow_consistency",
             "check_margin_data_integrity",
             "validate_block_trade_logic",
-            "check_hsgt_flow_continuity",
         ]
 
         data = {"flow": 1000000, "margin": 500000}
@@ -454,7 +443,6 @@ class TestFundDataTypeHandler(unittest.TestCase):
             patch.object(self.handler, "_validate_fund_flow_consistency", return_value=True),
             patch.object(self.handler, "_check_margin_data_integrity", return_value=True),
             patch.object(self.handler, "_validate_block_trade_logic", return_value=True),
-            patch.object(self.handler, "_check_hsgt_flow_continuity", return_value=True),
         ):
             errors = self.handler.validate_data_specific(data, "110001.OF")
             self.assertEqual(len(errors), 0)

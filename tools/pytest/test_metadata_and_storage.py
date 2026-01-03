@@ -17,6 +17,7 @@ sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).paren
 
 import pandas as pd
 
+from config.path_manager import get_path_manager
 from share.types import DataType
 from trad_data.metadata.manager_factory import MetaManagerFactory
 from zinfra.logging import get_logger
@@ -88,7 +89,7 @@ def analyze_storage_pattern():
         print(f"  日期: {test_date}")
 
         # 方式1: 每个股票单独文件
-        output_dir_single = Path("/app/trad_data/unified/raw/stock/daily")
+        output_dir_single = get_path_manager().get_data_dir("raw/stock/daily")
         output_dir_single.mkdir(parents=True, exist_ok=True)
 
         for symbol in test_symbols:
@@ -221,7 +222,8 @@ def test_data_merge_strategy():
         pro = ts.pro_api()
 
         test_symbol = "600000.SH"
-        output_dir = Path("/app/trad_data/unified/raw/stock/daily")
+        output_dir = get_path_manager().get_data_dir("raw/stock/daily")
+        output_dir.mkdir(parents=True, exist_ok=True)
         output_file = output_dir / f"{test_symbol}_daily.csv"
 
         print("\n📥 测试数据合并:")
@@ -291,7 +293,7 @@ def cleanup_test_data():
     print("=" * 80)
 
     try:
-        output_dir = Path("/app/trad_data/unified/raw/stock/daily")
+        output_dir = get_path_manager().get_data_dir("raw/stock/daily")
 
         # 删除测试文件
         test_patterns = ["600000.SH_daily.csv", "000001.SZ_daily.csv", "daily_20251015.csv"]

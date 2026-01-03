@@ -177,25 +177,6 @@ class MoneyFlowDataProcessor(BaseFundDataProcessor):
         )
 
 
-class HSGTFlowDataProcessor(BaseFundDataProcessor):
-    """沪深港通资金流向数据处理器"""
-
-    def get_config(self) -> DataFetchConfig:
-        return DataFetchConfig(
-            data_type="沪深港通资金流向",
-            api_method="hsgt_top10",
-            column_mapping={
-                "trade_date": "date",
-                "ts_code": "symbol",
-                "buy_amount": "hsgt_buy",
-                "sell_amount": "hsgt_sell",
-                "net_amount": "hsgt_net",
-            },
-            required_columns=["date", "symbol"],
-            default_columns=["date", "symbol", "hsgt_buy", "hsgt_sell", "hsgt_net"],
-        )
-
-
 class DragonTigerListProcessor(BaseFundDataProcessor):
     """龙虎榜数据处理器"""
 
@@ -441,7 +422,6 @@ class FundDataProcessorFactory:
         "margin": MarginDataProcessor,
         "block_trade": BlockTradeDataProcessor,
         "moneyflow": MoneyFlowDataProcessor,
-        "hsgt_flow": HSGTFlowDataProcessor,
         "dragon_tiger_list": DragonTigerListProcessor,
         "enhanced_money_flow": EnhancedMoneyFlowProcessor,
         "institutional_flow": EnhancedMoneyFlowProcessor,  # 机构资金流使用增强资金流处理器

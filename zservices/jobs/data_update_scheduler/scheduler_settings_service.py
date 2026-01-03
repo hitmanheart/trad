@@ -24,7 +24,9 @@ logger = logging.getLogger(__name__)
 
 # 当前文件位于 zservices/jobs/data_update_scheduler/ 下，向上三级为项目根目录
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-SETTINGS_PATH = get_path_manager().get_runtime_dir("system_scheduler_settings.json")
+# 注意：PathManager.get_runtime_dir() 参数语义是“子目录”，不是文件名；
+# 这里必须显式拼接文件名，否则会尝试 mkdir 一个同名目录并在已有文件时崩溃。
+SETTINGS_PATH = get_path_manager().get_runtime_dir() / "system_scheduler_settings.json"
 
 _DEFAULT_SETTINGS: dict[str, Any] = {"enable_daily_scheduler": True}
 

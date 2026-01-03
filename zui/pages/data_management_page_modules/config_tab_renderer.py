@@ -51,7 +51,12 @@ def render_config_tab(page_instance) -> None:  # noqa: ARG001
     except Exception as e:
         rows.append({"key": "error", "value": f"SSOT 配置读取失败: {e!s}"})
 
-    st.table(pd.DataFrame(rows))
+    df = pd.DataFrame(rows)
+    if "value" in df.columns:
+        # Streamlit 侧会将 dataframe 序列化为 Arrow；混合类型（Path/int/None）
+        # 容易触发 ArrowTypeError。这里统一转为字符串仅用于展示，不影响 SSOT。
+        df["value"] = df["value"].map(lambda x: "" if x is None else str(x))
+    st.table(df)
 
     st.divider()
     st.subheader("📁 目录检查")

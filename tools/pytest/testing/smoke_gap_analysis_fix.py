@@ -6,9 +6,27 @@
 """
 import json
 from datetime import datetime
+from pathlib import Path
 
+from config.path_manager import get_path_manager
 from share.types import DataType as GapDataType
 from zservices.data.gap_analysis_service import GapAnalysisService
+
+
+def _resolve_stock_meta_json_path() -> Path:
+    pm = get_path_manager()
+    candidates = [
+        # 测试隔离优先（test_unified/metadata/...）
+        pm.get_data_dir("metadata") / "stock.meta.json",
+        # 兼容历史生产口径（unified/metadata/...）
+        pm.get_trad_data_root() / "unified" / "metadata" / "stock.meta.json",
+        # 兜底：相对路径（通常为宿主机挂载路径）
+        Path("trad_data/unified/metadata/stock.meta.json"),
+    ]
+    for p in candidates:
+        if p.exists():
+            return p
+    return candidates[0]
 
 
 def test_metadata_reading():
@@ -17,7 +35,8 @@ def test_metadata_reading():
     print("测试1: 验证元数据格式")
     print("=" * 60)
 
-    with open('trad_data/unified/metadata/stock.meta.json', 'r') as f:
+    meta_path = _resolve_stock_meta_json_path()
+    with open(meta_path, "r", encoding="utf-8") as f:
         metadata = json.load(f)
 
     symbol_index = metadata.get('symbol_index', {})

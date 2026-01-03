@@ -36,7 +36,7 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
     DataUpdateTaskType.STOCK_PRICE: {
         "data_type": "stock",
         "use_full_market": True,
-        "description": "更新股价数据",
+        "description": "数据采集（统一下载主线：按日快照→symbol派生）",
     },
     DataUpdateTaskType.NEWS_DATA: {
         "data_type": "news",

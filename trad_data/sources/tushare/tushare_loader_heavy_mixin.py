@@ -205,7 +205,6 @@ class TushareLoaderHeavyMixin:
                 - 'margin': 融资融券数据
                 - 'block_trade': 大宗交易数据
                 - 'moneyflow': 资金流向数据
-                - 'hsgt_flow': 沪深港通资金流向
               兼容支持的扩展类型（按需选择）：
                 - 'dragon_tiger_list': 龙虎榜
                 - 'enhanced_money_flow': 增强资金流（若数据源不可用将返回空集）
@@ -218,6 +217,10 @@ class TushareLoaderHeavyMixin:
         """
         if isinstance(data_types, str):
             data_types = [data_types]
+
+        # 明确下线：hsgt_flow（Tushare 停供），禁止静默跳过
+        if data_types and "hsgt_flow" in data_types:
+            raise ValueError("fund data type 'hsgt_flow' has been discontinued and removed")
 
         # 设置默认数据类型
         if data_types is None:

@@ -208,7 +208,7 @@ def _make_service_for_tests() -> GapAnalysisService:
     # Initialize required attributes
     service.full_market_lookback_years = 3
     service.fund_data_organization = "trading_day"
-    service.fund_data_types = ["margin", "block_trade", "moneyflow", "hsgt_flow"]
+    service.fund_data_types = ["margin", "block_trade", "moneyflow"]
 
     # Initialize estimation params
     service.estimation_params = {

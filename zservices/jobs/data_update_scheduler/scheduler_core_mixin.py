@@ -303,6 +303,31 @@ class DataUpdateSchedulerCoreMixin:
             )
             return
 
+        # 兼容旧调度入口：stock_price_update
+        # 语义约束（已决策）：默认仅保留 daily_workflow 作为每日主链路；
+        # stock_price_update 作为独立 cron 入口已废弃，避免与 daily_workflow 重复下载。
+        #
+        # 兼容策略：
+        # - 若 daily_workflow 已配置（默认是），则忽略 stock_price_update（避免重复）。
+        # - 若用户自定义 schedule_config 且未启用 daily_workflow，则将其降级为“仅数据采集”
+        #   （创建一条 STOCK_PRICE 任务，复用与按钮一致的下载逻辑）。
+        if job_id == "stock_price_update":
+            if "daily_workflow" in (self.config.schedule_config or {}):
+                logger.info(
+                    "stock_price_update 已废弃且 daily_workflow 已启用：跳过该任务以避免重复下载"
+                )
+                return
+            logger.warning(
+                "stock_price_update 已废弃：将降级为“仅数据采集”任务（建议改用 daily_workflow）"
+            )
+            params = _TASK_TYPE_PARAMS.get(DataUpdateTaskType.STOCK_PRICE, _DEFAULT_TASK_PARAMS)
+            self.create_task(
+                DataUpdateTaskType.STOCK_PRICE,
+                metadata={"download_mode": "daily", "legacy_job_id": "stock_price_update"},
+                **params,
+            )
+            return
+
         # 每日工作流入口：直接创建一条 6 步 DAG 工作流，而不是简单的单任务
         if job_id == "daily_workflow":
             self._create_daily_workflow()
@@ -315,7 +340,6 @@ class DataUpdateSchedulerCoreMixin:
 
         job_mapping = {
             "daily_basic_update": DataUpdateTaskType.DAILY_BASIC,
-            "stock_price_update": DataUpdateTaskType.STOCK_PRICE,
             "news_data_update": DataUpdateTaskType.NEWS_DATA,
             "weekly_redownload": DataUpdateTaskType.STOCK_PRICE,
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
@@ -326,7 +350,19 @@ class DataUpdateSchedulerCoreMixin:
         task_type = job_mapping.get(job_id)
         if task_type:
             params = _TASK_TYPE_PARAMS.get(task_type, _DEFAULT_TASK_PARAMS)
-            self.create_task(task_type, **params)
+            # Tag scheduled download intent so handlers can keep semantics stable.
+            # - weekly_redownload: re-download last N trading days (force=True)
+            if job_id == "weekly_redownload":
+                self.create_task(
+                    task_type,
+                    metadata={
+                        "download_mode": "weekly_redownload",
+                        "weekly_lookback_trading_days": 5,
+                    },
+                    **params,
+                )
+            else:
+                self.create_task(task_type, **params)
         else:
             logger.warning(f"未知的调度任务: {job_id}")
 
@@ -466,12 +502,13 @@ class DataUpdateSchedulerCoreMixin:
             task_type=DataUpdateTaskType.STOCK_PRICE,  # 复用现有类型（调用统一更新）
             priority=TaskPriority.HIGH,
             max_retries=5,  # 数据采集任务：5次重试
-            metadata={
-                "workflow_id": workflow_id,
-                "step": 1,
-                "step_name": "数据采集",
-                "estimated_duration_minutes": 10,
-            },
+              metadata={
+                  "workflow_id": workflow_id,
+                  "step": 1,
+                  "step_name": "数据采集",
+                  "estimated_duration_minutes": 10,
+                  "download_mode": "daily",
+              },
             depends_on=[],  # 无依赖，作为起点
             dependent_tasks=[],  # 将在下面设置
         )

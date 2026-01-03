@@ -7,12 +7,13 @@
 import json
 import logging
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from share.types import DataType
+from config.path_manager import PathManager
 
 logger = logging.getLogger(__name__)
 
@@ -29,15 +30,26 @@ class UpdateStatus(Enum):
 class DownloadStatusManager:
     """下载状态管理器"""
 
-    def __init__(self, db_path: str = "temp/download_status.db"):
+    def __init__(self, db_path: str | None = None, *, retention_days: int | None = 90):
         """初始化
 
         Args:
-            db_path: 数据库路径（默认存放在temp目录，临时文件）
+            db_path: 数据库路径（默认持久化在 runtime_data，支持跨重启的状态查询）
+            retention_days: 状态记录保留天数（只影响 download_status.db，不影响真实数据文件）
         """
-        self.db_path = Path(db_path)
+        if db_path is None:
+            pm = PathManager()
+            self.db_path = pm.get_runtime_dir() / "download_status.db"
+        else:
+            self.db_path = Path(db_path)
+        self.retention_days = retention_days
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_database()
+        if self.retention_days is not None:
+            try:
+                self.purge_older_than(self.retention_days)
+            except Exception as e:
+                logger.warning(f"下载状态清理失败（忽略，不影响主流程）: {e}")
 
     def _init_database(self):
         """初始化数据库"""
@@ -93,6 +105,24 @@ class DownloadStatusManager:
         conn.close()
 
         logger.info(f"数据库初始化完成: {self.db_path}")
+
+    def purge_older_than(self, days: int) -> None:
+        """清理过旧的下载状态记录（不影响真实数据文件）。"""
+        cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM download_history WHERE date < ?",
+                (cutoff,),
+            )
+            cursor.execute(
+                "DELETE FROM daily_update_status WHERE update_date < ?",
+                (cutoff,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
     def record_download_attempt(
         self,
@@ -213,6 +243,90 @@ class DownloadStatusManager:
         conn.close()
 
         return result[0] if result else "unknown"
+
+    def get_downloaded_dates(
+        self,
+        start_date: str,
+        end_date: str,
+        *,
+        data_types: list[DataType] | None = None,
+    ) -> list[str]:
+        """获取区间内“已下载完成”的日期列表。
+
+        说明：
+        - 若提供 data_types，则仅当该日期下这些类型均为 success 才认为“已下载完成”；
+        - 否则返回区间内任意类型 success 的日期集合（较宽松，仅用于调试）。
+        """
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        try:
+            if data_types:
+                placeholders = ",".join(["?"] * len(data_types))
+                params: list[Any] = [start_date, end_date] + [dt.value for dt in data_types] + [len(data_types)]
+                cursor.execute(
+                    f"""
+                    SELECT date
+                    FROM download_history
+                    WHERE date BETWEEN ? AND ?
+                      AND status='success'
+                      AND data_type IN ({placeholders})
+                    GROUP BY date
+                    HAVING COUNT(DISTINCT data_type) = ?
+                    ORDER BY date
+                    """,
+                    params,
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT DISTINCT date
+                    FROM download_history
+                    WHERE date BETWEEN ? AND ?
+                      AND status='success'
+                    ORDER BY date
+                    """,
+                    (start_date, end_date),
+                )
+            rows = cursor.fetchall()
+            return [r[0] for r in rows if r and r[0]]
+        finally:
+            conn.close()
+
+    def get_download_history(self, days: int = 7) -> list[dict[str, Any]]:
+        """获取最近 N 天的下载历史（用于 UI 展示）。"""
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT *
+                FROM daily_update_status
+                ORDER BY update_date DESC
+                LIMIT ?
+                """,
+                (days,),
+            )
+            rows = cursor.fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                details = json.loads(r["data_types_json"] or "[]")
+                out.append(
+                    {
+                        "date": r["update_date"],
+                        "status": r["status"] or "unknown",
+                        "updated": (r["status"] or "") == UpdateStatus.COMPLETED.value,
+                        "update_time": r["update_time"],
+                        "trigger_type": r["trigger_type"],
+                        "success_types": r["success_types"],
+                        "failed_types": r["failed_types"],
+                        "total_types": r["total_types"],
+                        "details": details,
+                    }
+                )
+            return out
+        finally:
+            conn.close()
 
     def get_download_summary(
         self,

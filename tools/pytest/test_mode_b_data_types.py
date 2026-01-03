@@ -59,11 +59,11 @@ except Exception as e:
     print(f"❌ 错误: {e}")
     print(f"   错误类型: {type(e).__name__}")
 
-# 3. 测试沪深港通资金流
-print("\n3. 增强资金流数据 (moneyflow_hsgt)")
+# 3. 增强资金流（项目口径：ENHANCED_MONEY_FLOW；来源为 tushare.moneyflow 归一化）
+print("\n3. 增强资金流数据 (enhanced_money_flow)")
 print("-" * 80)
 try:
-    df = pro.moneyflow_hsgt(trade_date=trade_date)
+    df = pro.moneyflow(trade_date=trade_date)
     if df is not None and not df.empty:
         print(f"✅ 成功: {len(df)}行数据")
         print(f"   列: {list(df.columns)[:5]}...")

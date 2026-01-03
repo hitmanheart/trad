@@ -29,4 +29,11 @@ def data_dir_from_env() -> str | None:
 
 
 def resolve_data_dir(*, default: str = DEFAULT_DATA_DIR) -> str:
-    return data_dir_from_env() or default
+    resolved = data_dir_from_env() or default
+    normalized = resolved.replace("\\", "/").rstrip("/")
+    if normalized.endswith("/unified") or normalized.endswith("/test_unified"):
+        raise ValueError(
+            "Data dir env must point to the trad_data root (NOT to a unified subdir). "
+            f"Got: {resolved!r}. Example: TRAD_DATA_DIR=/app/trad_data",
+        )
+    return resolved

@@ -79,6 +79,18 @@ class TushareDownloadHandler:
         # ===== 临时调试日志 END =====
 
         try:
+            # date snapshot：按交易日批量下载（避免逐 symbol 5000+ 请求）
+            if trade_date and symbol is None and data_type in {
+                DataType.STOCK,
+                DataType.STOCK_FUNDAMENTAL,
+                DataType.INDEX_DAILY,
+                DataType.FUND_DATA,
+                DataType.ENHANCED_MONEY_FLOW,
+                DataType.DRAGON_TIGER_LIST,
+                DataType.INSTITUTIONAL_FLOW,
+            }:
+                return self._download_by_trade_date(data_type=data_type, trade_date=trade_date)
+
             if data_type == DataType.STOCK:
                 return self._download_stock_daily(symbol, start_date, end_date)
             elif data_type == DataType.INDEX_DAILY:
@@ -96,7 +108,7 @@ class TushareDownloadHandler:
             elif data_type == DataType.STOCK_BASIC:
                 return self._download_stock_basic()
             elif data_type == DataType.SHARE_CAPITAL:
-                return self._download_share_capital(symbol)
+                return self._download_share_capital(symbol, start_date, end_date)
             else:
                 logger.warning(f"Unknown data type: {data_type}")
                 return None
@@ -115,6 +127,63 @@ class TushareDownloadHandler:
             # 实际的成功/失败日志在 unified_download_core.py 的 _download_single_symbol 中
             # ===== 临时调试日志 END =====
             pass
+
+    def _download_by_trade_date(
+        self,
+        *,
+        data_type: DataType,
+        trade_date: str,
+    ) -> Optional[pd.DataFrame]:
+        """按 trade_date 批量下载（全市场/全量接口）。"""
+        loader = self.tushare_loader
+        if loader is None:
+            return None
+
+        # 尽量复用 TushareLoader 的限频控制（全局 480 次/分钟）
+        wait = getattr(loader, "_wait_rate_limit", None)
+        if callable(wait):
+            wait()
+
+        pro = getattr(loader, "pro", None)
+        if pro is None:
+            return None
+
+        try:
+            if data_type == DataType.STOCK:
+                df = pro.daily(trade_date=trade_date)
+            elif data_type == DataType.STOCK_FUNDAMENTAL:
+                df = pro.daily_basic(trade_date=trade_date)
+            elif data_type == DataType.INDEX_DAILY:
+                # Tushare index_daily 需要 ts_code，无法仅凭 trade_date 拉取“全市场指数”。
+                # 这里按默认指数列表逐个拉取并拼接，形成 date snapshot（与历史
+                # index/daily/{date}_index_daily.csv 口径一致）。
+                from config.data_download_config import DEFAULT_INDEX_SYMBOLS
+
+                parts: list[pd.DataFrame] = []
+                for ts_code in DEFAULT_INDEX_SYMBOLS:
+                    if callable(wait):
+                        wait()
+                    df_one = pro.index_daily(ts_code=ts_code, trade_date=trade_date)
+                    if isinstance(df_one, pd.DataFrame) and not df_one.empty:
+                        parts.append(df_one)
+                df = pd.concat(parts, ignore_index=True, copy=False) if parts else None
+            elif data_type == DataType.FUND_DATA:
+                df = pro.moneyflow(trade_date=trade_date)
+            elif data_type == DataType.ENHANCED_MONEY_FLOW:
+                df = pro.moneyflow(trade_date=trade_date)
+            elif data_type == DataType.DRAGON_TIGER_LIST:
+                df = pro.top_list(trade_date=trade_date)
+            elif data_type == DataType.INSTITUTIONAL_FLOW:
+                df = pro.block_trade(trade_date=trade_date)
+            else:
+                return None
+
+            if isinstance(df, pd.DataFrame) and not df.empty:
+                return df
+            return None
+        except Exception as e:
+            logger.warning(f"download_by_trade_date failed: {data_type.value}/{trade_date}: {e}")
+            return None
 
     # ========== 具体下载方法 ==========
 
@@ -209,13 +278,27 @@ class TushareDownloadHandler:
             return None
         return loader.load_stock_basic()
 
-    def _download_share_capital(self, symbol: Optional[str]) -> Optional[pd.DataFrame]:
-        """下载股本结构数据"""
+    def _download_share_capital(
+        self,
+        symbol: Optional[str],
+        start_date: Optional[str],
+        end_date: Optional[str],
+    ) -> Optional[pd.DataFrame]:
+        """下载股本/估值/市值数据（daily_basic）。
+
+        注意：
+        - 本项目的 share_capital 语义对应 daily_basic 的股本/估值/市值字段；
+        - share_float（解禁事件）属于不同数据类型，不应落入 share_capital。
+        """
         loader = self.tushare_loader
-        if loader is None or not symbol:
+        if loader is None or not symbol or not start_date or not end_date:
             return None
         try:
-            df = loader.pro.share_float(ts_code=symbol)
+            df = loader.pro.daily_basic(
+                ts_code=symbol,
+                start_date=start_date,
+                end_date=end_date,
+            )
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download share capital failed for {symbol}: {e}")

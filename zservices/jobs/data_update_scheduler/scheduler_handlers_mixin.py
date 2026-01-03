@@ -53,82 +53,109 @@ logger = logging.getLogger(__name__)
 class DataUpdateSchedulerHandlersMixin:
     def _handle_stock_price_update(self, task: DataUpdateTask, context):
         logger.info(f"处理股票价格更新任务: {task.task_id}")
-        # 使用统一数据操作服务触发一次“最近 N 天覆盖式”统一下载
+        # Align scheduler download behavior with UI button flow:
+        # - daily_workflow.data_collection: download today (incremental)
+        # - weekly_redownload: force re-download last N trading days
         try:
-            from zservices.governance.adapters.data_operation_service_adapter import (
-                DataOperationServiceAdapter,
+            from datetime import datetime, timedelta
+
+            from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+            from zservices.data.data_download_web_service import DataDownloadWebService
+
+            svc = DataDownloadWebService()
+            mode = str(task.metadata.get("download_mode", "daily"))
+
+            if mode == "weekly_redownload":
+                lookback = int(task.metadata.get("weekly_lookback_trading_days", 5) or 5)
+                if lookback <= 0:
+                    raise ValueError("weekly_lookback_trading_days must be positive")
+
+                # Get recent trading days window and take last N.
+                today = datetime.now().strftime("%Y-%m-%d")
+                start = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+                trading_days = svc.calendar.get_trading_dates(start, today)
+                last_days = trading_days[-lookback:] if len(trading_days) >= lookback else trading_days
+                if not last_days:
+                    raise RuntimeError("no trading days found for weekly_redownload")
+
+                results: list[dict[str, Any]] = []
+                ok = 0
+                for d in last_days:
+                    r = svc.download_single_day(
+                        date=d,
+                        data_types=DAILY_UPDATE_DATA_TYPES,
+                        force=True,
+                        post_process_symbol=True,
+                    )
+                    results.append(r)
+                    if r.get("status") == "completed" and all(
+                        x.get("status") == "success" for x in r.get("results", [])
+                    ):
+                        ok += 1
+
+                task.metadata.setdefault("data_collection", {})
+                task.metadata["data_collection"].update(
+                    {
+                        "mode": mode,
+                        "lookback_trading_days": lookback,
+                        "trading_days": last_days,
+                        "success": ok == len(last_days),
+                        "success_days": ok,
+                        "total_days": len(last_days),
+                    }
+                )
+                return
+
+            # Default: daily (today incremental)
+            today = datetime.now().strftime("%Y-%m-%d")
+            r = svc.download_single_day(
+                date=today,
+                data_types=DAILY_UPDATE_DATA_TYPES,
+                force=False,
+                post_process_symbol=True,
             )
-
-            # 适配器内部会使用统一配置系统 v2 默认管理器, 不再直接依赖旧版 UnifiedConfigManager
-            adapter = DataOperationServiceAdapter()
-
-            result = adapter.trigger_unified_download(dry_run=False)
-
-            # 将关键信息写入任务元数据，便于后续追踪
+            day_ok = r.get("status") == "completed" and all(
+                x.get("status") == "success" for x in r.get("results", [])
+            )
             task.metadata.setdefault("data_collection", {})
             task.metadata["data_collection"].update(
                 {
-                    "success": result.get("success", False),
-                    "trace_id": result.get("trace_id"),
-                    # 兼容 dry-run/实际执行两种返回结构
-                    "missing_count": result.get("missing_count", result.get("total_gaps")),
-                    "action": result.get("action"),
+                    "mode": mode,
+                    "date": today,
+                    "success": bool(day_ok),
                 }
             )
-            logger.info(
-                "统一数据下载任务完成: success=%s, trace_id=%s",
-                task.metadata["data_collection"]["success"],
-                task.metadata["data_collection"]["trace_id"],
-            )
-        except Exception as e:  # pragma: no cover - 依赖外部环境，保持兜底日志
-            logger.error(f"统一数据下载任务执行失败: {e}", exc_info=True)
+        except Exception as e:  # pragma: no cover - depends on external services
+            logger.error("STOCK_PRICE download failed: %s", e, exc_info=True)
             task.error_message = str(e)
-            # 抛出异常交由调度器的重试/失败逻辑处理
             raise
 
     def _handle_share_capital_update(self, task: DataUpdateTask, context):
         """股本更新任务占位实现。
 
         说明：
-        - 股本（share_capital）数据已经纳入统一“最近 N 天覆盖式下载”主线，默认由
-          stock_price_update 等统一任务负责维护；
-        - 为避免“第二路真相源”，默认调度配置中已移除 share_capital_update 定时任务；
-        - 本 handler 保留仅用于兼容可能存在的手工/脚本触发场景，不再推荐作为独立调度路径。
+        - 股本（share_capital）数据已纳入统一“最近 N 天覆盖式下载”主线，默认由
+          daily_workflow 等统一任务负责维护；
+        - 为避免“第二路真相源”，默认调度配置中已移除 share_capital_update
+          定时任务；
+        - 本 handler 仅用于兼容可能存在的手工/脚本触发场景，不再推荐作为独立调度路径。
         """
         logger.info("接收到股本更新任务: %s（当前仅记录日志，不执行独立下载）", task.task_id)
-        # 占位：轻微等待以保留与历史实现类似的行为，不做实际数据操作。
         threading.Event().wait(1)
 
     def _handle_news_data_update(self, task: DataUpdateTask, context):
         logger.info(f"处理新闻数据更新任务: {task.task_id}")
-        # 暂时复用统一数据下载主线，以保证 NEWS_DATA 任务不会成为空实现
-        try:
-            from zservices.governance.adapters.data_operation_service_adapter import (
-                DataOperationServiceAdapter,
-            )
-
-            adapter = DataOperationServiceAdapter()
-
-            result = adapter.trigger_unified_download(dry_run=False)
-
-            task.metadata.setdefault("news_data_collection", {})
-            task.metadata["news_data_collection"].update(
-                {
-                    "success": result.get("success", False),
-                    "trace_id": result.get("trace_id"),
-                    "missing_count": result.get("missing_count", result.get("total_gaps")),
-                    "action": result.get("action"),
-                }
-            )
-            logger.info(
-                "新闻数据统一下载任务完成: success=%s, trace_id=%s",
-                task.metadata["news_data_collection"]["success"],
-                task.metadata["news_data_collection"]["trace_id"],
-            )
-        except Exception as e:  # pragma: no cover
-            logger.error(f"新闻数据统一下载任务执行失败: {e}", exc_info=True)
-            task.error_message = str(e)
-            raise
+        # NEWS/POLICY is out of scope for the current downloader contract.
+        # Disable by default to avoid accidental production writes or confusion.
+        task.metadata.setdefault("news_data_collection", {})
+        task.metadata["news_data_collection"].update(
+            {
+                "success": True,
+                "disabled": True,
+                "reason": "news_data_update disabled (NEWS/POLICY excluded)",
+            }
+        )
+        return
 
     def _handle_index_update(self, task: DataUpdateTask, context):
         logger.info(f"处理指数数据更新任务: {task.task_id}")

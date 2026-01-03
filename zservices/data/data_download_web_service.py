@@ -128,18 +128,69 @@ class DataDownloadWebService:
                 end_date.strftime('%Y-%m-%d')
             )
 
-            # 逐日下载
+            # 1) global_versioned：只需下载一次（避免按日循环重复请求/覆盖）
+            global_results: list[dict[str, Any]] = []
+            global_types = [
+                dt for dt in data_types if STORAGE_MODE_CONFIG.get(dt) == "global_versioned"
+            ]
+            for dt in global_types:
+                try:
+                    r = self.facade.service.core.download_global_versioned(
+                        data_type=dt,
+                        force=True,
+                    )
+                    global_results.append(
+                        {
+                            "data_type": dt.value,
+                            "status": getattr(getattr(r, "status", None), "value", "completed"),
+                        }
+                    )
+                except Exception as e:
+                    global_results.append(
+                        {"data_type": dt.value, "status": "failed", "error": str(e)}
+                    )
+
+            # 2) daily（含 date_based / snapshot_first）：按交易日逐日下载
+            daily_types = [dt for dt in data_types if dt not in global_types]
             total_days = len(trading_days)
             results: list[dict[str, Any]] = []
+            success_count = 0
 
             for i, date in enumerate(trading_days):
                 if progress_callback:
                     progress_callback(i + 1, total_days, date)
 
-                result = self.download_single_day(date, data_types, force=True)  # force=True 覆盖已有数据
+                result = self.download_single_day(
+                    date,
+                    daily_types,
+                    force=True,  # 覆盖日期快照（SSOT）
+                    post_process_symbol=False,  # 范围完成后统一派生 symbol
+                )
                 results.append(result)
 
-            success_count = sum(1 for r in results if r['status'] == 'completed')
+                day_ok = all(
+                    r.get("status") == "success" for r in result.get("results", [])
+                )
+                if day_ok:
+                    success_count += 1
+
+            # 范围下载完成后：对双存储类型执行“日期快照 -> symbol”回放/增量更新
+            start_s = start_date.strftime("%Y-%m-%d")
+            end_s = end_date.strftime("%Y-%m-%d")
+            for dual_type in (
+                DataType.STOCK,
+                DataType.STOCK_FUNDAMENTAL,
+                DataType.SHARE_CAPITAL,
+                DataType.ENHANCED_MONEY_FLOW,
+                DataType.INSTITUTIONAL_FLOW,
+            ):
+                if dual_type in daily_types:
+                    self.facade.service.core.convert_date_snapshots_to_symbol_store(
+                        dual_type,
+                        start_date=start_s,
+                        end_date=end_s,
+                    )
+
             failed_count = total_days - success_count
 
             return {
@@ -149,7 +200,8 @@ class DataDownloadWebService:
                 "success_days": success_count,
                 "failed_days": failed_count,
                 "success_rate": success_count / total_days if total_days > 0 else 0,
-                "results": results
+                "results": results,
+                "global_results": global_results,
             }
 
         except Exception as e:
@@ -340,6 +392,7 @@ class DataDownloadWebService:
         date: str,
         data_types: list[DataType] | None = None,
         force: bool = False,
+        post_process_symbol: bool = True,
     ) -> dict[str, Any]:
         """下载单日数据
 
@@ -347,6 +400,7 @@ class DataDownloadWebService:
             date: 日期 (YYYY-MM-DD)
             data_types: 数据类型列表
             force: 强制下载（覆盖已有）
+            post_process_symbol: 是否执行“日期快照 -> symbol 派生”后处理
 
         Returns:
             下载结果
@@ -354,30 +408,41 @@ class DataDownloadWebService:
         if data_types is None:
             data_types = DAILY_UPDATE_DATA_TYPES
 
+        snapshot_first_types: set[DataType] = {
+            DataType.STOCK,
+            DataType.STOCK_FUNDAMENTAL,
+            DataType.SHARE_CAPITAL,
+            DataType.FUND_DATA,
+            DataType.ENHANCED_MONEY_FLOW,
+            DataType.DRAGON_TIGER_LIST,
+            DataType.INSTITUTIONAL_FLOW,
+        }
+        dual_storage_types: set[DataType] = {
+            DataType.STOCK,
+            DataType.STOCK_FUNDAMENTAL,
+            DataType.SHARE_CAPITAL,
+            DataType.ENHANCED_MONEY_FLOW,
+            DataType.INSTITUTIONAL_FLOW,
+        }
+
         def _get_symbols_for_data_type(current_type: DataType) -> list[str] | None:
             storage_mode = STORAGE_MODE_CONFIG.get(current_type, "symbol_based")
-            if storage_mode in ["date_based", "global_versioned"]:
+            if current_type in snapshot_first_types or storage_mode in ["date_based", "global_versioned"]:
                 return None
 
             if current_type == DataType.INDEX_DAILY:
-                return [
-                    "000001.SH",
-                    "399001.SZ",
-                    "000300.SH",
-                    "000905.SH",
-                    "399006.SZ",
-                    "000852.SH",
-                ]
+                from config.data_download_config import DEFAULT_INDEX_SYMBOLS
+
+                return list(DEFAULT_INDEX_SYMBOLS)
 
             try:
                 import pandas as pd
                 from pathlib import Path
 
-                stock_basic_path = Path(
-                    "trad_data/unified/raw/stock/basic/stock_basic_20251019.csv"
-                )
-                if stock_basic_path.exists():
-                    df = pd.read_csv(stock_basic_path)
+                stock_basic_dir = Path("trad_data/unified/raw/stock/basic")
+                candidates = sorted(stock_basic_dir.glob("stock_basic_*.csv"), reverse=True)
+                if candidates:
+                    df = pd.read_csv(candidates[0])
                     symbols_any = df["symbol"].tolist()
                     if isinstance(symbols_any, list) and all(
                         isinstance(item, str) for item in symbols_any
@@ -413,57 +478,88 @@ class DataDownloadWebService:
         for data_type in data_types:
             try:
                 symbols = _get_symbols_for_data_type(data_type)
+                trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
 
-                # 使用现有下载服务
-                if symbols is None:
-                    # 不需要symbols参数的数据类型（date_based或global_versioned）
-                    # 对于date_based数据类型，需要传入trade_date参数用于文件命名
-                    trade_date_yyyymmdd = date.replace('-', '')  # YYYY-MM-DD -> YYYYMMDD
-                    download_result = self.facade.service.core.download_data(
+                if data_type in snapshot_first_types:
+                    download_result = self.facade.service.core.download_date_snapshot(
                         data_type=data_type,
-                        date_range=(datetime.strptime(date, '%Y-%m-%d'),
-                                   datetime.strptime(date, '%Y-%m-%d')),
-                        trade_date=trade_date_yyyymmdd  # 传入trade_date用于date_based文件命名
+                        trade_date=trade_date_yyyymmdd,
+                        force=force,
+                    )
+
+                    if post_process_symbol and data_type in dual_storage_types:
+                        self.facade.service.core.convert_date_snapshot_to_symbol_store(
+                            data_type,
+                            trade_date=trade_date_yyyymmdd,
+                        )
+
+                elif STORAGE_MODE_CONFIG.get(data_type) == "global_versioned":
+                    download_result = self.facade.service.core.download_global_versioned(
+                        data_type=data_type,
+                        force=force,
                     )
                 else:
-                    # 需要symbols参数的数据类型（symbol_based）
+                    if symbols is None:
+                        raise ValueError(f"missing symbols for data_type={data_type.value}")
                     download_result = self.facade.service.core.download_data(
                         data_type=data_type,
                         symbols=symbols,
-                        date_range=(datetime.strptime(date, '%Y-%m-%d'),
-                                   datetime.strptime(date, '%Y-%m-%d'))
+                        date_range=(
+                            datetime.strptime(date, "%Y-%m-%d"),
+                            datetime.strptime(date, "%Y-%m-%d"),
+                        ),
                     )
 
-                # 记录成功
+                    # 指数：额外维护 date snapshot（双存储持续更新）
+                    if data_type == DataType.INDEX_DAILY:
+                        snap = self.facade.service.core.download_date_snapshot(
+                            data_type=DataType.INDEX_DAILY,
+                            trade_date=trade_date_yyyymmdd,
+                            force=force,
+                        )
+                        if getattr(getattr(snap, "status", None), "value", None) == "failed":
+                            raise RuntimeError(f"index_daily snapshot failed: {getattr(snap, 'error_message', '')}")
+
+                record_count = 0
+                meta = getattr(download_result, "metadata", None)
+                if isinstance(meta, dict):
+                    record_count = int(meta.get("record_count", 0) or 0)
+
                 self.status_manager.record_download_attempt(
                     date=date,
                     data_type=data_type,
-                    status='success',
-                    record_count=int(getattr(download_result, 'total_records', 0) or 0),
+                    status="success",
+                    record_count=record_count,
+                )
+                self.status_manager.update_daily_progress(
+                    task_id,
+                    data_type=data_type,
+                    status="success",
+                    records=record_count,
                 )
 
-                results.append({
-                    'data_type': data_type.value,
-                    'status': 'success'
-                })
+                results.append({"data_type": data_type.value, "status": "success"})
 
             except Exception as e:
-                # 记录失败
                 self.status_manager.record_download_attempt(
                     date=date,
                     data_type=data_type,
-                    status='failed',
-                    error_msg=str(e)  # 修复：参数名应为 error_msg
+                    status="failed",
+                    error_msg=str(e),
+                )
+                self.status_manager.update_daily_progress(
+                    task_id,
+                    data_type=data_type,
+                    status="failed",
+                    error=str(e),
                 )
 
-                results.append({
-                    'data_type': data_type.value,
-                    'status': 'failed',
-                    'error': str(e)
-                })
+                results.append(
+                    {"data_type": data_type.value, "status": "failed", "error": str(e)}
+                )
 
-        # 完成任务
-        self.status_manager.complete_daily_update(task_id)
+        # 完成任务（状态字段仍用 completed，失败信息由 details/failed_types 表达）
+        self.status_manager.complete_daily_update(task_id, status="completed")
 
         return {
             'date': date,
@@ -513,7 +609,8 @@ class DataDownloadWebService:
         # 获取已下载日期
         downloaded_dates = self.status_manager.get_downloaded_dates(
             last_success_date,
-            today
+            today,
+            data_types=DAILY_UPDATE_DATA_TYPES,
         )
 
         # 计算缺失

@@ -42,7 +42,6 @@ class MigratedFundDataHandler:
             "moneyflow": "moneyflow",  # 资金流向
             "margin": "margin",  # 融资融券
             "block_trade": "block_trade",  # 大宗交易
-            "hsgt_flow": "hsgt_flow",  # 沪深港通资金流
             "dragon_tiger_list": "dragon_tiger_list",  # 龙虎榜数据
             "enhanced_money_flow": "enhanced_money_flow",  # 增强资金流数据
             "institutional_flow": "institutional_flow",  # 机构资金流数据
@@ -65,6 +64,8 @@ class MigratedFundDataHandler:
         try:
             # 获取需要下载的基金数据类型
             fund_types = kwargs.get("fund_types", list(self.fund_data_types.keys()))
+            if "hsgt_flow" in fund_types:
+                raise ValueError("fund_type 'hsgt_flow' has been discontinued and removed")
             self.logger.info(
                 f"开始下载基础数据: {len(symbols)} 只股票，{len(fund_types)} 种类型，时间范围: {start_date} 至{end_date}"
             )

@@ -422,7 +422,7 @@ class FundDataTypeHandler(BaseDataTypeHandler):
             lifecycle_adjustment_enabled=True,
             special_validation_rules=[
                 "validate_fund_flow_consistency", "check_margin_data_integrity",
-                "validate_block_trade_logic", "check_hsgt_flow_continuity",
+                "validate_block_trade_logic",
             ],
             priority_adjustment_rules={
                 "main_board_stocks": {"multiplier": 1.2},
@@ -447,10 +447,6 @@ class FundDataTypeHandler(BaseDataTypeHandler):
         if "validate_block_trade_logic" in self.config.special_validation_rules:
             if not self._validate_block_trade_logic(data):
                 errors.append(f"Stock {symbol} block trade data logic abnormal")
-        # HSGT flow continuity check
-        if "check_hsgt_flow_continuity" in self.config.special_validation_rules:
-            if not self._check_hsgt_flow_continuity(data):
-                errors.append(f"Stock {symbol} HSGT fund flow not continuous")
         return errors
 
     def adjust_gap_for_lifecycle(
@@ -521,11 +517,6 @@ class FundDataTypeHandler(BaseDataTypeHandler):
 
     def _validate_block_trade_logic(self, data: dict[str, Any]) -> bool:
         """Validate block trade logic"""
-        # Actual implementation requires more complex logic
-        return True
-
-    def _check_hsgt_flow_continuity(self, data: dict[str, Any]) -> bool:
-        """Check HSGT fund flow continuity"""
         # Actual implementation requires more complex logic
         return True
 

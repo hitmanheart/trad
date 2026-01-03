@@ -12,7 +12,6 @@ import pytest
 from trad_data.sources.tushare.fund_data_processors import (
     BlockTradeDataProcessor,
     FundDataProcessorFactory,
-    HSGTFlowDataProcessor,
     MarginDataProcessor,
     MoneyFlowDataProcessor,
     RateLimiter,
@@ -150,24 +149,6 @@ class TestMoneyFlowDataProcessor:
         assert len(config.default_columns) == 10  # Contains all money flow fields
 
 
-class TestHSGTFlowDataProcessor:
-    """HSGT flow data processor test class"""
-
-    def setup_method(self):
-        """Test setup"""
-        self.pro_api = Mock()
-        self.rate_limiter = Mock()
-        self.processor = HSGTFlowDataProcessor(self.pro_api, self.rate_limiter)
-
-    def test_get_config(self):
-        """Test configuration retrieval"""
-        config = self.processor.get_config()
-
-        assert config.data_type == "沪深港通资金流向"
-        assert config.api_method == "hsgt_top10"
-        assert "net_amount" in config.column_mapping
-
-
 class TestFundDataProcessorFactory:
     """Fund data processor factory test class"""
 
@@ -191,7 +172,7 @@ class TestFundDataProcessorFactory:
         """Test supported data types retrieval"""
         types = FundDataProcessorFactory.get_supported_types()
 
-        required = {"margin", "block_trade", "moneyflow", "hsgt_flow"}
+        required = {"margin", "block_trade", "moneyflow"}
         assert required.issubset(set(types))
         assert len(types) == len(set(types))  # 无重复键
 
@@ -284,7 +265,7 @@ class TestTushareLoaderIntegration:
         rate_limiter = Mock()
 
         # Test all processor types
-        processor_types = ["margin", "block_trade", "moneyflow", "hsgt_flow"]
+        processor_types = ["margin", "block_trade", "moneyflow"]
 
         for processor_type in processor_types:
             processor = FundDataProcessorFactory.create_processor(

@@ -4,13 +4,23 @@
 验证数据类型注册、数据处理器工作状态、数据下载存储和AI角色数据访问
 """
 
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from config.path_manager import get_path_manager
 from zservices.data.data_download_service_impl import DataType, UnifiedDataDownloadService
 from zservices.data.data_type_registry import get_global_registry
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("RUN_E2E_DATA_FLOW_TESTS") != "1",
+    reason=(
+        "该用例会触发真实下载/写盘，默认跳过以避免污染生产数据目录；"
+        "如需手工验证请设置 RUN_E2E_DATA_FLOW_TESTS=1"
+    ),
+)
 
 
 class TestDataFlowValidation:
@@ -93,7 +103,7 @@ class TestDataFlowValidation:
 
         # 验证数据文件存在（如果下载成功）
         if result.get("status") == "completed":
-            data_dir = Path("/app/trad_data/unified/raw/fund/dragon_tiger_list/daily")
+            data_dir = get_path_manager().get_data_dir("raw/fund/dragon_tiger_list/daily")
             if data_dir.exists():
                 csv_files = list(data_dir.glob("*.csv"))
                 assert len(csv_files) > 0, "数据目录中没有找到CSV文件"

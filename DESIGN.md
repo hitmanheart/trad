@@ -197,8 +197,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 仅当 env 显式提供且为空串时 fail-fast（禁止“空串当未设置”的静默降级）。
   - 生产链路如依赖缺失/导入失败必须被健康检查或测试捕获（fail-fast）。
  - 治理检测（强约束）
-   - 必须检测 SSOT 漂移：除上述 SSOT 模块外，不得直接读取这些关键 env（`os.getenv` / `os.environ.get`）。
-   - 必须有最小金丝雀：对“SSOT fail-fast”与关键指标计算做无外部依赖自检，捕获“算错但不崩/静默降级”。
+    - 必须检测 SSOT 漂移：除上述 SSOT 模块外，不得直接读取这些关键 env（`os.getenv` / `os.environ.get`）。
+    - 必须有最小金丝雀：对“SSOT fail-fast”与关键指标计算做无外部依赖自检，捕获“算错但不崩/静默降级”。
+
+13.1 测试数据隔离（强约束）
+
+- 测试/工具链路不得污染生产数据目录：当检测到测试环境（pytest/unittest/测试入口脚本）时，数据根必须写入 `test_unified/*`（例如 `/app/trad_data/test_unified/raw/...`），禁止写入 `/app/trad_data/unified/*`。
+- 目的：避免“跑测/调试脚本”在宿主机挂载目录下生成或复活错误的 `trad_data/unified/unified/*` 目录结构。
 
 
 14. 组合根（Composition Root）与跨层装配（强约束）

@@ -754,7 +754,9 @@ class UnifiedDataTypeManager:
         elif storage_key == "market_data":
             base_path = path_manager.get_data_dir("raw/market")
         elif storage_key == "share_capital":
-            base_path = path_manager.get_data_dir("raw/share_capital")
+            # 股本数据的既有落盘事实在 raw/stock/share_capital（包含 daily/ 与 symbol/ 子目录）
+            # 这里必须对齐既有事实，避免意外创建 raw/share_capital 造成目录污染与调研误导。
+            base_path = path_manager.get_data_dir("raw/stock/share_capital")
         elif storage_key == "stock_basic":
             base_path = path_manager.get_data_dir("raw/stock/basic")
         else:

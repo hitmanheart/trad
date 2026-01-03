@@ -56,7 +56,7 @@ class TestGapAnalysisService:
         self.service.cache_manager = Mock()
         self.service.full_market_lookback_years = 3
         self.service.fund_data_organization = "trading_day"
-        self.service.fund_data_types = ["margin", "block_trade", "moneyflow", "hsgt_flow"]
+        self.service.fund_data_types = ["margin", "block_trade", "moneyflow"]
         self.service.estimation_params = {
             "stock": {"kb_per_trading_day": 50, "seconds_per_trading_day": 2},
             "fund_data": {"kb_per_trading_day": 200, "seconds_per_trading_day": 3},

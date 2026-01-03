@@ -53,9 +53,10 @@ class PathManager:
         if "PYTEST_CURRENT_TEST" in os.environ:
             return True
 
-        # 检查sys.modules中是否有pytest或unittest
-        if "pytest" in sys.modules or "unittest" in sys.modules:
-            return True
+        # NOTE: Do NOT treat presence of `unittest`/`pytest` in sys.modules as a
+        # testing signal. Some production/UI import graphs may pull in
+        # `unittest.mock` (or other stdlib helpers), which would incorrectly
+        # route real downloads into test_unified/ and pollute data layout.
 
         # 检查命令行参数（更精确的检测）
         if any("pytest" in arg for arg in sys.argv):
@@ -66,6 +67,12 @@ class PathManager:
             arg.endswith("_test.py") or arg.endswith("/test_") or "/tests/" in arg
             for arg in sys.argv
         ):
+            return True
+
+        # 约定：tools/pytest 下的脚本属于“测试/工具链路”，必须与生产数据隔离
+        # 说明：不能只匹配 "/tools/pytest/"，因为实际运行时 sys.argv[0] 常为
+        # "tools/pytest/xxx.py"（无前导斜杠）。
+        if any("tools/pytest/" in arg.replace("\\", "/") for arg in sys.argv):
             return True
 
         return False
@@ -95,12 +102,25 @@ class PathManager:
             数据目录的Path对象
 
         """
-        # 统一基于 TRAD_DATA_ROOT/unified
+        # 统一基于 TRAD_DATA_ROOT/{unified|test_unified}
         base_dir = self._get_trad_data_root()
-        data_dir = base_dir / "unified"
+        if self._is_testing:
+            data_dir = base_dir / "test_unified"
+        else:
+            data_dir = base_dir / "unified"
 
         if subdir:
-            data_dir = data_dir / subdir
+            normalized = subdir.replace("\\", "/").lstrip("/")
+            # 容错：若上游错误传入 unified/* 或 test_unified/*，避免 double-unified
+            for prefix in ("unified/", "test_unified/"):
+                if normalized == prefix.rstrip("/"):
+                    normalized = ""
+                    break
+                if normalized.startswith(prefix):
+                    normalized = normalized[len(prefix) :]
+                    break
+            if normalized:
+                data_dir = data_dir / normalized
 
         data_dir.mkdir(parents=True, exist_ok=True)
         return data_dir

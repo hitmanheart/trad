@@ -47,9 +47,11 @@ class _UIDataAdapter:
     """Legacy UI adapter used by tests and backward-compatible page methods."""
 
     def download_unified_data(self) -> None:
-        from zui.pages.data_management_page_modules import execute_unified_data_download
+        # Redirect legacy entrypoint to the same implementation used by the
+        # "数据下载" tab (DataDownloadWebService), to avoid drifting download logic.
+        from zservices.data.data_download_web_service import get_web_service
 
-        execute_unified_data_download(data_adapter=self)
+        get_web_service().download_initial_data(years=3.0)
 
     def download_stock_data(self) -> None:
         # Best-effort: treat as unified download for now.
@@ -166,10 +168,8 @@ class DataManagementPage(BasePage, DownloadMixin):
 
             streamlit.error(validation.message)
             return
-        from zui.pages.data_management_page_modules import execute_unified_data_download
-
-        if self.data_adapter is not None:
-            execute_unified_data_download(data_adapter=self.data_adapter)
+        if self.data_adapter is not None and hasattr(self.data_adapter, "download_unified_data"):
+            self.data_adapter.download_unified_data()
 
     def _download_stock_data(self) -> None:
         validation = self._prepare_download("stock")
@@ -215,10 +215,8 @@ class DataManagementPage(BasePage, DownloadMixin):
             streamlit.error(validation.message)
             return
         # Keep behavior minimal: delegate to unified download entry point for now.
-        from zui.pages.data_management_page_modules import execute_unified_data_download
-
-        if self.data_adapter is not None:
-            execute_unified_data_download(data_adapter=self.data_adapter)
+        if self.data_adapter is not None and hasattr(self.data_adapter, "download_unified_data"):
+            self.data_adapter.download_unified_data()
 
     def _start_news_download(self, max_articles: int, source_selection: str) -> None:
         validation = self._prepare_download("news")
