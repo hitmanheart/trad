@@ -44,6 +44,10 @@
 - ✅ 修复 DataUpdateScheduler 在 UI 启动时报错：
   - `zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py`：清理缩进错误/重复 handler 残留。
   - `zservices/jobs/data_update_scheduler/scheduler_settings_service.py`：修复 `get_runtime_dir("file.json")` 误用导致 `FileExistsError`。
+  - `web_ui.py`：修复错误调用 `start_scheduler()`（不存在），改为调用 `initialize()` 启动 APScheduler + 队列监控线程。
+  - `zservices/jobs/data_update_scheduler/__init__.py` + `zui/pages/data_management_page_modules/simplified_download_tab.py`：
+    - 新增/使用 `ensure_data_update_scheduler_started()`（短等待→兜底自启动），避免用户点击按钮时后台服务未就绪导致“无法提交后台任务”。
+    - UI 可在 session_state 丢失时，从调度器内存任务列表弱恢复最近一次初始下载任务，便于返回页面继续看进度。
 - ✅ 修复 Streamlit “配置页”表格 ArrowTypeError：`zui/pages/data_management_page_modules/config_tab_renderer.py`
   - 修复点：展示前将 `value` 列统一转为字符串（Path/int 混合类型会触发 Arrow 序列化异常）。
 - ✅ 修复 `index_daily` 的 date snapshot：`zservices/data/extensions/tushare_download_handler.py`

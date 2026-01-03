@@ -423,6 +423,29 @@ class DataUpdateSchedulerCoreMixin:
         """向后兼容：UI/调试端更偏好 snapshot 命名。"""
         return self.get_task_status(task_id)
 
+    def list_tasks(
+        self,
+        *,
+        task_type: DataUpdateTaskType | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """列出当前调度器已知的任务快照（排队/运行/已完成）。"""
+        limit = max(int(limit), 0)
+        with self.lock:
+            tasks: list[DataUpdateTask] = []
+            for queue in self.task_queues.values():
+                tasks.extend(list(queue))
+            tasks.extend(list(self.running_tasks.values()))
+            tasks.extend(list(self.completed_tasks.values()))
+
+        if task_type is not None:
+            tasks = [t for t in tasks if t.task_type == task_type]
+
+        tasks.sort(key=lambda t: t.created_at, reverse=True)
+        if limit:
+            tasks = tasks[:limit]
+        return [self._task_to_dict(t) for t in tasks]
+
     def _task_to_dict(self, task: DataUpdateTask) -> dict[str, Any]:
         return {
             "task_id": task.task_id,

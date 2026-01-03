@@ -76,7 +76,7 @@ def initialize_services():
                         enable_retry=True,
                     )
                     scheduler = DataUpdateScheduler(scheduler_config)
-                    scheduler.start_scheduler()
+                    scheduler.initialize()
                     # 关键：注册进程内单例，供 UI 页面在 rerun/页面切换后继续获取同一实例
                     set_data_update_scheduler(scheduler)
                     logger.info("DataUpdateScheduler 已启动（10秒检查间隔）")

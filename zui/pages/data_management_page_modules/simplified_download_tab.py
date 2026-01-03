@@ -171,10 +171,12 @@ def render_simplified_download_tab() -> None:
                     from share.types.business.data_types import DataUpdateTaskType
                     from zservices.jobs.data_update_scheduler import (
                         TaskPriority,
-                        get_data_update_scheduler,
+                        ensure_data_update_scheduler_started,
                     )
 
-                    scheduler = get_data_update_scheduler(required=True)
+                    # Streamlit 的后台服务初始化是异步的：用户可能在服务未就绪时点按钮。
+                    # 这里做短等待 + 兜底自启动，保证“点击即可提交任务”。
+                    scheduler = ensure_data_update_scheduler_started(wait_seconds=15.0)
                     task_id = scheduler.create_task(
                         DataUpdateTaskType.STOCK_PRICE,
                         priority=TaskPriority.HIGH,
@@ -193,14 +195,46 @@ def render_simplified_download_tab() -> None:
 
             # 进度展示（跨页面 rerun 仍可查看：任务在后台线程池运行）
             task_id = st.session_state.get("initial_download_task_id")
+            if not task_id:
+                # 若用户切换到其他页面/刷新导致 session_state 丢失，则弱恢复“最近一次初始下载任务”
+                try:
+                    from share.types.business.data_types import DataUpdateTaskType
+                    from zservices.jobs.data_update_scheduler import (
+                        ensure_data_update_scheduler_started,
+                    )
+
+                    scheduler = ensure_data_update_scheduler_started(wait_seconds=1.0)
+                    recent = scheduler.list_tasks(
+                        task_type=DataUpdateTaskType.STOCK_PRICE,
+                        limit=50,
+                    )
+                    candidates = [
+                        t
+                        for t in recent
+                        if (t.get("metadata") or {}).get("download_mode") == "initial_download"
+                        and t.get("task_id")
+                    ]
+                    if candidates:
+                        recovered = candidates[0]["task_id"]
+                        st.session_state["initial_download_task_id"] = recovered
+                        st.info(f"已自动恢复最近一次初始下载任务：{recovered}")
+                        task_id = recovered
+                except Exception:
+                    # 恢复失败不影响页面基本功能
+                    pass
+
             if task_id:
                 try:
-                    from zservices.jobs.data_update_scheduler import get_data_update_scheduler
+                    from zservices.jobs.data_update_scheduler import (
+                        ensure_data_update_scheduler_started,
+                    )
 
-                    scheduler = get_data_update_scheduler(required=True)
+                    scheduler = ensure_data_update_scheduler_started(wait_seconds=3.0)
                     info = scheduler.get_task_snapshot(str(task_id))
                     if not info:
-                        st.warning(f"⚠️ 未找到任务：{task_id}（可能已完成且被清理，或尚未入队）")
+                        st.warning(
+                            f"⚠️ 未找到任务：{task_id}（可能已完成且被清理，或尚未入队）"
+                        )
                     else:
                         st.markdown("#### 📌 后台任务状态")
                         st.write(
