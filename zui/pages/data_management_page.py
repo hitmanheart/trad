@@ -341,16 +341,6 @@ class DataManagementPage(BasePage, DownloadMixin):
                 render_statistics_tab,
             )
 
-            # Legacy quick actions (tests and older UI flows expect columns/buttons).
-            quick_cols = st.columns(3)
-            if quick_cols and len(quick_cols) >= 3:
-                if quick_cols[0].button("下载统一数据") is True:
-                    self.download_unified_data()
-                if quick_cols[1].button("下载股票数据") is True:
-                    self.download_stock_data()
-                if quick_cols[2].button("刷新缓存") is True:
-                    self._refresh_all_caches()
-
             # 创建标签页
             tabs = st.tabs(
                 [

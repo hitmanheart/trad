@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -63,8 +64,16 @@ class FundamentalAnalyzer(FundamentalAnalyzerHeavyMixin):
         :param end_date: 结束日期，格式YYYYMMDD
         :return: 基本面数据DataFrame
         """
+        local_df = self._try_get_fundamental_data_from_local(
+            symbols=symbols,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if local_df is not None and not local_df.empty:
+            return local_df
+
         if self.tushare_loader is None:
-            logger.warning("TushareLoader未初始化，返回空数据")
+            logger.warning("未注入 tushare_loader 且本地无 fundamental 数据，返回空数据")
             return pd.DataFrame()
 
         try:
@@ -106,6 +115,88 @@ class FundamentalAnalyzer(FundamentalAnalyzerHeavyMixin):
 
         except Exception as e:
             logger.error(f"获取基本面数据失败: {e}")
+            return pd.DataFrame()
+
+    def _try_get_fundamental_data_from_local(
+        self,
+        *,
+        symbols: list[str],
+        start_date: str | None,
+        end_date: str | None,
+    ) -> pd.DataFrame | None:
+        """本地优先：从 unified/raw/stock/fundamental/{symbol}_fundamental.csv 读取 daily_basic 口径子集。
+
+        设计目标：业务模块优先消费本地落盘事实，避免隐式在线请求。
+        """
+        try:
+            if not symbols:
+                return pd.DataFrame()
+
+            root = Path("trad_data") / "unified" / "raw" / "stock" / "fundamental"
+            if not root.exists():
+                return pd.DataFrame()
+
+            start_ymd = str(start_date or "").strip()
+            end_ymd = str(end_date or "").strip()
+            start_i = int(start_ymd) if start_ymd.isdigit() else None
+            end_i = int(end_ymd) if end_ymd.isdigit() else None
+
+            frames: list[pd.DataFrame] = []
+            for symbol in symbols:
+                p = root / f"{symbol}_fundamental.csv"
+                if not p.exists():
+                    continue
+                try:
+                    df = pd.read_csv(p)
+                except Exception:
+                    continue
+                if df is None or df.empty:
+                    continue
+
+                # 统一日期列（trade_date -> date）
+                if "trade_date" in df.columns and "date" not in df.columns:
+                    df = df.copy()
+                    df["date"] = df["trade_date"]
+
+                if "date" in df.columns:
+                    s = pd.to_numeric(df["date"], errors="coerce")
+                    if start_i is not None:
+                        df = df[s >= start_i]
+                    if end_i is not None:
+                        df = df[s <= end_i]
+
+                if df is None or df.empty:
+                    continue
+
+                # 映射到 FundamentalAnalyzer 期望的列名（兼容既有分析逻辑）
+                out = df.copy()
+                if "ts_code" in out.columns and "symbol" not in out.columns:
+                    out["symbol"] = out["ts_code"]
+
+                rename = {
+                    "pe": "pe_ratio",
+                    "pb": "pb_ratio",
+                    "ps": "ps_ratio",
+                    "total_share": "total_shares",
+                    "float_share": "float_shares",
+                    "total_mv": "total_market_value",
+                    "circ_mv": "float_market_value",
+                }
+                for src, dst in rename.items():
+                    if src in out.columns and dst not in out.columns:
+                        out[dst] = out[src]
+
+                if "pcf_ratio" not in out.columns:
+                    out["pcf_ratio"] = pd.NA
+
+                frames.append(out)
+
+            if not frames:
+                return pd.DataFrame()
+
+            merged = pd.concat(frames, ignore_index=True, copy=False)
+            return merged
+        except Exception:
             return pd.DataFrame()
 
     def analyze_valuation(

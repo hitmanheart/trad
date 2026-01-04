@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any
 
-from zinfra.web_performance.optimization_engine.optimization_strategy_manager import (
+from zinfra.web_performance.contracts.optimization_types import (
     OptimizationResult,
     OptimizationType,
 )

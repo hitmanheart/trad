@@ -300,36 +300,28 @@ def test_render_data_management_page():
     from zui.pages.data_management_page import DataManagementPage
 
     with patch("zui.pages.data_management_page.st") as mock_st:
-        mock_st.session_state = {}
-        mock_st.columns.return_value = [MagicMock(), MagicMock(), MagicMock()]
+        with patch("zui.pages.data_management_page_modules.render_simplified_download_tab") as mock_download_tab:
+            with patch("zui.pages.data_management_page_modules.render_overview_tab") as mock_overview_tab:
+                with patch("zui.pages.data_management_page_modules.render_news_tab") as mock_news_tab:
+                    with patch(
+                        "zui.pages.data_management_page_modules.render_statistics_tab"
+                    ) as mock_statistics_tab:
+                        with patch("zui.pages.data_management_page_modules.render_config_tab") as mock_config_tab:
+                            mock_st.session_state = {}
+                            mock_tabs = [MagicMock() for _i in range(5)]
+                            mock_st.tabs.return_value = mock_tabs
 
-        page = DataManagementPage()
-        page.render()
+                            page = DataManagementPage()
+                            page.render()
 
-        mock_st.title.assert_called_once()
-        mock_st.columns.assert_called()
+                            mock_st.title.assert_called_once()
+                            mock_st.tabs.assert_called_once()
 
-
-def test_render_data_management_page_with_buttons():
-    """Test data management page rendering with button interactions"""
-
-    from zui.pages.data_management_page import DataManagementPage
-
-    with patch("zui.pages.data_management_page.st") as mock_st:
-        mock_st.session_state = {}
-        mock_columns = [MagicMock(), MagicMock(), MagicMock()]
-        mock_st.columns.return_value = mock_columns
-
-        # Mock button clicks
-        mock_columns[0].button.return_value = True
-        mock_columns[1].button.return_value = False
-        mock_columns[2].button.return_value = False
-
-        with patch.object(DataManagementPage, "download_unified_data") as mock_download:
-            page = DataManagementPage()
-            page.render()
-
-            mock_download.assert_called_once()
+                            mock_download_tab.assert_called_once()
+                            mock_overview_tab.assert_called_once_with(page)
+                            mock_news_tab.assert_called_once_with(page)
+                            mock_statistics_tab.assert_called_once_with(page)
+                            mock_config_tab.assert_called_once_with(page)
 
 
 def test_data_management_page_error_handling():
@@ -422,40 +414,47 @@ def test_data_management_page_ui_components():
     from zui.pages.data_management_page import DataManagementPage
 
     with patch("zui.pages.data_management_page.st") as mock_st:
-        mock_st.session_state = {}
-        mock_columns = [MagicMock(), MagicMock(), MagicMock()]
-        mock_st.columns.return_value = mock_columns
+        with patch("zui.pages.data_management_page_modules.render_simplified_download_tab"):
+            with patch("zui.pages.data_management_page_modules.render_overview_tab"):
+                with patch("zui.pages.data_management_page_modules.render_news_tab"):
+                    with patch("zui.pages.data_management_page_modules.render_statistics_tab"):
+                        with patch("zui.pages.data_management_page_modules.render_config_tab"):
+                            mock_st.session_state = {}
+                            mock_tabs = [MagicMock() for _i in range(5)]
+                            mock_st.tabs.return_value = mock_tabs
 
-        page = DataManagementPage()
-        page.render()
+                            page = DataManagementPage()
+                            page.render()
 
-        # Verify UI components are created
-        mock_st.title.assert_called_once()
-        mock_st.columns.assert_called()
-        for col in mock_columns:
-            col.button.assert_called()
+                            # Verify core UI components are created
+                            mock_st.title.assert_called_once()
+                            mock_st.tabs.assert_called_once()
 
 
-def test_data_management_page_button_states():
-    """Test data management page button states"""
+def test_data_management_page_render_does_not_trigger_download_actions():
+    """Render should not implicitly trigger download actions (legacy quick actions removed)."""
 
     from zui.pages.data_management_page import DataManagementPage
 
     with patch("zui.pages.data_management_page.st") as mock_st:
-        mock_st.session_state = {}
-        mock_columns = [MagicMock(), MagicMock(), MagicMock()]
-        mock_st.columns.return_value = mock_columns
+        with patch("zui.pages.data_management_page_modules.render_simplified_download_tab"):
+            with patch("zui.pages.data_management_page_modules.render_overview_tab"):
+                with patch("zui.pages.data_management_page_modules.render_news_tab"):
+                    with patch("zui.pages.data_management_page_modules.render_statistics_tab"):
+                        with patch("zui.pages.data_management_page_modules.render_config_tab"):
+                            mock_st.session_state = {}
+                            mock_tabs = [MagicMock() for _i in range(5)]
+                            mock_st.tabs.return_value = mock_tabs
 
-        # Test different button states
-        mock_columns[0].button.return_value = False
-        mock_columns[1].button.return_value = True
-        mock_columns[2].button.return_value = False
+                            with patch.object(DataManagementPage, "download_unified_data") as mock_unified:
+                                with patch.object(DataManagementPage, "download_stock_data") as mock_stock:
+                                    with patch.object(DataManagementPage, "_refresh_all_caches") as mock_refresh:
+                                        page = DataManagementPage()
+                                        page.render()
 
-        with patch.object(DataManagementPage, "download_stock_data") as mock_download:
-            page = DataManagementPage()
-            page.render()
-
-            mock_download.assert_called_once()
+                                        mock_unified.assert_not_called()
+                                        mock_stock.assert_not_called()
+                                        mock_refresh.assert_not_called()
 
 
 def test_data_management_page_multiple_operations():

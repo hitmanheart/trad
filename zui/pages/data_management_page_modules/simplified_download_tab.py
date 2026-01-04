@@ -18,6 +18,69 @@ from zservices.data.data_download_web_service import get_web_service
 
 logger = logging.getLogger(__name__)
 
+
+def _format_date_range(date_range: object) -> str:
+    if isinstance(date_range, (list, tuple)) and len(date_range) == 2:
+        start, end = date_range
+        if start and end:
+            return f"{start} ~ {end}"
+    return "未知"
+
+
+def _format_list(items: object, *, limit: int = 8) -> str:
+    if not isinstance(items, (list, tuple)):
+        return "未知"
+    values = [str(x) for x in items if x]
+    if not values:
+        return "无"
+    if len(values) <= limit:
+        return ", ".join(values)
+    remain = len(values) - limit
+    return ", ".join(values[:limit]) + f", ...(+{remain})"
+
+
+def _render_download_batch_summary(*, title: str, summary: dict, show_window_anchor: bool = False) -> None:
+    """渲染"批量下载完成态摘要"（只做可读性展示，不输出原始 dict/json）。"""
+    total_rows = int(summary.get("total_rows") or 0)
+    if total_rows <= 0:
+        return
+
+    failed_rows = int(summary.get("failed_rows") or 0)
+    date_count = int(summary.get("date_count") or 0)
+    date_range = _format_date_range(summary.get("date_range"))
+    data_types = summary.get("data_types") or []
+
+    st.markdown(f"#### 📦 {title}")
+    if show_window_anchor is True:
+        anchor = summary.get("anchor_timestamp")
+        window_minutes = int(summary.get("window_minutes") or 0)
+        if anchor and window_minutes > 0:
+            st.caption(f"窗口：最近 {window_minutes} 分钟（锚点：{anchor}）")
+
+    fail_rate = (failed_rows / total_rows) if total_rows > 0 else 0.0
+    st.markdown("\n".join([
+        f"- 日期范围：{date_range}（{date_count} 个交易日）",
+        f"- 数据类型：{len(data_types)} 个（{_format_list(data_types)}）",
+        f"- 状态记录：{total_rows} 条；失败：{failed_rows} 条（失败率 {fail_rate:.1%}）",
+    ]))
+
+    by_type = summary.get("by_type") or {}
+    if isinstance(by_type, dict) and by_type:
+        rows = []
+        for data_type, counts in by_type.items():
+            if not isinstance(counts, dict):
+                continue
+            rows.append({
+                "data_type": str(data_type),
+                "success": int(counts.get("success") or 0),
+                "failed": int(counts.get("failed") or 0),
+                "partial": int(counts.get("partial") or 0),
+                "total": int(counts.get("total") or 0),
+            })
+        rows.sort(key=lambda r: (r["failed"], r["partial"], -r["success"]), reverse=True)
+        if rows:
+            st.table(rows)
+
 def _render_initial_download_progress_and_completion(web_service) -> None:
     """在“数据下载”页展示初始下载的进度/完成态（刷新后也可见）。"""
     try:
@@ -36,20 +99,11 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
         if not candidates:
             # 兜底：若调度器历史不可用（例如进程重启），至少展示最近一次批量写入窗口
             summary = web_service.status_manager.get_recent_batch_summary(window_minutes=30)
-            if summary.get("total_rows", 0) > 0:
-                st.markdown("#### 📦 最近一次下载完成态摘要（兜底，30分钟窗口）")
-                st.write(
-                    {
-                        "anchor_timestamp": summary.get("anchor_timestamp"),
-                        "window_minutes": summary.get("window_minutes"),
-                        "date_count": summary.get("date_count"),
-                        "date_range": summary.get("date_range"),
-                        "data_types": summary.get("data_types"),
-                        "failed_rows": summary.get("failed_rows"),
-                        "total_rows": summary.get("total_rows"),
-                    }
-                )
-                st.write(summary.get("by_type") or {})
+            _render_download_batch_summary(
+                title="最近一次下载完成态摘要（兜底）",
+                summary=summary,
+                show_window_anchor=True,
+            )
             return
 
         status_order = {"running": 0, "pending": 1, "completed": 2, "failed": 3}
@@ -99,18 +153,10 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
                 start_timestamp=started_at,
                 end_timestamp=end_ts,
             )
-            if summary.get("total_rows", 0) > 0:
-                st.markdown("#### 📦 本次下载完成态摘要（download_status.db）")
-                st.write(
-                    {
-                        "date_count": summary.get("date_count"),
-                        "date_range": summary.get("date_range"),
-                        "data_types": summary.get("data_types"),
-                        "failed_rows": summary.get("failed_rows"),
-                        "total_rows": summary.get("total_rows"),
-                    }
-                )
-                st.write(summary.get("by_type") or {})
+            _render_download_batch_summary(
+                title="本次下载完成态摘要（download_status.db）",
+                summary=summary,
+            )
     except Exception as e:
         st.caption(f"⚠️ 初始下载状态展示失败（不影响下载功能本身）：{e}")
 

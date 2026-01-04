@@ -11,6 +11,8 @@ from typing import Any
 
 from zinfra.logging import get_logger
 
+from zinfra.web_performance.contracts.optimization_types import OptimizationResult, OptimizationType
+
 
 class OptimizationLevel(Enum):
     """优化级别"""
@@ -20,20 +22,6 @@ class OptimizationLevel(Enum):
     AGGRESSIVE = "aggressive"  # 激进优化，最大性能
     ADAPTIVE = "adaptive"  # 自适应优化（由引擎/调度器动态选择策略强度）
     CUSTOM = "custom"  # 自定义优化
-
-
-class OptimizationType(Enum):
-    """优化类型"""
-
-    UI_RENDERING = "ui_rendering"  # UI渲染优化
-    DATA_LOADING = "data_loading"  # 数据加载优化
-    MEMORY_USAGE = "memory_usage"  # 内存使用优化
-    CPU_USAGE = "cpu_usage"  # CPU使用优化
-    NETWORK_IO = "network_io"  # 网络IO优化
-    DATABASE_IO = "database_io"  # 数据库IO优化
-    CONTAINER = "container"  # 容器优化
-    CACHE = "cache"  # 缓存优化
-    REFRESH = "refresh"  # 刷新优化
 
 
 class OptimizationPriority(Enum):
@@ -57,22 +45,6 @@ class OptimizationConfig:
     parameters: dict[str, Any] = field(default_factory=dict)
     thresholds: dict[str, float] = field(default_factory=dict)
     description: str = ""
-
-
-@dataclass
-class OptimizationResult:
-    """优化结果"""
-
-    optimization_name: str
-    optimization_type: OptimizationType
-    success: bool
-    old_config: dict[str, Any]
-    new_config: dict[str, Any]
-    performance_improvement: float  # 性能提升百分比
-    execution_time: float
-    timestamp: float
-    error_message: str | None = None
-    metrics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

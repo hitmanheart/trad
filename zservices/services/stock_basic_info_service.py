@@ -47,7 +47,17 @@ class DataLoader:
     """迁移期数据加载器薄封装（便于单测 patch）。"""
 
     def get_stock_basic(self, exchange: str = "", list_status: str = "L") -> pd.DataFrame:
-        """获取股票基础信息表（优先 tushare，失败回退 baostock）。"""
+        """获取股票基础信息表（本地 SSOT 优先；失败回退外部源）。"""
+        try:
+            from trad_data.sources.local.local_loader import LocalLoader
+
+            df_local = LocalLoader().load_stock_basic()
+            if df_local is not None and not df_local.empty:
+                return df_local
+        except Exception:
+            # 本地读失败不阻断：进入外部回退路径
+            pass
+
         try:
             from config import get_tushare_config
             from trad_data.sources.tushare.tushare_config import TushareConfig

@@ -131,13 +131,30 @@ class LocalLoader(BaseDataLoader):
 
             if basic_dir.exists():
                 # 仅使用“按日期落盘”的全量文件，避免误用 stock_basic_test.csv 等小样本文件
-                stock_basic_files = [
-                    p
-                    for p in basic_dir.glob("*_stock_basic.csv")
-                    if p.is_file() and p.name[:8].isdigit()
-                ]
+                candidates: list[tuple[str, Path]] = []
+
+                # 历史口径：{YYYYMMDD}_stock_basic.csv
+                for p in basic_dir.glob("*_stock_basic.csv"):
+                    if not p.is_file():
+                        continue
+                    name = p.name
+                    if len(name) >= 8 and name[:8].isdigit():
+                        candidates.append((name[:8], p))
+
+                # 新口径：stock_basic_{YYYYMMDD}.csv
+                for p in basic_dir.glob("stock_basic_*.csv"):
+                    if not p.is_file():
+                        continue
+                    name = p.name
+                    prefix = "stock_basic_"
+                    if name.startswith(prefix) and len(name) >= len(prefix) + 8 and name[len(prefix) : len(prefix) + 8].isdigit():
+                        ymd = name[len(prefix) : len(prefix) + 8]
+                        candidates.append((ymd, p))
+
+                stock_basic_files = [p for _, p in candidates]
                 if stock_basic_files:
-                    latest_file = max(stock_basic_files, key=lambda f: f.stat().st_mtime)
+                    # 优先按“文件名中的日期”选最新，避免 mtime 不稳定导致读到旧快照。
+                    latest_file = max(candidates, key=lambda x: x[0])[1]
                     logger.info("Loading stock basic info from %s", latest_file.name)
 
                     df = pd.read_csv(latest_file, dtype=str)

@@ -51,6 +51,10 @@
   - `zui/pages/data_management_page_modules/simplified_download_tab.py`：
     - 数据下载 sheet 新增“初始下载任务状态（后台）+ 完成态摘要（download_status.db）”展示，页面刷新后仍可判断是否已完成。
     - 兜底：若调度器任务历史不可用，则用 download_status.db 最近 30 分钟窗口汇总展示最近一次批量写入完成态。
+- ✅ 删除数据管理页顶部 legacy quick actions 三按钮（仅保留 sheet 内入口）：
+  - 删除原因：这三按钮与 “📥 数据下载” sheet 内入口功能重叠，且属于旧链路入口，易造成调研误导与行为分叉（脑裂风险）。
+  - 影响：页面只保留 tabs + sheet；不再提供顶部“下载统一数据 / 下载股票数据 / 刷新缓存”。
+  - 兼容性：相关内部方法仍保留（后续如要进一步删除，需要连同引用点与测试一起闭环）。
 - ✅ 修复 Streamlit “配置页”表格 ArrowTypeError：`zui/pages/data_management_page_modules/config_tab_renderer.py`
   - 修复点：展示前将 `value` 列统一转为字符串（Path/int 混合类型会触发 Arrow 序列化异常）。
 - ✅ 修复 `index_daily` 的 date snapshot：`zservices/data/extensions/tushare_download_handler.py`
@@ -347,3 +351,44 @@
 
 ### 11）Legacy 缺口链路的 UI 入口处置（已落地一部分）
 - 为避免误触发缺口下载，本轮已将数据管理页的 legacy 快捷入口重定向到 `DataDownloadWebService.download_initial_data`（同按钮链路），旧的 gap-based UI 逻辑保留待后续 Git 闭环删除。
+
+## 补充说明（2026-01-04）
+
+### 12）基础股票池（Universe）完整模式本地化（SSOT）（已落地）
+- 背景：`stock_selection`/候选生成链路默认“完整模式优先”，若完整模式不可用会导致 Universe 退化为 5000+ 全市场集合（噪音过大），且在缺外部数据权限时会不可用。
+- 目标：完整模式优先使用“本地落盘快照（SSOT）”派生关键字段，避免逐 symbol 在线请求导致慢/不稳定/不可审计；轻量模式保持仅基于 `stock_basic` 的最小过滤。
+- 补充（关键兼容点）：本地 `stock/basic` 目录同时存在两种文件命名口径：
+  - 历史：`{YYYYMMDD}_stock_basic.csv`
+  - 新口径：`stock_basic_{YYYYMMDD}.csv`
+  已在 LocalLoader 中兼容两者并按文件名日期选择最新快照，避免误读旧数据。
+
+- SSOT 字段血缘（用于完整模式额外过滤）：
+  - 近 60 个交易日成交额均值：`avg_amount_60d`
+    - 来源：`trad_data/unified/raw/stock/stock_daily/daily/{YYYYMMDD}_stock_daily.csv`
+    - 用法：替代历史“逐 symbol 拉 daily”路径，仅用于完整模式的 `avg_volume_threshold`
+  - 最新收盘价：`close_latest`
+    - 来源：同上（取最近快照的 `close`）
+    - 用法：完整模式的 `price_threshold`
+  - 近 20 个交易日收益与波动：`return_20d` / `volatility_20d`
+    - 来源：同上（pct_change 派生）
+    - 目前：作为可观测字段落在结果中（后续可用于更强过滤/排序，但本轮不新增规则）
+  - 流通市值：`float_mv_billion`（单位：亿）
+    - 来源：`trad_data/unified/raw/stock/share_capital/daily/{YYYYMMDD}_share_capital.csv`
+    - 计算：`float_mv_billion = float_market_value / 10000`
+
+- 过滤语义（重要）：
+  - 完整模式对缺失值（NaN）采取“未知不剔除”的保守策略：
+    - 目的：避免某个交易日快照缺字段/缺 symbol 导致 Universe 过度收缩到不合理规模
+  - `loss_threshold`（连续亏损）本轮默认跳过：
+    - 原因：当前缺少“本地财报 SSOT”以支撑该口径；为避免隐式在线请求，选择 skip 并在诊断报告中显式标注 `missing local SSOT for financial reports`。
+
+- 防回归加固：
+  - 修复 `StockPoolManager` 的“模式串台”风险：完整/轻量的缓存与 last_update_date 按 mode 维度隔离存储，避免先构建 full 再读 lightweight 时返回带 full 列的结果。
+  - 运行态可观测：`runtime_data/stock_pool_full_last.json` / `runtime_data/stock_pool_lightweight_last.json` 记录最近一次生成的规模与时间，供 Web 只读展示。
+  - 新增回归测试：`tests/trad_data/test_stock_pool_manager_local_features.py`
+  - 新增回归测试：`tests/unit/test_local_loader_stock_basic_selection.py`
+
+- 已验证（容器内本地数据，2025-12-31 最新快照）：
+  - 全市场 `stock_basic`：5459
+  - 轻量模式：5283（主要过滤 ST）
+  - 完整模式：5041（ST + 流通市值/低价等额外过滤）

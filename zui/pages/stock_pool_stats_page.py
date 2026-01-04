@@ -91,6 +91,19 @@ class StockPoolStatsPage(BasePage):
         except Exception:
             return pd.DataFrame()
 
+    def _try_load_stock_pool_last_meta(self, *, lightweight: bool) -> dict[str, Any] | None:
+        """读取 StockPoolManager 最近一次生成的元数据（只读，不触发构建）。"""
+        try:
+            mode_key = "lightweight" if lightweight else "full"
+            p = Path("runtime_data") / f"stock_pool_{mode_key}_last.json"
+            if not p.exists():
+                return None
+            with p.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
     def _build_or_update_stock_pool_df(self, *, lightweight: bool) -> pd.DataFrame:
         """显式构建/更新：可能慢、可能依赖外部数据能力。"""
         spm = self._get_spm()
@@ -261,6 +274,23 @@ class StockPoolStatsPage(BasePage):
 
         st.markdown("### 整体概览")
 
+        # 生产链路最近一次生成的股票池规模（无需手动点击构建 full）
+        meta_light = self._try_load_stock_pool_last_meta(lightweight=True)
+        meta_full = self._try_load_stock_pool_last_meta(lightweight=False)
+        m1, m2 = st.columns([1, 1])
+        with m1:
+            cnt = int(meta_light.get("stock_count") or 0) if isinstance(meta_light, dict) else 0
+            ts = meta_light.get("generated_at") if isinstance(meta_light, dict) else None
+            st.metric("轻量模式（最近一次生成）", str(cnt) if cnt > 0 else "未知/未生成")
+            if ts:
+                st.caption(f"generated_at: `{ts}`")
+        with m2:
+            cnt = int(meta_full.get("stock_count") or 0) if isinstance(meta_full, dict) else 0
+            ts = meta_full.get("generated_at") if isinstance(meta_full, dict) else None
+            st.metric("完整模式（最近一次生成）", str(cnt) if cnt > 0 else "未知/未生成")
+            if ts:
+                st.caption(f"generated_at: `{ts}`")
+
         col_a, col_b = st.columns([1, 1])
         with col_a:
             refresh_light = st.button("🔄 刷新轻量模式（快）", use_container_width=True)
@@ -279,8 +309,13 @@ class StockPoolStatsPage(BasePage):
         if "sp_full_df" not in st.session_state:
             st.session_state["sp_full_df"] = self._try_get_cached_stock_pool_df(lightweight=False)
 
-        df_light: pd.DataFrame = st.session_state.get("sp_light_df") or pd.DataFrame()
-        df_full: pd.DataFrame = st.session_state.get("sp_full_df") or pd.DataFrame()
+        df_light = st.session_state.get("sp_light_df")
+        if not isinstance(df_light, pd.DataFrame):
+            df_light = pd.DataFrame()
+
+        df_full = st.session_state.get("sp_full_df")
+        if not isinstance(df_full, pd.DataFrame):
+            df_full = pd.DataFrame()
 
         light_count = int(len(df_light)) if df_light is not None and not df_light.empty else 0
         full_count = int(len(df_full)) if df_full is not None and not df_full.empty else 0
