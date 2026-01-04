@@ -369,6 +369,127 @@ class DownloadStatusManager:
         conn.close()
         return summary
 
+    def get_download_history_window(
+        self,
+        *,
+        start_timestamp: str,
+        end_timestamp: str,
+    ) -> list[dict[str, Any]]:
+        """按时间窗口获取 download_history 记录（用于 UI 展示某次批量下载的完成态）。
+
+        说明：
+        - timestamp 字段使用 datetime.now().isoformat() 写入，字符串可按时间字
+          典序比较（不含时区）；
+        - 该查询仅用于“展示/回溯/定位”，不作为真实数据 SSOT。
+        """
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT *
+                FROM download_history
+                WHERE timestamp >= ? AND timestamp <= ?
+                ORDER BY timestamp ASC
+                """,
+                (start_timestamp, end_timestamp),
+            )
+            rows = cursor.fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_download_batch_summary(
+        self,
+        *,
+        start_timestamp: str,
+        end_timestamp: str,
+    ) -> dict[str, Any]:
+        """给定时间窗口，汇总批量下载的完成情况（日期范围/类型覆盖/失败数）。"""
+        rows = self.get_download_history_window(
+            start_timestamp=start_timestamp,
+            end_timestamp=end_timestamp,
+        )
+        if not rows:
+            return {
+                "total_rows": 0,
+                "date_count": 0,
+                "date_range": None,
+                "data_types": [],
+                "failed_rows": 0,
+                "by_type": {},
+            }
+
+        dates = sorted({r.get("date") for r in rows if r.get("date")})
+        data_types = sorted({r.get("data_type") for r in rows if r.get("data_type")})
+        by_type: dict[str, dict[str, Any]] = {}
+        failed_rows = 0
+
+        for r in rows:
+            dt = r.get("data_type") or "unknown"
+            st = r.get("status") or "unknown"
+            by_type.setdefault(dt, {"total": 0, "success": 0, "failed": 0, "partial": 0})
+            by_type[dt]["total"] += 1
+            if st == "success":
+                by_type[dt]["success"] += 1
+            elif st == "failed":
+                by_type[dt]["failed"] += 1
+                failed_rows += 1
+            elif st == "partial":
+                by_type[dt]["partial"] += 1
+                failed_rows += 1
+            else:
+                failed_rows += 1
+
+        date_range = (dates[0], dates[-1]) if dates else None
+        return {
+            "total_rows": len(rows),
+            "date_count": len(dates),
+            "date_range": date_range,
+            "data_types": data_types,
+            "failed_rows": failed_rows,
+            "by_type": by_type,
+        }
+
+    def get_latest_download_timestamp(self) -> str | None:
+        """获取 download_history 的最新 timestamp（用于 UI 回溯最近一次批量写入窗口）。"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT MAX(timestamp) FROM download_history")
+            row = cursor.fetchone()
+            if not row or not row[0]:
+                return None
+            return str(row[0])
+        finally:
+            conn.close()
+
+    def get_recent_batch_summary(self, *, window_minutes: int = 30) -> dict[str, Any]:
+        """以最新 timestamp 为锚点，回溯一个时间窗口的批量下载摘要（弱保证）。"""
+        latest = self.get_latest_download_timestamp()
+        if not latest:
+            return {
+                "anchor_timestamp": None,
+                "window_minutes": int(window_minutes),
+                **self.get_download_batch_summary(
+                    start_timestamp="0000-01-01T00:00:00",
+                    end_timestamp="0000-01-01T00:00:00",
+                ),
+            }
+        try:
+            end_dt = datetime.fromisoformat(latest)
+        except Exception:
+            end_dt = datetime.now()
+        start_dt = end_dt - timedelta(minutes=int(window_minutes))
+        summary = self.get_download_batch_summary(
+            start_timestamp=start_dt.isoformat(),
+            end_timestamp=end_dt.isoformat(),
+        )
+        summary["anchor_timestamp"] = latest
+        summary["window_minutes"] = int(window_minutes)
+        return summary
+
     def start_daily_update(
         self,
         date: str,

@@ -18,6 +18,102 @@ from zservices.data.data_download_web_service import get_web_service
 
 logger = logging.getLogger(__name__)
 
+def _render_initial_download_progress_and_completion(web_service) -> None:
+    """在“数据下载”页展示初始下载的进度/完成态（刷新后也可见）。"""
+    try:
+        from datetime import datetime
+
+        from share.types.business.data_types import DataUpdateTaskType
+        from zservices.jobs.data_update_scheduler import ensure_data_update_scheduler_started
+
+        scheduler = ensure_data_update_scheduler_started(wait_seconds=1.0)
+        tasks = scheduler.list_tasks(task_type=DataUpdateTaskType.STOCK_PRICE, limit=200)
+        candidates = [
+            t
+            for t in tasks
+            if (t.get("metadata") or {}).get("download_mode") == "initial_download"
+        ]
+        if not candidates:
+            # 兜底：若调度器历史不可用（例如进程重启），至少展示最近一次批量写入窗口
+            summary = web_service.status_manager.get_recent_batch_summary(window_minutes=30)
+            if summary.get("total_rows", 0) > 0:
+                st.markdown("#### 📦 最近一次下载完成态摘要（兜底，30分钟窗口）")
+                st.write(
+                    {
+                        "anchor_timestamp": summary.get("anchor_timestamp"),
+                        "window_minutes": summary.get("window_minutes"),
+                        "date_count": summary.get("date_count"),
+                        "date_range": summary.get("date_range"),
+                        "data_types": summary.get("data_types"),
+                        "failed_rows": summary.get("failed_rows"),
+                        "total_rows": summary.get("total_rows"),
+                    }
+                )
+                st.write(summary.get("by_type") or {})
+            return
+
+        status_order = {"running": 0, "pending": 1, "completed": 2, "failed": 3}
+        candidates.sort(
+            key=lambda t: (
+                status_order.get((t.get("status") or "").lower(), 9),
+                t.get("created_at") or "",
+            )
+        )
+        task = candidates[0]
+        md = task.get("metadata") or {}
+        prog = md.get("initial_download") or {}
+
+        st.markdown("#### 🧾 初始下载任务状态（后台）")
+        st.write(
+            {
+                "task_id": task.get("task_id"),
+                "status": task.get("status"),
+                "created_at": task.get("created_at"),
+                "started_at": task.get("started_at"),
+                "completed_at": task.get("completed_at"),
+                "error_message": task.get("error_message"),
+            }
+        )
+
+        cur = int(prog.get("current") or 0)
+        total = int(prog.get("total") or 0)
+        cur_date = prog.get("current_date")
+        if total > 0:
+            st.progress(
+                min(max(cur / total, 0.0), 1.0),
+                text=f"{cur_date or ''} ({cur}/{total})",
+            )
+        else:
+            st.info("等待任务开始执行（如刚点击按钮，可能需要数秒入队）")
+
+        # 完成态摘要：基于 download_status.db 时间窗口聚合（无需依赖 session_state）
+        started_at = task.get("started_at") or task.get("created_at")
+        completed_at = task.get("completed_at")
+        if isinstance(started_at, str) and started_at:
+            end_ts = (
+                completed_at
+                if isinstance(completed_at, str) and completed_at
+                else datetime.now().isoformat()
+            )
+            summary = web_service.status_manager.get_download_batch_summary(
+                start_timestamp=started_at,
+                end_timestamp=end_ts,
+            )
+            if summary.get("total_rows", 0) > 0:
+                st.markdown("#### 📦 本次下载完成态摘要（download_status.db）")
+                st.write(
+                    {
+                        "date_count": summary.get("date_count"),
+                        "date_range": summary.get("date_range"),
+                        "data_types": summary.get("data_types"),
+                        "failed_rows": summary.get("failed_rows"),
+                        "total_rows": summary.get("total_rows"),
+                    }
+                )
+                st.write(summary.get("by_type") or {})
+    except Exception as e:
+        st.caption(f"⚠️ 初始下载状态展示失败（不影响下载功能本身）：{e}")
+
 
 def render_simplified_download_tab() -> None:
     """渲染简化的数据下载标签页"""
@@ -122,6 +218,9 @@ def render_simplified_download_tab() -> None:
         # ===== 初始数据下载（近N年） =====
         with st.expander("📊 初始数据下载", expanded=True):
             st.markdown("### 下载近N年历史数据")
+
+            # 无论是否刷新页面，都尽力展示后台任务进度/完成态（避免“看不到是否完成”）
+            _render_initial_download_progress_and_completion(web_service)
 
             # 检查是否需要初始下载
             need_check = web_service.check_need_initial_download()
