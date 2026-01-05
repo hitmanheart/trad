@@ -8,7 +8,7 @@
 
 ## 结论小结（先看这里）
 
-- 生产链路已**优先使用完整模式 Universe**（full 模式为空才回退 lightweight），因此“完整模式股票池规模/生成时间”应以运行态事实（`runtime_data/stock_pool_full_last.json`）为准。
+- 生产链路已收敛为**单一 Universe**，因此“股票池规模/生成时间/过滤摘要”应以运行态事实（`runtime_data/stock_pool_last.json`）为准。
 - “选股官能否赚钱”的关键不是数量，而是**可回放证据**：仓库已具备“周度对照报告 + 深度回测引擎”的 SSOT 落盘与 Web 展示入口；本轮将把展示做得更清晰（不搞过度设计）。
 - 监督学习 baseline（MoE 训练任务的一部分）已经有 canonical 训练入口：`zservices/training/moe_training_runtime.py`；但是否能产出模型取决于本地是否已有足够的 `runtime_data/stock_selection_history/*` 事实。
 - RL 训练调度链路当前存在“导入断链”（缺模块）。本轮按 `DESIGN.md` 的 Exception 规则用 **migration shim** 恢复 legacy import surface，并在此文档记录移除窗口与验证命令。
@@ -30,8 +30,8 @@
 ## 关键落盘事实（SSOT / runtime）
 
 - Universe / 股票池元数据（运行态事实）：
-  - `runtime_data/stock_pool_lightweight_last.json`
-  - `runtime_data/stock_pool_full_last.json`
+  - `runtime_data/stock_pool_last.json`
+  - `runtime_data/stock_pool_last.json`
 - 候选预收敛（运行态事实）：
   - `runtime_data/candidate_symbols_by_trader.json`（+ `runtime_data/candidate_history/*`）
 - 选股结果（运行态事实）：
@@ -55,7 +55,7 @@
   - 这两条链路的职责不同：
     - Universe（StockPoolManager）：只负责“过滤明显不可交易/风险票”，字段应当少且本地稳定覆盖；
     - StockSelector：在 Universe 内给不同 trader 做候选评分/排序，可能需要更丰富的数据（但仍必须遵守本地 SSOT 覆盖与降级规则）。
-  - Universe(full) 的真实生效维度可直接看运行态事实：`runtime_data/stock_pool_full_last.json` 的 `filter_removed_counts/filter_skipped/local_feature_coverage_ratio`。
+  - Universe(full) 的真实生效维度可直接看运行态事实：`runtime_data/stock_pool_last.json` 的 `filter_removed_counts/filter_skipped/local_feature_coverage_ratio`。
 - Universe(full) 的字段清单（当前真实可用，离线）：
   - `st_filter`：来自 `stock_basic` 的 `name`（或 `is_st`），用于过滤 `ST/*ST`。
   - `local_market_features`（派生）：来自本地 date snapshot
@@ -78,8 +78,8 @@
 
 - 检索关键词（≤10）：
   - `UnifiedSymbolService`
-  - `lightweight_mode`
-  - `stock_pool_full_last.json`
+  - `lightweight_mode`（已移除：历史关键词）
+  - `stock_pool_last.json`
   - `stock_selection_moe_weekly_compare`
   - `stock_selection_history`
   - `MOE_TRAINING`
@@ -117,7 +117,7 @@
   - `python -c "from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin; print('import ok')"`
   - `python -c "from zservices.training.training_schedule_status_service import load_training_schedule; print(load_training_schedule())"`
 - A（展示）人工验证：
-  - Web：`基础股票池（Universe）` 页面顶部能展示 `stock_pool_full_last.json` 的数量/时间（缺失则显示空态，不猜测）。
+  - Web：`基础股票池（Universe）` 页面顶部能展示 `stock_pool_last.json` 的数量/时间（缺失则显示空态，不猜测）。
   - Web：`选股 MoE shadow 周对照` 页面展示摘要（缺失则空态），原始 JSON 放在折叠面板。
 - B（训练）人工验证（有历史事实时）：
   - Web：手动触发一次 `run_scheduled_moe_training_job` 后，`models/stock_selection_supervised/` 出现 `*.pkl`。

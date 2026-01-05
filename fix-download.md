@@ -384,7 +384,7 @@
 
 - 防回归加固：
   - 修复 `StockPoolManager` 的“模式串台”风险：完整/轻量的缓存与 last_update_date 按 mode 维度隔离存储，避免先构建 full 再读 lightweight 时返回带 full 列的结果。
-  - 运行态可观测：`runtime_data/stock_pool_full_last.json` / `runtime_data/stock_pool_lightweight_last.json` 记录最近一次生成的规模与时间，供 Web 只读展示。
+  - 运行态可观测：`runtime_data/stock_pool_last.json` / `runtime_data/stock_pool_last.json` 记录最近一次生成的规模与时间，供 Web 只读展示。
   - 新增回归测试：`tests/trad_data/test_stock_pool_manager_local_features.py`
   - 新增回归测试：`tests/unit/test_local_loader_stock_basic_selection.py`
 

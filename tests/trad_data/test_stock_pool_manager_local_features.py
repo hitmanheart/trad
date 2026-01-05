@@ -1,6 +1,6 @@
 """路径：tests/trad_data/test_stock_pool_manager_local_features.py
 文件：test_stock_pool_manager_local_features.py
-职责：回归测试：完整模式股票池应优先使用本地快照派生字段，避免逐 symbol 外部请求。
+职责：回归测试：Universe 过滤应优先复用本地快照派生字段，且缺字段/缺能力时可自适应跳过并可观测。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ def _make_spm(stock_pool_config: dict) -> object:
         return spm
 
 
-def test_full_mode_filters_use_local_features_and_keep_nans() -> None:
+def test_universe_filter_uses_local_features_and_keeps_nans() -> None:
     stock_pool_cfg = {
         "st_threshold": True,
         "loss_threshold": 2,
@@ -50,24 +50,29 @@ def test_full_mode_filters_use_local_features_and_keep_nans() -> None:
             "close_latest": [10.0, 10.0, None],
             "return_20d": [0.1, 0.1, None],
             "volatility_20d": [0.2, 0.2, None],
-            "float_mv_billion": [20.0, 5.0, None],  # 000003 < 12，应被剔除；None 视为未知保留
+            # 000003 < 12，应被剔除；None 视为未知保留
+            "float_mv_billion": [20.0, 5.0, None],
         }
     )
 
     def _fake_compute_local_market_features(*, symbols: list[str], **kwargs):  # noqa: ANN001
+        _ = kwargs
         return feats[feats["symbol"].astype(str).isin([str(s) for s in symbols])].copy()
 
     with patch.object(spm, "_compute_local_market_features", side_effect=_fake_compute_local_market_features):
-        df = spm.filter_junk_stocks(stocks, lightweight=False)
+        filtered, report = spm.filter_junk_stocks_with_report(stocks)
 
-    assert isinstance(df, pd.DataFrame)
-    assert not df.empty
-    assert set(df["symbol"].astype(str).tolist()) == {"000001.SZ", "000005.SZ"}
+    assert isinstance(filtered, pd.DataFrame)
+    assert not filtered.empty
+    assert set(filtered["symbol"].astype(str).tolist()) == {"000001.SZ", "000005.SZ"}
     for col in ("avg_amount_60d", "close_latest", "float_mv_billion"):
-        assert col in df.columns
+        assert col in filtered.columns
+
+    assert isinstance(report, list)
+    assert any(isinstance(x, dict) and x.get("step") == "local_market_features" for x in report)
 
 
-def test_lightweight_mode_does_not_require_local_features() -> None:
+def test_universe_filter_skips_local_features_when_unavailable() -> None:
     stock_pool_cfg = {
         "st_threshold": True,
         "loss_threshold": 2,
@@ -88,55 +93,12 @@ def test_lightweight_mode_does_not_require_local_features() -> None:
     )
 
     with patch.object(spm, "_compute_local_market_features", side_effect=AssertionError("should not be called")):
-        df = spm.filter_junk_stocks(stocks, lightweight=True)
+        filtered, report = spm.filter_junk_stocks_with_report(stocks)
 
-    assert set(df["symbol"].astype(str).tolist()) == {"000001.SZ"}
+    assert isinstance(filtered, pd.DataFrame)
+    assert set(filtered["symbol"].astype(str).tolist()) == {"000001.SZ"}
 
-
-def test_get_stock_pool_does_not_mix_full_and_lightweight_modes() -> None:
-    stock_pool_cfg = {
-        "st_threshold": True,
-        "loss_threshold": 2,
-        "float_cap_threshold": 12,
-        "avg_volume_threshold": 5000,
-        "price_threshold": 1,
-        "delisting_risk": True,
-        "update_frequency": 30,
-    }
-    spm = _make_spm(stock_pool_cfg)
-
-    base = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ", "000002.SZ"],
-            "name": ["正常", "正常"],
-        }
-    )
-
-    def _fake_get_all_stocks():  # noqa: ANN001
-        return base.copy()
-
-    def _fake_filter_junk_stocks(stocks: pd.DataFrame, *, lightweight: bool = True):  # noqa: ANN001
-        if lightweight:
-            out = stocks.copy()
-            out["mode"] = "light"
-            return out.loc[:, ["symbol", "mode"]]
-        out = stocks.copy()
-        out["mode"] = "full"
-        out["float_mv_billion"] = 20.0
-        return out.loc[:, ["symbol", "mode", "float_mv_billion"]]
-
-    with patch.object(spm, "get_all_stocks", side_effect=_fake_get_all_stocks), patch.object(
-        spm,
-        "filter_junk_stocks",
-        side_effect=_fake_filter_junk_stocks,
-    ):
-        df_full = spm.get_stock_pool(lightweight=False)
-        assert set(df_full["mode"].tolist()) == {"full"}
-        assert "float_mv_billion" in df_full.columns
-
-        df_light = spm.get_stock_pool(lightweight=True)
-        assert set(df_light["mode"].tolist()) == {"light"}
-        assert "float_mv_billion" not in df_light.columns
-
-        df_full_2 = spm.get_stock_pool(lightweight=False)
-        assert set(df_full_2["mode"].tolist()) == {"full"}
+    assert isinstance(report, list)
+    lm = [x for x in report if isinstance(x, dict) and x.get("step") == "local_market_features"]
+    assert lm, "report should include local_market_features step"
+    assert any((not bool(x.get("executed"))) or x.get("skip_reason") or x.get("error") for x in lm)

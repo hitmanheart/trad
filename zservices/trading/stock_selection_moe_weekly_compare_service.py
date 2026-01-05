@@ -711,28 +711,18 @@ def _run_selection(*, as_of_date: str, trader_type: str, mode: str, trace_id: st
     except Exception as exc:  # pragma: no cover
         return {"success": False, "error": f"import_error:{exc}", "selected_symbols": []}
 
-    # SSOT universe（完整模式优先）
+    # SSOT universe
     symbol_service = UnifiedSymbolService()
     if hasattr(symbol_service, "is_initialized") and not symbol_service.is_initialized:
         symbol_service.initialize()
 
-    cfg_full = SymbolServiceConfig(
+    cfg = SymbolServiceConfig(
         source=SymbolSource.STOCK_POOL_MANAGER,
         filter_st_stocks=True,
-        lightweight_mode=False,
         config_manager=None,
     )
-    res = symbol_service.get_stock_symbols(cfg_full)
+    res = symbol_service.get_stock_symbols(cfg)
     universe = list(res.symbols or [])
-    if not universe:
-        cfg_light = SymbolServiceConfig(
-            source=SymbolSource.STOCK_POOL_MANAGER,
-            filter_st_stocks=True,
-            lightweight_mode=True,
-            config_manager=None,
-        )
-        res = symbol_service.get_stock_symbols(cfg_light)
-        universe = list(res.symbols or [])
 
     if not universe:
         return {"success": False, "error": "empty_universe", "selected_symbols": []}
@@ -748,7 +738,7 @@ def _run_selection(*, as_of_date: str, trader_type: str, mode: str, trace_id: st
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not spm.is_initialized:
             spm.initialize()
-        stock_pool = spm.get_stock_pool(lightweight=False)
+        stock_pool = spm.get_stock_pool()
 
         req_cg = CandidateGenerationRequest(
             as_of_date=str(as_of_date),

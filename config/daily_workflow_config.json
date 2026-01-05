@@ -82,7 +82,6 @@
   ],
   "task_execution_config": {
     "stock_pool_update": {
-      "use_lightweight_mode": false,
       "min_stock_count": 2000,
       "alert_if_below": 1500
     },

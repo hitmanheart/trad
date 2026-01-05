@@ -33,7 +33,7 @@ def get_stock_symbols_for_download() -> list[str]:
             spm.initialize()
             _module_logger.info(f"✅ 初始化完成，data_loader = {spm.data_loader}")
 
-        stock_pool = spm.get_stock_pool(lightweight=True)
+        stock_pool = spm.get_stock_pool()
         _module_logger.info(
             f"✅ 获取股票池，行数 = {len(stock_pool) if stock_pool is not None else 0}"
         )

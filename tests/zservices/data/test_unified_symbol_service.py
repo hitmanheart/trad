@@ -25,7 +25,6 @@ class TestUnifiedSymbolService:
         self.config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,  # Default filter ST stocks
-            lightweight_mode=True,
             config_manager=self.mock_config_manager
         )
         self.service = UnifiedSymbolService(manager_name="test_symbol_service", config=self.config.__dict__)
@@ -50,8 +49,8 @@ class TestUnifiedSymbolService:
         assert isinstance(result, SymbolResult)
         assert result.symbol_type == SymbolType.STOCK
         assert len(result.symbols) == 3  # ST stocks filtered
-        assert 'ST0004' not in result.symbols
-        assert '000001' in result.symbols
+        assert 'ST0004.SZ' not in result.symbols
+        assert '000001.SZ' in result.symbols
 
     @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
     def test_get_stock_symbols_include_st(self, mock_factory):
@@ -60,7 +59,6 @@ class TestUnifiedSymbolService:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,  # Don't filter ST stocks
-            lightweight_mode=True,
             config_manager=self.mock_config_manager
         )
 
@@ -79,7 +77,7 @@ class TestUnifiedSymbolService:
         # Verify result
         assert isinstance(result, SymbolResult)
         assert len(result.symbols) == 2
-        assert 'ST0002' in result.symbols
+        assert 'ST0002.SZ' in result.symbols
 
     @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
     def test_get_stock_symbols_empty_data(self, mock_factory):
@@ -102,7 +100,6 @@ class TestUnifiedSymbolService:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,
-            lightweight_mode=False,
             config_manager=self.mock_config_manager
         )
 
@@ -176,7 +173,6 @@ class TestUnifiedSymbolService:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,
-            lightweight_mode=False,
             config_manager=self.mock_config_manager
         )
 
@@ -259,7 +255,6 @@ class TestUnifiedSymbolService:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,
-            lightweight_mode=True,
             config_manager=self.mock_config_manager
         )
 
@@ -270,49 +265,6 @@ class TestUnifiedSymbolService:
             # If no real data source, test method existence is sufficient
             assert hasattr(self.service, '_filter_st_stocks')
 
-    def test_lightweight_vs_full_mode(self):
-        """Test difference between lightweight and full mode"""
-        # Lightweight mode configuration
-        lightweight_config = SymbolServiceConfig(
-            source=SymbolSource.STOCK_POOL_MANAGER,
-            filter_st_stocks=True,
-            lightweight_mode=True,
-            config_manager=self.mock_config_manager
-        )
-
-        # Lightweight mode
-        with patch.object(self.service, 'get_stock_symbols') as mock_get_symbols:
-            mock_get_symbols.return_value = SymbolResult(
-                symbol_type=SymbolType.STOCK,
-                symbols=['000001', '000002'],
-                source=SymbolSource.STOCK_POOL_MANAGER,
-                metadata={'mode': 'lightweight'}
-            )
-
-            lightweight_result = self.service.get_stock_symbols(lightweight_config)
-
-        # Full mode
-        full_config = SymbolServiceConfig(
-            source=SymbolSource.STOCK_POOL_MANAGER,
-            filter_st_stocks=True,
-            lightweight_mode=False,
-            config_manager=self.mock_config_manager
-        )
-
-        with patch.object(self.service, 'get_stock_symbols') as mock_get_symbols:
-            mock_get_symbols.return_value = SymbolResult(
-                symbol_type=SymbolType.STOCK,
-                symbols=['000001', '000002'],
-                source=SymbolSource.STOCK_POOL_MANAGER,
-                metadata={'mode': 'full'}
-            )
-
-            full_result = self.service.get_stock_symbols(full_config)
-
-        # Verify both modes work
-        assert lightweight_result is not None
-        assert full_result is not None
-
     def test_boundary_cases(self):
         """Test boundary cases"""
         # Test empty configuration
@@ -320,7 +272,6 @@ class TestUnifiedSymbolService:
             empty_config = SymbolServiceConfig(
                 source=SymbolSource.STOCK_POOL_MANAGER,
                 filter_st_stocks=True,
-                lightweight_mode=True,
                 config_manager=None
             )
             result = self.service.get_stock_symbols(empty_config)

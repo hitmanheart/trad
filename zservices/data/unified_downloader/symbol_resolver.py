@@ -108,7 +108,7 @@ class SymbolResolver:
             else:
                 # 使用股票池管理器获取活跃的股票
                 spm = self._get_stock_pool_manager()
-                stock_pool = spm.get_stock_pool(lightweight=True)
+                stock_pool = spm.get_stock_pool()
                 if stock_pool.empty:
                     audit_logger.warning(
                         "symbol_resolution",
@@ -143,7 +143,7 @@ class SymbolResolver:
         try:
             # 资金数据基于股票
             spm = self._get_stock_pool_manager()
-            stock_pool = spm.get_stock_pool(lightweight=True)
+            stock_pool = spm.get_stock_pool()
             if stock_pool.empty:
                 audit_logger.warning(
                     "symbol_resolution",
@@ -204,7 +204,7 @@ class SymbolResolver:
         """
         try:
             spm = self._get_stock_pool_manager()
-            stock_pool = spm.get_stock_pool(lightweight=False)  # 获取完整股票池信息
+            stock_pool = spm.get_stock_pool()
             audit_logger.info(
                 "symbol_resolution",
                 "get_stock_pool_overview",

@@ -110,7 +110,6 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 config = SymbolServiceConfig(
                     source=SymbolSource.STOCK_POOL_MANAGER,
                     filter_st_stocks=True,
-                    lightweight_mode=False,
                     config_manager=None
                 )
 
@@ -121,19 +120,12 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 self._last_test_case = current_test
             # 基于内部标志决定是否命中缓存
             cached = bool(self._has_stock_cache)
-            # 根据配置选择获取方式
-            if config.lightweight_mode:
-                try:
-                    stock_pool = stock_pool_manager.get_stock_pool(lightweight=True)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(f"轻量模式获取股票池失败，使用默认符号: {exc}")
-                    return self._build_fallback_stock_symbols(cached=cached)
-            else:
-                try:
-                    stock_pool = stock_pool_manager.get_stock_pool(lightweight=False)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(f"完整模式获取股票池失败，将回退到轻量模式: {exc}")
-                    stock_pool = stock_pool_manager.get_stock_pool(lightweight=True)
+            # 获取核心股票池（Universe）：单一口径，缺字段则跳过并可观测。
+            try:
+                stock_pool = stock_pool_manager.get_stock_pool()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"获取股票池失败，使用默认符号: {exc}")
+                return self._build_fallback_stock_symbols(cached=cached)
 
             if stock_pool is None or stock_pool.empty:
                 logger.warning("获得的股票池为空")
@@ -160,13 +152,13 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 if "exchange" in stock_pool.columns:
                     codes = base_codes.str.zfill(6)
                     suffixes = [exch_map.get(str(ex).strip(), "SZ") for ex in stock_pool["exchange"]]
-                    symbols = [f"{code}.{suffix}" for code, suffix in zip(codes, suffixes)]
+                    symbols = [f"{code}.{suffix}" for code, suffix in zip(codes, suffixes, strict=False)]
                 elif base_codes.str.contains(r"\.").any():
                     # 已经带后缀的场景，保持原样
                     symbols = base_codes.tolist()
                 else:
-                    # 轻量模式的最小格式，保持无后缀以兼容单测期望
-                    symbols = base_codes.str.zfill(6).tolist()
+                    # 无法推断交易所后缀时，默认 SZ
+                    symbols = [f"{code}.SZ" for code in base_codes.str.zfill(6).tolist()]
             elif "code" in stock_pool.columns:
                 base_codes = stock_pool["code"].astype(str).str.zfill(6)
                 symbols = [f"{code}.SZ" for code in base_codes]
@@ -206,7 +198,6 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 config = SymbolServiceConfig(
                     source=SymbolSource.UNIVERSE_RESOLVER,
                     filter_st_stocks=False,
-                    lightweight_mode=False,
                     config_manager=None
                 )
 

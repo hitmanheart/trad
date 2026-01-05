@@ -198,7 +198,6 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
 
             _ = use_full_market  # reserved for backward-compatible call sites
             config = SymbolServiceConfig(
-                lightweight_mode=True,
                 filter_st_stocks=True,
                 config_manager=self.config_manager,
             )

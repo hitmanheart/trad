@@ -197,8 +197,7 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("🎯 选股链路摘要（运行态事实）")
         st.caption("说明：仅展示 runtime_data 落盘事实；缺失则空态，不猜测。")
 
-        meta_full = _try_read_json_dict(Path("runtime_data") / "stock_pool_full_last.json") or {}
-        meta_light = _try_read_json_dict(Path("runtime_data") / "stock_pool_lightweight_last.json") or {}
+        meta_universe = _try_read_json_dict(Path("runtime_data") / "stock_pool_last.json") or {}
         compare_last = (
             _try_read_json_dict(Path("runtime_data") / "stock_selection_moe_weekly_compare_last.json") or {}
         )
@@ -222,16 +221,12 @@ class SystemOverviewPage(ZBasePage):
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            st.metric("Universe(full) 最近规模", str(int(meta_full.get("stock_count") or 0)) if meta_full else "N/A")
-            if meta_full.get("generated_at"):
-                st.caption(f"generated_at: `{meta_full.get('generated_at')}`")
+            st.metric("Universe 最近规模", str(int(meta_universe.get("stock_count") or 0)) if meta_universe else "N/A")
+            if meta_universe.get("generated_at"):
+                st.caption(f"generated_at: `{meta_universe.get('generated_at')}`")
         with c2:
-            st.metric(
-                "Universe(light) 最近规模",
-                str(int(meta_light.get("stock_count") or 0)) if meta_light else "N/A",
-            )
-            if meta_light.get("generated_at"):
-                st.caption(f"generated_at: `{meta_light.get('generated_at')}`")
+            snap = str(meta_universe.get("local_stock_daily_snapshot_yyyymmdd") or "N/A") if meta_universe else "N/A"
+            st.metric("Universe 快照日", snap)
         with c3:
             rec = compare_last.get("recommendation") if isinstance(compare_last.get("recommendation"), dict) else {}
             st.metric("MoE 周对照决策", str(rec.get("decision") or "N/A"))

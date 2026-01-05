@@ -69,7 +69,7 @@ def get_target_symbols():
         if not spm.is_initialized:
             spm.initialize()
 
-        stock_pool = spm.get_stock_pool(lightweight=True)
+        stock_pool = spm.get_stock_pool()
         stock_symbols = stock_pool["symbol"].tolist() if not stock_pool.empty else []
         logger.info(f"✅ 获取股票列表成功: {len(stock_symbols)} 只")
 

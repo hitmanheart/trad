@@ -34,7 +34,6 @@ class TestUnifiedSymbolIntegration:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,
-            lightweight_mode=True,
             config_manager=self.config_manager,
         )
 
@@ -71,7 +70,6 @@ class TestUnifiedSymbolIntegration:
         config = SymbolServiceConfig(
             source=SymbolSource.UNIVERSE_RESOLVER,
             filter_st_stocks=False,
-            lightweight_mode=True,
             config_manager=self.config_manager,
         )
 
@@ -97,7 +95,6 @@ class TestUnifiedSymbolIntegration:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,
-            lightweight_mode=True,
             config_manager=self.config_manager,
         )
 
@@ -184,7 +181,6 @@ class TestUnifiedSymbolIntegration:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,
-            lightweight_mode=True,
             config_manager=self.config_manager,
         )
 
@@ -216,7 +212,6 @@ class TestUnifiedSymbolIntegration:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,
-            lightweight_mode=True,
             config_manager=self.config_manager,
         )
 
@@ -240,7 +235,6 @@ class TestUnifiedSymbolIntegration:
         invalid_config = SymbolServiceConfig(
             source="invalid_source",  # Invalid source
             filter_st_stocks=False,
-            lightweight_mode=True,
             config_manager=self.config_manager,
         )
 
@@ -259,7 +253,6 @@ class TestUnifiedSymbolIntegration:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,
-            lightweight_mode=True,
             config_manager=self.config_manager,
         )
 
@@ -284,19 +277,16 @@ class TestUnifiedSymbolIntegration:
             SymbolServiceConfig(
                 source=SymbolSource.STOCK_POOL_MANAGER,
                 filter_st_stocks=True,
-                lightweight_mode=True,
                 config_manager=self.config_manager,
             ),
             SymbolServiceConfig(
                 source=SymbolSource.UNIVERSE_RESOLVER,
                 filter_st_stocks=False,
-                lightweight_mode=False,
                 config_manager=self.config_manager,
             ),
             SymbolServiceConfig(
                 source=SymbolSource.STOCK_POOL_MANAGER,
                 filter_st_stocks=True,
-                lightweight_mode=False,
                 config_manager=self.config_manager,
             ),
         ]

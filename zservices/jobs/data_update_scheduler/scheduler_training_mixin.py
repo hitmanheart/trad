@@ -48,10 +48,8 @@ class DataUpdateSchedulerTrainingMixin:
             if not spm.is_initialized:
                 spm.initialize()
 
-            # 获取股票池：尊重配置/任务元数据（默认轻量；daily_workflow_config.json 可设为 False）
-            use_lightweight_mode = bool(task.metadata.get("use_lightweight_mode", True))
-            stock_pool = spm.get_stock_pool(lightweight=use_lightweight_mode)
-            task.metadata["stock_pool_lightweight_mode"] = bool(use_lightweight_mode)
+            # 获取核心股票池（Universe）：单一口径，缺字段则跳过并可观测。
+            stock_pool = spm.get_stock_pool()
 
             if stock_pool is None or stock_pool.empty:
                 task.error_message = "股票池为空"

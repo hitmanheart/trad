@@ -32,7 +32,6 @@ class SymbolServiceConfig:
 
     source: SymbolSource = SymbolSource.STOCK_POOL_MANAGER  # 数据源
     filter_st_stocks: bool = False  # 是否过滤ST股票
-    lightweight_mode: bool = True  # 是否使用轻量级模式
     config_manager: Any = None  # 配置管理器实例
 
 

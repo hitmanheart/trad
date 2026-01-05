@@ -580,7 +580,19 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
 
                         keep = [
                             c
-                            for c in ["symbol", "name", "area", "industry", "list_date", "market", "exchange"]
+                            for c in [
+                                "ts_code",
+                                "symbol",
+                                "name",
+                                "area",
+                                "industry",
+                                "list_date",
+                                "market",
+                                "exchange",
+                                "list_status",
+                                "delist_date",
+                                "is_hs",
+                            ]
                             if c in df.columns
                         ]
                         if keep and "symbol" in keep:
@@ -593,7 +605,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             return pd.DataFrame()
 
         max_attempts = self.rate_limit_retry_count
-        fields = "ts_code,symbol,name,area,industry,list_date,market,exchange"
+        fields = "ts_code,symbol,name,area,industry,list_date,market,exchange,list_status,delist_date,is_hs"
 
         for attempt in range(max_attempts):
             try:
@@ -621,11 +633,27 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                         "list_date": "list_date",
                         "market": "market",
                         "exchange": "exchange",
+                        "list_status": "list_status",
+                        "delist_date": "delist_date",
+                        "is_hs": "is_hs",
                     },
                 )
 
                 # 只保留需要的列
-                df = df[["symbol", "name", "area", "industry", "list_date", "market", "exchange"]]
+                keep_cols = [
+                    "ts_code",
+                    "symbol",
+                    "name",
+                    "area",
+                    "industry",
+                    "list_date",
+                    "market",
+                    "exchange",
+                    "list_status",
+                    "delist_date",
+                    "is_hs",
+                ]
+                df = df[[c for c in keep_cols if c in df.columns]]
 
                 logger.info(f"Successfully fetched {len(df)} stocks basic info from Tushare")
                 return df

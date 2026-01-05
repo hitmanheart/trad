@@ -97,7 +97,7 @@ class UniverseResolver:
             if hasattr(self.stock_pool_manager, "get_all_stocks_full"):
                 stock_pool = self.stock_pool_manager.get_all_stocks_full()
             else:
-                stock_pool = self.stock_pool_manager.get_stock_pool(lightweight=True)
+                stock_pool = self.stock_pool_manager.get_stock_pool()
 
             if stock_pool is None or stock_pool.empty:
                 logger.warning("获取到的股票池为空")

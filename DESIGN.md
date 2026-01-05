@@ -181,7 +181,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 11.3 选股（CandidatePool）数据覆盖与降级规则（强约束）
 
-目标：确保 full 模式不会因“本地 SSOT 字段缺失”而产空，且禁止造假数据。
+目标：确保选股链路不会因“本地 SSOT 字段缺失”而产空，且禁止造假数据。
 
 - 约束（必须）
   - StockSelector 的基本面筛选不得硬依赖“财报成长/健康”等字段，除非该口径已落盘为本地 SSOT 并可离线读取。
@@ -191,8 +191,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 禁止生成随机/假字段作为兜底；
     - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
   - 概念边界（必须，避免脑裂）：
-    - `StockPoolManager` 的 full 模式 = Universe 垃圾股过滤（字段少、可本地稳定覆盖），其结果与诊断以 `runtime_data/stock_pool_full_last.json` 为准；
-    - `StockSelector` 的 full 模式 = 在 Universe 内做候选评分/排序（可更丰富，但必须遵守本节的 SSOT 覆盖/降级规则）。
+    - `StockPoolManager` = Universe 垃圾股过滤（字段少、可本地稳定覆盖），其结果与诊断以 `runtime_data/stock_pool_last.json` 为准；
+    - `StockSelector` = 在 Universe 内做候选评分/排序（可更丰富，但必须遵守本节的 SSOT 覆盖/降级规则）。
 
 12\. 架构契约（Import Linter）
 

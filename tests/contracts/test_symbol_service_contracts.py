@@ -35,20 +35,17 @@ class TestSymbolServiceContracts:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,
-            lightweight_mode=False,
             config_manager=None,
         )
 
         # 验证字段存在
         assert hasattr(config, "source")
         assert hasattr(config, "filter_st_stocks")
-        assert hasattr(config, "lightweight_mode")
         assert hasattr(config, "config_manager")
 
         # 验证字段值
         assert config.source == SymbolSource.STOCK_POOL_MANAGER
         assert config.filter_st_stocks is True
-        assert config.lightweight_mode is False
         assert config.config_manager is None
 
     def test_symbol_result_fields(self):
@@ -109,13 +106,11 @@ class TestSymbolServiceContracts:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,
-            lightweight_mode=True,
             config_manager=Mock(),
         )
 
         assert config.source == SymbolSource.STOCK_POOL_MANAGER
         assert config.filter_st_stocks is False
-        assert config.lightweight_mode is True
         assert config.config_manager is not None
 
     def test_error_handling_contracts(self):
