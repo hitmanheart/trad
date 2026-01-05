@@ -190,6 +190,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 允许复用本地行情 date snapshot 派生特征（avg_amount_60d/return_20d/volatility_20d/close_latest）；
     - 禁止生成随机/假字段作为兜底；
     - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
+  - 概念边界（必须，避免脑裂）：
+    - `StockPoolManager` 的 full 模式 = Universe 垃圾股过滤（字段少、可本地稳定覆盖），其结果与诊断以 `runtime_data/stock_pool_full_last.json` 为准；
+    - `StockSelector` 的 full 模式 = 在 Universe 内做候选评分/排序（可更丰富，但必须遵守本节的 SSOT 覆盖/降级规则）。
 
 12\. 架构契约（Import Linter）
 

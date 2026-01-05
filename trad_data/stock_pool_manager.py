@@ -308,7 +308,13 @@ class StockPoolManager(UnifiedBaseManager):
     def _is_test_env(self) -> bool:
         return bool(os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("UNITTEST_RUNNING"))
 
-    def _persist_last_built_stock_pool_meta(self, *, lightweight: bool, stock_pool: pd.DataFrame) -> None:
+    def _persist_last_built_stock_pool_meta(
+        self,
+        *,
+        lightweight: bool,
+        stock_pool: pd.DataFrame,
+        filter_report: list[dict[str, Any]] | None = None,
+    ) -> None:
         """落盘“最近一次生成的股票池”元数据，供 Web 只读展示。
 
         注意：
@@ -344,6 +350,30 @@ class StockPoolManager(UnifiedBaseManager):
                 "stock_count": int(len(stock_pool)) if isinstance(stock_pool, pd.DataFrame) else 0,
                 "config": cfg_view,
             }
+
+            # 可读摘要：明确哪些过滤步骤真正生效、哪些因缺字段/离线策略而跳过。
+            if filter_report:
+                removed_counts: dict[str, int] = {}
+                skipped: dict[str, str] = {}
+                for step in filter_report:
+                    step_name = str(step.get("step") or "")
+                    if not step_name:
+                        continue
+                    if bool(step.get("executed")):
+                        removed_counts[step_name] = int(step.get("removed_count") or 0)
+                    elif bool(step.get("enabled")) and str(step.get("skip_reason") or ""):
+                        skipped[step_name] = str(step.get("skip_reason") or "")
+                if removed_counts:
+                    meta["filter_removed_counts"] = removed_counts
+                if skipped:
+                    meta["filter_skipped"] = skipped
+
+                for step in filter_report:
+                    if str(step.get("step") or "") == "local_market_features":
+                        details = step.get("details") or {}
+                        if isinstance(details, dict) and details.get("coverage_ratio"):
+                            meta["local_feature_coverage_ratio"] = details.get("coverage_ratio")
+                        break
 
             # full 模式附加“本地快照来源”信息，便于解释为何某天过滤生效/不生效。
             if not lightweight:
@@ -558,6 +588,10 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.warning("没有股票数据可供筛选")
             return pd.DataFrame()
 
+        # 单一实现：统一复用带报告版本，避免“普通版/报告版”规则漂移导致脑裂。
+        filtered, _report = self.filter_junk_stocks_with_report(stocks, lightweight=lightweight)
+        return filtered
+
         mode_desc = "轻量级" if lightweight else "完整"
         self.logger.info(f"开始{mode_desc}筛选垃圾股，初始股票数量: {len(stocks)}")
         filtered_stocks = stocks.copy()
@@ -700,6 +734,7 @@ class StockPoolManager(UnifiedBaseManager):
                             zip(
                                 latest_prices["symbol"].astype(str).tolist(),
                                 latest_prices["close_latest"].tolist(),
+                                strict=False,
                             )
                         )
                         filtered_stocks = filtered_stocks.copy()
@@ -733,7 +768,7 @@ class StockPoolManager(UnifiedBaseManager):
         说明：
         - 该方法不改变既有业务行为，仅用于解释“完整模式为何与轻量模式一致”等问题；
         - 报告包含：是否启用、是否执行、执行前后数量变化、跳过原因/依赖能力等；
-        - 完整模式默认使用本地快照派生字段；仅在本地缺失时才会回退到 data_loader。
+        - 完整模式默认使用本地快照派生字段；本方法不触发外部请求，缺失则跳过并在报告中记录原因。
         """
         report: list[dict[str, Any]] = []
 
@@ -908,7 +943,7 @@ class StockPoolManager(UnifiedBaseManager):
         details = {"float_cap_threshold_yi": float(float_cap_threshold)}
         error = ""
         depends_on = ["local_share_capital_snapshot"]
-        has_method = bool(getattr(self.data_loader, "get_market_cap", None)) if self.data_loader else False
+        # 离线优先：不允许在完整模式里为了过滤而触发外部请求（避免隐式走网络）。
         if not enabled:
             skip_reason = "disabled by config (float_cap_threshold<=0)"
         elif lightweight:
@@ -921,33 +956,8 @@ class StockPoolManager(UnifiedBaseManager):
                 details["used_column"] = "float_mv_billion"
             except Exception as e:  # noqa: BLE001
                 error = str(e)
-        elif not self.data_loader:
-            skip_reason = "data_loader is None"
-        elif not has_method:
-            skip_reason = "data_loader missing get_market_cap"
         else:
-            depends_on = ["data_loader.get_market_cap"]
-            executed = True
-            try:
-                market_cap_data = self.data_loader.get_market_cap(list(filtered_stocks["symbol"]))
-                if market_cap_data is None or market_cap_data.empty:
-                    details["market_cap_empty"] = True
-                else:
-                    details["market_cap_empty"] = False
-                    if "circ_mv" in market_cap_data.columns:
-                        market_cap_data = market_cap_data.copy()
-                        market_cap_data["circ_mv"] = market_cap_data["circ_mv"] / 10000
-                        valid_stocks = market_cap_data[
-                            market_cap_data["circ_mv"] >= float_cap_threshold
-                        ]["symbol"].astype(str).tolist()
-                        filtered_stocks = filtered_stocks[
-                            filtered_stocks["symbol"].astype(str).isin(valid_stocks)
-                        ]
-                        self.logger.info(f"排除小市值股票后: {len(filtered_stocks)}")
-                    else:
-                        skip_reason = "market_cap_data missing 'circ_mv' column"
-            except Exception as e:  # noqa: BLE001
-                error = str(e)
+            skip_reason = "missing local feature column 'float_mv_billion'"
         _add_step(
             step="float_cap_filter",
             enabled=enabled,
@@ -969,7 +979,7 @@ class StockPoolManager(UnifiedBaseManager):
         details = {"avg_volume_threshold_wan": float(avg_volume_threshold)}
         error = ""
         depends_on = ["local_stock_daily_snapshot"]
-        has_method = bool(getattr(self.data_loader, "get_daily_data", None)) if self.data_loader else False
+        # 离线优先：不允许为了过滤而逐 symbol 触发外部请求（避免隐式走网络）。
         if not enabled:
             skip_reason = "disabled by config (avg_volume_threshold<=0)"
         elif lightweight:
@@ -982,42 +992,8 @@ class StockPoolManager(UnifiedBaseManager):
                 details["used_column"] = "avg_amount_60d"
             except Exception as e:  # noqa: BLE001
                 error = str(e)
-        elif not self.data_loader:
-            skip_reason = "data_loader is None"
-        elif not has_method:
-            skip_reason = "data_loader missing get_daily_data"
         else:
-            depends_on = ["data_loader.get_daily_data(amount)"]
-            executed = True
-            low_volume_stocks: list[str] = []
-            checked = 0
-            errors = 0
-            end_date = datetime.now().strftime("%Y%m%d")
-            start_date = (datetime.now() - timedelta(days=60)).strftime("%Y%m%d")
-            for symbol in filtered_stocks["symbol"]:
-                checked += 1
-                try:
-                    daily_data = self.data_loader.get_daily_data(symbol, start_date, end_date)
-                    if (
-                        daily_data is not None
-                        and not daily_data.empty
-                        and "amount" in daily_data.columns
-                        and float(daily_data["amount"].mean()) < avg_volume_threshold
-                    ):
-                        low_volume_stocks.append(symbol)
-                except Exception as e:  # noqa: BLE001
-                    errors += 1
-                    self.logger.error(f"计算股票{symbol}日均成交额失败: {e}")
-            details.update(
-                {
-                    "checked_symbols": int(checked),
-                    "low_volume_symbols": int(len(low_volume_stocks)),
-                    "errors": int(errors),
-                    "window_days": 60,
-                }
-            )
-            filtered_stocks = filtered_stocks[~filtered_stocks["symbol"].isin(low_volume_stocks)]
-            self.logger.info(f"排除低成交额股票后: {len(filtered_stocks)}")
+            skip_reason = "missing local feature column 'avg_amount_60d'"
         _add_step(
             step="avg_amount_filter",
             enabled=enabled,
@@ -1039,7 +1015,7 @@ class StockPoolManager(UnifiedBaseManager):
         details = {"price_threshold_yuan": float(price_threshold)}
         error = ""
         depends_on = ["local_stock_daily_snapshot"]
-        has_method = bool(getattr(self.data_loader, "get_latest_prices", None)) if self.data_loader else False
+        # 离线优先：不允许为了过滤而触发外部请求（避免隐式走网络）。
         if not enabled:
             skip_reason = "disabled by config (price_threshold<=0)"
         elif lightweight:
@@ -1052,32 +1028,8 @@ class StockPoolManager(UnifiedBaseManager):
                 details["used_column"] = "close_latest"
             except Exception as e:  # noqa: BLE001
                 error = str(e)
-        elif not self.data_loader:
-            skip_reason = "data_loader is None"
-        elif not has_method:
-            skip_reason = "data_loader missing get_latest_prices"
         else:
-            depends_on = ["data_loader.get_latest_prices(close)"]
-            executed = True
-            try:
-                latest_prices = self.data_loader.get_latest_prices(list(filtered_stocks["symbol"]))
-                if latest_prices is None or latest_prices.empty:
-                    details["latest_prices_empty"] = True
-                else:
-                    details["latest_prices_empty"] = False
-                    if "close" in latest_prices.columns:
-                        low_price_stocks = latest_prices[latest_prices["close"] < price_threshold][
-                            "symbol"
-                        ].astype(str).tolist()
-                        filtered_stocks = filtered_stocks[
-                            ~filtered_stocks["symbol"].astype(str).isin(low_price_stocks)
-                        ]
-                        details["low_price_symbols"] = int(len(low_price_stocks))
-                        self.logger.info(f"排除低价股后: {len(filtered_stocks)}")
-                    else:
-                        skip_reason = "latest_prices missing 'close' column"
-            except Exception as e:  # noqa: BLE001
-                error = str(e)
+            skip_reason = "missing local feature column 'close_latest'"
         _add_step(
             step="price_filter",
             enabled=enabled,
@@ -1161,13 +1113,20 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.error("无法获取股票基本信息，股票池构建失败")
             return pd.DataFrame()
 
-        self.stock_pool = self.filter_junk_stocks(all_stocks, lightweight=lightweight)
+        self.stock_pool, filter_report = self.filter_junk_stocks_with_report(
+            all_stocks,
+            lightweight=lightweight,
+        )
         mode_key = self._mode_key(lightweight=lightweight)
         self._stock_pool_by_mode[mode_key] = self.stock_pool
         self._last_update_date_by_mode[mode_key] = datetime.now().strftime("%Y-%m-%d")
 
         # 运行态元数据：记录“最近一次生成”的结果规模与时间，供 Web 只读展示。
-        self._persist_last_built_stock_pool_meta(lightweight=lightweight, stock_pool=self.stock_pool)
+        self._persist_last_built_stock_pool_meta(
+            lightweight=lightweight,
+            stock_pool=self.stock_pool,
+            filter_report=filter_report,
+        )
 
         # 缓存股票池（区分轻量级和完整模式）
         if self.cache:

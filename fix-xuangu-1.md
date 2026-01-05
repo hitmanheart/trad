@@ -50,6 +50,22 @@
   - `strategies/stock_selector_moe.py` 的 stable/trend/explorer 路径依赖 `FundamentalAnalyzer.comprehensive_analysis` 的成长/盈利/健康等维度。
   - 但当前本地 SSOT 仅有 `daily_basic` 日频快照：`trad_data/unified/raw/stock/fundamental/daily/{YYYYMMDD}_fundamental.csv`，只覆盖估值/市值/股息等子集。
   - `FundamentalAnalyzer` 综合分析链路中静态引用的关键字段合计 **25 个**；`daily_basic` 原始快照仅直接覆盖其中 **2 个（pe/pb）**，其余 **23 个缺失**（如 `roe/debt_ratio/current_ratio/cash_ratio/revenue_growth/profit_growth/...`）。
+- 澄清（避免误读“25 个字段”）：
+  - 你印象里的“完整模式过滤字段 5–8 个”指的是 **Universe 的垃圾股过滤（`trad_data.stock_pool_manager.StockPoolManager` full 模式）**，不是 `FundamentalAnalyzer.comprehensive_analysis` 的财报综合分析字段。
+  - 这两条链路的职责不同：
+    - Universe（StockPoolManager）：只负责“过滤明显不可交易/风险票”，字段应当少且本地稳定覆盖；
+    - StockSelector：在 Universe 内给不同 trader 做候选评分/排序，可能需要更丰富的数据（但仍必须遵守本地 SSOT 覆盖与降级规则）。
+  - Universe(full) 的真实生效维度可直接看运行态事实：`runtime_data/stock_pool_full_last.json` 的 `filter_removed_counts/filter_skipped/local_feature_coverage_ratio`。
+- Universe(full) 的字段清单（当前真实可用，离线）：
+  - `st_filter`：来自 `stock_basic` 的 `name`（或 `is_st`），用于过滤 `ST/*ST`。
+  - `local_market_features`（派生）：来自本地 date snapshot
+    - `stock_daily/daily/<YYYYMMDD>_stock_daily.csv`：`close/amount`
+    - `share_capital/daily/<YYYYMMDD>_share_capital.csv`：`float_market_value`
+  - `float_cap_filter`：使用派生字段 `float_mv_billion`（`float_market_value / 10000`，单位：亿元）。
+  - `avg_amount_filter`：使用派生字段 `avg_amount_60d`（近 60 个交易日 `amount` 均值；窗口由 `_compute_local_market_features(window_trade_days)` 控制）。
+  - `price_filter`：使用派生字段 `close_latest`（最近交易日收盘价）。
+  - `loss_filter`：当前无本地财报 SSOT，按离线策略跳过（见 `filter_skipped.loss_filter`）。
+  - `delisting_risk_filter`：当前 `stock_basic_20260104.csv` 缺 `delist_date`，按离线策略跳过（见 `filter_skipped.delisting_risk_filter`）。
 - 修复策略（降级方案 B，禁止造假）：
   - 在 `StockSelector._fundamental_filter(...)` 增加 `daily_basic` 分支：当未注入 `tushare_loader` 时，以本地 `daily_basic` 快照构造“可解释的简化评分/评级”，并显式标记 `data_mode=daily_basic`。
   - stable/trend/opportunistic 三条规则链路在 `daily_basic` 模式下取消对“成长/健康”字段的硬门槛，改用：
