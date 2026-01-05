@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -27,6 +28,36 @@ from share.types import TradingActionType
 from zui.base import ZBasePage
 
 logger = logging.getLogger(__name__)
+
+_EXPECTED_TRADER_TYPES: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
+    """读取最近一次 stock_selection_by_trader 的落盘事实（只读）。"""
+    root = Path("runtime_data") / "stock_selection_history"
+    if not root.exists():
+        return None
+    files = sorted([p for p in root.glob("*_stock_selection_by_trader.json") if p.is_file()])
+    if not files:
+        return None
+    latest = files[-1]
+    obj = _try_read_json_dict(latest)
+    if obj is not None:
+        obj["_snapshot_path"] = str(latest.as_posix())
+    return obj
 
 
 class TradingPlanPage(ZBasePage):
@@ -145,6 +176,9 @@ class TradingPlanPage(ZBasePage):
             st.info(f"当前时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
         st.markdown("---")
+
+        # 每日工作流选股落盘（只读事实）：展示最近一次“按 trader 的选股结果摘要”
+        self._render_latest_stock_selection_summary()
 
         # 大盘/市场环境状态（真实数据优先）
         self._render_market_overview_panel()
@@ -1133,6 +1167,9 @@ class TradingPlanPage(ZBasePage):
                             self._render_plan(plan)
 
         with tab_workflow:
+            with st.expander("🎯 最近一次每日工作流选股落盘摘要（按 trader）", expanded=False):
+                self._render_latest_stock_selection_summary()
+
             st.caption("数据来源：reports/trader_plans/YYYY-MM-DD/trading_plan_*.json（每日工作流落盘）。")
             plans = self._load_workflow_plans_index()
             if not plans:
@@ -1180,6 +1217,96 @@ class TradingPlanPage(ZBasePage):
 
             with st.expander("查看计划详情", expanded=True):
                 self._render_plan(full_plan)
+
+    def _render_latest_stock_selection_summary(self) -> None:
+        """展示“最近一次每日工作流选股落盘摘要”（只读，不触发计算）。"""
+        snapshot = _load_latest_stock_selection_snapshot()
+        st.subheader("🎯 每日工作流选股落盘摘要（最近一次）")
+        st.caption("数据来源：runtime_data/stock_selection_history/*_stock_selection_by_trader.json（只读事实）。")
+
+        if snapshot is None:
+            st.info("暂无选股落盘事实文件。")
+            return
+
+        as_of_date = snapshot.get("as_of_date")
+        generated_at = snapshot.get("generated_at")
+        trace_id = snapshot.get("trace_id")
+        snapshot_path = snapshot.get("_snapshot_path")
+
+        by_trader_raw = snapshot.get("stock_selection_by_trader")
+        by_trader: dict[str, Any] = by_trader_raw if isinstance(by_trader_raw, dict) else {}
+
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric("as_of_date", str(as_of_date) if as_of_date else "N/A")
+        with c2:
+            st.metric("generated_at", str(generated_at) if generated_at else "N/A")
+        with c3:
+            st.metric("trader 数", str(len(by_trader)) if by_trader else "0")
+        with c4:
+            total_selected = 0
+            for tt in _EXPECTED_TRADER_TYPES:
+                item = by_trader.get(tt)
+                if not isinstance(item, dict):
+                    continue
+                cnt = item.get("selection_count")
+                if isinstance(cnt, int):
+                    total_selected += cnt
+            st.metric("总选中数", str(total_selected))
+
+        if snapshot_path:
+            st.caption(f"path: `{snapshot_path}`")
+        if trace_id:
+            st.caption(f"trace_id: `{trace_id}`")
+
+        rows: list[dict[str, Any]] = []
+        for tt in _EXPECTED_TRADER_TYPES:
+            item = by_trader.get(tt)
+            if not isinstance(item, dict):
+                rows.append({"trader_type": tt, "selected_count": 0, "used_moe": False, "selection_kind": ""})
+                continue
+
+            sel = item.get("selected_symbols")
+            count = item.get("selection_count")
+            selected_count = count if isinstance(count, int) else (len(sel) if isinstance(sel, list) else 0)
+
+            diagnostics = item.get("diagnostics")
+            selection_kind = ""
+            if isinstance(diagnostics, dict):
+                selection_kind = str(diagnostics.get("selection_kind") or "")
+
+            rows.append(
+                {
+                    "trader_type": str(item.get("trader_type") or tt),
+                    "selected_count": int(selected_count),
+                    "used_moe": bool(item.get("used_moe", False)),
+                    "selection_kind": selection_kind,
+                }
+            )
+
+        cols = st.columns(4)
+        for i, row in enumerate(rows[:4]):
+            with cols[i]:
+                st.metric(label=str(row.get("trader_type") or ""), value=str(row.get("selected_count") or 0))
+                if row.get("selection_kind"):
+                    st.caption(f"kind: `{row['selection_kind']}`")
+                st.caption(f"used_moe: `{row.get('used_moe', False)}`")
+
+        if all(int(r.get("selected_count") or 0) == 0 for r in rows):
+            st.warning("本次快照中所有 trader 的选股结果均为空（可能是数据缺失/过滤过严/尚未跑通该日期数据链路）。")
+
+        with st.expander("查看摘要表格与样例（只读）", expanded=False):
+            st.table(rows)
+
+            for tt in _EXPECTED_TRADER_TYPES:
+                item = by_trader.get(tt)
+                if not isinstance(item, dict):
+                    continue
+                sel = item.get("selected_symbols")
+                if not isinstance(sel, list) or not sel:
+                    continue
+                sample = ", ".join(str(x) for x in sel[:10])
+                st.caption(f"{tt} 样例(前10): `{sample}`")
 
 
 

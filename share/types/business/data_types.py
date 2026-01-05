@@ -409,6 +409,7 @@ class DataUpdateTaskType(Enum):
     MOE_CANARY_GOVERNANCE = "moe_canary_governance"  # MoE Canary 治理评估
     CANDIDATE_GENERATION_GOVERNANCE = "candidate_generation_governance"  # 候选集治理评估/晋升
     TRADE_GATE_OFFLINE_COMPARE = "trade_gate_offline_compare"  # TradeGate 离线对照证据生成
+    TRADING_PLAN_OFFLINE_EVAL = "trading_plan_offline_eval"  # TradingPlan 离线评估证据生成
 
     # ✅ 每日工作流业务任务（2025-10-20新增）
     STOCK_POOL_UPDATE = "stock_pool_update"  # 股票池更新

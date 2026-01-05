@@ -122,7 +122,11 @@ def test_build_plan_inputs_default_merges_by_trader() -> None:
         selected_symbols_by_trader={"stable": ["A", "B"], "trend": ["B", "C"]},
     )
     assert plan_inputs is not None
-    assert plan_inputs["default"]["candidate_symbols"] == ["A", "B", "C"]
+    payload = plan_inputs["default"]
+    assert "candidate_symbols" not in payload
+    pool = payload["candidate_pool"]
+    assert pool["count"] == 3
+    assert pool["preview"] == ["A", "B", "C"]
 
 
 def test_aggregate_orders_groups_by_trader_and_action() -> None:

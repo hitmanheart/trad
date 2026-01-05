@@ -10,13 +10,40 @@ def _read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _write_stock_selection_snapshot(
+    *,
+    path: Path,
+    trader_type: str,
+    symbols: list[str],
+    scores: list[float] | None = None,
+) -> None:
+    snapshot = {
+        "stock_selection_by_trader": {
+            trader_type: {
+                "selected_symbols": list(symbols),
+                "scores": list(scores) if scores is not None else [1.0] * len(symbols),
+            }
+        }
+    }
+    path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def test_prefer_governed_output_writes_canonical_and_preserves_baseline(tmp_path: Path) -> None:
     out_dir = tmp_path / "plans"
+    snapshot_path = tmp_path / "stock_selection_snapshot.json"
+    _write_stock_selection_snapshot(
+        path=snapshot_path,
+        trader_type="stable",
+        symbols=["AAPL", "MSFT"],
+        scores=[0.9, 0.8],
+    )
     plan_inputs = {
         "stable": {
             "as_of_date": "2025-01-02",
             "trader_type": "stable",
-            "candidate_symbols": ["AAPL", "MSFT"],
+            "candidate_pool": {
+                "stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path)}
+            },
             "governance": {"cap_factor": 0.5, "grade": "B"},
         }
     }
@@ -44,16 +71,29 @@ def test_prefer_governed_output_writes_canonical_and_preserves_baseline(tmp_path
     assert canonical_obj["plan_metadata"]["governed"] is True
     assert "tp_v1_governed" in canonical_obj["plan_metadata"]["generator_id"]
     assert baseline_obj["plan_metadata"].get("governed") is None
-    assert "tp_v0" in baseline_obj["plan_metadata"]["generator_id"]
+    assert (
+        "tp_v2_team_pipeline" in baseline_obj["plan_metadata"]["generator_id"]
+    )
+    # Guard: per-trader orders are bounded by config default.
+    assert len((canonical_obj.get("trading_plan") or {}).get("orders") or []) <= 3
 
 
 def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(tmp_path: Path) -> None:
     out_dir = tmp_path / "plans"
+    snapshot_path = tmp_path / "stock_selection_snapshot.json"
+    _write_stock_selection_snapshot(
+        path=snapshot_path,
+        trader_type="stable",
+        symbols=["AAPL", "MSFT"],
+        scores=[0.9, 0.8],
+    )
     plan_inputs = {
         "stable": {
             "as_of_date": "2025-01-02",
             "trader_type": "stable",
-            "candidate_symbols": ["AAPL", "MSFT"],
+            "candidate_pool": {
+                "stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path)}
+            },
             "governance": {"cap_factor": 0.5, "grade": "B"},
         }
     }
@@ -76,4 +116,7 @@ def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(
     assert not baseline.exists()
 
     canonical_obj = _read_json(canonical)
-    assert canonical_obj["plan_metadata"]["generator_id"].endswith(":tp_v0")
+    assert (
+        "tp_v2_team_pipeline" in canonical_obj["plan_metadata"]["generator_id"]
+    )
+    assert len((canonical_obj.get("trading_plan") or {}).get("orders") or []) <= 3

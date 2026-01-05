@@ -2,24 +2,19 @@
 文件路径：zservices/jobs/data_update_scheduler/scheduler_core_mixin.py
 文件名：scheduler_core_mixin.py
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
+补充说明：数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。
 """
-
-
-"""数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
 
 
 import datetime
 import json
 import logging
-import math
 import os
 import threading
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any, TYPE_CHECKING, cast
-
-from .scheduler_config import DataUpdateSchedulerConfig
+from typing import TYPE_CHECKING, Any, cast
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -29,20 +24,9 @@ from share.tasks.task_scheduler import BaseTaskScheduler
 from share.types import TaskStatus
 from zservices.governance.service_orchestrator import ServiceOrchestrator
 
-from .context_utils import dedup_keep_order, find_completed_task_metadata
-from .defaults import (
-    DEFAULT_HISTORY_DIR,
-    DEFAULT_HISTORY_RETENTION_DAYS,
-    DEFAULT_MAX_CONCURRENT_TASKS,
-    DEFAULT_MAX_FUNDAMENTAL_SYMBOLS,
-    DEFAULT_QUEUE_CHECK_INTERVAL,
-    DEFAULT_RETRY_DELAY,
-    DEFAULT_SCHEDULE_CONFIG,
-    DEFAULT_SIGNAL_OUTPUT_DIR,
-    DEFAULT_TASK_TIMEOUT,
-    DEFAULT_TOP_N_SELECTIONS,
-)
+from .defaults import DEFAULT_HISTORY_DIR
 from .runner import enqueue_task, get_runnable_tasks, start_task_execution
+from .scheduler_config import DataUpdateSchedulerConfig
 from .scheduler_settings_service import is_daily_scheduler_enabled
 from .state_store import DataUpdateTask
 from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
@@ -134,6 +118,7 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_moe_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_moe_canary_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
     def _init_executor(self, max_workers: int):
@@ -219,6 +204,10 @@ class DataUpdateSchedulerCoreMixin:
         # CandidateGeneration 治理任务: 评估 shadow challenger 并自动晋升
         handlers[DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE] = _make_business_handler(
             self._execute_candidate_generation_governance
+        )
+        # TradingPlan 离线评估证据任务: A/B 基线对照（不改变交易行为）
+        handlers[DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL] = _make_business_handler(
+            self._execute_trading_plan_offline_eval
         )
         # TradeGate 离线对照证据任务: 生成上一个自然月的多线路对照报告（不改变交易行为）
         handlers[DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE] = _make_business_handler(
@@ -345,6 +334,7 @@ class DataUpdateSchedulerCoreMixin:
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,
             "moe_canary_governance": DataUpdateTaskType.MOE_CANARY_GOVERNANCE,
+            "trading_plan_offline_eval": DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
             "trade_gate_offline_compare": DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
         }
         task_type = job_mapping.get(job_id)
@@ -615,7 +605,11 @@ class DataUpdateSchedulerCoreMixin:
                     "stable": 20,
                     "trend": 20,
                     "opportunistic": 20,
-                    "explorer": 60,
+                    # explorer（探索面优先）：默认给更大的候选集合，供后续评估/对照/训练使用。
+                    # 注意：当前阶段 signals/plan 仍偏“可验证闭环基线”，explorer 过大集合会增大
+                    # 落盘 plans 的订单数量与可读性负担；后续可在“整体业务流程”中把 explorer
+                    # 产物与“执行候选”解耦（不在此处做跨层改造）。
+                    "explorer": 200,
                 },
                 # 候选预收敛：默认使用 fundamental_summary.ranked_symbols 的前 200 个
                 "max_candidate_symbols": 200,

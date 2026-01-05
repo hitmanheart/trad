@@ -131,7 +131,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - Git 提交回滚（默认 `git revert`）。
   - 任何会影响交易行为的 `gate_v*_enforce`，必须以“离线对照证据充分”为前置条件；否则视为违反进化边界。
   - 离线对照证据的最小交付物（强约束）：
-    - 必须生成可回放的“离线对照报告”并落盘为 SSOT（例如 `runtime_data/trade_gate_offline_compare_last.json` + history）；
+    - 必须生成可回放的“离线对照报告”并落盘为 SSOT（例如 `runtime_data/trade_gate_offline_compare_last.json`、`runtime_data/trading_plan_offline_eval_last.json` + history）；
     - 报告只用于“人工审核与发布级决策”，禁止自动切换/自动晋升/自动启用 enforce；
     - Web/UI 只能做“提示与跳转 + 记录审核确认（ack）”，不得在 UI 内发明门禁规则或绕过发布级流程。
 - 实现边界（强约束）
@@ -164,6 +164,11 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 输出契约（最小稳定口径）：在 `output_dir` 内生成 `trading_plan_{trader_type}.json`
     或 `trading_plan_default.json`，并保证 `trading_plan.status` 取值受控（例如 `ok` /
     `no_signals` / `risk_blocked` / `error`）。
+    - 证据字段（不改变交易行为，仅用于可回放/可评估）：落盘 JSON 允许包含 `signals`（list），每行至少含 `symbol` 与 `target_position`。
+    - Production rule (Phase B): CandidatePool is NOT an order list.
+      Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
+      Default generator id is `zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline`.
+  - 离线评估证据（强约束，A+B 基线）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - governed artifacts（版本演进规则，强约束）
     - `gate_v1_governed_artifacts` 阶段允许“默认消费者”发布级切换到 governed 口径，但不得通过运行时开关切换（必须代码发布级 + 可回滚）。
     - 输出文件口径（无歧义，供默认消费者使用）：

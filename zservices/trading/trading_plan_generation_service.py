@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import json
 import os
-from enum import Enum
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 
@@ -20,6 +20,8 @@ class TradingPlanGenerationConfig:
     total_value_default: float = 100000.0
     max_position_size: float = 0.1
     target_gross_exposure: float = 1.0
+    # Phase B: CandidatePool != orders. Keep per-trader orders bounded/executable.
+    max_orders_per_trader: int = 3
 
 
 def _ensure_dir(path: str) -> None:
@@ -81,23 +83,197 @@ def _to_jsonable(obj: Any) -> Any:
 
 def _build_signals_from_candidates(
     *,
-    candidate_symbols: list[str],
+    symbols_for_orders: list[str],
+    scores_by_symbol: dict[str, float],
     cfg: TradingPlanGenerationConfig,
 ) -> dict[str, dict[str, Any]]:
-    symbols = _dedup_keep_order([str(s) for s in candidate_symbols if str(s)])
+    symbols = _dedup_keep_order([str(s) for s in symbols_for_orders if str(s)])
     if not symbols:
         return {}
 
-    base = float(cfg.target_gross_exposure) / float(max(1, len(symbols)))
-    per_symbol = min(float(cfg.max_position_size), base)
-    return {
-        sym: {
-            "target_position": float(per_symbol),
-            "confidence": 0.5,
-            "combined_signal": 1.0,
+    target = float(cfg.target_gross_exposure)
+    max_pos = float(cfg.max_position_size)
+
+    # Phase B: use StockSelector scores (if available) to allocate exposure.
+    # Long-only: negative scores are treated as 0.0.
+    raw_weights: list[float] = []
+    for sym in symbols:
+        try:
+            raw_weights.append(max(0.0, float(scores_by_symbol.get(sym, 0.0))))
+        except Exception:
+            raw_weights.append(0.0)
+
+    total_w = float(sum(raw_weights))
+    if total_w <= 0.0:
+        # Fallback: equal weight deterministic baseline
+        base = target / float(max(1, len(symbols)))
+        per_symbol = min(max_pos, base)
+        return {
+            sym: {
+                "target_position": float(per_symbol),
+                "signal_strength": 1.0,
+                "confidence": 0.5,
+            }
+            for sym in symbols
         }
-        for sym in symbols
-    }
+
+    out: dict[str, dict[str, Any]] = {}
+    for sym, w in zip(symbols, raw_weights, strict=False):
+        weight = float(w) / total_w if total_w > 0 else 0.0
+        pos = min(max_pos, target * weight)
+        out[sym] = {
+            "target_position": float(pos),
+            "signal_strength": float(weight),
+            "confidence": float(min(1.0, max(0.0, weight))),
+            "score": float(scores_by_symbol.get(sym, 0.0) or 0.0),
+        }
+    return out
+
+
+def _try_load_json(path: str) -> dict[str, Any] | None:
+    try:
+        if not path:
+            return None
+        if not os.path.exists(path):
+            return None
+        with open(path, encoding="utf-8") as f:
+            obj = json.load(f)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _extract_candidate_symbols_from_stock_selection_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    trader_type: str,
+) -> list[str]:
+    by_trader = snapshot.get("stock_selection_by_trader") or {}
+    if not isinstance(by_trader, dict):
+        return []
+
+    if trader_type == "default":
+        merged: list[str] = []
+        for payload in by_trader.values():
+            if not isinstance(payload, dict):
+                continue
+            syms = payload.get("selected_symbols") or []
+            if isinstance(syms, list) and syms:
+                merged.extend([str(s) for s in syms if str(s)])
+        return _dedup_keep_order(merged)
+
+    payload = by_trader.get(trader_type) or {}
+    if not isinstance(payload, dict):
+        return []
+    syms = payload.get("selected_symbols") or []
+    if not isinstance(syms, list):
+        return []
+    return [str(s) for s in syms if str(s)]
+
+
+def _extract_scores_from_stock_selection_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    trader_type: str,
+) -> dict[str, float]:
+    by_trader = snapshot.get("stock_selection_by_trader") or {}
+    if not isinstance(by_trader, dict):
+        return {}
+
+    if trader_type == "default":
+        # Merge scores across traders by taking the max score per symbol.
+        merged: dict[str, float] = {}
+        for payload in by_trader.values():
+            if not isinstance(payload, dict):
+                continue
+            syms = payload.get("selected_symbols") or []
+            scores = payload.get("scores") or []
+            if not isinstance(syms, list) or not isinstance(scores, list):
+                continue
+            for sym, score in zip(syms, scores, strict=False):
+                try:
+                    s = str(sym)
+                    if not s:
+                        continue
+                    sc = float(score)
+                except Exception:
+                    continue
+                prev = merged.get(s)
+                merged[s] = sc if prev is None else max(prev, sc)
+        return merged
+
+    payload = by_trader.get(trader_type) or {}
+    if not isinstance(payload, dict):
+        return {}
+
+    syms = payload.get("selected_symbols") or []
+    scores = payload.get("scores") or []
+    if not isinstance(syms, list) or not isinstance(scores, list):
+        return {}
+
+    out: dict[str, float] = {}
+    for sym, score in zip(syms, scores, strict=False):
+        try:
+            s = str(sym)
+            if not s:
+                continue
+            out[s] = float(score)
+        except Exception:
+            continue
+    return out
+
+
+def _resolve_candidate_pool_for_trader(
+    payload: dict[str, Any],
+    *,
+    trader_type: str,
+) -> tuple[list[str], dict[str, float]]:
+    candidate_pool = payload.get("candidate_pool") or {}
+    if not isinstance(candidate_pool, dict):
+        return [], {}
+    sp = candidate_pool.get("stock_selection_snapshot_paths") or {}
+    if not isinstance(sp, dict):
+        return [], {}
+
+    snapshot_path = str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
+    snapshot = _try_load_json(snapshot_path)
+    if snapshot is None:
+        return [], {}
+
+    return (
+        _extract_candidate_symbols_from_stock_selection_snapshot(
+            snapshot,
+            trader_type=trader_type,
+        ),
+        _extract_scores_from_stock_selection_snapshot(
+            snapshot,
+            trader_type=trader_type,
+        ),
+    )
+
+
+def _rank_and_cap_symbols_for_orders(
+    symbols: list[str],
+    scores_by_symbol: dict[str, float],
+    *,
+    max_orders: int,
+) -> list[str]:
+    if not symbols:
+        return []
+    cap = int(max(0, max_orders))
+    if cap <= 0:
+        return []
+    if not scores_by_symbol:
+        return symbols[:cap]
+
+    scored: list[tuple[str, float]] = []
+    for sym in symbols:
+        try:
+            scored.append((sym, float(scores_by_symbol.get(sym, 0.0))))
+        except Exception:
+            scored.append((sym, 0.0))
+    scored.sort(key=lambda x: x[1], reverse=True)
+    return [sym for sym, _ in scored[:cap]]
 
 
 def generate_trading_plan_for_date(
@@ -129,45 +305,73 @@ def generate_trading_plan_for_date(
     # account_config 暂作为占位输入：当前阶段以可验证闭环为主，避免引入不确定依赖。
     _ = account_config
 
-    from strategies.planner import Planner
-
-    planner = Planner(
-        risk_manager=None,
-        position_sizer=None,
-        max_order_size=float(cfg.max_position_size),
-        enable_position_optimization=False,
-    )
-
     # 生成计划的对象集合：若提供 trader_types，则逐一输出；否则输出 default。
     targets: list[str | None] = trader_types if trader_types else [None]
 
     for tr_type in targets:
-        candidate_symbols: list[str] = []
+        symbols_for_orders: list[str] = []
+        scores_by_symbol: dict[str, float] = {}
         governance: dict[str, Any] | None = None
         if plan_inputs:
             payload = plan_inputs.get(tr_type or "default") or {}
-            cs = payload.get("candidate_symbols") or []
-            if isinstance(cs, list):
-                candidate_symbols = [str(s) for s in cs]
+            if isinstance(payload, dict):
+                symbols_for_orders, scores_by_symbol = _resolve_candidate_pool_for_trader(
+                    payload,
+                    trader_type=str(tr_type) if tr_type else "default",
+                )
             gov = payload.get("governance")
             if isinstance(gov, dict) and gov:
                 governance = dict(gov)
 
-        signals = _build_signals_from_candidates(candidate_symbols=candidate_symbols, cfg=cfg)
         portfolio = {
             "cash": float(cfg.total_value_default),
             "total_value": float(cfg.total_value_default),
             "positions": {},
         }
-        trading_plan = planner.generate_plan(signals, portfolio)
+
+        from strategies.planner import Planner
+        from strategies.risk.risk_manager import RiskManager
+
+        # Phase B: CandidatePool is not an order list; keep per-trader plans bounded.
+        symbols_for_orders = _rank_and_cap_symbols_for_orders(
+            symbols_for_orders,
+            scores_by_symbol,
+            max_orders=int(cfg.max_orders_per_trader),
+        )
+
+        if not symbols_for_orders:
+            signals: dict[str, dict[str, Any]] = {}
+            trading_plan = {
+                "orders": [],
+                "total_value": float(cfg.total_value_default),
+                "status": "no_signals",
+                "reason": "no_candidates (tp_v2_team_pipeline)",
+            }
+        else:
+            planner = Planner(
+                risk_manager=RiskManager(),
+                position_sizer=None,
+                max_order_size=float(cfg.max_position_size),
+                enable_position_optimization=False,
+            )
+            signals = _build_signals_from_candidates(
+                symbols_for_orders=symbols_for_orders,
+                scores_by_symbol=scores_by_symbol,
+                cfg=cfg,
+            )
+            trading_plan = planner.generate_plan(signals, portfolio)
+
+        signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
 
         full_plan = {
             "plan_metadata": {
                 "as_of_date": str(as_of_date),
                 "trader_type": str(tr_type) if tr_type else "default",
-                "generator_id": "zservices.trading.trading_plan_generation_service:tp_v0",
+                "generator_id": "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline",
             },
             "trading_plan": trading_plan,
+            # Evidence: persist replayable signals used to generate orders (does not change execution).
+            "signals": signals_list,
             "plan_inputs": plan_inputs,
         }
         full_plan = _to_jsonable(full_plan)
@@ -197,24 +401,29 @@ def generate_trading_plan_for_date(
                 target_gross_exposure=float(cfg.target_gross_exposure) * float(cap),
             )
             gov_planner = Planner(
-                risk_manager=None,
+                risk_manager=RiskManager(),
                 position_sizer=None,
                 max_order_size=float(gov_cfg.max_position_size),
                 enable_position_optimization=False,
             )
             gov_signals = _build_signals_from_candidates(
-                candidate_symbols=candidate_symbols,
+                symbols_for_orders=symbols_for_orders,
+                scores_by_symbol=scores_by_symbol,
                 cfg=gov_cfg,
             )
             gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
+            gov_signals_list = [
+                {"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()
+            ]
             governed_full_plan = {
                 "plan_metadata": {
                     "as_of_date": str(as_of_date),
                     "trader_type": str(tr_type) if tr_type else "default",
-                    "generator_id": "zservices.trading.trading_plan_generation_service:tp_v1_governed",
+                    "generator_id": "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:tp_v1_governed",
                     "governed": True,
                 },
                 "trading_plan": gov_plan,
+                "signals": gov_signals_list,
                 "governance": governance,
                 "plan_inputs": plan_inputs,
             }
@@ -237,24 +446,29 @@ def generate_trading_plan_for_date(
                     target_gross_exposure=float(cfg.target_gross_exposure) * float(cap),
                 )
                 gov_planner = Planner(
-                    risk_manager=None,
+                    risk_manager=RiskManager(),
                     position_sizer=None,
                     max_order_size=float(gov_cfg.max_position_size),
                     enable_position_optimization=False,
                 )
                 gov_signals = _build_signals_from_candidates(
-                    candidate_symbols=candidate_symbols,
+                    symbols_for_orders=symbols_for_orders,
+                    scores_by_symbol=scores_by_symbol,
                     cfg=gov_cfg,
                 )
                 gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
+                gov_signals_list = [
+                    {"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()
+                ]
                 governed_full_plan = {
                     "plan_metadata": {
                         "as_of_date": str(as_of_date),
                         "trader_type": str(tr_type) if tr_type else "default",
-                        "generator_id": "zservices.trading.trading_plan_generation_service:tp_v1_governed",
+                        "generator_id": "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:tp_v1_governed",
                         "governed": True,
                     },
                     "trading_plan": gov_plan,
+                    "signals": gov_signals_list,
                     "governance": governance,
                     "plan_inputs": plan_inputs,
                 }

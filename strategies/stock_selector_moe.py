@@ -9,8 +9,7 @@ import math
 import pickle
 import uuid
 import zlib
-from datetime import datetime
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -157,6 +156,7 @@ class StockSelector:
         from datetime import datetime, timedelta
 
         import pandas as pd
+
         from indicators import TechnicalIndicators
 
         data_manager = getattr(self.tech_calculator, "data_manager", None)
@@ -221,6 +221,10 @@ class StockSelector:
 
             # 判断是否使用MoE模式（支持灰度发布）
             should_use_moe = self._should_use_moe_for_selection(trace_id)
+            # explorer：先保证“可用且不低质”的可回放产出，不在此处强行走 MoE 灰度。
+            # MoE 扩展到 explorer 需要独立的专家/训练证据（后续阶段推进）。
+            if str(trader_type).lower() == "explorer":
+                should_use_moe = False
 
             if should_use_moe and self.moe_coordinator:
                 logger.info(f"使用MoE架构选择股票 [trace_id={trace_id}]")
@@ -436,12 +440,191 @@ class StockSelector:
                 return self._select_trend_stocks(market_env, trace_id)
             if trader_type == "opportunistic":
                 return self._select_opportunistic_stocks(market_env, trace_id)
+            if trader_type == "explorer":
+                return self._select_explorer_stocks(
+                    market_env=market_env,
+                    market_data=market_data,
+                    trace_id=trace_id,
+                )
             logger.error(f"未知的交易员类型: {trader_type} [trace_id={trace_id}]")
             return []
 
         except Exception as e:
             logger.error(f"传统选股过程出错 [trace_id={trace_id}]: {e}")
             return []
+
+    def _select_explorer_stocks(
+        self,
+        *,
+        market_env: dict[str, Any],
+        market_data: pd.DataFrame,
+        trace_id: str,
+    ) -> list[str]:
+        """探索型选股（最小可用基线）。
+
+        目标：
+        - 先能稳定产出（不返回空），并落盘可回放事实；
+        - 不使用随机/假数据兜底；
+        - 初期质量不追求最优，但必须“不过差”。
+        """
+        if self.stock_pool is None:
+            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+            return []
+
+        candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
+        if not candidate_stocks:
+            self._pending_scores = []
+            self._pending_diagnostics = {
+                "mode": "explorer",
+                "selection_kind": "empty_candidate_pool",
+                "market_env": dict(market_env) if isinstance(market_env, dict) else {},
+            }
+            self._pending_used_supervised = False
+            return []
+
+        try:
+            min_score = float(self.config.get("explorer_min_score", 55.0) or 55.0)
+        except Exception:  # noqa: BLE001
+            min_score = 55.0
+        try:
+            candidate_limit = int(self.config.get("explorer_candidate_limit", 200) or 200)
+        except Exception:  # noqa: BLE001
+            candidate_limit = 200
+        candidate_limit = max(20, candidate_limit)
+
+        base_scored: list[tuple[str, float]] = []
+        drop_reasons: dict[str, int] = {}
+        for sym in candidate_stocks:
+            try:
+                analysis = self._fundamental_filter(
+                    str(sym),
+                    min_score=float(min_score),
+                    min_rating="C",
+                    trace_id=trace_id,
+                )
+            except Exception:  # noqa: BLE001
+                drop_reasons["fundamental_exception"] = drop_reasons.get(
+                    "fundamental_exception", 0
+                ) + 1
+                continue
+
+            if analysis is None:
+                drop_reasons["fundamental_filtered"] = drop_reasons.get(
+                    "fundamental_filtered", 0
+                ) + 1
+                continue
+
+            try:
+                score = float(analysis.get("comprehensive_score", 0.0) or 0.0)
+            except Exception:  # noqa: BLE001
+                drop_reasons["fundamental_non_finite"] = drop_reasons.get(
+                    "fundamental_non_finite", 0
+                ) + 1
+                continue
+
+            if not math.isfinite(score):
+                drop_reasons["fundamental_non_finite"] = drop_reasons.get(
+                    "fundamental_non_finite", 0
+                ) + 1
+                continue
+
+            base_scored.append((str(sym), float(score)))
+
+        base_scored.sort(key=lambda x: x[1], reverse=True)
+        pre_candidates = [s for s, _ in base_scored[:candidate_limit]]
+        if not pre_candidates:
+            # 降级策略：当基本面数据缺失/全被过滤时，仍然产出可回放的候选。
+            # 选择逻辑：按当日快照成交量排序（不造假、不额外拉取历史），确保“可交易性/流动性”作为下限。
+            ranked: list[tuple[str, float]] = []
+            for sym in candidate_stocks:
+                try:
+                    row = market_data.loc[str(sym)]
+                    v = float(row.get("volume", 0.0) or 0.0) if hasattr(row, "get") else 0.0
+                except Exception:  # noqa: BLE001
+                    v = 0.0
+                if math.isfinite(v):
+                    ranked.append((str(sym), v))
+            ranked.sort(key=lambda x: x[1], reverse=True)
+
+            try:
+                top_n = int(self.config.get("explorer_top_n", 120) or 120)
+            except Exception:  # noqa: BLE001
+                top_n = 120
+            top_n = max(20, top_n)
+
+            selected = [s for s, _ in ranked[:top_n]]
+            score_list = [float(sc) for _s, sc in ranked[:top_n]]
+
+            self._pending_scores = score_list
+            self._pending_diagnostics = {
+                "mode": "explorer",
+                "selection_kind": "fallback_volume_rank",
+                "candidate_count": int(len(candidate_stocks)),
+                "drop_reasons": drop_reasons,
+                "market_env": dict(market_env) if isinstance(market_env, dict) else {},
+            }
+            self._pending_used_supervised = False
+            return selected
+
+        try:
+            top_n = int(self.config.get("explorer_top_n", 120) or 120)
+        except Exception:  # noqa: BLE001
+            top_n = 120
+        top_n = max(20, top_n)
+
+        base_map = {s: sc for s, sc in base_scored}
+        final_scored: list[tuple[str, float]] = []
+        for sym in pre_candidates:
+            base_score = float(base_map.get(str(sym), 0.0) or 0.0)
+
+            bonus = 0.0
+            try:
+                ti = self._get_basic_technical_indicators(str(sym))
+                ma_trend = str(ti.get("ma_trend") or "")
+                rsi = float(ti.get("rsi", 50.0) or 50.0)
+                macd_sig = float(ti.get("macd_signal", 0.0) or 0.0)
+
+                if ma_trend == "up":
+                    bonus += 3.0
+                if macd_sig > 0:
+                    bonus += 1.0
+                if 40.0 <= rsi <= 70.0:
+                    bonus += 1.0
+                if rsi >= 80.0:
+                    bonus -= 2.0
+            except Exception:  # noqa: BLE001
+                drop_reasons["technical_unavailable"] = drop_reasons.get(
+                    "technical_unavailable", 0
+                ) + 1
+
+            final = float(base_score) + float(bonus)
+            if math.isfinite(final):
+                final_scored.append((str(sym), final))
+            else:
+                drop_reasons["final_non_finite"] = drop_reasons.get(
+                    "final_non_finite", 0
+                ) + 1
+
+        final_scored.sort(key=lambda x: x[1], reverse=True)
+        selected = [s for s, _ in final_scored[:top_n]]
+        score_list = [float(sc) for _s, sc in final_scored[:top_n]]
+
+        diagnostics = {
+            "mode": "explorer",
+            "selection_kind": "fundamental_then_light_technical",
+            "candidate_count": int(len(candidate_stocks)),
+            "fundamental_scored_count": int(len(base_scored)),
+            "pre_candidate_limit": int(candidate_limit),
+            "pre_candidates_count": int(len(pre_candidates)),
+            "selected_count": int(len(selected)),
+            "drop_reasons": drop_reasons,
+            "market_env": dict(market_env) if isinstance(market_env, dict) else {},
+        }
+
+        self._pending_scores = score_list
+        self._pending_diagnostics = diagnostics
+        self._pending_used_supervised = False
+        return selected
 
     def _resolve_supervised_model_path(self, trader_type: str) -> Path | None:
         # 显式路径（便于测试/回放）

@@ -280,6 +280,33 @@ class SystemOverviewPage(ZBasePage):
                 st.dataframe(pd.DataFrame(rows), use_container_width=True)
 
         st.divider()
+        st.subheader("📈 交易计划离线评估摘要（只读事实）")
+
+        tp_eval = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json") or {}
+        if not tp_eval:
+            st.info("暂无离线评估报告：runtime_data/trading_plan_offline_eval_last.json")
+        else:
+            gen = str(tp_eval.get("generated_at") or "N/A")
+            win_end = str(tp_eval.get("window_end") or "N/A")
+            st.caption(f"generated_at(UTC): {gen}; window_end: {win_end}")
+
+            results = tp_eval.get("results") if isinstance(tp_eval.get("results"), dict) else {}
+            trader_types = ("stable", "trend", "opportunistic", "explorer")
+            rows2: list[dict[str, Any]] = []
+            for tt2 in trader_types:
+                row: dict[str, Any] = {"trader_type": tt2}
+                for h2 in (5, 20, 60):
+                    item = results.get(f"{tt2}__{h2}") if isinstance(results, dict) else None
+                    cand = (item or {}).get("candidate") if isinstance(item, dict) else {}
+                    base = (item or {}).get("baselines") if isinstance(item, dict) else {}
+                    m_cand = (cand.get("metrics") if isinstance(cand, dict) else {}) or {}
+                    m_eq = ((base.get("equal_weight") or {}).get("metrics") if isinstance(base, dict) else {}) or {}
+                    row[f"cand_ret_{h2}"] = float(m_cand.get("total_return")) if m_cand.get("success") else None
+                    row[f"eq_ret_{h2}"] = float(m_eq.get("total_return")) if m_eq.get("success") else None
+                rows2.append(row)
+            if rows2:
+                st.dataframe(pd.DataFrame(rows2), use_container_width=True)
+
         st.subheader("🔧 后台服务汇总")
         st.write(f"运行中：{running}｜停止：{stopped}｜异常：{error}｜总数：{len(services)}")
 

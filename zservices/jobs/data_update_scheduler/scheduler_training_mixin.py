@@ -5,52 +5,22 @@
 """
 
 
-"""数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
-
-
 import datetime
 import json
 import logging
-import math
 import os
-import threading
-import uuid
-from collections import deque
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.cron import CronTrigger
-
-from config.path_manager import get_path_manager
-from share.tasks.task_scheduler import BaseTaskScheduler
-from share.types import TaskStatus
-from zservices.governance.service_orchestrator import ServiceOrchestrator
-
-from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .defaults import (
-    DEFAULT_HISTORY_DIR,
-    DEFAULT_HISTORY_RETENTION_DAYS,
-    DEFAULT_MAX_CONCURRENT_TASKS,
     DEFAULT_MAX_FUNDAMENTAL_SYMBOLS,
-    DEFAULT_QUEUE_CHECK_INTERVAL,
-    DEFAULT_RETRY_DELAY,
-    DEFAULT_SCHEDULE_CONFIG,
-    DEFAULT_SIGNAL_OUTPUT_DIR,
-    DEFAULT_TASK_TIMEOUT,
     DEFAULT_TOP_N_SELECTIONS,
 )
-from .runner import enqueue_task, get_runnable_tasks, start_task_execution
-from .scheduler_settings_service import is_daily_scheduler_enabled
 from .state_store import DataUpdateTask
-from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from .scheduler_config import DataUpdateSchedulerConfig
-
-
 
 
 class DataUpdateSchedulerTrainingMixin:
@@ -596,6 +566,54 @@ class DataUpdateSchedulerTrainingMixin:
                 return True
             logger.error(
                 "[%s] TradeGate 离线对照证据任务失败: %s",
+                trace_id,
+                exc,
+                exc_info=True,
+            )
+            return True
+
+    def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。
+
+        目标：
+        - 基于 reports/trader_plans 的落盘计划信号（signals）回放，生成 A/B 基线对照报告；
+        - A: 现金基线（全程空仓）；B: 同 universe 等权；C: 指数基线可选（无成本口径）；
+        - 产物落盘为 SSOT：runtime_data/trading_plan_offline_eval_last.json（+history）；
+        """
+        try:
+            from zservices.trading.trading_plan_offline_evaluation_service import (
+                OUT_LAST,
+                generate_trading_plan_offline_evaluation_report,
+            )
+
+            horizons = task.metadata.get("horizons") or [5, 20, 60]
+            trader_types = task.metadata.get("trader_types")
+            report = generate_trading_plan_offline_evaluation_report(
+                horizons=[int(x) for x in horizons],
+                trader_types=[str(x) for x in trader_types] if isinstance(trader_types, list) else None,
+                write=True,
+            )
+            task.metadata["trading_plan_offline_eval"] = {
+                "generated": True,
+                "output_path": str(OUT_LAST).replace("\\", "/"),
+                "generated_at": report.get("generated_at"),
+                "window_end": report.get("window_end"),
+                "summary": str(report.get("summary") or ""),
+            }
+            logger.info(
+                "[%s] TradingPlan 离线评估证据生成完成: window_end=%s",
+                trace_id,
+                report.get("window_end"),
+            )
+            return True
+
+        except Exception as exc:  # pragma: no cover
+            task.metadata["trading_plan_offline_eval"] = {
+                "generated": False,
+                "error": str(exc),
+            }
+            logger.warning(
+                "[%s] TradingPlan 离线评估证据任务失败（不阻塞生产链路）: %s",
                 trace_id,
                 exc,
                 exc_info=True,

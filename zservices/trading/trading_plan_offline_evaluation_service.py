@@ -1,0 +1,424 @@
+"""
+文件路径：zservices/trading/trading_plan_offline_evaluation_service.py
+文件名：trading_plan_offline_evaluation_service.py
+主要功能/职责：基于本地落盘的 trading_plan 信号（SSOT），生成可回放的离线评估报告（A: 现金基线；B: 同 universe 等权；C: 指数可选）。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
+from share.contracts.evaluation_contracts import EvaluationConfig
+from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.trade_gate_offline_compare_service import (
+    ReplaySignalsStrategy,
+    compute_basic_metrics,
+)
+
+logger = logging.getLogger(__name__)
+
+RUNTIME_DIR = Path("runtime_data")
+OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
+OUT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
+
+
+@dataclass(frozen=True)
+class EqualWeightConfig:
+    target_gross_exposure: float = 1.0
+    max_position_size: float = 0.1
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _parse_day_dirname(name: str) -> date | None:
+    try:
+        return date.fromisoformat(str(name))
+    except Exception:
+        return None
+
+
+def _list_plan_days(plan_root: Path) -> list[date]:
+    if not plan_root.exists():
+        return []
+    days: list[date] = []
+    for p in plan_root.iterdir():
+        if not p.is_dir():
+            continue
+        d = _parse_day_dirname(p.name)
+        if d is not None:
+            days.append(d)
+    return sorted(days)
+
+
+def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
+    dirname = plan_root / as_of.isoformat()
+    if trader_type == "default":
+        return dirname / "trading_plan_default.json"
+    return dirname / f"trading_plan_{trader_type}.json"
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _extract_signals_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = plan_payload.get("signals")
+    if isinstance(raw, list):
+        out: list[dict[str, Any]] = []
+        for item in raw:
+            if isinstance(item, dict):
+                out.append(dict(item))
+        return out
+    return []
+
+
+def _signals_to_engine_format(signals_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for row in signals_list:
+        sym = str(row.get("symbol") or "").strip()
+        if not sym:
+            continue
+        try:
+            w = float(row.get("target_position") or 0.0)
+        except Exception:
+            w = 0.0
+        if w <= 0.0:
+            continue
+        out.append({"symbol": sym, "target_position": w})
+    return out
+
+
+def _dedup_keep_order(items: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for s in items:
+        ss = str(s)
+        if ss and ss not in seen:
+            seen.add(ss)
+            out.append(ss)
+    return out
+
+
+def _build_equal_weight_signals(
+    *,
+    universe: list[str],
+    cfg: EqualWeightConfig,
+) -> list[dict[str, Any]]:
+    uni = _dedup_keep_order([str(u) for u in universe if str(u)])
+    if not uni:
+        return []
+    base = float(cfg.target_gross_exposure) / float(max(1, len(uni)))
+    per = min(float(cfg.max_position_size), float(base))
+    if per <= 0.0:
+        return []
+    return [{"symbol": sym, "target_position": float(per)} for sym in uni]
+
+
+def _compute_index_baseline_metrics(
+    *,
+    index_daily_csv: Path,
+    window_start: str,
+    window_end: str,
+) -> dict[str, Any] | None:
+    """Optional baseline C: purely from local index close series (no cost model)."""
+    try:
+        if not index_daily_csv.exists():
+            return None
+        df = pd.read_csv(index_daily_csv)
+        if df.empty or "date" not in df.columns or "close" not in df.columns:
+            return None
+        dd = pd.to_datetime(df["date"], errors="coerce").dt.date
+        df = df.assign(_d=dd).dropna(subset=["_d"])
+        start = date.fromisoformat(window_start)
+        end = date.fromisoformat(window_end)
+        df = df[(df["_d"] >= start) & (df["_d"] <= end)].copy()
+        if df.empty:
+            return None
+        df = df.sort_values("_d")
+        closes = pd.to_numeric(df["close"], errors="coerce").dropna()
+        if len(closes) < 2:
+            return None
+        rets = closes.pct_change().dropna()
+        total_return = float((closes.iloc[-1] / closes.iloc[0]) - 1.0)
+        vol = float(rets.std()) if not rets.empty else 0.0
+        sharpe = float(rets.mean() / rets.std() * (252**0.5)) if (not rets.empty and rets.std() != 0) else 0.0
+        peak = closes.cummax()
+        dd2 = (closes - peak) / peak
+        max_drawdown = float(dd2.min()) if len(dd2) else 0.0
+        return {
+            "success": True,
+            "note": "index_baseline_no_cost_model",
+            "total_return": total_return,
+            "sharpe_ratio": sharpe,
+            "volatility": vol,
+            "max_drawdown": max_drawdown,
+            "final_value": float(closes.iloc[-1]),
+            "trade_count": 0,
+        }
+    except Exception as exc:
+        return {"success": False, "reason": f"index_baseline_error: {exc}"}
+
+
+def _cleanup_history(*, retention_days: int) -> None:
+    if retention_days <= 0:
+        return
+    try:
+        if not OUT_HIST_DIR.exists():
+            return
+        cutoff = date.today() - timedelta(days=int(retention_days))
+        for p in OUT_HIST_DIR.glob("*_trading_plan_offline_eval.json"):
+            # expected: YYYY-MM-DD_<runid>_trading_plan_offline_eval.json
+            parts = p.name.split("_", 2)
+            if not parts:
+                continue
+            d = _parse_day_dirname(parts[0])
+            if d is None:
+                continue
+            if d < cutoff:
+                try:
+                    p.unlink()
+                except Exception:
+                    continue
+    except Exception:
+        return
+
+
+def generate_trading_plan_offline_evaluation_report(
+    *,
+    plan_root: str = "reports/trader_plans",
+    trader_types: list[str] | None = None,
+    horizons: list[int] | None = None,
+    initial_capital: float = 100000.0,
+    commission: float = 0.00015,
+    slippage: float = 0.0002,
+    equal_weight: EqualWeightConfig | None = None,
+    index_symbol: str | None = "000300.SH",
+    retention_days: int = 90,
+    write: bool = True,
+) -> dict[str, Any]:
+    plan_root_path = Path(plan_root)
+    days = _list_plan_days(plan_root_path)
+    if not days:
+        raise RuntimeError(f"No plan day directories found under: {plan_root_path}")
+
+    window_end_day = days[-1]
+    window_end = window_end_day.isoformat()
+
+    tt = trader_types or ["stable", "trend", "opportunistic", "explorer"]
+    # keep deterministic
+    trader_types_norm = _dedup_keep_order([str(x) for x in tt if str(x)]) or ["default"]
+
+    hz = horizons or [5, 20, 60]
+    horizons_norm = [int(x) for x in hz if int(x) > 0]
+    if not horizons_norm:
+        horizons_norm = [20]
+
+    ew_cfg = equal_weight or EqualWeightConfig()
+
+    engine = RealDailyBacktestEngine()
+    run_id = uuid.uuid4().hex[:12]
+    generated_at = _utc_now_iso()
+
+    out: dict[str, Any] = {
+        "run_id": run_id,
+        "generated_at": generated_at,
+        "window_end": window_end,
+        "inputs": {
+            "plan_root": str(plan_root_path).replace("\\", "/"),
+            "available_days": [d.isoformat() for d in days],
+        },
+        "config": {
+            "initial_capital": float(initial_capital),
+            "commission": float(commission),
+            "slippage": float(slippage),
+            "equal_weight": {
+                "target_gross_exposure": float(ew_cfg.target_gross_exposure),
+                "max_position_size": float(ew_cfg.max_position_size),
+            },
+            "horizons": horizons_norm,
+            "trader_types": trader_types_norm,
+            "retention_days": int(retention_days),
+        },
+        "results": {},
+    }
+
+    # calendar: use trading day calendar to avoid holiday drift; fallback to directory days.
+    trading_days: list[str] = []
+    calendar_meta: dict[str, Any] = {}
+    try:
+        cal = get_calendar_service()
+        # ask for more than needed to guarantee coverage
+        start_guess = (window_end_day - timedelta(days=400)).isoformat()
+        cal_result = cal.get_trading_days(start_date=start_guess, end_date=window_end)
+        calendar_meta = {
+            "source": getattr(cal_result.source, "value", str(cal_result.source)),
+            "cache_hit": bool(cal_result.cache_hit),
+            "error_message": cal_result.error_message,
+        }
+        if isinstance(cal_result.trading_days, list) and cal_result.trading_days:
+            trading_days = [str(x) for x in cal_result.trading_days if str(x)]
+    except Exception as exc:  # pragma: no cover
+        calendar_meta = {"error": str(exc)}
+        trading_days = []
+
+    if not trading_days:
+        trading_days = [d.isoformat() for d in days]
+        calendar_meta.setdefault("fallback", "directory_days")
+
+    out["calendar"] = calendar_meta
+
+    for horizon in horizons_norm:
+        # pick last N trading days ending at window_end
+        days2 = [d for d in trading_days if d <= window_end]
+        if not days2:
+            continue
+        days2 = days2[-horizon:] if len(days2) > horizon else list(days2)
+        window_start = days2[0]
+        window_end2 = days2[-1]
+
+        for trader_type in trader_types_norm:
+            key = f"{trader_type}__{horizon}"
+            per: dict[str, Any] = {
+                "trader_type": trader_type,
+                "horizon": int(horizon),
+                "window_start": window_start,
+                "window_end": window_end2,
+                "missing_days": [],
+                "universe": [],
+                "universe_size": 0,
+                "baselines": {},
+                "candidate": {},
+            }
+
+            signals_by_date: dict[str, list[dict[str, Any]]] = {}
+            uni_syms: list[str] = []
+            for d in days2:
+                p = _plan_path_for(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=trader_type)
+                payload = _try_read_json_dict(p)
+                if payload is None:
+                    per["missing_days"].append(d)
+                    signals_by_date[d] = []
+                    continue
+                sig_list = _extract_signals_list(payload)
+                s_engine = _signals_to_engine_format(sig_list)
+                signals_by_date[d] = s_engine
+                uni_syms.extend([str(x.get("symbol") or "") for x in s_engine])
+
+            universe = _dedup_keep_order([s for s in uni_syms if s])
+            per["universe"] = universe
+            per["universe_size"] = int(len(universe))
+
+            if not universe:
+                per["baselines"] = {
+                    "cash": {"metrics": {"success": False, "reason": "empty_universe"}},
+                    "equal_weight": {"metrics": {"success": False, "reason": "empty_universe"}},
+                }
+                per["candidate"] = {"metrics": {"success": False, "reason": "empty_universe"}}
+                out["results"][key] = per
+                continue
+
+            cfg = EvaluationConfig(
+                evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+                evaluation_mode=EvaluationMode.BACKTEST,
+                symbol=universe[0],
+                start_date=window_start,
+                end_date=window_end2,
+                initial_capital=float(initial_capital),
+                commission=float(commission),
+                slippage=float(slippage),
+                evaluator_specific_config={"universe": universe},
+                metadata={
+                    "source": "zservices.trading.trading_plan_offline_evaluation_service",
+                    "trader_type": str(trader_type),
+                    "horizon": int(horizon),
+                    "universe_size": int(len(universe)),
+                },
+            )
+
+            cash_by_date = {d: [] for d in days2}
+            eq_one_day = _build_equal_weight_signals(universe=universe, cfg=ew_cfg)
+            eq_by_date = {d: list(eq_one_day) for d in days2}
+
+            def _run_safe(
+                name: str,
+                sbd: dict[str, list[dict[str, Any]]],
+                *,
+                cfg_local: EvaluationConfig = cfg,
+            ) -> dict[str, Any]:
+                try:
+                    res = engine.run_backtest(
+                        cfg_local,
+                        strategy_instance=ReplaySignalsStrategy(
+                            signals_by_date=sbd,
+                            name=name,
+                        ),
+                    )
+                    return {"raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]}, "metrics": compute_basic_metrics(res)}
+                except Exception as exc:  # pragma: no cover
+                    return {"raw": {}, "metrics": {"success": False, "reason": str(exc)}}
+
+            per["baselines"]["cash"] = _run_safe("CashBaseline", cash_by_date)
+            per["baselines"]["equal_weight"] = _run_safe("EqualWeightBaseline", eq_by_date)
+            per["candidate"] = _run_safe("TradingPlanSignals", signals_by_date)
+
+            # optional index baseline (no cost model)
+            if index_symbol:
+                idx_path = Path("trad_data") / "unified" / "raw" / "index" / "daily" / f"{index_symbol}_daily.csv"
+                per["baselines"]["index"] = {
+                    "path": str(idx_path).replace("\\", "/"),
+                    "metrics": _compute_index_baseline_metrics(
+                        index_daily_csv=idx_path,
+                        window_start=window_start,
+                        window_end=window_end2,
+                    ),
+                }
+
+            out["results"][key] = per
+
+    out["summary"] = f"trading_plan_offline_eval: window_end={window_end}, results={len(out.get('results') or {})}"
+
+    if write:
+        _cleanup_history(retention_days=int(retention_days))
+        _safe_write_json(OUT_LAST, out)
+        OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+        hist_path = OUT_HIST_DIR / f"{window_end}_{run_id}_trading_plan_offline_eval.json"
+        _safe_write_json(hist_path, out)
+        out.setdefault("artifacts", {})
+        if isinstance(out["artifacts"], dict):
+            out["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
+            out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
+
+    return out
+
+
+__all__ = [
+    "EqualWeightConfig",
+    "generate_trading_plan_offline_evaluation_report",
+]

@@ -25,23 +25,36 @@ def _build_plan_inputs_for_trader(
     trader_type: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    stock_selection_snapshot_paths: dict[str, str] | None = None,
     governance_by_trader: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    candidate_symbols: list[str] | None = None
+    # Phase A: CandidatePool is NOT an order list. Legacy `candidate_symbols` plan_inputs
+    # support is removed; trading plan generation must resolve candidates via CandidatePool facts.
+    candidates: list[str] = []
     if selected_symbols_by_trader and trader_type in selected_symbols_by_trader:
-        candidate_symbols = selected_symbols_by_trader.get(trader_type)
+        raw = selected_symbols_by_trader.get(trader_type) or []
+        if isinstance(raw, list):
+            candidates = [str(s) for s in raw if str(s)]
     elif selected_symbols:
-        candidate_symbols = selected_symbols
-    if not candidate_symbols:
-        return None
+        candidates = [str(s) for s in selected_symbols if str(s)]
+
     # Stage5(A) consistency: if per-trader governance is missing, fall back to default.
     gov_map = governance_by_trader or {}
     gov = gov_map.get(trader_type) or gov_map.get("default")
+
+    candidate_pool: dict[str, Any] | None = None
+    if candidates:
+        candidate_pool = {"count": int(len(candidates)), "preview": candidates[:10]}
+        if stock_selection_snapshot_paths:
+            candidate_pool["stock_selection_snapshot_paths"] = dict(
+                stock_selection_snapshot_paths
+            )
+
     return {
         trader_type: {
             "as_of_date": as_of_date,
             "trader_type": trader_type,
-            "candidate_symbols": candidate_symbols,
+            "candidate_pool": candidate_pool,
             "governance": dict(gov) if isinstance(gov, dict) and gov else None,
         }
     }
@@ -52,22 +65,30 @@ def _build_plan_inputs_default(
     as_of_date: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    stock_selection_snapshot_paths: dict[str, str] | None = None,
     governance_by_trader: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    candidate_symbols: list[str] | None = selected_symbols
-    if not candidate_symbols and selected_symbols_by_trader:
+    # Phase A: CandidatePool is NOT an order list. Legacy `candidate_symbols` plan_inputs
+    # support is removed; trading plan generation must resolve candidates via CandidatePool facts.
+    candidates: list[str] = [str(s) for s in (selected_symbols or []) if str(s)]
+    if not candidates and selected_symbols_by_trader:
         merged = dedup_keep_order(
-            [sym for syms in selected_symbols_by_trader.values() for sym in syms]
+            [str(sym) for syms in selected_symbols_by_trader.values() for sym in syms]
         )
-        candidate_symbols = merged
-    if not candidate_symbols:
+        candidates = [str(s) for s in merged if str(s)]
+    if not candidates:
         return None
+
+    candidate_pool: dict[str, Any] = {"count": int(len(candidates)), "preview": candidates[:10]}
+    if stock_selection_snapshot_paths:
+        candidate_pool["stock_selection_snapshot_paths"] = dict(stock_selection_snapshot_paths)
+
     gov_default = (governance_by_trader or {}).get("default") or {}
     return {
         "default": {
             "as_of_date": as_of_date,
             "trader_type": "default",
-            "candidate_symbols": candidate_symbols,
+            "candidate_pool": candidate_pool,
             "governance": dict(gov_default) if isinstance(gov_default, dict) and gov_default else None,
         }
     }
@@ -81,6 +102,7 @@ def _collect_plan_files(
     as_of_date: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    stock_selection_snapshot_paths: dict[str, str] | None,
     governance_by_trader: dict[str, dict[str, Any]] | None,
     account_config: Any,
     prefer_governed_output: bool,
@@ -115,6 +137,7 @@ def _collect_plan_files(
                     trader_type=tr_type,
                     selected_symbols=selected_symbols,
                     selected_symbols_by_trader=selected_symbols_by_trader,
+                    stock_selection_snapshot_paths=stock_selection_snapshot_paths,
                     governance_by_trader=governance_by_trader,
                 )
                 generate_trading_plan_for_date(
@@ -138,6 +161,7 @@ def _collect_plan_files(
             as_of_date=as_of_date,
             selected_symbols=selected_symbols,
             selected_symbols_by_trader=selected_symbols_by_trader,
+            stock_selection_snapshot_paths=stock_selection_snapshot_paths,
             governance_by_trader=governance_by_trader,
         )
         generate_trading_plan_for_date(
@@ -295,16 +319,17 @@ def _write_summary_csv(
 def _extract_stock_selection_from_completed_tasks(
     completed_tasks: dict[Any, Any],
     workflow_id: str,
-) -> tuple[list[str] | None, dict[str, list[str]] | None]:
+) -> tuple[list[str] | None, dict[str, list[str]] | None, dict[str, str] | None]:
     selected_symbols: list[str] | None = None
     selected_symbols_by_trader: dict[str, list[str]] | None = None
+    snapshot_paths: dict[str, str] | None = None
     completed_meta = find_completed_task_metadata(
         completed_tasks,
         workflow_id=workflow_id,
         task_type=DataUpdateTaskType.STOCK_SELECTION,
     )
     if not completed_meta:
-        return selected_symbols, selected_symbols_by_trader
+        return selected_symbols, selected_symbols_by_trader, snapshot_paths
 
     selection_by_trader = completed_meta.get("stock_selection_by_trader") or {}
     if isinstance(selection_by_trader, dict) and selection_by_trader:
@@ -321,7 +346,11 @@ def _extract_stock_selection_from_completed_tasks(
     if isinstance(symbols, list) and symbols:
         selected_symbols = [str(sym) for sym in symbols]
 
-    return selected_symbols, selected_symbols_by_trader
+    sp = completed_meta.get("stock_selection_snapshot_paths")
+    if isinstance(sp, dict) and sp:
+        snapshot_paths = {str(k): str(v) for k, v in sp.items()}
+
+    return selected_symbols, selected_symbols_by_trader, snapshot_paths
 
 
 def _extract_signal_governance_from_completed_tasks(
@@ -578,6 +607,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         # - 未找到或构造失败时，不传入 plan_inputs，TP-2 将保持当前行为不变。
         selected_symbols: list[str] | None = None
         selected_symbols_by_trader: dict[str, list[str]] | None = None
+        stock_selection_snapshot_paths: dict[str, str] | None = None
         governance_by_trader: dict[str, dict[str, Any]] | None = None
         workflow_id = task.metadata.get("workflow_id")
         if not workflow_id:
@@ -598,7 +628,11 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 task.metadata["workflow_id_source"] = "missing"
         if workflow_id:
             try:
-                selected_symbols, selected_symbols_by_trader = (
+                (
+                    selected_symbols,
+                    selected_symbols_by_trader,
+                    stock_selection_snapshot_paths,
+                ) = (
                     _extract_stock_selection_from_completed_tasks(
                         scheduler.completed_tasks,
                         str(workflow_id),
@@ -637,6 +671,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             as_of_date=as_of_date,
             selected_symbols=selected_symbols,
             selected_symbols_by_trader=selected_symbols_by_trader,
+            stock_selection_snapshot_paths=stock_selection_snapshot_paths,
             governance_by_trader=governance_by_trader,
             account_config=task.metadata.get("account_config"),
             prefer_governed_output=prefer_governed_output,

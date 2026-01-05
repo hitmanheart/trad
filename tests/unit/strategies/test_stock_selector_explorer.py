@@ -1,0 +1,169 @@
+# tests/unit/strategies/test_stock_selector_explorer.py
+#
+# Purpose: ensure explorer trader_type produces a real, replayable selection output (no empty/unknown type).
+
+"""
+文件路径：tests/unit/strategies/test_stock_selector_explorer.py
+文件名：test_stock_selector_explorer.py
+主要功能/职责：验证 explorer 交易员类型在 Layer-2 选股中能稳定产出结果（不返回空、不依赖随机/假数据兜底）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any
+
+import pandas as pd
+
+from strategies.stock_selector_moe import StockSelector
+from zservices.trading.stock_selection_service import (
+    build_stock_selection_request,
+    run_stock_selection,
+)
+
+
+@dataclass(frozen=True)
+class _DummyDataManager:
+    by_symbol: dict[str, pd.DataFrame]
+
+    def get_stock_data(  # noqa: D401
+        self,
+        symbol: str,
+        *,
+        start_date: str,
+        end_date: str,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        _ = start_date
+        _ = end_date
+        _ = kwargs
+        return self.by_symbol.get(str(symbol), pd.DataFrame()).copy()
+
+
+def _make_ohlcv(symbol: str, *, start: date, days: int, volume: float) -> pd.DataFrame:
+    rows: list[dict[str, Any]] = []
+    price = 10.0
+    for i in range(days):
+        d = start + timedelta(days=i)
+        price = price * 1.001
+        rows.append({"symbol": symbol, "date": d.isoformat(), "close": price, "volume": volume})
+    return pd.DataFrame(rows)
+
+
+def test_explorer_returns_non_empty_and_diagnostics(monkeypatch) -> None:
+    as_of_date = "2025-01-10"
+
+    start = date(2024, 10, 1)
+    df_a = _make_ohlcv("000001.SZ", start=start, days=120, volume=1000.0)
+    df_b = _make_ohlcv("000002.SZ", start=start, days=120, volume=500.0)
+    df_c = _make_ohlcv("000003.SZ", start=start, days=120, volume=10.0)
+    mgr = _DummyDataManager({"000001.SZ": df_a, "000002.SZ": df_b, "000003.SZ": df_c})
+
+    selector = StockSelector(
+        {
+            "use_moe": True,  # explorer 会被强制走传统路径，确保不返回空
+            "supervised_enabled": False,
+            "explorer_min_score": 0.0,
+            "explorer_candidate_limit": 200,
+            "explorer_top_n": 50,
+        },
+        data_manager=mgr,
+    )
+
+    score_map = {"000001.SZ": 80.0, "000002.SZ": 70.0, "000003.SZ": 60.0}
+
+    def _fake_fundamental_filter(  # noqa: D401
+        self: StockSelector,
+        symbol: str,
+        *,
+        min_score: float,
+        min_rating: str,
+        trace_id: str,
+    ) -> dict[str, Any] | None:
+        _ = min_score
+        _ = min_rating
+        _ = trace_id
+        return {"comprehensive_score": float(score_map.get(str(symbol), 0.0))}
+
+    def _fake_basic_ti(self: StockSelector, symbol: str) -> dict[str, Any]:
+        # 仅用确定性输出；给 000002.SZ 一点技术加分，验证“技术轻量加减分”路径生效
+        if str(symbol) == "000002.SZ":
+            return {"rsi": 55.0, "macd_signal": 1.0, "ma_trend": "up"}
+        return {"rsi": 55.0, "macd_signal": 0.0, "ma_trend": "neutral"}
+
+    monkeypatch.setattr(StockSelector, "_fundamental_filter", _fake_fundamental_filter)
+    monkeypatch.setattr(StockSelector, "_get_basic_technical_indicators", _fake_basic_ti)
+
+    req = build_stock_selection_request(
+        trader_type="explorer",
+        as_of_date=as_of_date,
+        universe=["000001.SZ", "000002.SZ", "000003.SZ"],
+        trace_id="t",
+    )
+
+    md = {
+        "000001.SZ": df_a[df_a["date"] == as_of_date].copy(),
+        "000002.SZ": df_b[df_b["date"] == as_of_date].copy(),
+        "000003.SZ": df_c[df_c["date"] == as_of_date].copy(),
+    }
+    res = run_stock_selection(selector, req, md)
+
+    assert res.selected_symbols
+    assert (res.diagnostics or {}).get("mode") == "explorer"
+    assert len(res.scores) == len(res.selected_symbols)
+
+
+def test_explorer_falls_back_when_fundamental_missing(monkeypatch) -> None:
+    as_of_date = "2025-01-10"
+
+    start = date(2024, 10, 1)
+    df_a = _make_ohlcv("000001.SZ", start=start, days=120, volume=10.0)
+    df_b = _make_ohlcv("000002.SZ", start=start, days=120, volume=999.0)
+    mgr = _DummyDataManager({"000001.SZ": df_a, "000002.SZ": df_b})
+
+    selector = StockSelector(
+        {
+            "use_moe": False,
+            "supervised_enabled": False,
+            "explorer_min_score": 80.0,  # 刻意提高阈值，触发“基本面为空”的降级
+            "explorer_top_n": 50,
+        },
+        data_manager=mgr,
+    )
+
+    def _always_none(  # noqa: D401
+        self: StockSelector,
+        symbol: str,
+        *,
+        min_score: float,
+        min_rating: str,
+        trace_id: str,
+    ) -> dict[str, Any] | None:
+        _ = self
+        _ = symbol
+        _ = min_score
+        _ = min_rating
+        _ = trace_id
+        return None
+
+    monkeypatch.setattr(StockSelector, "_fundamental_filter", _always_none)
+
+    req = build_stock_selection_request(
+        trader_type="explorer",
+        as_of_date=as_of_date,
+        universe=["000001.SZ", "000002.SZ"],
+        trace_id="t",
+    )
+
+    md = {
+        "000001.SZ": df_a[df_a["date"] == as_of_date].copy(),
+        "000002.SZ": df_b[df_b["date"] == as_of_date].copy(),
+    }
+    res = run_stock_selection(selector, req, md)
+
+    assert res.selected_symbols
+    assert (res.diagnostics or {}).get("mode") == "explorer"
+    assert (res.diagnostics or {}).get("selection_kind") == "fallback_volume_rank"
+    assert len(res.scores) == len(res.selected_symbols)
+    assert res.selected_symbols[0] == "000002.SZ"
