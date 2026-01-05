@@ -43,6 +43,21 @@
 - 监督学习 baseline 模型文件（模型工件）：
   - `models/stock_selection_supervised/{trader_type}__{job_id}.pkl`
 
+## 完整模式“产空”根因与修复（2026-01-05）
+
+- 现象（可复现）：full 模式下 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 出现 `selected_symbols=[]`（四类 trader 全空）。
+- 根因（字段缺口导致“硬门槛全失败”）：
+  - `strategies/stock_selector_moe.py` 的 stable/trend/explorer 路径依赖 `FundamentalAnalyzer.comprehensive_analysis` 的成长/盈利/健康等维度。
+  - 但当前本地 SSOT 仅有 `daily_basic` 日频快照：`trad_data/unified/raw/stock/fundamental/daily/{YYYYMMDD}_fundamental.csv`，只覆盖估值/市值/股息等子集。
+  - `FundamentalAnalyzer` 综合分析链路中静态引用的关键字段合计 **25 个**；`daily_basic` 原始快照仅直接覆盖其中 **2 个（pe/pb）**，其余 **23 个缺失**（如 `roe/debt_ratio/current_ratio/cash_ratio/revenue_growth/profit_growth/...`）。
+- 修复策略（降级方案 B，禁止造假）：
+  - 在 `StockSelector._fundamental_filter(...)` 增加 `daily_basic` 分支：当未注入 `tushare_loader` 时，以本地 `daily_basic` 快照构造“可解释的简化评分/评级”，并显式标记 `data_mode=daily_basic`。
+  - stable/trend/opportunistic 三条规则链路在 `daily_basic` 模式下取消对“成长/健康”字段的硬门槛，改用：
+    - `daily_basic` 可得字段（`pe/pb/ps/dv_ttm` 等）
+    - 本地日线 date snapshot 派生特征（`avg_amount_60d/return_20d/volatility_20d/close_latest`）
+    - 既有技术指标确认（RSI/MACD/MA 趋势）
+  - 每次选股都落盘 `diagnostics`（含 `fundamental_data_mode`），保证可回放/可审计。
+
 ## Anti-Split（反脑裂调研）
 
 - 检索关键词（≤10）：

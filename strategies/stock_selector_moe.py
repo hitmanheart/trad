@@ -83,6 +83,7 @@ class StockSelector:
         self._pending_scores: list[float] | None = None
         self._pending_diagnostics: dict[str, Any] | None = None
         self._pending_used_supervised: bool = False
+        self._daily_basic_snapshot_cache: dict[str, pd.DataFrame] = {}
 
         # MoE配置
         self.use_moe = self.config.get("use_moe", False) and MOE_AVAILABLE
@@ -195,6 +196,198 @@ class StockSelector:
     def set_as_of_date(self, as_of_date: str) -> None:
         """允许上游（调度器/服务）设置“选股对齐日期”，用于监督学习特征对齐。"""
         self._as_of_date = str(as_of_date)
+
+    def _get_as_of_yyyymmdd(self) -> str:
+        s = str(self._as_of_date or "").strip()
+        if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+            return s.replace("-", "")[:8]
+        if len(s) == 8 and s.isdigit():
+            return s
+        return datetime.now().strftime("%Y%m%d")
+
+    def _load_daily_basic_snapshot(self, as_of_yyyymmdd: str) -> pd.DataFrame:
+        """读取本地 daily_basic 单日快照（SSOT）。
+
+        约定：
+        - 路径：trad_data/unified/raw/stock/fundamental/daily/{YYYYMMDD}_fundamental.csv
+        - 字段：ts_code/trade_date/pe/pb/ps/dv_ttm/total_mv/circ_mv...
+        """
+        key = str(as_of_yyyymmdd)
+        cached = self._daily_basic_snapshot_cache.get(key)
+        if cached is not None:
+            return cached
+
+        p = (
+            Path("trad_data")
+            / "unified"
+            / "raw"
+            / "stock"
+            / "fundamental"
+            / "daily"
+            / f"{key}_fundamental.csv"
+        )
+        if not p.exists():
+            df = pd.DataFrame()
+            self._daily_basic_snapshot_cache[key] = df
+            return df
+
+        try:
+            df = pd.read_csv(p)
+        except Exception:
+            df = pd.DataFrame()
+            self._daily_basic_snapshot_cache[key] = df
+            return df
+
+        if df is None or df.empty:
+            df = pd.DataFrame()
+            self._daily_basic_snapshot_cache[key] = df
+            return df
+
+        df = df.copy()
+        if "ts_code" in df.columns and "symbol" not in df.columns:
+            df["symbol"] = df["ts_code"].astype(str)
+        if "symbol" in df.columns:
+            df["symbol"] = df["symbol"].astype(str)
+            df = df.set_index("symbol", drop=False)
+        self._daily_basic_snapshot_cache[key] = df
+        return df
+
+    def _compute_local_market_features_from_snapshots(
+        self,
+        *,
+        symbols: list[str],
+        as_of_yyyymmdd: str,
+        window_trade_days: int = 60,
+        return_trade_days: int = 20,
+        vol_trade_days: int = 20,
+    ) -> pd.DataFrame:
+        """从本地 date snapshot（SSOT）派生完整模式常用字段（选股侧复用）。
+
+        字段集合：avg_amount_60d/close_latest/return_20d/volatility_20d + float_mv_*。
+        """
+        if not symbols:
+            return pd.DataFrame()
+
+        sym_set = {str(s) for s in symbols if str(s).strip()}
+        if not sym_set:
+            return pd.DataFrame()
+
+        daily_dir = (
+            Path("trad_data") / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+        )
+        if not daily_dir.exists():
+            return pd.DataFrame()
+
+        def _iter_files():
+            for p in daily_dir.glob("*_stock_daily.csv"):
+                name = p.name
+                if len(name) < 8 or not name[:8].isdigit():
+                    continue
+                ymd = int(name[:8])
+                if ymd <= int(as_of_yyyymmdd):
+                    yield ymd, p
+
+        files = sorted(_iter_files(), key=lambda x: x[0])
+        if not files:
+            return pd.DataFrame()
+
+        files = files[-max(1, int(window_trade_days)) :]
+        frames: list[pd.DataFrame] = []
+        for _ymd, p in files:
+            try:
+                df = pd.read_csv(p, usecols=["symbol", "close", "amount"])
+            except Exception:
+                try:
+                    df = pd.read_csv(p)
+                    keep = [c for c in ["symbol", "close", "amount"] if c in df.columns]
+                    df = df.loc[:, keep]
+                except Exception:
+                    continue
+            if df is None or df.empty or "symbol" not in df.columns:
+                continue
+            df = df.copy()
+            df["symbol"] = df["symbol"].astype(str)
+            df = df[df["symbol"].isin(sym_set)]
+            if df.empty:
+                continue
+            df["trade_date_yyyymmdd"] = int(p.name[:8])
+            frames.append(df)
+
+        if not frames:
+            return pd.DataFrame()
+
+        panel = pd.concat(frames, ignore_index=True, copy=False)
+        panel["symbol"] = panel["symbol"].astype(str)
+        panel["close"] = pd.to_numeric(panel.get("close"), errors="coerce")
+        panel["amount"] = pd.to_numeric(panel.get("amount"), errors="coerce")
+        panel = panel.sort_values(by=["symbol", "trade_date_yyyymmdd"], kind="mergesort")
+
+        def _calc_one(grp: pd.DataFrame) -> pd.Series:
+            close_s = grp["close"].dropna()
+            amt_s = grp["amount"]
+
+            close_latest = float(close_s.iloc[-1]) if not close_s.empty else None
+            avg_amount_60d = float(amt_s.mean()) if not amt_s.empty else None
+
+            ret_20d = None
+            if len(close_s) >= int(return_trade_days) + 1 and close_latest is not None:
+                base = close_s.iloc[-(int(return_trade_days) + 1)]
+                if base and base == base:
+                    ret_20d = float(close_latest / float(base) - 1.0)
+
+            vol_20d = None
+            if len(close_s) >= int(vol_trade_days) + 2:
+                r = close_s.pct_change().dropna()
+                if len(r) >= int(vol_trade_days):
+                    vol_20d = float(r.tail(int(vol_trade_days)).std())
+
+            return pd.Series(
+                {
+                    "avg_amount_60d": avg_amount_60d,
+                    "close_latest": close_latest,
+                    "return_20d": ret_20d,
+                    "volatility_20d": vol_20d,
+                }
+            )
+
+        try:
+            feats = (
+                panel.groupby("symbol", sort=False)
+                .apply(_calc_one, include_groups=False)  # pandas>=2.2
+                .reset_index()
+            )
+        except TypeError:
+            feats = panel.groupby("symbol", sort=False).apply(_calc_one).reset_index()
+        feats["symbol"] = feats["symbol"].astype(str)
+
+        # merge share_capital latest snapshot (<= as_of_yyyymmdd)
+        sc_dir = (
+            Path("trad_data") / "unified" / "raw" / "stock" / "share_capital" / "daily"
+        )
+        if sc_dir.exists():
+            best: tuple[int, Path] | None = None
+            for p in sc_dir.glob("*_share_capital.csv"):
+                name = p.name
+                if len(name) < 8 or not name[:8].isdigit():
+                    continue
+                ymd = int(name[:8])
+                if ymd <= int(as_of_yyyymmdd) and (best is None or ymd > best[0]):
+                    best = (ymd, p)
+            if best is not None:
+                try:
+                    sc = pd.read_csv(best[1], usecols=["symbol", "float_market_value"])
+                    sc = sc.copy()
+                    sc["symbol"] = sc["symbol"].astype(str)
+                    sc["float_mv_wan"] = pd.to_numeric(
+                        sc["float_market_value"], errors="coerce"
+                    )
+                    sc["float_mv_billion"] = sc["float_mv_wan"] / 10000.0
+                    sc = sc.loc[:, ["symbol", "float_mv_wan", "float_mv_billion"]]
+                    feats = feats.merge(sc, on="symbol", how="left")
+                except Exception:
+                    pass
+
+        return feats
 
     def select_stocks(self, market_data: pd.DataFrame, trader_type: str = "stable") -> list[str]:
         """根据指定的交易员类型选择股票
@@ -984,14 +1177,99 @@ class StockSelector:
             selected_stocks = []
             stock_scores = []  # 用于排序
 
+            as_of_yyyymmdd = self._get_as_of_yyyymmdd()
+            offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
+            local_feats = self._compute_local_market_features_from_snapshots(
+                symbols=[str(s) for s in self.stock_pool],
+                as_of_yyyymmdd=as_of_yyyymmdd,
+            )
+            if not local_feats.empty and "symbol" in local_feats.columns:
+                local_feats = local_feats.copy()
+                local_feats["symbol"] = local_feats["symbol"].astype(str)
+                local_feats = local_feats.set_index("symbol", drop=False)
+
             for symbol in self.stock_pool:
                 try:
+                    sym = str(symbol)
+
                     # 使用综合财务筛选（稳健型要求：综合评分≥70，评级≥B）
+                    # 离线(daily_basic-only)时：降低门槛，避免“字段缺失→全过滤”。
+                    min_score = 50.0 if offline_mode else 70.0
+                    min_rating = "C" if offline_mode else "B"
                     analysis = self._fundamental_filter(
-                        symbol, min_score=70.0, min_rating="B", trace_id=trace_id
+                        sym,
+                        min_score=float(min_score),
+                        min_rating=str(min_rating),
+                        trace_id=trace_id,
                     )
 
                     if analysis is None:
+                        continue
+
+                    data_mode = str(
+                        analysis.get("data_mode")
+                        or ("daily_basic" if offline_mode else "comprehensive")
+                    )
+                    if data_mode == "daily_basic":
+                        feat_row = None
+                        if (
+                            isinstance(local_feats, pd.DataFrame)
+                            and (not local_feats.empty)
+                            and (sym in local_feats.index)
+                        ):
+                            feat_row = local_feats.loc[sym]
+
+                        def _get_float(name: str, *, _row=feat_row) -> float | None:
+                            if _row is None or not hasattr(_row, "get"):
+                                return None
+                            try:
+                                v = pd.to_numeric(_row.get(name), errors="coerce")
+                                if pd.isna(v):
+                                    return None
+                                return float(v)
+                            except Exception:
+                                return None
+
+                        avg_amount_60d = _get_float("avg_amount_60d")
+                        close_latest = _get_float("close_latest")
+                        vol_20d = _get_float("volatility_20d")
+                        float_mv_billion = _get_float("float_mv_billion")
+
+                        if avg_amount_60d is not None and avg_amount_60d < 5000.0:
+                            continue
+                        if close_latest is not None and close_latest < 1.0:
+                            continue
+
+                        bonus_score = 0.0
+                        advanced_val = analysis.get("advanced_valuation", {}) or {}
+                        dividend_rating = advanced_val.get("dividend_rating", "unknown")
+                        if dividend_rating == "high":
+                            bonus_score += 5.0
+                        elif dividend_rating == "medium":
+                            bonus_score += 2.0
+
+                        if vol_20d is not None and vol_20d >= 0:
+                            bonus_score += max(0.0, (0.06 - vol_20d) / 0.06) * 5.0
+
+                        if float_mv_billion is not None and float_mv_billion > 0:
+                            bonus_score += min(float_mv_billion / 200.0, 1.0) * 2.0
+
+                        comp = float(analysis.get("comprehensive_score", 0.0) or 0.0)
+                        final_score = comp + float(bonus_score)
+                        stock_scores.append(
+                            {
+                                "symbol": sym,
+                                "score": final_score,
+                                "comprehensive_score": comp,
+                                "rating": analysis.get("rating", "D"),
+                                "health_score": 0.0,
+                                "health_rating": "N/A",
+                                "profitability_rating": "N/A",
+                                "risk_level": "unknown",
+                                "dividend_rating": dividend_rating,
+                                "data_mode": data_mode,
+                            }
+                        )
                         continue
 
                     # 稳健型偏好：财务健康、盈利质量、费用控制
@@ -1051,7 +1329,7 @@ class StockSelector:
 
                     stock_scores.append(
                         {
-                            "symbol": symbol,
+                            "symbol": sym,
                             "score": final_score,
                             "comprehensive_score": analysis["comprehensive_score"],
                             "rating": analysis["rating"],
@@ -1060,6 +1338,7 @@ class StockSelector:
                             "profitability_rating": profitability_rating,
                             "risk_level": risk_level,
                             "dividend_rating": dividend_rating,
+                            "data_mode": data_mode,
                         }
                     )
 
@@ -1070,6 +1349,18 @@ class StockSelector:
             # 按最终评分排序
             stock_scores.sort(key=lambda x: x["score"], reverse=True)
             selected_stocks = [item["symbol"] for item in stock_scores[:20]]
+
+            score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
+            self._pending_scores = score_list
+            self._pending_diagnostics = {
+                "mode": "traditional",
+                "selection_kind": "stable",
+                "as_of_yyyymmdd": str(as_of_yyyymmdd),
+                "candidate_count": int(len(self.stock_pool)),
+                "scored_count": int(len(stock_scores)),
+                "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
+            }
+            self._pending_used_supervised = False
 
             logger.info(
                 f"稳健型股票选择完成，共选出 {len(selected_stocks)} 只股票 "
@@ -1106,11 +1397,24 @@ class StockSelector:
             selected_stocks = []
             stock_scores = []  # 用于排序
 
+            as_of_yyyymmdd = self._get_as_of_yyyymmdd()
+            offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
+            local_feats = self._compute_local_market_features_from_snapshots(
+                symbols=[str(s) for s in self.stock_pool],
+                as_of_yyyymmdd=as_of_yyyymmdd,
+            )
+            if not local_feats.empty and "symbol" in local_feats.columns:
+                local_feats = local_feats.copy()
+                local_feats["symbol"] = local_feats["symbol"].astype(str)
+                local_feats = local_feats.set_index("symbol", drop=False)
+
             for symbol in self.stock_pool:
                 try:
                     # 使用综合财务筛选（趋势型要求：综合评分≥65，成长评分>70）
+                    sym = str(symbol)
+                    min_score = 40.0 if offline_mode else 65.0
                     analysis = self._fundamental_filter(
-                        symbol, min_score=65.0, min_rating="C", trace_id=trace_id
+                        sym, min_score=float(min_score), min_rating="C", trace_id=trace_id
                     )
 
                     if analysis is None:
@@ -1120,8 +1424,13 @@ class StockSelector:
                     scores = analysis.get("scores", {})
                     growth_score = scores.get("growth", 0)
 
-                    # 成长性要求：成长评分>70
-                    if growth_score <= 70:
+                    data_mode = str(
+                        analysis.get("data_mode")
+                        or ("daily_basic" if offline_mode else "comprehensive")
+                    )
+
+                    # 成长性要求：仅在 comprehensive 可用时启用；daily_basic-only 用技术趋势兜底
+                    if data_mode != "daily_basic" and growth_score <= 70:
                         logger.debug(
                             f"[{symbol}] 成长性不足 - 成长评分:{growth_score:.1f} (要求>70) "
                             f"[trace_id={trace_id}]"
@@ -1158,7 +1467,7 @@ class StockSelector:
                     bonus_score = 0
 
                     # 成长评分>80奖励
-                    if growth_score > 80:
+                    if data_mode != "daily_basic" and growth_score > 80:
                         bonus_score += 5
 
                     # 高级估值合理性检查
@@ -1174,12 +1483,28 @@ class StockSelector:
                     if rsi > 60:  # 强势区间
                         bonus_score += 3
 
+                    # 本地派生收益加成（可选：缺失则跳过）
+                    try:
+                        if (
+                            isinstance(local_feats, pd.DataFrame)
+                            and (not local_feats.empty)
+                            and (sym in local_feats.index)
+                        ):
+                            rr = pd.to_numeric(
+                                local_feats.loc[sym].get("return_20d"),
+                                errors="coerce",
+                            )
+                            if pd.notna(rr):
+                                bonus_score += max(0.0, float(rr)) * 50.0
+                    except Exception:
+                        pass
+
                     # 综合评分 + 趋势奖励
                     final_score = analysis["comprehensive_score"] + bonus_score
 
                     stock_scores.append(
                         {
-                            "symbol": symbol,
+                            "symbol": sym,
                             "score": final_score,
                             "comprehensive_score": analysis["comprehensive_score"],
                             "rating": analysis["rating"],
@@ -1188,6 +1513,7 @@ class StockSelector:
                             "peg_rating": peg_rating,
                             "rsi": rsi,
                             "ma_trend": ma_trend,
+                            "data_mode": data_mode,
                         }
                     )
 
@@ -1198,6 +1524,18 @@ class StockSelector:
             # 按最终评分排序
             stock_scores.sort(key=lambda x: x["score"], reverse=True)
             selected_stocks = [item["symbol"] for item in stock_scores[:20]]
+
+            score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
+            self._pending_scores = score_list
+            self._pending_diagnostics = {
+                "mode": "traditional",
+                "selection_kind": "trend",
+                "as_of_yyyymmdd": str(as_of_yyyymmdd),
+                "candidate_count": int(len(self.stock_pool)),
+                "scored_count": int(len(stock_scores)),
+                "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
+            }
+            self._pending_used_supervised = False
 
             logger.info(
                 f"趋势型选股完成，选中 {len(selected_stocks)} 只股票 "
@@ -1313,8 +1651,121 @@ class StockSelector:
             如果通过筛选，返回综合分析结果；否则返回None
         """
         try:
-            # 调用FundamentalAnalyzer的comprehensive_analysis
-            analysis = self.fundamental_analyzer.comprehensive_analysis(symbol)
+            as_of_yyyymmdd = self._get_as_of_yyyymmdd()
+
+            # 离线优先：当前本地 SSOT 仅覆盖 daily_basic（日频快照）。若强依赖
+            # “成长/盈利/健康”等财报字段，会导致筛选链路产空。
+            daily_basic = self._load_daily_basic_snapshot(as_of_yyyymmdd)
+            has_daily_basic = (daily_basic is not None) and (not daily_basic.empty)
+
+            # 在线/全量基本面：仅在明确注入 loader 时启用；否则使用 daily_basic-only。
+            use_comprehensive = bool(
+                getattr(self.fundamental_analyzer, "tushare_loader", None)
+            )
+            if use_comprehensive:
+                analysis = self.fundamental_analyzer.comprehensive_analysis(symbol)
+                if isinstance(analysis, dict) and "data_mode" not in analysis:
+                    analysis["data_mode"] = "comprehensive"
+            else:
+                if (not has_daily_basic) or (str(symbol) not in daily_basic.index):
+                    return None
+
+                row = daily_basic.loc[str(symbol)]
+                pe = pd.to_numeric(row.get("pe"), errors="coerce")
+                pb = pd.to_numeric(row.get("pb"), errors="coerce")
+                ps = pd.to_numeric(row.get("ps"), errors="coerce")
+                dv_ttm = pd.to_numeric(row.get("dv_ttm"), errors="coerce")
+
+                dividend_yield = None
+                try:
+                    if pd.notna(dv_ttm):
+                        v = float(dv_ttm)
+                        if v >= 0:
+                            dividend_yield = v / 100.0
+                except Exception:
+                    dividend_yield = None
+
+                score = 0.0
+                try:
+                    if pd.notna(pe):
+                        v = float(pe)
+                        if v > 0:
+                            score += max(0.0, 30.0 - v) * 2.0  # 0..60
+                except Exception:
+                    pass
+                try:
+                    if pd.notna(pb):
+                        v = float(pb)
+                        if v > 0:
+                            score += max(0.0, 5.0 - v) * 10.0  # 0..50
+                except Exception:
+                    pass
+                try:
+                    if dividend_yield is not None:
+                        score += min(float(dividend_yield), 0.05) / 0.05 * 10.0
+                except Exception:
+                    pass
+                score = float(max(0.0, min(100.0, score)))
+
+                if score >= 90:
+                    rating = "A+"
+                    recommendation = "强烈推荐"
+                elif score >= 80:
+                    rating = "A"
+                    recommendation = "推荐"
+                elif score >= 70:
+                    rating = "B"
+                    recommendation = "谨慎推荐"
+                elif score >= 60:
+                    rating = "C"
+                    recommendation = "观望"
+                else:
+                    rating = "D"
+                    recommendation = "不推荐"
+
+                def _dividend_rating(y: float | None) -> str:
+                    if y is None:
+                        return "unknown"
+                    if y >= 0.03:
+                        return "high"
+                    if y >= 0.01:
+                        return "medium"
+                    return "low"
+
+                analysis = {
+                    "symbol": str(symbol),
+                    "data_mode": "daily_basic",
+                    "comprehensive_score": score,
+                    "rating": rating,
+                    "recommendation": recommendation,
+                    "scores": {
+                        "valuation": score,
+                        "growth": 0.0,
+                        "profitability": 0.0,
+                        "health": 0.0,
+                    },
+                    "ratings": {"profitability": "N/A", "health": "N/A"},
+                    "advanced_valuation": {
+                        "peg": None,
+                        "peg_rating": "N/A",
+                        "ev_ebitda": None,
+                        "ev_ebitda_rating": "N/A",
+                        "dividend_yield": dividend_yield,
+                        "dividend_rating": _dividend_rating(dividend_yield),
+                    },
+                    "risk_assessment": {
+                        "risk_level": "unknown",
+                        "risk_count": 0,
+                        "risks": [],
+                        "summary": "本地仅有 daily_basic 快照，缺少财报健康/偿债口径",
+                    },
+                    "raw_daily_basic": {
+                        "pe": None if pd.isna(pe) else float(pe),
+                        "pb": None if pd.isna(pb) else float(pb),
+                        "ps": None if pd.isna(ps) else float(ps),
+                        "dv_ttm": None if pd.isna(dv_ttm) else float(dv_ttm),
+                    },
+                }
 
             if "error" in analysis:
                 logger.debug(f"[{symbol}] 财务分析失败: {analysis['error']} [trace_id={trace_id}]")
@@ -1362,15 +1813,25 @@ class StockSelector:
             selected_stocks = []
             stock_scores = []  # 用于排序
 
+            as_of_yyyymmdd = self._get_as_of_yyyymmdd()
+            offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
+
             for symbol in self.stock_pool:
                 try:
                     # 使用综合财务筛选（机会型要求：综合评分≥60）
+                    sym = str(symbol)
+                    min_score = 45.0 if offline_mode else 60.0
                     analysis = self._fundamental_filter(
-                        symbol, min_score=60.0, min_rating="C", trace_id=trace_id
+                        sym, min_score=float(min_score), min_rating="C", trace_id=trace_id
                     )
 
                     if analysis is None:
                         continue
+
+                    data_mode = str(
+                        analysis.get("data_mode")
+                        or ("daily_basic" if offline_mode else "comprehensive")
+                    )
 
                     # 机会型偏好：低估股票
                     advanced_val = analysis.get("advanced_valuation", {})
@@ -1390,12 +1851,13 @@ class StockSelector:
 
                     stock_scores.append(
                         {
-                            "symbol": symbol,
+                            "symbol": sym,
                             "score": final_score,
                             "comprehensive_score": analysis["comprehensive_score"],
                             "rating": analysis["rating"],
                             "peg": peg,
                             "peg_rating": peg_rating,
+                            "data_mode": data_mode,
                         }
                     )
 
@@ -1406,6 +1868,18 @@ class StockSelector:
             # 按最终评分排序
             stock_scores.sort(key=lambda x: x["score"], reverse=True)
             selected_stocks = [item["symbol"] for item in stock_scores[:20]]
+
+            score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
+            self._pending_scores = score_list
+            self._pending_diagnostics = {
+                "mode": "traditional",
+                "selection_kind": "opportunistic",
+                "as_of_yyyymmdd": str(as_of_yyyymmdd),
+                "candidate_count": int(len(self.stock_pool)),
+                "scored_count": int(len(stock_scores)),
+                "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
+            }
+            self._pending_used_supervised = False
 
             logger.info(
                 f"机会型选股完成，选中 {len(selected_stocks)} 只股票 "

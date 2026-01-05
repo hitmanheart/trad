@@ -40,3 +40,33 @@
 ## 5) 下一步（从 A 到 B 的落地路线）
 - A（已完成/进行中）：移除 tp_v0 与 candidate_symbols legacy；固化 CandidatePool≠订单；计划落盘可回放。
 - B（下一阶段）：把 trader→仲裁/融合→风控/仓位→落盘 串到生产入口；统一成本模型与评估口径，避免线上/回测脑裂。
+
+## 6) 工作阶段/工作项（让方案可落地）
+
+- Phase A（已落地，过渡闭环）：
+  - 目标：先把“生产落盘事实 SSOT + 可回放/可评估证据”做成稳定基座，避免 daily_workflow 自己造交易语义。
+  - 已完成要点：
+    - 删除 `tp_v0`/`candidate_symbols` legacy（CandidatePool 不再被等权转订单）。
+    - `TRADER_PLAN_EXPORT` 统一走 `zservices/trading/trading_plan_generation_service.py` canonical 入口生成 `trading_plan_{trader}.json`。
+    - 计划 JSON 追加 `signals` 证据字段（可回放/可评估），并落盘离线评估报告 SSOT（cash/equal_weight，horizon=5/20/60）。
+  - 现状说明（必须承认）：
+    - 当前的 “tp_v2_team_pipeline” 仍是过渡实现：它主要把选股官 `scores` 映射为 `signals/target_position`，并不等价于“多 trader 团队式决策”。
+
+- Phase B（待落地，真实团队式链路）：
+  - 目标语义：每个 trader 基于 CandidatePool（训练输入）产出少量最优信号/订单候选 → 融合/仲裁 → 风控/仓位治理 → 落盘次日计划。
+  - 必做工作项（按依赖顺序）：
+    - 调研并复用 “trader 能力”：`traders/trader_manager.py` + `strategies/ai_traders/*` 是否已具备可调用的“生成信号/计划”入口（避免脑裂新作）。
+    - 补齐 “仲裁/融合” 现实入口：若仓库内无可用 arbitrator 模块，则先定义最小可用融合器（可回放、可评估、确定性），并在后续替换为更强实现。
+    - 风控/仓位：复用已有治理逻辑（例如 `zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py` 的 `position_size_governed` 口径，以及 `market_env_judge_service` 的风险评估/推荐仓位），统一到 trading_plan 生成链路。
+    - 统一成本模型：线上评估与回测共用 commission/slippage 口径（避免“回测很好看、线上评估口径变了”的脑裂）。
+
+## 7) Anti-Split（针对“团队式链路”的调研结论）
+
+- 已确认存在/可复用：
+  - 交易员入口：`traders/trader_manager.py`（stable/trend/opportunistic 交易员装配）。
+  - 市场环境与风险画像：`zservices/market_env/market_env_judge_service.py`（risk_level/recommended_position_size 等）。
+  - 仓位治理痕迹：`zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py`（position_size_governed 等字段）。
+  - TradeGate：`zservices/trading/trade_gate_service.py`（门禁事实落盘）。
+- 尚未找到“可直接复用的策略仲裁官/二层仲裁官”生产实现（需要进一步确认）：
+  - 目前 grep 命中更多集中在 RL arbitrage environment 与 system introspection 的 role_type 元数据；未发现稳定的“订单融合器”生产实现。
+  - 因此 Phase B 需要：要么定位并复用已有仲裁模块，要么先落地最小融合器并明确替换路线。

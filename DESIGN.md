@@ -178,6 +178,19 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
 
 
+
+11.3 选股（CandidatePool）数据覆盖与降级规则（强约束）
+
+目标：确保 full 模式不会因“本地 SSOT 字段缺失”而产空，且禁止造假数据。
+
+- 约束（必须）
+  - StockSelector 的基本面筛选不得硬依赖“财报成长/健康”等字段，除非该口径已落盘为本地 SSOT 并可离线读取。
+  - 当未注入 tushare_loader 且本地仅有 daily_basic 日频快照（trad_data/unified/raw/stock/fundamental/daily/*_fundamental.csv）时：
+    - 允许启用 daily_basic-only 评分/评级（基于 pe/pb/ps/dv_ttm/市值 等子集）；
+    - 允许复用本地行情 date snapshot 派生特征（avg_amount_60d/return_20d/volatility_20d/close_latest）；
+    - 禁止生成随机/假字段作为兜底；
+    - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
+
 12\. 架构契约（Import Linter）
 
 分层与训练域边界以 Import Linter 合约为准（配置位置：`pyproject.toml` 的 `[tool.importlinter]`）。
