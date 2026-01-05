@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +20,9 @@ from share.contracts.evaluation_contracts import EvaluationConfig
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from share.utils.stock_selection_supervised_features import build_forward_return_label, parse_date_ymd
 from zinfra.logging import get_logger
+from zinfra.utils.offline_mode import enforce_offline_env
 from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
 from zservices.preflight.local_data_coverage_service import preflight_local_stock_daily_coverage
-from zinfra.utils.offline_mode import enforce_offline_env
 
 logger = get_logger(__name__)
 
@@ -31,6 +31,7 @@ OUT_LAST = RUNTIME_DIR / "stock_selection_moe_weekly_compare_last.json"
 OUT_HISTORY_DIR = RUNTIME_DIR / "stock_selection_moe_weekly_compare_history"
 STOCK_SELECTION_HISTORY_DIR = RUNTIME_DIR / "stock_selection_history"
 MOE_SHADOW_HISTORY_DIR = RUNTIME_DIR / "stock_selection_moe_shadow_history"
+OUT_REPLAY_LAST = RUNTIME_DIR / "stock_selection_history_replay_last.json"
 
 
 @dataclass(frozen=True)
@@ -295,6 +296,247 @@ def generate_stock_selection_moe_weekly_compare_report(
     return report
 
 
+def replay_stock_selection_history(
+    *,
+    window_calendar_days: int = 90,
+    trader_types: list[str] | None = None,
+    overwrite: bool = False,
+    include_moe_shadow: bool = False,
+    trace_id: str | None = None,
+) -> dict[str, Any]:
+    """离线回放：用本地数据补齐 stock_selection_history（以及可选的 moe_shadow_history）。
+
+    目标：为监督学习 baseline / MoE shadow 周对照尽快补齐可回放的历史事实。
+
+    约束：
+    - 强制离线（禁止隐式下载）；缺数据会体现在成功率与错误统计中。
+    - 不触碰生产配置/开关；仅写入 runtime_data 的 SSOT 快照。
+    """
+    run_trace = str(trace_id or f"replay_stock_selection:{datetime.now().isoformat()}")
+    end_dt = date.today()
+    start_dt = end_dt - timedelta(days=int(window_calendar_days))
+    start_date = start_dt.isoformat()
+    end_date = end_dt.isoformat()
+
+    if trader_types is None:
+        trader_types = ["stable", "trend", "opportunistic", "explorer"]
+    trader_types = [str(x).lower() for x in list(trader_types) if str(x).strip()]
+    trader_types = trader_types or ["stable"]
+
+    with enforce_offline_env(reason="stock_selection_history_replay_calendar", enabled=True):
+        cal = ensure_trading_calendar_ready(
+            start_date=start_date,
+            end_date=end_date,
+            context={"service": "stock_selection_history_replay", "trace_id": run_trace},
+        )
+
+    return _replay_for_trading_days(
+        trading_days=list(cal),
+        trader_types=trader_types,
+        overwrite=bool(overwrite),
+        include_moe_shadow=bool(include_moe_shadow),
+        trace_id=run_trace,
+    )
+
+
+def _replay_for_trading_days(
+    *,
+    trading_days: list[str],
+    trader_types: list[str],
+    overwrite: bool,
+    include_moe_shadow: bool,
+    trace_id: str,
+    selection_runner: Any | None = None,
+    out_sl_dir: Path = STOCK_SELECTION_HISTORY_DIR,
+    out_moe_shadow_dir: Path = MOE_SHADOW_HISTORY_DIR,
+    summary_last_path: Path | None = OUT_REPLAY_LAST,
+) -> dict[str, Any]:
+    """可测试的回放实现：给定交易日列表 + runner，写入历史快照并返回统计。"""
+    runner = selection_runner or _run_selection
+
+    out_sl_dir.mkdir(parents=True, exist_ok=True)
+    if include_moe_shadow:
+        out_moe_shadow_dir.mkdir(parents=True, exist_ok=True)
+
+    stats: dict[str, Any] = {
+        "success": True,
+        "generated_at": datetime.now().isoformat(),
+        "trace_id": str(trace_id),
+        "trading_days": {"count": int(len(trading_days))},
+        "trader_types": list(trader_types),
+        "overwrite": bool(overwrite),
+        "include_moe_shadow": bool(include_moe_shadow),
+        "written": {"sl": 0, "moe_shadow": 0},
+        "skipped": {"sl": 0, "moe_shadow": 0},
+        "failed_days": 0,
+        "errors": [],
+    }
+
+    def _score_records(selected: list[str], scores: list[float]) -> list[dict[str, Any]]:
+        if not selected or not scores or len(selected) != len(scores):
+            return []
+        out: list[dict[str, Any]] = []
+        for i, (sym, sc) in enumerate(zip(selected, scores, strict=False), start=1):
+            try:
+                out.append({"symbol": str(sym), "score": float(sc), "rank": int(i), "metric": "model_score"})
+            except Exception:
+                continue
+        return out
+
+    def _write_snapshot(*, out_dir: Path, as_of_date: str, payload: dict[str, Any]) -> None:
+        path = out_dir / f"{as_of_date}_stock_selection_by_trader.json"
+        if path.exists() and not overwrite:
+            return
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    for d in [str(x) for x in trading_days if str(x).strip()]:
+        # 只在必要时执行：文件存在且不覆盖 => 直接跳过整天（节省时间）
+        sl_path = out_sl_dir / f"{d}_stock_selection_by_trader.json"
+        moe_path = out_moe_shadow_dir / f"{d}_stock_selection_by_trader.json"
+        if sl_path.exists() and (not overwrite) and (not include_moe_shadow or moe_path.exists()):
+            stats["skipped"]["sl"] = int(stats["skipped"]["sl"]) + 1
+            if include_moe_shadow:
+                stats["skipped"]["moe_shadow"] = int(stats["skipped"]["moe_shadow"]) + 1
+            continue
+
+        day_ok = True
+
+        # --- SL snapshot ---
+        by_trader_sl: dict[str, Any] = {}
+        for tt in trader_types:
+            try:
+                with enforce_offline_env(reason="stock_selection_history_replay_sl", enabled=True):
+                    res = runner(as_of_date=str(d), trader_type=str(tt), mode="sl", trace_id=f"{trace_id}:{d}:{tt}:sl")
+            except Exception as exc:  # noqa: BLE001
+                day_ok = False
+                stats["errors"].append({"as_of_date": d, "trader_type": tt, "mode": "sl", "error": f"runner_exception:{exc!s}"})
+                continue
+
+            if not isinstance(res, dict) or not bool(res.get("success", False)):
+                day_ok = False
+                stats["errors"].append(
+                    {
+                        "as_of_date": d,
+                        "trader_type": tt,
+                        "mode": "sl",
+                        "error": str((res or {}).get("error") if isinstance(res, dict) else "runner_failed"),
+                    }
+                )
+                continue
+
+            selected = [str(x) for x in (res.get("selected_symbols") or []) if str(x).strip()]
+            raw_scores = res.get("scores") or []
+            scores = [float(x) for x in raw_scores] if isinstance(raw_scores, list) else []
+            by_trader_sl[str(tt)] = {
+                "trader_type": str(tt),
+                "selection_count": int(len(selected)),
+                "selected_symbols": selected,
+                "scores": _score_records(selected, scores),
+                "diagnostics": dict(res.get("diagnostics") or {}) if isinstance(res.get("diagnostics"), dict) else {},
+                "used_moe": bool(res.get("used_moe", False)),
+                "trace_id": str(res.get("trace_id") or f"{trace_id}:{d}:{tt}"),
+            }
+
+        if by_trader_sl:
+            sl_payload = {
+                "as_of_date": str(d),
+                "generated_at": datetime.now().isoformat(),
+                "trace_id": str(trace_id),
+                "stock_selection_by_trader": by_trader_sl,
+                "replay": {"mode": "sl", "trader_types": list(trader_types)},
+            }
+            if sl_path.exists() and not overwrite:
+                stats["skipped"]["sl"] = int(stats["skipped"]["sl"]) + 1
+            else:
+                _write_snapshot(out_dir=out_sl_dir, as_of_date=str(d), payload=sl_payload)
+                stats["written"]["sl"] = int(stats["written"]["sl"]) + 1
+        else:
+            day_ok = False
+
+        # --- MoE shadow snapshot (optional) ---
+        if include_moe_shadow:
+            by_trader_moe: dict[str, Any] = {}
+            for tt in trader_types:
+                try:
+                    with enforce_offline_env(reason="stock_selection_history_replay_moe_shadow", enabled=True):
+                        res = runner(
+                            as_of_date=str(d),
+                            trader_type=str(tt),
+                            mode="moe_shadow",
+                            trace_id=f"{trace_id}:{d}:{tt}:moe_shadow",
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    day_ok = False
+                    stats["errors"].append(
+                        {"as_of_date": d, "trader_type": tt, "mode": "moe_shadow", "error": f"runner_exception:{exc!s}"}
+                    )
+                    continue
+
+                if not isinstance(res, dict) or not bool(res.get("success", False)):
+                    day_ok = False
+                    stats["errors"].append(
+                        {
+                            "as_of_date": d,
+                            "trader_type": tt,
+                            "mode": "moe_shadow",
+                            "error": str((res or {}).get("error") if isinstance(res, dict) else "runner_failed"),
+                        }
+                    )
+                    continue
+
+                selected = [str(x) for x in (res.get("selected_symbols") or []) if str(x).strip()]
+                raw_scores = res.get("scores") or []
+                scores = [float(x) for x in raw_scores] if isinstance(raw_scores, list) else []
+                by_trader_moe[str(tt)] = {
+                    "trader_type": str(tt),
+                    "selection_count": int(len(selected)),
+                    "selected_symbols": selected,
+                    "scores": _score_records(selected, scores),
+                    "diagnostics": dict(res.get("diagnostics") or {}) if isinstance(res.get("diagnostics"), dict) else {},
+                    "used_moe": bool(res.get("used_moe", False)),
+                    "trace_id": str(res.get("trace_id") or f"{trace_id}:{d}:{tt}"),
+                }
+
+            if by_trader_moe:
+                moe_payload = {
+                    "as_of_date": str(d),
+                    "generated_at": datetime.now().isoformat(),
+                    "trace_id": str(trace_id),
+                    "stock_selection_by_trader": by_trader_moe,
+                    "replay": {"mode": "moe_shadow", "trader_types": list(trader_types)},
+                }
+                if moe_path.exists() and not overwrite:
+                    stats["skipped"]["moe_shadow"] = int(stats["skipped"]["moe_shadow"]) + 1
+                else:
+                    _write_snapshot(out_dir=out_moe_shadow_dir, as_of_date=str(d), payload=moe_payload)
+                    stats["written"]["moe_shadow"] = int(stats["written"]["moe_shadow"]) + 1
+            else:
+                day_ok = False
+
+        if not day_ok:
+            stats["failed_days"] = int(stats["failed_days"]) + 1
+
+    # 只写 last（不做历史目录，避免过度设计）
+    if summary_last_path is not None:
+        try:
+            Path(summary_last_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(summary_last_path).write_text(
+                json.dumps(stats, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    # errors 可能较大：只保留最近 200 条，避免 last 过度膨胀
+    try:
+        if isinstance(stats.get("errors"), list) and len(stats["errors"]) > 200:
+            stats["errors"] = list(stats["errors"])[-200:]
+    except Exception:
+        pass
+
+    return stats
+
+
 def _write_report(report: dict[str, Any]) -> None:
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     OUT_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
@@ -379,11 +621,11 @@ def _load_selection_from_history(*, as_of_date: str, trader_type: str, kind: str
 def _run_selection(*, as_of_date: str, trader_type: str, mode: str, trace_id: str) -> dict[str, Any]:
     """跑一次“选股输出”（只返回可回放摘要；不落盘、不改生产）。"""
     try:
+        from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
         from strategies.stock_selector_moe import create_stock_selector
         from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
-        from zservices.trading.stock_selection_service import build_stock_selection_request, run_stock_selection
-        from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
         from zservices.data.unified_symbol_service import UnifiedSymbolService
+        from zservices.trading.stock_selection_service import build_stock_selection_request, run_stock_selection
     except Exception as exc:  # pragma: no cover
         return {"success": False, "error": f"import_error:{exc}", "selected_symbols": []}
 
@@ -416,8 +658,8 @@ def _run_selection(*, as_of_date: str, trader_type: str, mode: str, trace_id: st
     # 候选预收敛：优先复用 CandidateGeneration（更贴近生产链路），失败则回退到截断 SSOT。
     candidate_universe: list[str] = []
     try:
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+        from trad_data.stock_pool_factory import StockPoolManagerFactory
         from zservices.trading.candidate_generation_service import generate_candidates_by_trader
 
         factory = StockPoolManagerFactory.get_instance()
@@ -559,7 +801,7 @@ def _filter_symbols_with_full_week_data(*, symbols: list[str], week_start: str, 
             try:
                 if not hasattr(df, "index"):
                     continue
-                idx = getattr(df, "index")
+                idx = df.index
                 # If not a DatetimeIndex, try coerce.
                 import pandas as pd  # local import to keep service light
 

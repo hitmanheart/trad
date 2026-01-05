@@ -91,3 +91,13 @@
 - B（训练）人工验证（有历史事实时）：
   - Web：手动触发一次 `run_scheduled_moe_training_job` 后，`models/stock_selection_supervised/` 出现 `*.pkl`。
   - 选股：`strategies/stock_selector_moe.py` 在 supervised_enabled=true 且模型存在时走 supervised 路径；无模型则回退规则并有日志说明。
+
+- 选项1（最快出证据）：离线回放补齐近 90 天历史事实（不等实盘）
+  - 目的：快速补齐 `runtime_data/stock_selection_history/*`，让 supervised baseline 与 MoE 周对照能立刻产出结果。
+  - SSOT 输出：
+    - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+    - `runtime_data/stock_selection_history_replay_last.json`（回放统计 last）
+  - 推荐命令（回放 + 训练 + 周对照，一次完成）：
+    - `python scripts/ai/replay_stock_selection_history.py --window-calendar-days 90 --overwrite --run-moe-training --run-weekly-compare`
+  - 说明：
+    - 默认只回放 SL（生产基线）快照；周对照会 `recompute=True` 离线补齐缺失的 MoE shadow（仅周起始日），避免全量回放过慢。
