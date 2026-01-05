@@ -613,8 +613,18 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                     f"Fetching A-share stock basic info from Tushare... "
                     f"(Attempt {attempt + 1}/{max_attempts})",
                 )
-                self._wait_rate_limit()
-                df = self.pro.stock_basic(exchange=exchange, list_status="L", fields=fields)
+                parts: list[pd.DataFrame] = []
+                for status in ["L", "P", "D"]:
+                    self._wait_rate_limit()
+                    df_one = self.pro.stock_basic(
+                        exchange=exchange,
+                        list_status=status,
+                        fields=fields,
+                    )
+                    if isinstance(df_one, pd.DataFrame) and not df_one.empty:
+                        parts.append(df_one)
+
+                df = pd.concat(parts, ignore_index=True, copy=False) if parts else pd.DataFrame()
 
                 if df.empty:
                     logger.warning("No stock basic data returned from Tushare")
@@ -654,6 +664,18 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                     "is_hs",
                 ]
                 df = df[[c for c in keep_cols if c in df.columns]]
+
+                # 去重：同一 ts_code 可能在不同 list_status 结果中重复出现时，优先保留 L > P > D
+                if "symbol" in df.columns and "list_status" in df.columns:
+                    rank = {"L": 0, "P": 1, "D": 2}
+                    df["_status_rank"] = (
+                        df["list_status"].astype(str).str.upper().map(rank).fillna(9)
+                    )
+                    df = (
+                        df.sort_values(["symbol", "_status_rank"])
+                        .drop_duplicates(subset=["symbol"], keep="first")
+                        .drop(columns=["_status_rank"])
+                    )
 
                 logger.info(f"Successfully fetched {len(df)} stocks basic info from Tushare")
                 return df
