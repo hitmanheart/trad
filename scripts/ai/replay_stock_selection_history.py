@@ -44,6 +44,11 @@ def main() -> int:
         trace_id=trace_id,
     )
 
+    if not bool(stats.get("success", False)):
+        print(f"[replay] failed: error={stats.get('error')} calendar_error={stats.get('calendar_error')}")
+        print(f"[replay] calendar_window={stats.get('calendar_window')}")
+        return 1
+
     ok = bool(stats.get('success', False))
     print(f"[replay] success={ok} written_sl={stats.get('written', {}).get('sl')} failed_days={stats.get('failed_days')}")
     if stats.get('errors'):

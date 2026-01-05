@@ -323,12 +323,48 @@ def replay_stock_selection_history(
     trader_types = [str(x).lower() for x in list(trader_types) if str(x).strip()]
     trader_types = trader_types or ["stable"]
 
-    with enforce_offline_env(reason="stock_selection_history_replay_calendar", enabled=True):
-        cal = ensure_trading_calendar_ready(
-            start_date=start_date,
-            end_date=end_date,
-            context={"service": "stock_selection_history_replay", "trace_id": run_trace},
-        )
+    cal: list[str] = []
+    calendar_error: str | None = None
+
+    def _try_load_calendar_range(s: str, e: str) -> list[str]:
+        with enforce_offline_env(reason="stock_selection_history_replay_calendar", enabled=True):
+            return ensure_trading_calendar_ready(
+                start_date=str(s),
+                end_date=str(e),
+                context={"service": "stock_selection_history_replay", "trace_id": run_trace},
+            )
+
+    try:
+        cal = _try_load_calendar_range(start_date, end_date)
+    except Exception as exc:  # noqa: BLE001
+        calendar_error = str(exc)
+        cal = []
+
+    # 若本地日历不覆盖“今天”，则回退到本地日历的最后一个交易日作为 end_date
+    # （仍保持离线，不触发隐式下载）。
+    if not cal:
+        last_local = _try_get_local_calendar_max_date()
+        if last_local is not None:
+            end_dt2 = last_local
+            start_dt2 = end_dt2 - timedelta(days=int(window_calendar_days))
+            start_date = start_dt2.isoformat()
+            end_date = end_dt2.isoformat()
+            try:
+                cal = _try_load_calendar_range(start_date, end_date)
+                calendar_error = None
+            except Exception as exc:  # noqa: BLE001
+                calendar_error = str(exc)
+                cal = []
+
+    if not cal:
+        return {
+            "success": False,
+            "error": "trading_calendar_empty",
+            "generated_at": datetime.now().isoformat(),
+            "trace_id": run_trace,
+            "calendar_window": {"start_date": start_date, "end_date": end_date},
+            "calendar_error": calendar_error,
+        }
 
     return _replay_for_trading_days(
         trading_days=list(cal),
@@ -336,6 +372,10 @@ def replay_stock_selection_history(
         overwrite=bool(overwrite),
         include_moe_shadow=bool(include_moe_shadow),
         trace_id=run_trace,
+        extra_summary={
+            "calendar_window": {"start_date": start_date, "end_date": end_date},
+            "calendar_error": calendar_error,
+        },
     )
 
 
@@ -350,6 +390,7 @@ def _replay_for_trading_days(
     out_sl_dir: Path = STOCK_SELECTION_HISTORY_DIR,
     out_moe_shadow_dir: Path = MOE_SHADOW_HISTORY_DIR,
     summary_last_path: Path | None = OUT_REPLAY_LAST,
+    extra_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """可测试的回放实现：给定交易日列表 + runner，写入历史快照并返回统计。"""
     runner = selection_runner or _run_selection
@@ -371,6 +412,13 @@ def _replay_for_trading_days(
         "failed_days": 0,
         "errors": [],
     }
+
+    if extra_summary:
+        try:
+            for k, v in dict(extra_summary).items():
+                stats.setdefault(str(k), v)
+        except Exception:
+            pass
 
     def _score_records(selected: list[str], scores: list[float]) -> list[dict[str, Any]]:
         if not selected or not scores or len(selected) != len(scores):
@@ -535,6 +583,40 @@ def _replay_for_trading_days(
         pass
 
     return stats
+
+
+def _try_get_local_calendar_max_date() -> date | None:
+    """从本地统一落盘（trad_data/unified/trading_calendar.csv）推断可用的最大交易日。"""
+    try:
+        import pandas as pd
+
+        p = Path("trad_data") / "unified" / "trading_calendar.csv"
+        if not p.exists():
+            return None
+        df = pd.read_csv(p, dtype=str)
+        if df is None or df.empty:
+            return None
+
+        col: str | None = None
+        for c in ("trade_date", "date", "cal_date"):
+            if c in df.columns:
+                col = c
+                break
+        if col is None:
+            return None
+
+        s = df[col].astype(str).str.replace("-", "", regex=False)
+        s = s[s.str.len() >= 8]
+        if s.empty:
+            return None
+
+        mx = max(s.tolist())
+        try:
+            return datetime.strptime(str(mx)[:8], "%Y%m%d").date()
+        except Exception:
+            return None
+    except Exception:
+        return None
 
 
 def _write_report(report: dict[str, Any]) -> None:
