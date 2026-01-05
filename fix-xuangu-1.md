@@ -1,0 +1,93 @@
+<!--
+文件路径：fix-xuangu-1.md
+文件名：fix-xuangu-1.md
+主要功能/职责：记录“选股官/完整模式股票池/评估与训练闭环（A-C）”的真实调研证据、方案与落地进度（避免脑裂开发）。
+-->
+
+# fix-xuangu-1（选股官：真实可用的评估+训练闭环）
+
+## 结论小结（先看这里）
+
+- 生产链路已**优先使用完整模式 Universe**（full 模式为空才回退 lightweight），因此“完整模式股票池规模/生成时间”应以运行态事实（`runtime_data/stock_pool_full_last.json`）为准。
+- “选股官能否赚钱”的关键不是数量，而是**可回放证据**：仓库已具备“周度对照报告 + 深度回测引擎”的 SSOT 落盘与 Web 展示入口；本轮将把展示做得更清晰（不搞过度设计）。
+- 监督学习 baseline（MoE 训练任务的一部分）已经有 canonical 训练入口：`zservices/training/moe_training_runtime.py`；但是否能产出模型取决于本地是否已有足够的 `runtime_data/stock_selection_history/*` 事实。
+- RL 训练调度链路当前存在“导入断链”（缺模块）。本轮按 `DESIGN.md` 的 Exception 规则用 **migration shim** 恢复 legacy import surface，并在此文档记录移除窗口与验证命令。
+- 明确边界：本轮不引入 NEWS/POLICY 到选股闭环；任何需要网络数据的路径要么显式禁用，要么在离线模式 fail-fast，不做静默兜底。
+
+## 业务目标（为什么要做）
+
+- 目标不是“选出固定数量”，而是让系统具备：
+  - **过滤垃圾股**（完整模式股票池过滤）→ 降噪；
+  - **可对照验证**（shadow 周对照 + 深度回测）→ 证明/证伪收益；
+  - **可进化**（至少先落地 supervised baseline；RL 断链修复为后续铺路）。
+
+## 范围（A-C）
+
+- A（低风险，展示层）：Web 展示“最后一次 full 模式股票池规模/时间”、以及“MoE shadow 周对照报告”的**人类可读摘要**。
+- B（中风险，训练/策略消费）：确保 supervised baseline 的**产出路径/命名/消费路径一致**；提供最小可用的“手动触发 + 状态展示”入口。
+- C（高风险，调度断链修复）：补齐缺失模块为 migration shim，保证调度器导入面与最小验证闭环可用；并记录移除窗口。
+
+## 关键落盘事实（SSOT / runtime）
+
+- Universe / 股票池元数据（运行态事实）：
+  - `runtime_data/stock_pool_lightweight_last.json`
+  - `runtime_data/stock_pool_full_last.json`
+- 候选预收敛（运行态事实）：
+  - `runtime_data/candidate_symbols_by_trader.json`（+ `runtime_data/candidate_history/*`）
+- 选股结果（运行态事实）：
+  - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+- MoE shadow 周对照报告（运行态事实）：
+  - `runtime_data/stock_selection_moe_weekly_compare_last.json`（+ `runtime_data/stock_selection_moe_weekly_compare_history/*`）
+- 监督学习 baseline manifest（运行态事实）：
+  - `runtime_data/stock_selection_supervised/*_supervised_manifest__*.json`
+- 监督学习 baseline 模型文件（模型工件）：
+  - `models/stock_selection_supervised/{trader_type}__{job_id}.pkl`
+
+## Anti-Split（反脑裂调研）
+
+- 检索关键词（≤10）：
+  - `UnifiedSymbolService`
+  - `lightweight_mode`
+  - `stock_pool_full_last.json`
+  - `stock_selection_moe_weekly_compare`
+  - `stock_selection_history`
+  - `MOE_TRAINING`
+  - `moe_training_runtime`
+  - `rl_training_scheduler`
+  - `training_schedule_status_service`
+  - `training_schedule.json`
+- 关键命中摘要（≤10）：
+  - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py`：生产选股入口，优先 full universe。
+  - `zservices/data/unified_symbol_service.py`：full/lightweight universe 获取与回退策略。
+  - `trad_data/stock_pool_manager.py`：写 `runtime_data/stock_pool_{mode}_last.json` 元数据（Web 只读展示用）。
+  - `zservices/trading/stock_selection_moe_weekly_compare_service.py`：周对照报告 SSOT 生成与落盘。
+  - `zui/pages/stock_selection_moe_weekly_compare_page.py`：周对照报告 Web 展示入口（本轮将做易读性改造）。
+  - `zservices/training/moe_training_runtime.py`：MoE 训练任务入口，同时产出 supervised baseline 模型。
+  - `strategies/stock_selector_moe.py`：监督学习模型加载与降级逻辑（无模型则回退规则）。
+  - `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py`：引用缺失 `zservices.ai.rl_training_scheduler`（需 shim）。
+  - `zservices/jobs/data_update_scheduler/scheduler_core_mixin.py`：引用缺失 `zservices.training.training_schedule_status_service`（需 shim）。
+
+## Migration Shim 清单（必须记录）
+
+- `zservices/ai/rl_training_scheduler.py`
+  - 目的：恢复 `scheduler_training_mixin` 的 legacy import surface，避免调度器导入失败。
+  - 内容约束：薄 shim（re-export/简单委托），不新增业务训练规则，不静默吞错。
+  - 移除窗口：当 RL training runtime 有 canonical 实现并有最小验证闭环后移除。
+  - 验证命令：见“最小验证清单”。
+- `zservices/training/training_schedule_status_service.py`
+  - 目的：提供 `load_training_schedule()` 读取 `config/training_schedule.json` 的统一入口；缺文件返回空，避免误触发。
+  - 移除窗口：当调度器改为直接依赖 SSOT 配置模块（或已有同名实现）后移除。
+
+## 最小验证清单（容器内）
+
+- 语法（无产物）：
+  - 按 Agents.md 的“无产物语法检查”命令执行。
+- 导入闭环（验证断链修复）：
+  - `python -c "from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin; print('import ok')"`
+  - `python -c "from zservices.training.training_schedule_status_service import load_training_schedule; print(load_training_schedule())"`
+- A（展示）人工验证：
+  - Web：`基础股票池（Universe）` 页面顶部能展示 `stock_pool_full_last.json` 的数量/时间（缺失则显示空态，不猜测）。
+  - Web：`选股 MoE shadow 周对照` 页面展示摘要（缺失则空态），原始 JSON 放在折叠面板。
+- B（训练）人工验证（有历史事实时）：
+  - Web：手动触发一次 `run_scheduled_moe_training_job` 后，`models/stock_selection_supervised/` 出现 `*.pkl`。
+  - 选股：`strategies/stock_selector_moe.py` 在 supervised_enabled=true 且模型存在时走 supervised 路径；无模型则回退规则并有日志说明。

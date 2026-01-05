@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -25,6 +27,49 @@ from zui.services.system_tools_data_service import (
 )
 
 logger = get_logger(__name__)
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
+    """读取最近一次 stock_selection_by_trader 的落盘事实（只读）。"""
+    root = Path("runtime_data") / "stock_selection_history"
+    if not root.exists():
+        return None
+    files = sorted([p for p in root.glob("*_stock_selection_by_trader.json") if p.is_file()])
+    if not files:
+        return None
+    latest = files[-1]
+    obj = _try_read_json_dict(latest)
+    if obj is not None:
+        obj["_snapshot_path"] = str(latest.as_posix())
+    return obj
+
+
+def _load_latest_moe_training_history_entry() -> dict[str, Any] | None:
+    """读取最近一次 MoE/监督学习训练的落盘事实（只读）。"""
+    path = Path("runtime_data") / "moe_training_history.json"
+    try:
+        if not path.exists():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or not raw:
+            return None
+        items = [x for x in raw if isinstance(x, dict)]
+        return items[-1] if items else None
+    except Exception:
+        return None
 
 
 if TYPE_CHECKING:
@@ -147,6 +192,92 @@ class SystemOverviewPage(ZBasePage):
             {"label": "活跃连接", "value": str(conn_count) if conn_count is not None else "N/A", "help": "当前 inet 连接数（采集失败则 N/A）"},
         ]
         _render_metrics_grid(metrics, num_columns=4)
+
+        st.divider()
+        st.subheader("🎯 选股链路摘要（运行态事实）")
+        st.caption("说明：仅展示 runtime_data 落盘事实；缺失则空态，不猜测。")
+
+        meta_full = _try_read_json_dict(Path("runtime_data") / "stock_pool_full_last.json") or {}
+        meta_light = _try_read_json_dict(Path("runtime_data") / "stock_pool_lightweight_last.json") or {}
+        compare_last = (
+            _try_read_json_dict(Path("runtime_data") / "stock_selection_moe_weekly_compare_last.json") or {}
+        )
+        selection_last = _load_latest_stock_selection_snapshot() or {}
+        moe_training_last = _load_latest_moe_training_history_entry() or {}
+        supervised_last = (
+            moe_training_last.get("supervised") if isinstance(moe_training_last.get("supervised"), dict) else {}
+        )
+        sl_total_samples = supervised_last.get("total_samples") if isinstance(supervised_last, dict) else None
+        sl_success = supervised_last.get("success") if isinstance(supervised_last, dict) else None
+
+        moe_task_last: dict[str, Any] | None = None
+        try:
+            history = get_data_update_history_entries(limit=200)
+            for item in history:
+                if isinstance(item, dict) and item.get("task_type") == "moe_training":
+                    moe_task_last = item
+                    break
+        except Exception:
+            moe_task_last = None
+
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric("Universe(full) 最近规模", str(int(meta_full.get("stock_count") or 0)) if meta_full else "N/A")
+            if meta_full.get("generated_at"):
+                st.caption(f"generated_at: `{meta_full.get('generated_at')}`")
+        with c2:
+            st.metric(
+                "Universe(light) 最近规模",
+                str(int(meta_light.get("stock_count") or 0)) if meta_light else "N/A",
+            )
+            if meta_light.get("generated_at"):
+                st.caption(f"generated_at: `{meta_light.get('generated_at')}`")
+        with c3:
+            rec = compare_last.get("recommendation") if isinstance(compare_last.get("recommendation"), dict) else {}
+            st.metric("MoE 周对照决策", str(rec.get("decision") or "N/A"))
+            if compare_last.get("generated_at"):
+                st.caption(f"generated_at: `{compare_last.get('generated_at')}`")
+        with c4:
+            stock_by_trader = selection_last.get("stock_selection_by_trader")
+            tt_count = len(stock_by_trader) if isinstance(stock_by_trader, dict) else 0
+            st.metric("最近选股快照(trader数)", str(tt_count) if tt_count else "N/A")
+            if selection_last.get("_snapshot_path"):
+                st.caption(f"path: `{selection_last.get('_snapshot_path')}`")
+
+        # 训练状态摘要（只读事实）：任务状态 + 训练产物
+        t1, t2, t3, t4 = st.columns(4)
+        with t1:
+            st.metric("MoE训练(任务状态)", str((moe_task_last or {}).get("status") or "N/A"))
+            if moe_task_last and moe_task_last.get("started_at"):
+                st.caption(f"started_at: `{moe_task_last.get('started_at')}`")
+        with t2:
+            st.metric("MoE训练(完成时间)", str((moe_task_last or {}).get("completed_at") or "N/A"))
+            if moe_task_last and moe_task_last.get("error_message"):
+                st.caption(f"error: `{moe_task_last.get('error_message')}`")
+        with t3:
+            st.metric("监督学习样本数", str(sl_total_samples) if sl_total_samples is not None else "N/A")
+            if moe_training_last.get("job_id"):
+                st.caption(f"job_id: `{moe_training_last.get('job_id')}`")
+        with t4:
+            st.metric("监督学习结果", "success" if sl_success is True else ("failed" if sl_success is False else "N/A"))
+            if moe_training_last.get("timestamp"):
+                st.caption(f"trained_at: `{moe_training_last.get('timestamp')}`")
+
+        if isinstance(selection_last.get("stock_selection_by_trader"), dict):
+            rows: list[dict[str, Any]] = []
+            for tt, item in selection_last["stock_selection_by_trader"].items():
+                if not isinstance(item, dict):
+                    continue
+                sel = item.get("selected_symbols")
+                rows.append(
+                    {
+                        "trader_type": str(tt),
+                        "selected_count": len(sel) if isinstance(sel, list) else 0,
+                        "used_moe": bool(item.get("used_moe", False)),
+                    }
+                )
+            if rows:
+                st.dataframe(pd.DataFrame(rows), use_container_width=True)
 
         st.divider()
         st.subheader("🔧 后台服务汇总")

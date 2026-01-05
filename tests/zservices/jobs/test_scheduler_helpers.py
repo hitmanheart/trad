@@ -3,25 +3,23 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from zservices.jobs.data_update_scheduler.context_utils import dedup_keep_order
+from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
+    _build_trade_gate_post_signal_paths,
+)
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     _normalize_max_candidates_by_trader,
     _normalize_trader_types,
     _resolve_top_k,
 )
-from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
-    _build_trade_gate_post_signal_paths,
-)
-from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
-    _build_trade_gate_pre_execution_paths,
-)
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _aggregate_orders,
     _build_plan_inputs_default,
+    _build_trade_gate_pre_execution_paths,
     _infer_unique_workflow_id_for_as_of_date,
     _resolve_trader_type_label,
 )
-from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 from zservices.jobs.data_update_scheduler.snapshot_utils import get_runtime_dir
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
 def test_normalize_trader_types_defaults_to_stable() -> None:
