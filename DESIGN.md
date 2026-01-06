@@ -157,21 +157,31 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 输出契约（最小稳定口径）：CSV/DF 至少包含 `symbol` 与 `position_size`（供治理与下游
     兼容使用），其余字段可扩展但不得破坏既有字段含义。
 
-- 交易计划生成（Trading Plan）
-  - canonical：`zservices/trading/trading_plan_generation_service.py`
-  - 允许的迁移 shim：`scripts/ai/generate_trading_plan_from_trader.py`
-  - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）
+  - 交易计划生成（Trading Plan）
+    - canonical：`zservices/trading/trading_plan_generation_service.py`
+    - 允许的迁移 shim：`scripts/ai/generate_trading_plan_from_trader.py`
+    - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）
   - 输出契约（最小稳定口径）：在 `output_dir` 内生成 `trading_plan_{trader_type}.json`
     或 `trading_plan_default.json`，并保证 `trading_plan.status` 取值受控（例如 `ok` /
     `no_signals` / `risk_blocked` / `error`）。
     - 证据字段（不改变交易行为，仅用于可回放/可评估）：落盘 JSON 允许包含 `signals`（list），每行至少含 `symbol` 与 `target_position`。
-    - Production rule (Phase B): CandidatePool is NOT an order list.
-      Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
-      Default generator id is `zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline`.
-  - 离线评估证据（强约束，A+B 基线）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
-  - governed artifacts（版本演进规则，强约束）
-    - `gate_v1_governed_artifacts` 阶段允许“默认消费者”发布级切换到 governed 口径，但不得通过运行时开关切换（必须代码发布级 + 可回滚）。
-    - 输出文件口径（无歧义，供默认消费者使用）：
+      - Production rule (Phase B): CandidatePool is NOT an order list.
+        Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
+        Default generator id is `zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline`.
+      - Phase B2 arbitration (contract-first, evidence-driven):
+        - `trading_plan_default.json` MUST be the team final plan artifact (primary consumer).
+        - Team fusion MUST be deterministic and based on local SSOT only:
+          - Candidate/score SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+          - Weight evidence SSOT: `runtime_data/trading_plan_offline_eval_last.json` (+ history)
+        - Weighting rule (minimal, stable):
+          - Prefer horizon=60 metrics when available.
+          - Use relative performance vs equal_weight baseline as the primary signal for trader weights.
+          - Missing/invalid evaluation evidence MUST NOT silently trigger “candidate => equal-weight orders”; fallback is deterministic neutral trader weights + diagnostics (scores invalid => `no_signals`).
+        - Long-only constraint (A股规则): generated signals MUST NOT contain negative `target_position`.
+    - 离线评估证据（强约束，A+B 基线）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
+    - governed artifacts（版本演进规则，强约束）
+      - `gate_v1_governed_artifacts` 阶段允许“默认消费者”发布级切换到 governed 口径，但不得通过运行时开关切换（必须代码发布级 + 可回滚）。
+      - 输出文件口径（无歧义，供默认消费者使用）：
       - 默认消费的计划文件（行为口径）：`trading_plan_{trader_type}.json`
       - baseline 备份文件（证据口径）：`trading_plan_baseline_{trader_type}.json`
       - governed 标记：`plan_metadata.governed=true` 且 `plan_metadata.generator_id` 标识为 `tp_v1_governed`。

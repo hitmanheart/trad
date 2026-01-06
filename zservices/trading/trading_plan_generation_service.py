@@ -22,6 +22,10 @@ class TradingPlanGenerationConfig:
     target_gross_exposure: float = 1.0
     # Phase B: CandidatePool != orders. Keep per-trader orders bounded/executable.
     max_orders_per_trader: int = 3
+    # Phase B2: evidence-driven arbitration (local SSOT only).
+    enable_offline_eval_weights: bool = True
+    offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
+    offline_eval_horizon: int = 60
 
 
 def _ensure_dir(path: str) -> None:
@@ -105,17 +109,8 @@ def _build_signals_from_candidates(
 
     total_w = float(sum(raw_weights))
     if total_w <= 0.0:
-        # Fallback: equal weight deterministic baseline
-        base = target / float(max(1, len(symbols)))
-        per_symbol = min(max_pos, base)
-        return {
-            sym: {
-                "target_position": float(per_symbol),
-                "signal_strength": 1.0,
-                "confidence": 0.5,
-            }
-            for sym in symbols
-        }
+        # Do NOT fallback to "candidate => equal-weight orders" on missing/invalid scores.
+        return {}
 
     out: dict[str, dict[str, Any]] = {}
     for sym, w in zip(symbols, raw_weights, strict=False):
@@ -138,6 +133,157 @@ def _extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
     if not isinstance(sp, dict):
         return ""
     return str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
+
+
+def _load_trader_weights_from_offline_eval(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    trader_types: list[str],
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Phase B2: derive per-trader weights from offline evaluation SSOT (local only).
+
+    Minimal rule:
+    - Prefer horizon=cfg.offline_eval_horizon if available.
+    - Use relative performance vs equal_weight baseline as the main signal.
+    - Always return deterministic, normalized weights (no silent "equal-weight orders" fallback).
+    """
+    out_diag: dict[str, Any] = {
+        "enabled": bool(cfg.enable_offline_eval_weights),
+        "report_path": str(cfg.offline_eval_report_path),
+        "horizon": int(cfg.offline_eval_horizon),
+        "weights": {},
+        "raw": {},
+    }
+    if not cfg.enable_offline_eval_weights:
+        return {}, out_diag
+
+    path = str(cfg.offline_eval_report_path or "").strip()
+    if not path or not os.path.exists(path):
+        out_diag["reason"] = "offline_eval_missing"
+        return {}, out_diag
+
+    try:
+        with open(path, encoding="utf-8") as f:
+            payload = json.load(f)
+    except Exception as exc:
+        out_diag["reason"] = f"offline_eval_load_error: {exc}"
+        return {}, out_diag
+
+    results = payload.get("results") or {}
+    if not isinstance(results, dict) or not results:
+        out_diag["reason"] = "offline_eval_empty_results"
+        return {}, out_diag
+
+    raw_scores: dict[str, float] = {}
+    raw_meta: dict[str, Any] = {}
+
+    horizons_to_try: list[int] = []
+    for h in [cfg.offline_eval_horizon, 60, 20, 5]:
+        try:
+            hh = int(h)
+        except Exception:
+            continue
+        if hh not in horizons_to_try:
+            horizons_to_try.append(hh)
+    out_diag["horizons_to_try"] = list(horizons_to_try)
+
+    def _safe_metric(d: Any, key: str) -> float | None:
+        if not isinstance(d, dict):
+            return None
+        try:
+            v = d.get(key)
+            if v is None:
+                return None
+            return float(v)
+        except Exception:
+            return None
+
+    for tr in trader_types:
+        selected_key: str | None = None
+        selected_horizon: int | None = None
+        per: dict[str, Any] | None = None
+        for h in horizons_to_try:
+            k = f"{tr}__{h}"
+            maybe = results.get(k)
+            if isinstance(maybe, dict) and maybe:
+                selected_key = k
+                selected_horizon = h
+                per = maybe
+                break
+        if per is None:
+            raw_scores[tr] = 0.5
+            raw_meta[tr] = {
+                "reason": "offline_eval_missing_trader_key",
+                "used_key": None,
+                "used_horizon": None,
+                "delta_return_vs_equal_weight": None,
+                "delta_drawdown_vs_equal_weight": None,
+            }
+            continue
+
+        cand_metrics = ((per.get("candidate") or {}).get("metrics") or {}) if isinstance(per.get("candidate"), dict) else {}
+        eq_metrics = (
+            (((per.get("baselines") or {}).get("equal_weight") or {}).get("metrics") or {})
+            if isinstance(per.get("baselines"), dict)
+            else {}
+        )
+        cand_ok = bool(isinstance(cand_metrics, dict) and cand_metrics.get("success") is True)
+        eq_ok = bool(isinstance(eq_metrics, dict) and eq_metrics.get("success") is True)
+
+        cand_ret = _safe_metric(cand_metrics, "total_return") if cand_ok else None
+        eq_ret = _safe_metric(eq_metrics, "total_return") if eq_ok else None
+        cand_dd = _safe_metric(cand_metrics, "max_drawdown") if cand_ok else None
+        eq_dd = _safe_metric(eq_metrics, "max_drawdown") if eq_ok else None
+
+        # Neutral fallback when evidence is missing.
+        if cand_ret is None or eq_ret is None:
+            raw = 0.5
+            delta_ret = None
+        else:
+            delta_ret = float(cand_ret - eq_ret)
+            raw = 0.5 + max(-0.5, min(0.5, delta_ret))
+
+        # Optional drawdown penalty (relative to equal_weight baseline).
+        if cand_dd is not None and eq_dd is not None:
+            delta_dd = abs(float(cand_dd)) - abs(float(eq_dd))
+            raw = float(raw) - 0.25 * max(-0.5, min(0.5, float(delta_dd)))
+        else:
+            delta_dd = None
+
+        raw = float(max(0.05, min(1.0, raw)))
+        raw_scores[tr] = raw
+        raw_meta[tr] = {
+            "used_key": selected_key,
+            "used_horizon": selected_horizon,
+            "delta_return_vs_equal_weight": delta_ret,
+            "delta_drawdown_vs_equal_weight": delta_dd,
+            "candidate_success": bool(cand_ok),
+            "equal_weight_success": bool(eq_ok),
+        }
+
+    missing = [
+        t for t, meta in raw_meta.items() if (meta or {}).get("reason") == "offline_eval_missing_trader_key"
+    ]
+    if missing:
+        out_diag["missing_trader_keys"] = list(missing)
+        if len(missing) >= len(trader_types):
+            out_diag["reason"] = "offline_eval_all_trader_keys_missing"
+        else:
+            out_diag["reason"] = "offline_eval_partial_trader_keys_missing"
+
+    if not raw_scores:
+        out_diag["reason"] = "offline_eval_no_trader_keys"
+        return {}, out_diag
+
+    total = float(sum(raw_scores.values()))
+    if total <= 0.0:
+        out_diag["reason"] = "offline_eval_invalid_weights"
+        return {}, out_diag
+
+    weights = {k: float(v) / total for k, v in raw_scores.items()}
+    out_diag["weights"] = dict(weights)
+    out_diag["raw"] = dict(raw_meta)
+    return weights, out_diag
 
 
 def _build_team_signals_from_stock_selection_snapshot(
@@ -171,23 +317,30 @@ def _build_team_signals_from_stock_selection_snapshot(
     if not per_trader_top:
         return {}, {"reason": "no_trader_candidates"}
 
-    contribs: dict[str, list[tuple[str, float]]] = {}
+    trader_types = sorted(per_trader_top.keys())
+    weights_by_trader, weights_diag = _load_trader_weights_from_offline_eval(
+        cfg=cfg,
+        trader_types=trader_types,
+    )
+
+    contribs: dict[str, list[tuple[str, float, float]]] = {}
     for tr, syms in per_trader_top.items():
         sc_map = per_trader_scores.get(tr) or {}
+        tw = float(weights_by_trader.get(tr, 1.0))
         for sym in syms:
             try:
                 sc = float(sc_map.get(sym, 0.0) or 0.0)
             except Exception:
                 sc = 0.0
-            contribs.setdefault(sym, []).append((tr, sc))
+            contribs.setdefault(sym, []).append((tr, sc, tw))
 
     ranked: list[tuple[str, float, int, float]] = []
     for sym, items in contribs.items():
         if not items:
             continue
-        vals = [float(s) for _, s in items]
-        max_score = max(vals) if vals else 0.0
-        sum_score = float(sum(vals)) if vals else 0.0
+        weighted_vals = [float(max(0.0, s) * w) for _t, s, w in items]
+        max_score = max(weighted_vals) if weighted_vals else 0.0
+        sum_score = float(sum(weighted_vals)) if weighted_vals else 0.0
         ranked.append((sym, float(max_score), int(len(items)), float(sum_score)))
 
     ranked.sort(key=lambda x: (x[1], x[2], x[3]), reverse=True)
@@ -202,37 +355,41 @@ def _build_team_signals_from_stock_selection_snapshot(
     for sym in chosen:
         items = contribs.get(sym) or []
         ss = 0.0
-        for _tr, sc in items:
+        for _tr, sc, tw in items:
             try:
-                ss += max(0.0, float(sc))
+                ss += max(0.0, float(sc)) * float(tw)
             except Exception:
                 continue
         weights.append(float(ss))
 
     total_w = float(sum(weights))
     if total_w <= 0.0:
-        total_w = float(len(chosen))
-        weights = [1.0] * len(chosen)
+        return {}, {"reason": "no_positive_scores"}
 
     signals: dict[str, dict[str, Any]] = {}
     for sym, w in zip(chosen, weights, strict=False):
         weight = float(w) / total_w if total_w > 0 else 0.0
         pos = min(max_pos, target * weight)
         items = contribs.get(sym) or []
-        src = [t for t, _ in items]
-        score_by_trader = {t: float(sc) for t, sc in items}
+        src = [t for t, _sc, _tw in items]
+        score_by_trader = {t: float(sc) for t, sc, _tw in items}
+        trader_weights_used = {t: float(tw) for t, _sc, tw in items}
         signals[sym] = {
             "target_position": float(max(0.0, pos)),
             "signal_strength": float(weight),
             "confidence": float(min(1.0, max(0.0, weight))),
             "source_traders": src,
-            "team_score": float(max([float(sc) for _t, sc in items]) if items else 0.0),
+            "team_score": float(
+                max([float(max(0.0, sc) * tw) for _t, sc, tw in items]) if items else 0.0
+            ),
             "score_by_trader": score_by_trader,
-            "rank_reason": "rank_by(max_score,consensus,sum_score)",
+            "trader_weights": trader_weights_used,
+            "rank_reason": "rank_by(max_weighted,consensus,sum_weighted)",
         }
 
     diagnostics = {
         "per_trader_top": per_trader_top,
+        "arbitration_weights": weights_diag,
         "ranked": [
             {
                 "symbol": sym,
@@ -463,11 +620,15 @@ def generate_trading_plan_for_date(
         if tr_type is None:
             signals = dict(team_signals or {})
             if not signals:
+                team_reason = (
+                    (team_diagnostics or {}).get("reason") if isinstance(team_diagnostics, dict) else None
+                )
+                reason = str(team_reason or "no_team_signals")
                 trading_plan = {
                     "orders": [],
                     "total_value": float(cfg.total_value_default),
                     "status": "no_signals",
-                    "reason": "no_team_signals (tp_v2_team_pipeline)",
+                    "reason": f"{reason} (tp_v2_team_pipeline)",
                 }
             else:
                 planner = Planner(
@@ -503,7 +664,15 @@ def generate_trading_plan_for_date(
                     scores_by_symbol=scores_by_symbol,
                     cfg=cfg,
                 )
-                trading_plan = planner.generate_plan(signals, portfolio)
+                if not signals:
+                    trading_plan = {
+                        "orders": [],
+                        "total_value": float(cfg.total_value_default),
+                        "status": "no_signals",
+                        "reason": "no_positive_scores (tp_v2_team_pipeline)",
+                    }
+                else:
+                    trading_plan = planner.generate_plan(signals, portfolio)
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
 

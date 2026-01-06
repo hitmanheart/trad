@@ -3,7 +3,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+from zservices.trading.trading_plan_generation_service import (
+    TradingPlanGenerationConfig,
+    generate_trading_plan_for_date,
+)
 
 
 def _write_stock_selection_snapshot(
@@ -41,12 +44,18 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(tmp_path: Path) -
         }
     }
 
+    cfg = TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(tmp_path / "offline_eval_missing.json"),
+        offline_eval_horizon=60,
+    )
     generate_trading_plan_for_date(
         as_of_date="2025-01-03",
         trader_types=None,
         account_config=None,
         output_dir=str(out_dir),
         plan_inputs=plan_inputs,
+        config=cfg,
         prefer_governed_output=False,
     )
 
@@ -54,6 +63,9 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(tmp_path: Path) -
     assert plan_path.exists()
     full_plan = json.loads(plan_path.read_text(encoding="utf-8"))
     assert (full_plan.get("plan_metadata") or {}).get("trader_type") == "default"
+
+    diag = full_plan.get("diagnostics") or {}
+    assert (diag.get("arbitration_weights") or {}).get("reason") == "offline_eval_missing"
 
     signals = full_plan.get("signals") or []
     assert isinstance(signals, list)
@@ -68,3 +80,144 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(tmp_path: Path) -
     symbols = {str(r.get("symbol")) for r in signals}
     assert "AAPL" in symbols
     assert "TSLA" in symbols
+
+
+def test_default_team_plan_uses_offline_eval_weights_when_present(tmp_path: Path) -> None:
+    out_dir = tmp_path / "plans"
+    snapshot_path = tmp_path / "stock_selection_snapshot.json"
+    _write_stock_selection_snapshot(
+        path=snapshot_path,
+        by_trader={
+            "stable": (["AAPL"], [1.0]),
+            "trend": (["AAPL"], [1.0]),
+        },
+    )
+
+    offline_eval_path = tmp_path / "offline_eval.json"
+    offline_eval_path.write_text(
+        json.dumps(
+            {
+                "results": {
+                    "stable__60": {
+                        "candidate": {
+                            "metrics": {
+                                "success": True,
+                                "total_return": 0.20,
+                                "max_drawdown": -0.10,
+                            }
+                        },
+                        "baselines": {
+                            "equal_weight": {
+                                "metrics": {
+                                    "success": True,
+                                    "total_return": 0.05,
+                                    "max_drawdown": -0.20,
+                                }
+                            }
+                        },
+                    },
+                    "trend__60": {
+                        "candidate": {
+                            "metrics": {
+                                "success": True,
+                                "total_return": 0.05,
+                                "max_drawdown": -0.10,
+                            }
+                        },
+                        "baselines": {
+                            "equal_weight": {
+                                "metrics": {
+                                    "success": True,
+                                    "total_return": 0.05,
+                                    "max_drawdown": -0.10,
+                                }
+                            }
+                        },
+                    },
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    plan_inputs = {
+        "default": {
+            "as_of_date": "2025-01-03",
+            "trader_type": "default",
+            "candidate_pool": {
+                "stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path)}
+            },
+        }
+    }
+
+    cfg = TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_eval_path),
+        offline_eval_horizon=60,
+    )
+    generate_trading_plan_for_date(
+        as_of_date="2025-01-03",
+        trader_types=None,
+        account_config=None,
+        output_dir=str(out_dir),
+        plan_inputs=plan_inputs,
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    plan_path = out_dir / "trading_plan_default.json"
+    assert plan_path.exists()
+    full_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+
+    diag = full_plan.get("diagnostics") or {}
+    w = (diag.get("arbitration_weights") or {}).get("weights") or {}
+    assert float(w.get("stable") or 0.0) > float(w.get("trend") or 0.0)
+
+    signals = full_plan.get("signals") or []
+    assert isinstance(signals, list) and signals
+    row0 = signals[0]
+    assert "trader_weights" in row0
+
+
+def test_per_trader_plan_no_signals_when_scores_non_positive(tmp_path: Path) -> None:
+    out_dir = tmp_path / "plans"
+    snapshot_path = tmp_path / "stock_selection_snapshot.json"
+    _write_stock_selection_snapshot(
+        path=snapshot_path,
+        by_trader={"stable": (["AAPL", "MSFT"], [0.0, -1.0])},
+    )
+
+    plan_inputs = {
+        "stable": {
+            "as_of_date": "2025-01-03",
+            "trader_type": "stable",
+            "candidate_pool": {
+                "stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path)}
+            },
+        }
+    }
+
+    cfg = TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(tmp_path / "offline_eval_missing.json"),
+        offline_eval_horizon=60,
+    )
+    generate_trading_plan_for_date(
+        as_of_date="2025-01-03",
+        trader_types=["stable"],
+        account_config=None,
+        output_dir=str(out_dir),
+        plan_inputs=plan_inputs,
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    plan_path = out_dir / "trading_plan_stable.json"
+    assert plan_path.exists()
+    full_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    tp = full_plan.get("trading_plan") or {}
+    assert tp.get("status") == "no_signals"
+    assert tp.get("orders") == []
+    assert "no_positive_scores" in str(tp.get("reason") or "")

@@ -109,6 +109,17 @@
   - 仓位分配：按融合权重归一化分配（受 `max_position_size`/`target_gross_exposure` 约束）。
 - 证据字段（必须落盘）：
   - `signals[].source_traders` / `signals[].team_score` / `signals[].rank_reason`
+  - Phase B2：`signals[].trader_weights` 与 `diagnostics.arbitration_weights`（记录离线评估权重证据/缺失原因）
+
+## 6.1.1) Phase B2：离线评估证据加权（已接入/进行中）
+
+- 输入 SSOT：
+  - 选股快照：`runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+  - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
+- 权重规则（最小稳定口径，contract-first）：
+  - 优先使用 horizon=60（缺失则回退 60/20/5 的第一个可用结果），以 `candidate.total_return - equal_weight.total_return` 作为主要权重信号。
+  - 缺失/无效证据时使用 **中性权重**（不阻断产出），并在 `diagnostics.arbitration_weights.reason` 记录缺失原因。
+  - Score 全部非正时必须 `no_signals`（禁止候选池静默等权变订单）。
 
 ## 6.2) 自进化/晋升策略（发布级切换，禁止运行时自动晋升）
 
