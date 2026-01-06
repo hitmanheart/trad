@@ -41,6 +41,43 @@
 - A（已完成/进行中）：移除 tp_v0 与 candidate_symbols legacy；固化 CandidatePool≠订单；计划落盘可回放。
 - B（下一阶段）：把 trader→仲裁/融合→风控/仓位→落盘 串到生产入口；统一成本模型与评估口径，避免线上/回测脑裂。
 
+## 5.1) 关键澄清：是否需要新增“团队统一计划文件”（避免脑裂）
+
+- 结论：
+  - **不新增新文件名**（例如 `trading_plan_team.json`），优先复用既有稳定契约：`trading_plan_default.json`。
+  - 收益：避免多默认口径/多消费者导致脑裂；减少 UI/脚本兼容面。
+- 现状（代码事实）：
+  - canonical 命名已稳定：`zservices/trading/trading_plan_generation_service.py`
+    - 单 trader：`trading_plan_{trader_type}.json`
+    - default：`trading_plan_default.json`
+  - 调度器导出入口：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`
+- Phase B 语义建议：
+  - `trading_plan_default.json` = **团队融合后的最终可执行计划（Team Final，默认消费者）**
+  - `trading_plan_{trader}.json` = **各 trader 的计划/信号工件（Evidence/Artifacts，用于回放/评估/排障）**
+
+## 5.2) Phase B 契约（Contract-First）
+
+- 目标：让 “trader→融合/仲裁→风控/仓位→落盘” 成为可测试、可回放、可演进的稳定契约，
+  而不是散落在 daily_workflow/UI 的临时逻辑里。
+- Trader 输出（建议最小稳定口径）：
+  - 每个 trader 输出 `signals: {symbol -> {target_position, confidence?, edge_score?, reasoning?}}`
+  - 约束：A 股 long-only，`target_position` 必须在 `[0, 1]`。
+- 融合/仲裁输出（建议）：
+  - `team_signals`（用于 Planner 生成 orders）
+  - `diagnostics`（权重、门禁结果、过滤原因、版本号；证据字段，不改变订单语义）
+- 最终计划输出（保持现有最小稳定口径）：
+  - `trading_plan_default.json`：`orders` 必须小、可解释；`signals` 作为证据字段可回放。
+
+## 5.3) Phase B 仲裁/融合：复用评估（避免脑裂）
+
+- 已发现的候选实现（需证据闭环后决定是否复用）：
+  - `strategies/strategy_arbiter.py`：基于 OpponentAnalyzer 的权重调整（注意 trader 命名体系需映射）。
+  - `strategies/double_layer_arbitration.py`：双层仲裁（策略选择→风控→再平衡→门控），能力更强但依赖更重（StrategySelector/RiskManager/RebalancePolicy/Planner + market_data 形态）。
+- 推荐落地路径（先能跑、再变强）：
+  - B1：先落地 “多 trader 输出 + 最小融合器”（确定性、可测、基于本地 SSOT）
+  - B2：复用 `RiskManager + Planner + TradeGateService` 做风控/仓位治理与证据落盘（避免脑裂）
+  - B3：若 `double_layer_arbitration` 能证明输入契约与装配稳定，再评估是否引入（不做无证据重构）
+
 ## 6) 工作阶段/工作项（让方案可落地）
 
 - Phase A（已落地，过渡闭环）：
@@ -60,6 +97,40 @@
     - 风控/仓位：复用已有治理逻辑（例如 `zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py` 的 `position_size_governed` 口径，以及 `market_env_judge_service` 的风险评估/推荐仓位），统一到 trading_plan 生成链路。
     - 统一成本模型：线上评估与回测共用 commission/slippage 口径（避免“回测很好看、线上评估口径变了”的脑裂）。
 
+## 6.1) 最优 0-3 单落盘规则（数量不是目标，赚钱能力才是）
+
+- 约束（用户确认）：
+  - 每个 trader 的最终可执行订单 0-3（允许 0）。
+  - A 股 long-only：不得出现负仓位/做空。
+- Phase B1 最小可落地规则（确定性、可回放）：
+  - 每个 trader：按 `score` 降序取 Top-3，并丢弃 `score<=0` 的项。
+  - default(team)：对各 trader 的 Top-3 做融合打分，再取 Top-3。
+    - 建议：`team_score = max(score_by_trader) + consensus_bonus`（被多个 trader 同时选中加分）。
+  - 仓位分配：按融合权重归一化分配（受 `max_position_size`/`target_gross_exposure` 约束）。
+- 证据字段（必须落盘）：
+  - `signals[].source_traders` / `signals[].team_score` / `signals[].rank_reason`
+
+## 6.2) 自进化/晋升策略（发布级切换，禁止运行时自动晋升）
+
+- 总原则（DESIGN.md）：先证据、后切换；禁止运行时开关自动晋升/回滚默认消费者。
+- MoE：先补齐 shadow 周对照 + 监督学习 baseline（90 天窗）→ 用证据推动晋升。
+- RL：先清除随机/假数据，确保完全本地数据化 → shadow 对照 → 才允许生产消费。
+- Web 展示（只做可读状态，不发明新规则）：训练开始/结束时间、状态、产物路径、run_id。
+
+## 6.3) 测试治理清单（避免回归到废弃语义）
+
+- 必须同步更新/删除：任何仍在断言 “candidate_symbols => 等权订单” 的测试。
+- 必须新增/保留：
+  - `CandidatePool != orders` 回归：default/team 计划不允许对候选池等权下单。
+  - `long-only` 回归：任何 trader/default 的 `target_position` 必须 >=0。
+  - `0-3 单` 回归：每个 trader/default 的 `orders` 数量必须 <=3。
+- 最低质量闸门（Backup Checkpoint）：无产物语法检查必须通过。
+
+## 6.4) 安全删除/清理清单（必须闭环）
+
+- 删除纪律：先全局检索引用 → 替代路径验证 → `git rm` 闭环 → 容器内最小回归测试。
+- 本轮明确要保持禁止：`tp_v0`/`candidate_symbols` legacy 支持（已删除，不允许复活）。
+
 ## 7) Anti-Split（针对“团队式链路”的调研结论）
 
 - 已确认存在/可复用：
@@ -67,6 +138,7 @@
   - 市场环境与风险画像：`zservices/market_env/market_env_judge_service.py`（risk_level/recommended_position_size 等）。
   - 仓位治理痕迹：`zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py`（position_size_governed 等字段）。
   - TradeGate：`zservices/trading/trade_gate_service.py`（门禁事实落盘）。
-- 尚未找到“可直接复用的策略仲裁官/二层仲裁官”生产实现（需要进一步确认）：
-  - 目前 grep 命中更多集中在 RL arbitrage environment 与 system introspection 的 role_type 元数据；未发现稳定的“订单融合器”生产实现。
-  - 因此 Phase B 需要：要么定位并复用已有仲裁模块，要么先落地最小融合器并明确替换路线。
+- 已确认存在“仲裁/融合候选实现”（需评估契约/装配稳定性后再决定是否复用）：
+  - `strategies/strategy_arbiter.py`
+  - `strategies/double_layer_arbitration.py`
+- 风险提示：上述候选模块依赖面较大且命名体系与 stable/trend/opportunistic/explorer 可能不一致；Phase B1 先落地最小融合器，避免无证据重构造成生产不可用。

@@ -680,6 +680,28 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             logger=logger,
         )
 
+        # Phase B: ensure team final plan (default) exists as the primary consumable artifact,
+        # even when per-trader plans are requested.
+        if trader_types:
+            default_files = _collect_plan_files(
+                plan_dir=plan_dir,
+                mode=str(mode),
+                trader_types=None,
+                as_of_date=as_of_date,
+                selected_symbols=selected_symbols,
+                selected_symbols_by_trader=selected_symbols_by_trader,
+                stock_selection_snapshot_paths=stock_selection_snapshot_paths,
+                governance_by_trader=governance_by_trader,
+                account_config=task.metadata.get("account_config"),
+                prefer_governed_output=prefer_governed_output,
+                generate_trading_plan_for_date=generate_trading_plan_for_date,
+                trace_id=trace_id,
+                logger=logger,
+            )
+            for p in default_files:
+                if p not in plan_files:
+                    plan_files.append(p)
+
         # 读取 full_plan 进行汇总
         if not plan_files:
             msg = f"计划文件不存在: {plan_dir} 下未找到任何 trading_plan_*.json"
@@ -722,7 +744,13 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             svc = TradeGateService(gate_version_id=gate_version_id)
             decision = svc.decide(
                 as_of_date=str(as_of_date),
-                trader_type=str((trader_types or ["default"])[0]),
+                trader_type=(
+                    "default"
+                    if any(
+                        os.path.basename(p) == "trading_plan_default.json" for p in plan_files
+                    )
+                    else str((trader_types or ["default"])[0])
+                ),
                 selected_symbols=list(selected_symbols or []),
                 plan_summary=plan_summary_for_gate,
                 trace_id=str(trace_id),

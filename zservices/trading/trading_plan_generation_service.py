@@ -130,6 +130,122 @@ def _build_signals_from_candidates(
     return out
 
 
+def _extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
+    candidate_pool = payload.get("candidate_pool") or {}
+    if not isinstance(candidate_pool, dict):
+        return ""
+    sp = candidate_pool.get("stock_selection_snapshot_paths") or {}
+    if not isinstance(sp, dict):
+        return ""
+    return str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
+
+
+def _build_team_signals_from_stock_selection_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    cfg: TradingPlanGenerationConfig,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Phase B1 deterministic baseline: derive a fused team signal set from a stock_selection snapshot."""
+    by_trader = snapshot.get("stock_selection_by_trader") or {}
+    if not isinstance(by_trader, dict) or not by_trader:
+        return {}, {"reason": "missing_stock_selection_by_trader"}
+
+    per_trader_top: dict[str, list[str]] = {}
+    per_trader_scores: dict[str, dict[str, float]] = {}
+
+    for tr in sorted(str(k) for k in by_trader.keys()):
+        symbols = _extract_candidate_symbols_from_stock_selection_snapshot(
+            snapshot,
+            trader_type=tr,
+        )
+        scores = _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=tr)
+        top = _rank_and_cap_symbols_for_orders(
+            symbols,
+            scores,
+            max_orders=int(cfg.max_orders_per_trader),
+        )
+        if top:
+            per_trader_top[tr] = list(top)
+            per_trader_scores[tr] = dict(scores)
+
+    if not per_trader_top:
+        return {}, {"reason": "no_trader_candidates"}
+
+    contribs: dict[str, list[tuple[str, float]]] = {}
+    for tr, syms in per_trader_top.items():
+        sc_map = per_trader_scores.get(tr) or {}
+        for sym in syms:
+            try:
+                sc = float(sc_map.get(sym, 0.0) or 0.0)
+            except Exception:
+                sc = 0.0
+            contribs.setdefault(sym, []).append((tr, sc))
+
+    ranked: list[tuple[str, float, int, float]] = []
+    for sym, items in contribs.items():
+        if not items:
+            continue
+        vals = [float(s) for _, s in items]
+        max_score = max(vals) if vals else 0.0
+        sum_score = float(sum(vals)) if vals else 0.0
+        ranked.append((sym, float(max_score), int(len(items)), float(sum_score)))
+
+    ranked.sort(key=lambda x: (x[1], x[2], x[3]), reverse=True)
+    cap = int(max(0, cfg.max_orders_per_trader))
+    chosen = [sym for sym, _mx, _cnt, _sum in ranked[:cap] if sym]
+    if not chosen:
+        return {}, {"reason": "no_team_candidates_after_ranking"}
+
+    max_pos = float(cfg.max_position_size)
+    target = float(cfg.target_gross_exposure)
+    weights: list[float] = []
+    for sym in chosen:
+        items = contribs.get(sym) or []
+        ss = 0.0
+        for _tr, sc in items:
+            try:
+                ss += max(0.0, float(sc))
+            except Exception:
+                continue
+        weights.append(float(ss))
+
+    total_w = float(sum(weights))
+    if total_w <= 0.0:
+        total_w = float(len(chosen))
+        weights = [1.0] * len(chosen)
+
+    signals: dict[str, dict[str, Any]] = {}
+    for sym, w in zip(chosen, weights, strict=False):
+        weight = float(w) / total_w if total_w > 0 else 0.0
+        pos = min(max_pos, target * weight)
+        items = contribs.get(sym) or []
+        src = [t for t, _ in items]
+        score_by_trader = {t: float(sc) for t, sc in items}
+        signals[sym] = {
+            "target_position": float(max(0.0, pos)),
+            "signal_strength": float(weight),
+            "confidence": float(min(1.0, max(0.0, weight))),
+            "source_traders": src,
+            "team_score": float(max([float(sc) for _t, sc in items]) if items else 0.0),
+            "score_by_trader": score_by_trader,
+            "rank_reason": "rank_by(max_score,consensus,sum_score)",
+        }
+
+    diagnostics = {
+        "per_trader_top": per_trader_top,
+        "ranked": [
+            {
+                "symbol": sym,
+                "max_score": mx,
+                "consensus_count": cnt,
+                "sum_score": sm,
+            }
+            for sym, mx, cnt, sm in ranked
+        ],
+    }
+    return signals, diagnostics
+
+
 def _try_load_json(path: str) -> dict[str, Any] | None:
     try:
         if not path:
@@ -228,14 +344,7 @@ def _resolve_candidate_pool_for_trader(
     *,
     trader_type: str,
 ) -> tuple[list[str], dict[str, float]]:
-    candidate_pool = payload.get("candidate_pool") or {}
-    if not isinstance(candidate_pool, dict):
-        return [], {}
-    sp = candidate_pool.get("stock_selection_snapshot_paths") or {}
-    if not isinstance(sp, dict):
-        return [], {}
-
-    snapshot_path = str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
+    snapshot_path = _extract_stock_selection_snapshot_path(payload)
     snapshot = _try_load_json(snapshot_path)
     if snapshot is None:
         return [], {}
@@ -311,14 +420,30 @@ def generate_trading_plan_for_date(
     for tr_type in targets:
         symbols_for_orders: list[str] = []
         scores_by_symbol: dict[str, float] = {}
+        team_signals: dict[str, dict[str, Any]] = {}
+        team_diagnostics: dict[str, Any] | None = None
         governance: dict[str, Any] | None = None
         if plan_inputs:
             payload = plan_inputs.get(tr_type or "default") or {}
             if isinstance(payload, dict):
-                symbols_for_orders, scores_by_symbol = _resolve_candidate_pool_for_trader(
-                    payload,
-                    trader_type=str(tr_type) if tr_type else "default",
-                )
+                if tr_type is None:
+                    snapshot_path = _extract_stock_selection_snapshot_path(payload)
+                    snapshot = _try_load_json(snapshot_path)
+                    if snapshot is not None:
+                        team_signals, team_diagnostics = (
+                            _build_team_signals_from_stock_selection_snapshot(
+                                snapshot,
+                                cfg=cfg,
+                            )
+                        )
+                    else:
+                        team_signals = {}
+                        team_diagnostics = {"reason": "missing_stock_selection_snapshot"}
+                else:
+                    symbols_for_orders, scores_by_symbol = _resolve_candidate_pool_for_trader(
+                        payload,
+                        trader_type=str(tr_type),
+                    )
             gov = payload.get("governance")
             if isinstance(gov, dict) and gov:
                 governance = dict(gov)
@@ -332,34 +457,53 @@ def generate_trading_plan_for_date(
         from strategies.planner import Planner
         from strategies.risk.risk_manager import RiskManager
 
-        # Phase B: CandidatePool is not an order list; keep per-trader plans bounded.
-        symbols_for_orders = _rank_and_cap_symbols_for_orders(
-            symbols_for_orders,
-            scores_by_symbol,
-            max_orders=int(cfg.max_orders_per_trader),
-        )
-
-        if not symbols_for_orders:
-            signals: dict[str, dict[str, Any]] = {}
-            trading_plan = {
-                "orders": [],
-                "total_value": float(cfg.total_value_default),
-                "status": "no_signals",
-                "reason": "no_candidates (tp_v2_team_pipeline)",
-            }
+        # Phase B: CandidatePool is NOT an order list.
+        # - Per-trader plan: bounded and derived from that trader's scores.
+        # - Default plan: fused team plan (Phase B1 deterministic baseline).
+        if tr_type is None:
+            signals = dict(team_signals or {})
+            if not signals:
+                trading_plan = {
+                    "orders": [],
+                    "total_value": float(cfg.total_value_default),
+                    "status": "no_signals",
+                    "reason": "no_team_signals (tp_v2_team_pipeline)",
+                }
+            else:
+                planner = Planner(
+                    risk_manager=RiskManager(),
+                    position_sizer=None,
+                    max_order_size=float(cfg.max_position_size),
+                    enable_position_optimization=False,
+                )
+                trading_plan = planner.generate_plan(signals, portfolio)
         else:
-            planner = Planner(
-                risk_manager=RiskManager(),
-                position_sizer=None,
-                max_order_size=float(cfg.max_position_size),
-                enable_position_optimization=False,
+            symbols_for_orders = _rank_and_cap_symbols_for_orders(
+                symbols_for_orders,
+                scores_by_symbol,
+                max_orders=int(cfg.max_orders_per_trader),
             )
-            signals = _build_signals_from_candidates(
-                symbols_for_orders=symbols_for_orders,
-                scores_by_symbol=scores_by_symbol,
-                cfg=cfg,
-            )
-            trading_plan = planner.generate_plan(signals, portfolio)
+            if not symbols_for_orders:
+                signals = {}
+                trading_plan = {
+                    "orders": [],
+                    "total_value": float(cfg.total_value_default),
+                    "status": "no_signals",
+                    "reason": "no_candidates (tp_v2_team_pipeline)",
+                }
+            else:
+                planner = Planner(
+                    risk_manager=RiskManager(),
+                    position_sizer=None,
+                    max_order_size=float(cfg.max_position_size),
+                    enable_position_optimization=False,
+                )
+                signals = _build_signals_from_candidates(
+                    symbols_for_orders=symbols_for_orders,
+                    scores_by_symbol=scores_by_symbol,
+                    cfg=cfg,
+                )
+                trading_plan = planner.generate_plan(signals, portfolio)
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
 
@@ -372,6 +516,7 @@ def generate_trading_plan_for_date(
             "trading_plan": trading_plan,
             # Evidence: persist replayable signals used to generate orders (does not change execution).
             "signals": signals_list,
+            "diagnostics": team_diagnostics,
             "plan_inputs": plan_inputs,
         }
         full_plan = _to_jsonable(full_plan)
@@ -406,12 +551,36 @@ def generate_trading_plan_for_date(
                 max_order_size=float(gov_cfg.max_position_size),
                 enable_position_optimization=False,
             )
-            gov_signals = _build_signals_from_candidates(
-                symbols_for_orders=symbols_for_orders,
-                scores_by_symbol=scores_by_symbol,
-                cfg=gov_cfg,
-            )
-            gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
+            if tr_type is None:
+                gov_signals: dict[str, dict[str, Any]] = {}
+                for sym, sig in (signals or {}).items():
+                    try:
+                        tp = float((sig or {}).get("target_position") or 0.0)
+                    except Exception:
+                        tp = 0.0
+                    tp2 = float(tp) * float(cap)
+                    tp2 = min(float(gov_cfg.max_position_size), max(0.0, tp2))
+                    if tp2 <= 0.0:
+                        continue
+                    merged = dict(sig or {})
+                    merged["target_position"] = float(tp2)
+                    gov_signals[str(sym)] = merged
+            else:
+                gov_signals = _build_signals_from_candidates(
+                    symbols_for_orders=symbols_for_orders,
+                    scores_by_symbol=scores_by_symbol,
+                    cfg=gov_cfg,
+                )
+
+            if not gov_signals:
+                gov_plan = {
+                    "orders": [],
+                    "total_value": float(cfg.total_value_default),
+                    "status": "no_signals",
+                    "reason": "no_governed_signals (tp_v2_team_pipeline)",
+                }
+            else:
+                gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
             gov_signals_list = [
                 {"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()
             ]
@@ -451,12 +620,36 @@ def generate_trading_plan_for_date(
                     max_order_size=float(gov_cfg.max_position_size),
                     enable_position_optimization=False,
                 )
-                gov_signals = _build_signals_from_candidates(
-                    symbols_for_orders=symbols_for_orders,
-                    scores_by_symbol=scores_by_symbol,
-                    cfg=gov_cfg,
-                )
-                gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
+                if tr_type is None:
+                    gov_signals = {}
+                    for sym, sig in (signals or {}).items():
+                        try:
+                            tp = float((sig or {}).get("target_position") or 0.0)
+                        except Exception:
+                            tp = 0.0
+                        tp2 = float(tp) * float(cap)
+                        tp2 = min(float(gov_cfg.max_position_size), max(0.0, tp2))
+                        if tp2 <= 0.0:
+                            continue
+                        merged = dict(sig or {})
+                        merged["target_position"] = float(tp2)
+                        gov_signals[str(sym)] = merged
+                else:
+                    gov_signals = _build_signals_from_candidates(
+                        symbols_for_orders=symbols_for_orders,
+                        scores_by_symbol=scores_by_symbol,
+                        cfg=gov_cfg,
+                    )
+
+                if not gov_signals:
+                    gov_plan = {
+                        "orders": [],
+                        "total_value": float(cfg.total_value_default),
+                        "status": "no_signals",
+                        "reason": "no_governed_signals (tp_v2_team_pipeline)",
+                    }
+                else:
+                    gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
                 gov_signals_list = [
                     {"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()
                 ]
