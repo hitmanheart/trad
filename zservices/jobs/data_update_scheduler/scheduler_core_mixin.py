@@ -137,6 +137,7 @@ class DataUpdateSchedulerCoreMixin:
 
         # 数据采集/更新任务
         handlers[DataUpdateTaskType.STOCK_PRICE] = self._handle_stock_price_update
+        handlers[DataUpdateTaskType.STOCK_BASIC] = self._handle_stock_basic_refresh
         # 保留 SHARE_CAPITAL handler 以兼容可能的手工/脚本触发，但默认调度已不再创建
         # 对应的 share_capital_update 定时任务，由统一下载主线维护股本数据。
         handlers[DataUpdateTaskType.SHARE_CAPITAL] = self._handle_share_capital_update
@@ -330,6 +331,7 @@ class DataUpdateSchedulerCoreMixin:
         job_mapping = {
             "daily_basic_update": DataUpdateTaskType.DAILY_BASIC,
             "news_data_update": DataUpdateTaskType.NEWS_DATA,
+            "stock_basic_refresh": DataUpdateTaskType.STOCK_BASIC,
             "weekly_redownload": DataUpdateTaskType.STOCK_PRICE,
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,

@@ -24,6 +24,8 @@ DEFAULT_SCHEDULE_CONFIG = {
     # 数据更新与每日工作流
     "daily_workflow": "30 17 * * 1-5",
     "weekly_redownload": "0 3 * * 6",
+    # 股票基本信息（上市/退市/暂停上市等）：weekly 刷新以降低状态感知滞后风险
+    "stock_basic_refresh": "0 10 * * 6",
     "monthly_trading_calendar_update": "0 5 1 * *",
     # RL / MoE 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
     # enabled / frequency / day_of_week 创建当日需要执行的训练任务。

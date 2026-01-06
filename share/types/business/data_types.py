@@ -391,6 +391,7 @@ class DataUpdateTaskType(Enum):
     """
 
     # 数据采集任务
+    STOCK_BASIC = "stock_basic"  # 股票基本信息（上市/退市/暂停/更名等全量快照）
     SHARE_CAPITAL = "share_capital"  # 股本数据
     DAILY_BASIC = "daily_basic"  # 日线基础数据
     STOCK_PRICE = "stock_price"  # 股价数据

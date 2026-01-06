@@ -179,6 +179,35 @@ class DataUpdateSchedulerHandlersMixin:
             task.error_message = str(e)
             raise
 
+    def _handle_stock_basic_refresh(self, task: DataUpdateTask, context):
+        """股票基本信息刷新任务（weekly）。"""
+        logger.info("处理股票基本信息刷新任务: %s", task.task_id)
+        try:
+            from share.types import DataType
+            from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+            core = UnifiedDataDownloadCore()
+            result = core.download_global_versioned(DataType.STOCK_BASIC, force=True)
+
+            meta = getattr(result, "metadata", None) or {}
+            if not isinstance(meta, dict):
+                meta = {}
+
+            task.metadata.setdefault("stock_basic_refresh", {})
+            task.metadata["stock_basic_refresh"].update(
+                {
+                    "status": getattr(getattr(result, "status", None), "value", None),
+                    "duration_seconds": getattr(result, "duration_seconds", None),
+                    "relative_path": meta.get("relative_path"),
+                    "file_path": meta.get("file_path"),
+                    "record_count": meta.get("record_count"),
+                }
+            )
+        except Exception as e:  # pragma: no cover - depends on external services
+            logger.error("STOCK_BASIC refresh failed: %s", e, exc_info=True)
+            task.error_message = str(e)
+            raise
+
     def _handle_share_capital_update(self, task: DataUpdateTask, context):
         """股本更新任务占位实现。
 

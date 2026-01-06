@@ -23,6 +23,11 @@ _DEFAULT_TASK_PARAMS: dict[str, dict] = {
 }
 
 _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
+    DataUpdateTaskType.STOCK_BASIC: {
+        "data_type": "stock_basic",
+        "use_full_market": False,
+        "description": "刷新股票基本信息快照（L/P/D 合并）",
+    },
     DataUpdateTaskType.SHARE_CAPITAL: {
         "data_type": "stock",
         "use_full_market": True,
