@@ -51,7 +51,7 @@
 
 #### 核心架构
 
-**主调度器**: `zservices/jobs/data_update_scheduler.py`
+**主调度器**: `zservices/jobs/data_update_scheduler/scheduler.py`
 - **唯一性保证**: 系统仅有一个调度器实现，避免脑裂开发
 - **DAG支持**: 内置有向无环图（Directed Acyclic Graph）依赖管理
 - **智能触发**: 前序任务完成自动触发下游任务，无需人工干预
@@ -2951,9 +2951,9 @@ ________________________________________
     - 核心接口：`propose_size(signal: Dict, account: Dict, market: Dict, env_policy: Dict) -> Dict`
     - 集成点：在`strategies/double_layer_arbitration.py`中的`generate_trading_signals`方法内插入调用
 5.3.2.2. 环境策略映射器开发：
-    - 目标文件：`strategies/capital/env_policy.py` (已重构)
-    - 配置文件：`config/env_policy_config.yaml` (新建)
-    - 功能设计：消费`strategies/market_env_judge.py`输出的{state_tag, confidence, state_prob_dict}
+    - 目标文件：`strategies/env_threshold_mapper.py`（当前实现：EnvironmentThresholdMapper）
+    - 配置文件：`config/env_policy_config.yaml`（若未落地则以代码内默认值为准）
+    - 功能设计：消费 `MarketEnvJudge` 的市场环境概率/标签输出（实现入口：`zservices/market_env/market_env_judge_service.py` 与 `zservices/market_env/market_env_factory.py`）
     - 建立可配置的映射机制，定义不同市场环境下的建议仓位水平
     - 环境-仓位映射架构基础：建立可配置的 `PositionEnvMapper` 模块
     - 核心接口：`plan_target_exposure(env_output: Dict, account: Dict) -> Dict`
@@ -3304,9 +3304,9 @@ L5 阶段及之前的建设，核心是围绕“技术指标”构建一个高�
 1. 策略模板库开发：
     - 目标目录：`strategies/generation/templates/` (新建)
     - 基于现有Trader类创建模板文件
-    - `trader_trend.yaml`：基于`strategies/trader_trend.py`
-    - `trader_opportunistic.yaml`：基于`strategies/trader_opportunistic.py`
-    - `trader_stable.yaml`：基于`strategies/trader_stable.py`
+    - `trader_trend.yaml`：基于`strategies/ai_traders/trader_trend.py`
+    - `trader_opportunistic.yaml`：基于`strategies/ai_traders/trader_opportunistic.py`
+    - `trader_stable.yaml`：基于`strategies/ai_traders/trader_stable.py`
 2. 策略生成器开发：
     - 目标文件：`strategies/generation/strategy_generator.py` (新建)
     - 参数扰动/重采样：在模板定义的参数范围内Random Search
@@ -4653,14 +4653,18 @@ docker compose exec app sh -lc "cd /app && python tools/architecture/governance_
 - zservices/data/data_validation_framework.py: ✅ 数据验证框架，提供统一的数据质量验证和报告生成功能
 
 ### 3. 核心策略与仲裁模块
-- strategies/double_layer_arbitration.py: 双层仲裁器（29.6KB），系统的中央协调器，实现策略选择、风险控制和交易计划统一调度
-- strategies/market_env_judge.py: 市场环境判断模块（65.2KB），基于KMeans+TimeSeriesTransformer的双模型架构，支持日线和分钟级（默认30分钟）环境识别
+- zservices/trading/trading_plan_generation_service.py: ✅ 交易计划生成唯一入口（team 融合→风控→订单→落盘 trading_plan_*.json）
+- strategies/planner.py: 计划器（portfolio-aware），把 signals 转换为可执行 orders（与 RiskManager 协作）
+- strategies/risk/risk_manager.py: 风控管理器（风险阈值/约束）
+- zcore/signal_to_order.py: SignalConverter（A股一手/先卖后买/资金与持仓差分）
+- zservices/market_env/market_env_judge_service.py: 市场环境判断服务（概率输出；回滚治理相关逻辑见 zservices/market_env/*）
+- strategies/double_layer_arbitration.py: （legacy/实验链）双层仲裁思想的实现，目前主要用于测试/复现脚本；不作为 production 入口
 - strategies/base_trader.py: 通用交易员抽象基类（BaseTrader），提供模板方法模式与统一决策流程
 - strategies/ai_traders/ai_base_trader.py: AI交易员抽象基类（BaseEnvTrader），负责数据准备与训练/环境管理
-- strategies/trader_stable.py: 稳健型交易员，专注低风险稳定回报策略
-- strategies/trader_trend.py: 趋势型交易员，基于价格趋势进行交易决策
-- strategies/trader_opportunistic.py: 机会型交易员，寻找高盈亏比交易机会
-- strategies/hook_trader.py: 钩子策略交易员，实现可插拔的特定条件触发交易逻辑
+- strategies/ai_traders/trader_stable.py: 稳健型交易员
+- strategies/ai_traders/trader_trend.py: 趋势型交易员
+- strategies/ai_traders/trader_opportunistic.py: 机会型交易员
+- strategies/ai_traders/trader_explorer.py: 探索型交易员
 
 ### 4. 高级策略与优化模块
 - strategies/stock_selector.py: 选股官模块，为不同类型交易员提供定制化股票池服务

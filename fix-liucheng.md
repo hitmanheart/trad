@@ -205,6 +205,52 @@
   - Manager：MarketEnvJudge / RiskManager（实现存在；是否进入当日 plan 生成需要在 Phase B3 明确接入）
   - Optimizer：GeneticOptimizer（偏训练/研究链路）
 
+- Web 页面可见的“AI 角色/模块”（事实来源 = 落盘 SSOT；缺失则空态，不猜测）
+  - 系统概览页：`zui/pages/system_overview_page.py`
+    - Universe 规模/快照日：读取 `runtime_data/stock_pool_last.json`
+    - 选股快照(trader->symbols/scores)：读取 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+    - MoE 周对照决策：读取 `runtime_data/stock_selection_moe_weekly_compare_last.json`
+    - MoE 训练摘要：读取 `runtime_data/moe_training_history.json` + 任务历史（`data_update_history/*`）
+  - 基础股票池页：`zui/pages/stock_pool_stats_page.py`
+    - Universe 口径与缓存状态：读取/展示 `runtime_data/stock_pool_last.json`（并可触发构建）
+    - CandidateGeneration 落盘快照：读取 `runtime_data/candidate_symbols_by_trader.json`（含 shadow）
+  - 交易计划页：`zui/pages/trading_plan_page.py`
+    - 计划生成/历史展示：只读 `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
+    - MarketEnvJudge：当前为 **display-only** 的可选服务（并不改变计划生成语义）
+  - MoE shadow 周对照页：`zui/pages/stock_selection_moe_weekly_compare_page.py`
+    - SSOT：`runtime_data/stock_selection_moe_weekly_compare_last.json`（+ history/）
+  - TradeGate 审核页：`zui/pages/trade_gate_review_page.py`
+    - SSOT：`runtime_data/trade_gate_offline_compare_last.json`（+ history/）+ ack marker
+  - MarketEnv 回滚审批页：`zui/pages/market_env_review_page.py`
+    - SSOT：`runtime_data/market_env_auto_rollback_last.json`（+ history/）+ ack marker
+  - 进化监控页：`zui/pages/evolution_monitoring_page.py`
+    - 依赖 `evolution_monitor` 服务注入（未接入则空态）；当前不作为生产主链路依赖
+
+- 代码事实：AI 角色元数据（registry）与实际实现存在漂移（需显式记录，避免脑裂调研）
+  - `zcore/introspection/system_introspector.py:get_registered_ai_roles()` 依赖 `strategies/ai_role_registry.py`
+    - 当前 UI（`zui/pages/system_introspection_page.py`）尚未接入该清单展示
+    - registry 中多个 `implementation_file` 指向不存在路径（见下方“漂移清单”）
+
+- 角色/模块接入矩阵（以“调用点 + 落盘 SSOT”为准；README/registry 仅作参考）
+  - 说明：`✅=生产主链路`，`🟡=只读展示/证据链/实验链`，`❌=当前未接入/不可用`
+
+| 角色/模块 | 主要职责 | 输入（本地 SSOT） | 输出（本地 SSOT） | Web 可见 | 主链路状态 | 关键备注/风险 |
+|---|---|---|---|---|---|---|
+| Universe / StockPoolManager | 垃圾股过滤，形成 Universe | `trad_data/*` + `stock_basic` 等快照（本地） | `runtime_data/stock_pool_last.json` | ✅ | ✅ | 单一口径；缺字段需“跳过+可观测”，禁止产空 |
+| CandidateGeneration | 生成各 trader 的候选集合（训练/研究输入） | Universe（内存/缓存） | `runtime_data/candidate_symbols_by_trader.json`（+ shadow） | ✅ | ✅ | 候选≠订单；候选可大 |
+| FundamentalAnalysis | 基本面分析摘要（为候选预收敛/解释） | 本地基本面/行情快照 | 写入任务 metadata（`data_update_history/*`），非稳定 SSOT | 🟡 | ✅(链路中) | 目前不形成独立 SSOT 文件；如需长期复用需补落盘契约 |
+| OpponentAnalysis（对手盘验证） | 监控/验证 OpponentAnalyzer（不阻断决策） | 预测历史（若存在） | 写入任务 metadata（非稳定 SSOT） | 🟡 | 🟡/❌ | 当前实现引用 `zservices.jobs.opponent_validator_service` 但仓库内不存在该模块：该任务可能无法运行，需修复或降级为可选监控 |
+| StockSelector（MoE） | 选股：trader→symbols/scores | Universe + 本地行情/基本面子集 | `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` | ✅ | ✅ | 已间接使用 `MarketEnvJudgeService`（选股链路内） |
+| TradingPlanGenerationService（tp_v2_team_pipeline） | 生成 trading_plan_*.json（团队融合→风控→订单） | 选股快照 + 离线评估证据（可缺） | `reports/trader_plans/{date}/trading_plan_*.json` | ✅ | ✅ | 默认计划=team final；禁止候选等权下单；long-only |
+| TeamDecisionCoordinator | team signals 融合器（deterministic） | 同上 | 写入 plan.diagnostics + signals evidence | ✅(经 plan 展示) | ✅ | 当前“per-trader signals”来自本地 OHLCV 派生（非 trader 类实例），属于 Phase B3-2 的可验证闭环基线 |
+| RiskManager + Planner | 风控/计划（portfolio-aware） | signals + portfolio（当前用默认 portfolio 占位） | trading_plan.orders | ✅ | ✅ | PositionSizer/SignalConverter 等更强交易语义尚未接入 team pipeline（Phase B3） |
+| SignalGeneration（导出） | 把 trading_plan_default.json 导出为 CSV 证据 | `reports/trader_plans/*/trading_plan_default.json` | `runtime_data/daily_signals/*.csv`（+ history） | ✅ | 🟡 | 仅证据导出；不再生成交易语义 |
+| TradingPlanOfflineEval | 离线评估证据（A:cash / B:equal_weight / C:index可选） | `reports/trader_plans` + 本地行情/日历 | `runtime_data/trading_plan_offline_eval_last.json`（+ history） | ✅(概览/审计) | 🟡 | 不改变交易行为；为权重/晋升提供证据 |
+| TradeGateService | 门禁事实输出（facts/preview/governed/enforce） | signals/plan + 规则版本 | `runtime_data/*trade_gate*`（facts/compare） | ✅ | 🟡 | 目前默认不改变交易行为（preview/facts-only） |
+| MarketEnvJudgeService | 市场环境概率输出 + 回滚治理 | 本地指数数据 | `runtime_data/market_env_auto_rollback_last.json`（+ history） | ✅(审批页) | 🟡 | 选股链路已用；plan 生成链路尚未接入其概率输出（Phase B3） |
+| DoubleLayerArbitrator | 双层仲裁思想的 legacy 实现 | 多组件（含外部依赖痕迹） | N/A | ❌ | ❌ | 当前主要用于测试/复现脚本；不应作为 canonical 入口 |
+| StrategyArbiter | 交易员权重/对手盘映射（设想） | OpponentAnalyzer 输出等 | N/A | ❌ | ❌ | 仅实现文件存在，未发现生产调用点；需先做契约与映射再谈复用 |
+
 - 接入现状（代码事实，避免被 README/元数据误导）：
   - 市场环境官：已在“选股链路”中被间接使用
     - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 通过 `strategies/stock_selector_moe.create_stock_selector` 构造选择器；该选择器内部会使用 `MarketEnvJudgeService`（`zservices/market_env/market_env_judge_service.py`）参与 MoE 分配/特征。
