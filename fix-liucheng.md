@@ -1,7 +1,25 @@
 # fix-liucheng.md
 
+- B3-2  配置（默认）：
+  - `max_candidate_eval_per_trader=60`（候选评估上限；不是订单数）
+  - `candidate_ohlcv_lookback_days=180`（本地 OHLCV 回看窗口，按自然日）
+  - `max_orders_per_trader=3`（每个 trader 的最终可执行订单上限）
+
+- Anti-Split 检索（证据，避免脑裂开发）：
+  - 检索关键词（<=10）：`TeamDecisionCoordinator` / `trading_plan_generation_service` / `TRADER_PLAN_EXPORT` / `scheduler_trader_plan_export` / `StrategyArbiter` / `DoubleLayerArbitrator` / `Planner` / `RiskManager` / `trade_gate_service` / `market_env_judge`
+  - 关键命中（<=10）：
+    - `zservices/trading/trading_plan_generation_service.py`：`generate_trading_plan_for_date`、`TeamDecisionCoordinator`、`_build_team_signals_from_trader_models`
+    - `zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`：`_collect_plan_files` 调用 `generate_trading_plan_for_date`
+    - `strategies/strategy_arbiter.py`：`StrategyArbiter`
+    - `strategies/double_layer_arbitration.py`：`DoubleLayerArbitrator`
+    - `strategies/planner.py`：`Planner`
+    - `strategies/risk/risk_manager.py`：`RiskManager`
+    - `zservices/trading/trade_gate_service.py`：`TradeGateService`
+    - `zservices/market_env/*`：MarketEnv 训练/评估/服务实现（供后续 Layer-1 宏观预算使用）
+    - `zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py`：仍引用 `signal_generation_service`（后续清理点）
+
 - 关键补充(本轮 Phase B3 背景, 避免脑裂):
-  - `strategies/strategy_arbiter.py` 当前未发现实际调用点(`rg StrategyArbiter\\(` 无命中); 且命名体系与生产链路不一致, 需先做契约与映射再谈复用。
+  - `strategies/strategy_arbiter.py` 当前未发现实际调用点(全局检索 `StrategyArbiter(` 无命中); 且命名体系与生产链路不一致, 需先做契约与映射再谈复用。
   - `strategies/double_layer_arbitration.py` 当前实现更偏"单策略选择器", 主要用在 UI 页面与测试/复现脚本, 未接入 production 的 `TRADER_PLAN_EXPORT`。
   - Phase B3 推荐: 保留"双层仲裁思想"作为中央协调器语义, 但 canonical 实现必须落在 `zservices/trading/*` 并由 `TradingPlanGenerationService` 唯一入口驱动; UI/脚本只能触发/展示落盘事实。
 
@@ -92,7 +110,7 @@
     - `TRADER_PLAN_EXPORT` 统一走 `zservices/trading/trading_plan_generation_service.py` canonical 入口生成 `trading_plan_{trader}.json`。
     - 计划 JSON 追加 `signals` 证据字段（可回放/可评估），并落盘离线评估报告 SSOT（cash/equal_weight，horizon=5/20/60）。
   - 现状说明（必须承认）：
-    - 当前的 “tp_v2_team_pipeline” 仍是过渡实现：它主要把选股官 `scores` 映射为 `signals/target_position`，并不等价于“多 trader 团队式决策”。
+    - 已升级 “tp_v2_team_pipeline”：`TeamDecisionCoordinator` 优先以本地 OHLCV 派生 per-trader signals，并融合为 team signals；若本地行情缺失/无法加载，则会在 diagnostics 明确记录 `fallback_mode`，并可观测回退到 B1（分数派生），保证闭环可跑但不静默切换。
 
 - Phase B（待落地，真实团队式链路）：
   - 目标语义：每个 trader 基于 CandidatePool（训练输入）产出少量最优信号/订单候选 → 融合/仲裁 → 风控/仓位治理 → 落盘次日计划。

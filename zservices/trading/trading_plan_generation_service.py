@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
@@ -22,14 +23,58 @@ class TradingPlanGenerationConfig:
     target_gross_exposure: float = 1.0
     # Phase B: CandidatePool != orders. Keep per-trader orders bounded/executable.
     max_orders_per_trader: int = 3
+    # Phase B3-2: trader signals are derived from local OHLCV; cap how many
+    # candidate symbols we evaluate per trader (this is NOT order count).
+    max_candidate_eval_per_trader: int = 60
+    # Calendar lookback window for loading local OHLCV when generating trader signals.
+    candidate_ohlcv_lookback_days: int = 180
     # Phase B2: evidence-driven arbitration (local SSOT only).
     enable_offline_eval_weights: bool = True
     offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
     offline_eval_horizon: int = 60
 
 
+def get_unified_data_manager():  # noqa: ANN001
+    """Wrapper for patching in tests; real implementation is provided by zinfra."""
+    from zinfra.persistence.unified_data_manager import get_unified_data_manager as _get
+
+    return _get()
+
+
 def _ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
+
+
+def _date_minus_days(date_str: str, *, days: int) -> str:
+    try:
+        dt = datetime.strptime(str(date_str), "%Y-%m-%d")
+        return (dt - timedelta(days=int(days))).strftime("%Y-%m-%d")
+    except Exception:
+        return str(date_str)
+
+
+def _select_eval_candidates(
+    symbols: list[str],
+    scores_by_symbol: dict[str, float],
+    *,
+    cap: int,
+) -> list[str]:
+    """Select a bounded candidate list for local OHLCV evaluation (NOT orders)."""
+    syms = _dedup_keep_order([str(s) for s in symbols if str(s)])
+    limit = int(max(0, cap))
+    if limit <= 0 or not syms:
+        return []
+    if not scores_by_symbol:
+        return syms[:limit]
+
+    scored: list[tuple[str, float]] = []
+    for sym in syms:
+        try:
+            scored.append((sym, float(scores_by_symbol.get(sym, 0.0) or 0.0)))
+        except Exception:
+            scored.append((sym, 0.0))
+    scored.sort(key=lambda x: x[1], reverse=True)
+    return [s for s, _ in scored[:limit] if s]
 
 
 def _plan_path_for(output_dir: str, trader_type: str | None) -> str:
@@ -284,6 +329,366 @@ def _load_trader_weights_from_offline_eval(
     out_diag["weights"] = dict(weights)
     out_diag["raw"] = dict(raw_meta)
     return weights, out_diag
+
+
+def _try_load_local_ohlcv(
+    *,
+    data_manager: Any,
+    symbol: str,
+    start_date: str,
+    end_date: str,
+) -> Any | None:
+    try:
+        df = data_manager.get_stock_data(
+            str(symbol),
+            start_date=str(start_date),
+            end_date=str(end_date),
+            with_indicators=False,
+        )
+    except Exception:
+        return None
+    if df is None or getattr(df, "empty", True):
+        return None
+    return df
+
+
+def _normalize_trader_prediction(pred: Any) -> dict[str, Any]:
+    # Normalized output contract:
+    # - action: "buy"|"sell"|"hold"
+    # - position: float (>=0 for long-only target)
+    # - confidence: float in [0,1]
+    if isinstance(pred, dict):
+        action = str(pred.get("action") or "hold").lower()
+        try:
+            position = float(pred.get("position", 0.0) or 0.0)
+        except Exception:
+            position = 0.0
+        try:
+            confidence = float(pred.get("confidence", 0.0) or 0.0)
+        except Exception:
+            confidence = 0.0
+        return {
+            "action": action if action in {"buy", "sell", "hold"} else "hold",
+            "position": float(max(0.0, position)),
+            "confidence": float(min(1.0, max(0.0, confidence))),
+            "raw": pred,
+        }
+
+    # Legacy/stub trader may return an int action (-1/0/1)
+    if isinstance(pred, (int, float)):
+        try:
+            a = int(pred)
+        except Exception:
+            a = 0
+        if a > 0:
+            return {"action": "buy", "position": 1.0, "confidence": 0.5, "raw": pred}
+        if a < 0:
+            return {"action": "sell", "position": 0.0, "confidence": 0.5, "raw": pred}
+        return {"action": "hold", "position": 0.0, "confidence": 0.5, "raw": pred}
+
+    return {"action": "hold", "position": 0.0, "confidence": 0.0, "raw": pred}
+
+
+def _predict_trader_decision(*, trader: Any, trader_type: str, ohlcv: Any) -> dict[str, Any]:
+    """Patchable prediction adapter.
+
+    This function must be deterministic given the same local OHLCV input.
+    """
+    _ = trader_type
+    try:
+        if hasattr(trader, "generate_signals"):
+            pred = trader.generate_signals(ohlcv)
+        elif hasattr(trader, "generate_trading_signals"):
+            pred = trader.generate_trading_signals(ohlcv)
+        elif hasattr(trader, "predict"):
+            pred = trader.predict(data=ohlcv)
+        else:
+            pred = {}
+    except Exception as exc:
+        return {"action": "hold", "position": 0.0, "confidence": 0.0, "error": str(exc)}
+    return _normalize_trader_prediction(pred)
+
+
+def _create_trader_instance(*, trader_type: str) -> Any | None:
+    t = str(trader_type or "").lower()
+    if t == "trend":
+        from strategies.ai_traders.trader_trend import TrendTrader
+
+        return TrendTrader({"position_size": 0.15})
+    if t == "opportunistic":
+        from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+
+        return OpportunisticTrader({"position_size": 0.1})
+    if t == "stable":
+        from strategies.ai_traders.trader_stable import StableTrader
+
+        # NEWS/POLICY is non-mandatory in current business constraints.
+        return StableTrader({"enable_news_policy_features": False})
+    return None
+
+
+def _build_trader_signals_from_stock_selection_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    trader_type: str,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    data_manager: Any | None,
+    history_cache: dict[str, Any],
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Phase B3-2: derive per-trader signals from local OHLCV (with observable fallback)."""
+    symbols = _extract_candidate_symbols_from_stock_selection_snapshot(
+        snapshot,
+        trader_type=trader_type,
+    )
+    scores = _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
+
+    # Pre-filter: only consider positive-score candidates; CandidatePool is NOT orders.
+    scored_symbols: list[str] = []
+    for sym in symbols:
+        try:
+            if float(scores.get(sym, 0.0) or 0.0) > 0.0:
+                scored_symbols.append(str(sym))
+        except Exception:
+            continue
+    if not scored_symbols:
+        return {}, {"reason": "no_positive_scores", "candidate_count": int(len(symbols))}
+
+    eval_syms = _select_eval_candidates(
+        scored_symbols,
+        scores,
+        cap=int(cfg.max_candidate_eval_per_trader),
+    )
+    if not eval_syms:
+        return {}, {"reason": "no_eval_candidates", "candidate_count": int(len(symbols))}
+
+    trader = _create_trader_instance(trader_type=trader_type)
+    if trader is None:
+        return {}, {"reason": "trader_type_unsupported", "trader_type": str(trader_type)}
+
+    if data_manager is None:
+        return {}, {"reason": "data_manager_missing", "trader_type": str(trader_type)}
+
+    start_date = _date_minus_days(as_of_date, days=int(cfg.candidate_ohlcv_lookback_days))
+
+    preds: list[tuple[str, float, dict[str, Any]]] = []
+    data_loaded = 0
+    data_missing = 0
+    for sym in eval_syms:
+        df = history_cache.get(sym)
+        if df is None:
+            df = _try_load_local_ohlcv(
+                data_manager=data_manager,
+                symbol=str(sym),
+                start_date=start_date,
+                end_date=str(as_of_date),
+            )
+            history_cache[sym] = df
+        if df is None or getattr(df, "empty", True):
+            data_missing += 1
+            continue
+        data_loaded += 1
+
+        pred = _predict_trader_decision(trader=trader, trader_type=str(trader_type), ohlcv=df)
+        action = str(pred.get("action") or "hold").lower()
+        try:
+            pos0 = float(pred.get("position", 0.0) or 0.0)
+        except Exception:
+            pos0 = 0.0
+        try:
+            conf = float(pred.get("confidence", 0.0) or 0.0)
+        except Exception:
+            conf = 0.0
+        sel_score = float(scores.get(sym, 0.0) or 0.0)
+        raw_strength = float(max(0.0, pos0) * max(0.0, conf) * max(0.0, sel_score))
+
+        if action != "buy" or raw_strength <= 0.0:
+            continue
+        preds.append(
+            (
+                str(sym),
+                raw_strength,
+                {
+                    "action": action,
+                    "position": float(max(0.0, pos0)),
+                    "confidence": float(min(1.0, max(0.0, conf))),
+                    "selection_score": float(sel_score),
+                },
+            )
+        )
+
+    if not preds:
+        return (
+            {},
+            {
+                "reason": "no_trader_buy_signals",
+                "candidate_count": int(len(symbols)),
+                "eval_count": int(len(eval_syms)),
+                "data_loaded": int(data_loaded),
+                "data_missing": int(data_missing),
+            },
+        )
+
+    preds.sort(key=lambda x: x[1], reverse=True)
+    top = preds[: int(max(0, cfg.max_orders_per_trader))]
+    if not top:
+        return {}, {"reason": "no_trader_signals_after_cap"}
+
+    strengths = [float(s) for _sym, s, _meta in top]
+    total_strength = float(sum(strengths))
+    if total_strength <= 0.0:
+        return {}, {"reason": "invalid_strengths"}
+
+    max_pos = float(cfg.max_position_size)
+    target = float(cfg.target_gross_exposure)
+    out: dict[str, dict[str, Any]] = {}
+    for sym, strength, meta in top:
+        w = float(strength) / total_strength if total_strength > 0 else 0.0
+        out[sym] = {
+            "target_position": float(min(max_pos, target * w)),
+            "signal_strength": float(w),
+            "confidence": float(meta.get("confidence") or 0.0),
+            "source_traders": [str(trader_type)],
+            "raw_strength": float(strength),
+            "selection_score": float(meta.get("selection_score") or 0.0),
+            "rank_reason": "rank_by(trader_strength=pos*conf*selection_score)",
+        }
+
+    diag = {
+        "reason": "ok",
+        "candidate_count": int(len(symbols)),
+        "eval_count": int(len(eval_syms)),
+        "data_loaded": int(data_loaded),
+        "data_missing": int(data_missing),
+    }
+    return out, diag
+
+
+def _build_team_signals_from_trader_models(
+    snapshot: dict[str, Any],
+    *,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Phase B3-2: team plan = trader signals -> arbitration weights -> fused signals."""
+    by_trader = snapshot.get("stock_selection_by_trader") or {}
+    if not isinstance(by_trader, dict) or not by_trader:
+        return {}, {"reason": "missing_stock_selection_by_trader"}
+
+    try:
+        data_manager = get_unified_data_manager()
+        dm_reason = "ok"
+    except Exception as exc:
+        data_manager = None
+        dm_reason = f"data_manager_load_error: {exc}"
+
+    history_cache: dict[str, Any] = {}
+    per_trader_signals: dict[str, dict[str, dict[str, Any]]] = {}
+    per_trader_diag: dict[str, Any] = {"data_manager": {"reason": dm_reason}}
+
+    for tr in sorted(str(k) for k in by_trader.keys()):
+        sigs, diag = _build_trader_signals_from_stock_selection_snapshot(
+            snapshot,
+            trader_type=str(tr),
+            as_of_date=str(as_of_date),
+            cfg=cfg,
+            data_manager=data_manager,
+            history_cache=history_cache,
+        )
+        per_trader_diag[str(tr)] = diag
+        if sigs:
+            per_trader_signals[str(tr)] = sigs
+
+    if not per_trader_signals:
+        # Observable fallback: keep B1 runnable, but DO NOT silently switch.
+        fb_signals, fb_diag = _build_team_signals_from_stock_selection_snapshot(snapshot, cfg=cfg)
+        fb_diag = dict(fb_diag or {})
+        fb_diag["fallback_mode"] = "b1_scores"
+        fb_diag["fallback_reason"] = "no_trader_signals"
+        fb_diag["per_trader"] = per_trader_diag
+        return fb_signals, fb_diag
+
+    trader_types = sorted(per_trader_signals.keys())
+    weights_by_trader, weights_diag = _load_trader_weights_from_offline_eval(
+        cfg=cfg,
+        trader_types=trader_types,
+    )
+
+    contribs: dict[str, list[tuple[str, float, float]]] = {}
+    for tr, sigs in per_trader_signals.items():
+        tw = float(weights_by_trader.get(tr, 1.0))
+        for sym, sig in (sigs or {}).items():
+            try:
+                rs = float((sig or {}).get("raw_strength", 0.0) or 0.0)
+            except Exception:
+                rs = 0.0
+            if rs <= 0.0:
+                continue
+            contribs.setdefault(str(sym), []).append((str(tr), rs, tw))
+
+    ranked: list[tuple[str, float, int, float]] = []
+    for sym, items in contribs.items():
+        if not items:
+            continue
+        weighted_vals = [float(max(0.0, s) * w) for _t, s, w in items]
+        max_score = max(weighted_vals) if weighted_vals else 0.0
+        sum_score = float(sum(weighted_vals)) if weighted_vals else 0.0
+        ranked.append((str(sym), float(max_score), int(len(items)), float(sum_score)))
+
+    ranked.sort(key=lambda x: (x[1], x[2], x[3]), reverse=True)
+    cap = int(max(0, cfg.max_orders_per_trader))
+    chosen = [sym for sym, _mx, _cnt, _sum in ranked[:cap] if sym]
+    if not chosen:
+        return {}, {"reason": "no_team_candidates_after_ranking", "per_trader": per_trader_diag}
+
+    max_pos = float(cfg.max_position_size)
+    target = float(cfg.target_gross_exposure)
+    weights: list[float] = []
+    for sym in chosen:
+        items = contribs.get(sym) or []
+        ss = 0.0
+        for _tr, sc, tw in items:
+            try:
+                ss += max(0.0, float(sc)) * float(tw)
+            except Exception:
+                continue
+        weights.append(float(ss))
+
+    total_w = float(sum(weights))
+    if total_w <= 0.0:
+        return {}, {"reason": "no_positive_scores", "per_trader": per_trader_diag}
+
+    signals: dict[str, dict[str, Any]] = {}
+    for sym, w in zip(chosen, weights, strict=False):
+        weight = float(w) / total_w if total_w > 0 else 0.0
+        pos = min(max_pos, target * weight)
+        items = contribs.get(sym) or []
+        src = [t for t, _sc, _tw in items]
+        score_by_trader = {t: float(sc) for t, sc, _tw in items}
+        trader_weights_used = {t: float(tw) for t, _sc, tw in items}
+        signals[str(sym)] = {
+            "target_position": float(max(0.0, pos)),
+            "signal_strength": float(weight),
+            "confidence": float(min(1.0, max(0.0, weight))),
+            "source_traders": src,
+            "team_score": float(
+                max([float(max(0.0, sc) * tw) for _t, sc, tw in items]) if items else 0.0
+            ),
+            "score_by_trader": score_by_trader,
+            "trader_weights": trader_weights_used,
+            "rank_reason": "rank_by(max_weighted,consensus,sum_weighted)",
+        }
+
+    diagnostics = {
+        "fallback_mode": "trader_models",
+        "per_trader": per_trader_diag,
+        "arbitration_weights": weights_diag,
+        "ranked": [
+            {"symbol": sym, "max_score": mx, "consensus_count": cnt, "sum_score": sm}
+            for sym, mx, cnt, sm in ranked
+        ],
+    }
+    return signals, diagnostics
 
 
 def _build_team_signals_from_stock_selection_snapshot(
@@ -575,6 +980,7 @@ def generate_trading_plan_for_date(
     targets: list[str | None] = trader_types if trader_types else [None]
 
     for tr_type in targets:
+        payload: dict[str, Any] = {}
         symbols_for_orders: list[str] = []
         scores_by_symbol: dict[str, float] = {}
         team_signals: dict[str, dict[str, Any]] = {}
@@ -588,7 +994,10 @@ def generate_trading_plan_for_date(
                     snapshot = _try_load_json(snapshot_path)
                     if snapshot is not None:
                         coordinator = TeamDecisionCoordinator(cfg=cfg)
-                        team_signals, team_diagnostics = coordinator.build_team_signals(snapshot)
+                        team_signals, team_diagnostics = coordinator.build_team_signals(
+                            snapshot,
+                            as_of_date=str(as_of_date),
+                        )
                     else:
                         team_signals = {}
                         team_diagnostics = {"reason": "missing_stock_selection_snapshot"}
@@ -615,6 +1024,7 @@ def generate_trading_plan_for_date(
         # - Default plan: fused team plan (Phase B1 deterministic baseline).
         if tr_type is None:
             signals = dict(team_signals or {})
+            plan_diagnostics: dict[str, Any] | None = team_diagnostics
             if not signals:
                 team_reason = (
                     (team_diagnostics or {}).get("reason") if isinstance(team_diagnostics, dict) else None
@@ -635,11 +1045,7 @@ def generate_trading_plan_for_date(
                 )
                 trading_plan = planner.generate_plan(signals, portfolio)
         else:
-            symbols_for_orders = _rank_and_cap_symbols_for_orders(
-                symbols_for_orders,
-                scores_by_symbol,
-                max_orders=int(cfg.max_orders_per_trader),
-            )
+            plan_diagnostics = None
             if not symbols_for_orders:
                 signals = {}
                 trading_plan = {
@@ -655,11 +1061,49 @@ def generate_trading_plan_for_date(
                     max_order_size=float(cfg.max_position_size),
                     enable_position_optimization=False,
                 )
-                signals = _build_signals_from_candidates(
-                    symbols_for_orders=symbols_for_orders,
-                    scores_by_symbol=scores_by_symbol,
-                    cfg=cfg,
-                )
+                # Phase B3-2: try local OHLCV-driven per-trader signals first.
+                snapshot_path = _extract_stock_selection_snapshot_path(payload) if payload else ""
+                snapshot = _try_load_json(snapshot_path)
+                trader_diag: dict[str, Any] | None = None
+                if snapshot is not None:
+                    try:
+                        dm = get_unified_data_manager()
+                        dm_reason: str | None = "ok"
+                    except Exception as exc:
+                        dm = None
+                        dm_reason = f"data_manager_load_error: {exc}"
+                    history_cache: dict[str, Any] = {}
+                    signals, trader_diag = _build_trader_signals_from_stock_selection_snapshot(
+                        snapshot,
+                        trader_type=str(tr_type),
+                        as_of_date=str(as_of_date),
+                        cfg=cfg,
+                        data_manager=dm,
+                        history_cache=history_cache,
+                    )
+                    plan_diagnostics = {"data_manager": {"reason": dm_reason}, "trader": trader_diag}
+                else:
+                    signals = {}
+                    plan_diagnostics = {"reason": "missing_stock_selection_snapshot"}
+
+                # Observable fallback: if trader model path yields nothing, use B1 score-derived signals.
+                if not signals:
+                    capped = _rank_and_cap_symbols_for_orders(
+                        symbols_for_orders,
+                        scores_by_symbol,
+                        max_orders=int(cfg.max_orders_per_trader),
+                    )
+                    signals = _build_signals_from_candidates(
+                        symbols_for_orders=capped,
+                        scores_by_symbol=scores_by_symbol,
+                        cfg=cfg,
+                    )
+                    if plan_diagnostics is None:
+                        plan_diagnostics = {}
+                    plan_diagnostics["fallback_mode"] = "b1_scores"
+                    plan_diagnostics["fallback_reason"] = (
+                        (trader_diag or {}).get("reason") if isinstance(trader_diag, dict) else "no_trader_signals"
+                    )
                 if not signals:
                     trading_plan = {
                         "orders": [],
@@ -681,7 +1125,7 @@ def generate_trading_plan_for_date(
             "trading_plan": trading_plan,
             # Evidence: persist replayable signals used to generate orders (does not change execution).
             "signals": signals_list,
-            "diagnostics": team_diagnostics,
+            "diagnostics": plan_diagnostics,
             "plan_inputs": plan_inputs,
         }
         full_plan = _to_jsonable(full_plan)
@@ -839,9 +1283,10 @@ class TeamDecisionCoordinator:
     """Team decision coordinator (canonical, Phase B/B3).
 
     Notes:
-    - This coordinator currently focuses on deriving deterministic team signals from local SSOT
-      stock_selection snapshots and evidence-driven weights.
-    - It does NOT read any remote data sources and must remain deterministic for replay/verification.
+    - Primary path (B3-2): derive per-trader signals from local OHLCV, then fuse with evidence-driven weights.
+    - Observable fallback: if local market data is missing, fall back to B1 score-derived signals,
+      and record `fallback_mode` in diagnostics.
+    - It MUST NOT read any remote data sources and must remain deterministic for replay/verification.
     """
 
     def __init__(self, *, cfg: TradingPlanGenerationConfig) -> None:
@@ -850,8 +1295,14 @@ class TeamDecisionCoordinator:
     def build_team_signals(
         self,
         snapshot: dict[str, Any],
+        *,
+        as_of_date: str,
     ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-        return _build_team_signals_from_stock_selection_snapshot(snapshot, cfg=self._cfg)
+        return _build_team_signals_from_trader_models(
+            snapshot,
+            as_of_date=str(as_of_date),
+            cfg=self._cfg,
+        )
 
 
 __all__ = [

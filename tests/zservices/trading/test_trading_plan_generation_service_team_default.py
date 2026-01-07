@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     generate_trading_plan_for_date,
@@ -23,7 +25,34 @@ def _write_stock_selection_snapshot(
     path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def test_default_team_plan_uses_fused_signals_and_is_long_only(tmp_path: Path) -> None:
+def test_default_team_plan_uses_fused_signals_and_is_long_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Patch local market data + trader prediction to keep this test deterministic and
+    # independent from the real local data store.
+    import pandas as pd
+    import zservices.trading.trading_plan_generation_service as tpg
+
+    class _DummyDM:
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,
+        ) -> pd.DataFrame:
+            _ = (symbol, start_date, end_date, with_indicators)
+            n = 80
+            close = pd.Series(range(1, n + 1), dtype="float64")
+            return pd.DataFrame({"close": close, "volume": 1000.0})
+
+    def _fake_predict(*, trader, trader_type: str, ohlcv):  # noqa: ANN001
+        _ = (trader, trader_type, ohlcv)
+        return {"action": "buy", "position": 1.0, "confidence": 0.8}
+
+    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
     _write_stock_selection_snapshot(
@@ -82,7 +111,32 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(tmp_path: Path) -
     assert "TSLA" in symbols
 
 
-def test_default_team_plan_uses_offline_eval_weights_when_present(tmp_path: Path) -> None:
+def test_default_team_plan_uses_offline_eval_weights_when_present(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+    import zservices.trading.trading_plan_generation_service as tpg
+
+    class _DummyDM:
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,
+        ) -> pd.DataFrame:
+            _ = (symbol, start_date, end_date, with_indicators)
+            n = 80
+            close = pd.Series(range(1, n + 1), dtype="float64")
+            return pd.DataFrame({"close": close, "volume": 1000.0})
+
+    def _fake_predict(*, trader, trader_type: str, ohlcv):  # noqa: ANN001
+        _ = (trader, trader_type, ohlcv)
+        return {"action": "buy", "position": 1.0, "confidence": 0.8}
+
+    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
     _write_stock_selection_snapshot(

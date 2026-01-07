@@ -717,6 +717,64 @@ class StableTrader(BaseEnvTrader):
         self.is_trained = False
         self.stock_limit = 10
 
+    def generate_trading_signals(self, data: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
+        """生成交易信号（生产可用：纯本地 OHLCV、确定性、A股 long-only）。
+
+        说明：
+        - 当前实现用于 Phase B3-2 的“团队式交易计划”主链路：StableTrader 必须能基于本地
+          OHLCV 产生可解释、可回放的 buy/hold 决策。
+        - 不引入 NEWS/POLICY（已按业务约束设为非必要项）。
+        """
+        _ = kwargs
+        if data is None or getattr(data, "empty", True):
+            return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "no_ohlcv"}
+
+        if "close" not in data.columns:
+            return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "missing_close"}
+
+        try:
+            close = data["close"].astype(float)
+        except Exception:
+            return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "close_cast_failed"}
+
+        if len(close) < 30:
+            return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "insufficient_history"}
+
+        # 简单稳定信号：偏向低波动、向上趋势。该规则必须保持确定性，供离线对照验证。
+        ma_short = float(close.rolling(window=5).mean().iloc[-1])
+        ma_long = float(close.rolling(window=20).mean().iloc[-1])
+        last = float(close.iloc[-1])
+
+        ret = close.pct_change().dropna()
+        vol = float(ret.tail(20).std()) if len(ret) >= 20 else float(ret.std() or 0.0)
+        vol = 0.0 if vol != vol else float(max(0.0, vol))  # NaN-safe
+
+        trend_ok = bool(last > ma_long and ma_short > ma_long)
+        low_vol = bool(vol <= 0.03)
+
+        if not (trend_ok and low_vol):
+            return {
+                "action": "hold",
+                "position": 0.0,
+                "confidence": 0.0,
+                "reasoning": f"filter_out(trend_ok={trend_ok},low_vol={low_vol},vol={vol:.4f})",
+            }
+
+        # 置信度：趋势强度越高、波动越低 -> 更高
+        trend_strength = (ma_short / ma_long - 1.0) if ma_long > 0 else 0.0
+        conf = float(min(1.0, max(0.0, trend_strength * 20.0 + (0.03 - vol) * 10.0)))
+
+        # 仓位：稳定型保守配置
+        pos = float(min(0.08, float(self.config.get("position_size", 0.08))))
+        return {
+            "action": "buy",
+            "position": float(max(0.0, pos)),
+            "confidence": float(conf),
+            "expected_return": float(trend_strength),
+            "risk_score": float(min(1.0, max(0.0, vol / 0.03))) if 0.03 > 0 else 0.5,
+            "reasoning": f"trend_up_low_vol(trend_strength={trend_strength:.4f},vol={vol:.4f})",
+        }
+
     def prepare_data(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
         """准备训练数据，包括获取、计算指标和集成分析，并进行缓存。"""
         stock_code = kwargs.get("stock_code") or kwargs.get("symbol")

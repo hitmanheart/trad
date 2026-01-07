@@ -306,6 +306,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 - 输入契约(最小稳定口径)
   - candidate SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
   - weight evidence SSOT: `runtime_data/trading_plan_offline_eval_last.json`(+ history)
+  - trader signals: 必须来自本地行情/本地特征(OHLCV 等)；允许以候选池/选股分数做“候选预筛”，但禁止把候选列表直接等权变订单
   - market env: `zservices/market_env/market_env_judge_service.py` 输出(缺失允许空态, 但必须写入 diagnostics, 不得造假数据兜底)
   - portfolio/account snapshot: 本地 SSOT(缺失时允许以 deterministic default 生成 evidence-only artifacts, 但不得静默扩大下单语义)
 
@@ -318,6 +319,11 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - A-share long-only: `target_position >= 0` 且不得产生做空语义
   - CandidatePool is NOT an order list: 禁止把候选 symbol 列表静默等权变订单
   - 影响交易行为的 gate enforce 必须先有离线对照证据(参见 TradeGate 进化路径); Phase B3 默认仍以 facts/preview 为主
+
+- B3-2 实施约束(强约束, 防脑裂)
+  - 本地数据优先: TeamDecisionCoordinator 生成 signals 时应优先尝试读取本地 OHLCV(通过 UnifiedDataManager 等本地数据层)
+  - 可观测降级: 若本地行情缺失/无法加载, 允许回退到 B1(选股分数派生)以保持闭环可跑, 但必须在 `diagnostics` 明确记录 `fallback_mode` 与缺失原因, 禁止静默切换
+  - 规模治理: 每个 trader 的最终可执行订单上限由配置约束(默认 0-3)；候选评估上限(例如 top-N 候选)仅用于控制本地读取成本, 不等价于“订单数量”
 
 - 双层仲裁语义(长期最优, 但必须渐进)
   - Layer-1(宏观/中观): 基于 market env + 历史离线评估证据推导 risk budget / trader weights
