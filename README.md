@@ -56,7 +56,7 @@
 - **DAG支持**: 内置有向无环图（Directed Acyclic Graph）依赖管理
 - **智能触发**: 前序任务完成自动触发下游任务，无需人工干预
 
-#### 每日工作流任务链（6个步骤）
+#### 每日工作流任务链（7个步骤）
 
 **执行时间**: 每日17:30（工作日）自动启动
 
@@ -67,12 +67,15 @@
    ↓ 完成后自动触发
 📊 基本面分析 (约17:45)
    ↓ 完成后自动触发
-⚔️ 对手盘分析 (约17:55) ⭐ 核心
+⚔️ 对手盘分析 (约17:55)（监控任务，不阻断当日计划产出）
+   ↘（并行）
+🔍 智能选股 (约18:10)（决策任务：产出候选池，不直接生成交易语义）
    ↓ 完成后自动触发
-🔍 智能选股 (约18:10)
+🧾 Trader计划导出 (约18:15)（生成 trading_plan_*.json）
    ↓ 完成后自动触发
-📡 信号生成 (约18:15)
+📡 信号导出 (约18:20)（基于计划导出 CSV，供UI/审计/离线对照）
    → 输出: runtime_data/daily_signals/
+   → 计划: reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json
 ```
 
 **预计总时长**: 45-50分钟（取决于数据量和网络状况）
@@ -104,9 +107,10 @@ class DataUpdateTaskType(Enum):
     # 每日工作流业务任务（2025-10-20新增）
     STOCK_POOL_UPDATE = "stock_pool_update"        # 股票池更新
     FUNDAMENTAL_ANALYSIS = "fundamental_analysis"   # 基本面分析
-    OPPONENT_ANALYSIS = "opponent_analysis"         # 对手盘分析
-    STOCK_SELECTION = "stock_selection"             # 智能选股
-    SIGNAL_GENERATION = "signal_generation"         # 交易信号生成
+    OPPONENT_ANALYSIS = "opponent_analysis"         # 对手盘分析（监控）
+    STOCK_SELECTION = "stock_selection"             # 智能选股（候选池）
+    TRADER_PLAN_EXPORT = "trader_plan_export"       # Trader计划导出（落盘 trading_plan_*.json）
+    SIGNAL_GENERATION = "signal_generation"         # 信号导出（基于计划，供UI/审计/离线对照）
 ```
 
 **4. DAG执行流程**
@@ -114,7 +118,7 @@ class DataUpdateTaskType(Enum):
 ```python
 # 工作流创建（每日17:30触发）
 def _create_daily_workflow(self):
-    # 1. 创建6个任务，设置依赖关系
+    # 1. 创建7个任务，设置依赖关系（对手盘监控与智能选股可并行）
     # 2. 仅将起点任务加入执行队列
     # 3. 其余任务存入待触发队列
 
@@ -130,7 +134,7 @@ def _trigger_dependent_tasks(self, completed_task):
 **位置**: 数据管理页面 → 下载管理标签页
 
 **展示内容**:
-- 6列任务状态卡片（✅完成/⏳运行/❌失败/⏰等待）
+- 任务状态卡片（按任务链展示：✅完成/⏳运行/❌失败/⏰等待）
 - 当前运行任务详情（已运行时间/预计总时长）
 - 工作流ID和创建时间
 - 实时进度刷新
@@ -158,8 +162,9 @@ def _trigger_dependent_tasks(self, completed_task):
     {"task_id": "stock_pool_update", "depends_on": ["data_collection"]},
     {"task_id": "fundamental_analysis", "depends_on": ["stock_pool_update"]},
     {"task_id": "opponent_analysis", "depends_on": ["fundamental_analysis"]},
-    {"task_id": "stock_selection", "depends_on": ["opponent_analysis"]},
-    {"task_id": "signal_generation", "depends_on": ["stock_selection"]}
+    {"task_id": "stock_selection", "depends_on": ["fundamental_analysis"]},
+    {"task_id": "trader_plan_export", "depends_on": ["stock_selection"]},
+    {"task_id": "signal_generation", "depends_on": ["trader_plan_export"]}
   ]
 }
 ```
@@ -173,16 +178,17 @@ def _trigger_dependent_tasks(self, completed_task):
 | 基本面分析 | `_execute_fundamental_analysis` | ✅ 完整实现 | 调用FundamentalAnalyzer和CandidateGenerationService |
 | 对手盘分析 | `_execute_opponent_analysis` | ✅ 完整实现 | 调用OpponentValidatorService进行周度验证 |
 | 智能选股 | `_execute_stock_selection` | ✅ 完整实现 | 调用StockSelector和MoE进行选股 |
-| 信号生成 | `_execute_signal_generation` | ⚠️ 依赖缺失 | 代码完整但OpponentSignalGenerator模块不存在 |
+| Trader计划导出 | `_execute_trader_plan_export` | ✅ 完整实现 | 调用 TradingPlanGenerationService 生成 trading_plan_*.json |
+| 信号导出 | `_execute_signal_generation` | ✅ 完整实现 | 基于 TraderPlan 导出 signals CSV（供UI/审计/离线对照） |
 
 #### 测试验证
 
 **测试脚本**: `test_daily_workflow.py`
 
 **测试结果**:
-- ✅ 工作流创建: 1个起点任务 + 5个待触发任务
-- ✅ 任务类型枚举: 所有5个业务类型已定义
-- ✅ DAG依赖结构: 完整的6任务依赖链验证通过
+- ✅ 工作流创建: 1个起点任务 + 6个待触发任务
+- ✅ 任务类型枚举: 已包含关键业务类型（含 TRADER_PLAN_EXPORT）
+- ✅ DAG依赖结构: 完整的7任务依赖结构验证通过
 
 **运行命令**: `docker compose exec app python tools/pytest/testing/smoke_daily_workflow.py`
 

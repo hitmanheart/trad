@@ -37,7 +37,7 @@
   - 选股官为不同 trader 输出适配股票集合（供训练/研究）。
   - 各 trader 产出少量最优交易信号/计划；再经仲裁/风控/仓位等模块融合，落盘次日计划。
 - 当前代码事实（可运行主链路）：
-  - daily_workflow 任务链：数据采集→股票池→基本面→对手盘→选股→信号→计划导出。
+  - daily_workflow 任务链（当前代码）：数据采集→股票池→基本面→（对手盘监控 ∥ 智能选股）→Trader计划导出→信号导出（基于计划）。
   - 计划导出入口：DataUpdateTaskType.TRADER_PLAN_EXPORT 调用 `zservices/trading/trading_plan_generation_service.py` 的 canonical 方法生成落盘文件。
 - 业务期望（本轮方案 B 目标语义）：
   - CandidatePool（候选池/训练输入）可以大；ExecutionPlan（可执行订单）必须小且可解释、可回放、可评估。
@@ -56,7 +56,7 @@
   - horizon：5/20/60（按交易日历切片；无日历则按目录日期回退）。
 
 ## 4) 串联（daily_workflow）vs 自动执行（模块内部）
-- daily_workflow 串联：定时触发数据采集/选股/信号/计划导出等任务。
+- daily_workflow 串联：定时触发数据采集/选股/计划导出/信号导出等任务（信号导出基于已落盘计划）。
 - 模块内部自动：`TRADER_PLAN_EXPORT` 读取选股快照 paths 与治理建议，生成计划并落盘；无需在 daily_workflow 再重复实现交易决策逻辑。
 - 周期性证据任务（不阻塞生产链路）：`trading_plan_offline_eval`（默认周日 04:10）。
 
@@ -109,6 +109,7 @@
     - 删除 `tp_v0`/`candidate_symbols` legacy（CandidatePool 不再被等权转订单）。
     - `TRADER_PLAN_EXPORT` 统一走 `zservices/trading/trading_plan_generation_service.py` canonical 入口生成 `trading_plan_{trader}.json`。
     - 计划 JSON 追加 `signals` 证据字段（可回放/可评估），并落盘离线评估报告 SSOT（cash/equal_weight，horizon=5/20/60）。
+    - Phase B3-3：`SIGNAL_GENERATION` 不再生成交易语义，仅从 `reports/trader_plans/{as_of_date}/trading_plan_*.json` 导出 signals CSV（供 UI/审计/离线对照）。
   - 现状说明（必须承认）：
     - 已升级 “tp_v2_team_pipeline”：`TeamDecisionCoordinator` 优先以本地 OHLCV 派生 per-trader signals，并融合为 team signals；若本地行情缺失/无法加载，则会在 diagnostics 明确记录 `fallback_mode`，并可观测回退到 B1（分数派生），保证闭环可跑但不静默切换。
 
@@ -203,6 +204,19 @@
   - Arbitrator：StrategyArbiter / DoubleLayerArbitrator（实现存在，但当前生产主链路未接入）
   - Manager：MarketEnvJudge / RiskManager（实现存在；是否进入当日 plan 生成需要在 Phase B3 明确接入）
   - Optimizer：GeneticOptimizer（偏训练/研究链路）
+
+- 接入现状（代码事实，避免被 README/元数据误导）：
+  - 市场环境官：已在“选股链路”中被间接使用
+    - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 通过 `strategies/stock_selector_moe.create_stock_selector` 构造选择器；该选择器内部会使用 `MarketEnvJudgeService`（`zservices/market_env/market_env_judge_service.py`）参与 MoE 分配/特征。
+    - 但在“交易计划生成（TeamDecisionCoordinator → Planner/RiskManager）”链路中尚未接入 MarketEnv 的概率输出作为权重/风险预算输入（Phase B3 需补齐）。
+  - 策略仲裁官：`StrategyArbiter` 当前仅有实现文件，未发现被生产链路调用（仅有 `strategies/strategy_arbiter.py` 自己的单例构造点）。
+  - 双层仲裁官：`DoubleLayerArbitrator` 当前主要被测试/复现脚本使用（例如 `tools/reproduce_decision.py`、`tests/strategies/test_double_layer_arbitration.py`），未接入 production 的 `TRADER_PLAN_EXPORT`。
+  - 风控/计划：`TradingPlanGenerationService` 当前已复用 `strategies/planner.py` + `strategies/risk/risk_manager.py` 生成 orders；并通过 `TradeGateService` 输出门禁证据事实（不默认改变交易行为）。
+
+- 已识别的“角色元数据漂移”（需要在 Phase B3 收敛，否则调研会脑裂）：
+  - `strategies/ai_role_registry.py` 的内置 `implementation_file` 存在路径漂移：例如 `strategies/ai_traders/stable_trader.py`/`trend_trader.py`/`opportunistic_trader.py`/`explorer_trader.py` 在仓库中并不存在；实际文件为 `strategies/ai_traders/trader_stable.py` 等。
+  - MarketEnv 角色的元数据也存在路径漂移：registry 指向的 `zcore/market_env/market_env_judge.py` 并不存在；当前可用实现位于 `zservices/market_env/market_env_judge_service.py`（并有工厂 `zservices/market_env/market_env_factory.py`）。
+  - 处理策略（本文件先记录，后续再落地）：以“生产入口与调用点”作为 SSOT（而不是 registry/README 的叙事），并在 Phase B3 选择“修正 registry 元数据”或“提供薄 shim（仅 re-export/alias）”之一，避免继续误导。
 
 - 关键交易模块（已实现，需纳入“最优交易流程”的骨架）：
   - 市场环境：`zservices/market_env/market_env_judge_service.py`（概率输出、风险等级、回测/验证适配器等）
