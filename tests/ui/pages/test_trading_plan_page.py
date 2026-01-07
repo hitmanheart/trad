@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import json
+from contextlib import nullcontext
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from zui.pages.trading_plan_page import TradingPlanPage
+
+
+def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
+    page = TradingPlanPage()
+    assert not hasattr(page, "_generate_trading_signals")
+    assert not hasattr(page, "_generate_trading_plan")
+
+
+def test_trading_plan_page_generate_uses_generation_service(tmp_path: Path) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    snapshot_path = tmp_path / "runtime_data" / "stock_selection_history" / "dummy_stock_selection_by_trader.json"
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text("{}", encoding="utf-8")
+
+    def _fake_generate_trading_plan_for_date(*, as_of_date, trader_types, account_config, output_dir, plan_inputs, prefer_governed_output):  # noqa: ANN001
+        _ = account_config
+        _ = prefer_governed_output
+        assert trader_types is None
+        assert isinstance(plan_inputs, dict) and "default" in plan_inputs
+        cp = (plan_inputs.get("default") or {}).get("candidate_pool") or {}
+        sp = (cp.get("stock_selection_snapshot_paths") or {}).get("runtime_history") or ""
+        assert str(sp) == str(snapshot_path.as_posix())
+        out = Path(output_dir)
+        assert out.name == as_of_date
+        assert out.parent.name == "trader_plans"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "trading_plan_default.json").write_text(
+            json.dumps(
+                {
+                    "plan_metadata": {"as_of_date": as_of_date, "trader_type": "default"},
+                    "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},
+                    "signals": [],
+                    "diagnostics": {"test": True},
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+    with patch("zui.pages.trading_plan_page.st") as mock_st:
+        mock_st.session_state = SimpleNamespace()
+        mock_st.spinner.return_value = nullcontext()
+        mock_st.error.return_value = None
+        mock_st.success.return_value = None
+        mock_st.caption.return_value = None
+        mock_st.markdown.return_value = None
+
+        with patch(
+            "zui.pages.trading_plan_page._load_latest_stock_selection_snapshot",
+            return_value={"_snapshot_path": str(snapshot_path.as_posix())},
+        ):
+            with patch(
+                "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
+                side_effect=_fake_generate_trading_plan_for_date,
+            ) as mock_generate:
+                page = TradingPlanPage()
+                page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+
+                with patch.object(page, "_render_plan") as mock_render_plan:
+                    page._generate_and_display_plan(
+                        plan_date=date(2026, 1, 7),
+                        portfolio={
+                            "total_value": 100000.0,
+                            "available_cash": 100000.0,
+                            "position_value": 0.0,
+                            "current_position_ratio": 0.0,
+                            "positions": {},
+                        },
+                    )
+                    assert mock_generate.called
+                    mock_render_plan.assert_called_once()

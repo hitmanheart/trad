@@ -77,9 +77,7 @@ class TradingPlanPage(ZBasePage):
 
         # 延迟初始化服务
         self._services_initialized = False
-        self._opponent_analyzer = None
         self._market_env_judge = None
-        self._planner = None
 
     def _init_services(self):
         """延迟初始化服务
@@ -95,18 +93,15 @@ class TradingPlanPage(ZBasePage):
 
             sl = get_service_locator()
 
-            # 尝试获取核心服务
-            self._opponent_analyzer = sl.try_get("opponent_analyzer")
+            # Resolve optional services for display-only purposes.
             self._market_env_judge = sl.try_get("market_env_judge")
-            self._planner = sl.try_get("planner")
 
             self._services_initialized = True
 
             logger.info(
-                f"服务初始化完成: "
-                f"OpponentAnalyzer={'可用' if self._opponent_analyzer else '不可用'}, "
-                f"MarketEnvJudge={'可用' if self._market_env_judge else '不可用'}, "
-                f"Planner={'可用' if self._planner else '不可用'}"
+                "services initialized: "
+                f"MarketEnvJudge={'yes' if self._market_env_judge else 'no'}, "
+                f"TradingPlanGenerationService={'yes' if self._check_services_availability() else 'no'}"
             )
 
         except Exception as e:
@@ -662,98 +657,6 @@ class TradingPlanPage(ZBasePage):
         }
 
         return action_map.get(market_env, "谨慎观望")
-
-    def _generate_trading_signals(
-        self, plan_date: date, portfolio: dict[str, Any]
-    ) -> dict[str, Any]:
-        """生成交易信号
-
-        优先使用DoubleLayerArbitrator生成真实信号，
-        如果不可用则返回空信号并提示原因。
-
-        Args:
-            plan_date: 计划日期
-            portfolio: 投资组合信息
-
-        Returns:
-            交易信号字典
-        """
-        logger.info("UI 信号生成路径已废弃: 请使用 daily_workflow + TradingPlanGenerationService 的落盘产物。")
-        _ = plan_date
-        _ = portfolio
-        return {}
-
-        if self._double_layer_arbitrator:
-            try:
-                # 获取市场数据
-                import uuid
-
-                from zinfra.persistence.market_data_provider import MarketDataProvider
-
-                market_provider = MarketDataProvider()
-
-                # 获取主要指数数据（用于市场环境判断）
-                end_date = datetime.now().strftime("%Y-%m-%d")
-                start_date = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d")
-
-                market_data = market_provider.get_market_data(
-                    symbol="000001.SH",  # 上证指数
-                    start_date=start_date,
-                    end_date=end_date,
-                )
-
-                if market_data is None or market_data.empty:
-                    logger.warning("无法获取市场数据，使用降级方案")
-                    return {}
-
-                # 生成trace_id用于审计
-                trace_id = str(uuid.uuid4())
-
-                logger.info(f"调用DoubleLayerArbitrator生成交易信号, trace_id={trace_id}")
-
-                # 调用DoubleLayerArbitrator生成信号
-                signals = self._double_layer_arbitrator.generate_trading_signals(
-                    market_data=market_data,
-                    portfolio=portfolio,
-                    trace_id=trace_id,
-                )
-
-                if signals:
-                    logger.info(f"成功生成{len(signals)}个交易信号")
-                    return signals
-                else:
-                    logger.warning("DoubleLayerArbitrator未生成有效信号，使用降级方案")
-                    return {}
-
-            except Exception as e:
-                logger.error(f"DoubleLayerArbitrator调用失败: {e}", exc_info=True)
-                return {}
-        else:
-            logger.info("DoubleLayerArbitrator服务不可用，使用降级方案")
-            return {}
-    def _generate_trading_plan(
-        self, signals: dict[str, Any], portfolio: dict[str, Any]
-    ) -> dict[str, Any]:
-        """生成交易计划
-
-        Args:
-            signals: 交易信号
-            portfolio: 持仓信息
-
-        Returns:
-            交易计划字典
-        """
-        if self._planner:
-            try:
-                # 调用Planner生成计划
-                trading_plan = self._planner.generate_plan(signals, portfolio)
-                return trading_plan
-            except Exception as e:
-                logger.error(f"Planner调用失败: {e}", exc_info=True)
-                return {"orders": [], "status": "error", "error": str(e)}
-        else:
-            # 降级: 返回空计划
-            return {"orders": [], "status": "no_planner"}
 
     def _render_plan(self, full_plan: dict[str, Any]):
         """渲染完整的交易计划
