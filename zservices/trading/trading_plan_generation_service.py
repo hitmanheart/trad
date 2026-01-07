@@ -587,12 +587,8 @@ def generate_trading_plan_for_date(
                     snapshot_path = _extract_stock_selection_snapshot_path(payload)
                     snapshot = _try_load_json(snapshot_path)
                     if snapshot is not None:
-                        team_signals, team_diagnostics = (
-                            _build_team_signals_from_stock_selection_snapshot(
-                                snapshot,
-                                cfg=cfg,
-                            )
-                        )
+                        coordinator = TeamDecisionCoordinator(cfg=cfg)
+                        team_signals, team_diagnostics = coordinator.build_team_signals(snapshot)
                     else:
                         team_signals = {}
                         team_diagnostics = {"reason": "missing_stock_selection_snapshot"}
@@ -837,6 +833,25 @@ def generate_trading_plan_for_date(
                 governed_full_plan = _to_jsonable(governed_full_plan)
                 with open(governed_path, "w", encoding="utf-8") as f:
                     json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
+
+
+class TeamDecisionCoordinator:
+    """Team decision coordinator (canonical, Phase B/B3).
+
+    Notes:
+    - This coordinator currently focuses on deriving deterministic team signals from local SSOT
+      stock_selection snapshots and evidence-driven weights.
+    - It does NOT read any remote data sources and must remain deterministic for replay/verification.
+    """
+
+    def __init__(self, *, cfg: TradingPlanGenerationConfig) -> None:
+        self._cfg = cfg
+
+    def build_team_signals(
+        self,
+        snapshot: dict[str, Any],
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        return _build_team_signals_from_stock_selection_snapshot(snapshot, cfg=self._cfg)
 
 
 __all__ = [

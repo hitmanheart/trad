@@ -292,3 +292,34 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 - 训练/落盘入口（强约束）
   - 选股训练相关的“定时训练入口”必须位于 `zservices/training/*`，并写入可回放事实（history/manifest）。
   - 调度器只允许调用 canonical 入口；不得从 UI/脚本层发明训练规则绕开契约。
+
+17. TeamDecisionCoordinator (Phase B3, contract-first, strong constraint)
+
+目标: 把 "trader -> arbitration/fusion -> risk/position -> gate -> persist" 固化为唯一的 canonical 生产入口, 并与 SSOT/evidence 绑定, 避免 UI/脚本/调度器各自拼装交易语义导致脑裂。
+
+- canonical 入口(强约束)
+  - `zservices/trading/trading_plan_generation_service.py` 是唯一 production 计划生成入口(默认消费者: `trading_plan_default.json`)。
+  - Phase B3 的 team 中枢实现放在 `zservices/trading/team_decision_coordinator.py`(或同层模块), 由上述 canonical 入口调用。
+  - UI 只能做: 触发 canonical 入口 + 展示落盘事实; 禁止 UI 直接调用 `strategies/*` 生成 signals/plan。
+  - Current implementation: `zservices/trading/trading_plan_generation_service.py::TeamDecisionCoordinator` (planned extraction later).
+
+- 输入契约(最小稳定口径)
+  - candidate SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+  - weight evidence SSOT: `runtime_data/trading_plan_offline_eval_last.json`(+ history)
+  - market env: `zservices/market_env/market_env_judge_service.py` 输出(缺失允许空态, 但必须写入 diagnostics, 不得造假数据兜底)
+  - portfolio/account snapshot: 本地 SSOT(缺失时允许以 deterministic default 生成 evidence-only artifacts, 但不得静默扩大下单语义)
+
+- 输出契约(最小稳定口径)
+  - `trading_plan_default.json`: team final plan, `orders` 必须小且可回放, `signals` 仅作为 evidence 字段
+  - `trading_plan_{trader}.json`: per-trader artifacts/evidence
+  - diagnostics: 必须包含 arbitration weights/evidence reason, 以及 gate facts(参见 TradeGate 章节)
+
+- 硬约束(业务+安全)
+  - A-share long-only: `target_position >= 0` 且不得产生做空语义
+  - CandidatePool is NOT an order list: 禁止把候选 symbol 列表静默等权变订单
+  - 影响交易行为的 gate enforce 必须先有离线对照证据(参见 TradeGate 进化路径); Phase B3 默认仍以 facts/preview 为主
+
+- 双层仲裁语义(长期最优, 但必须渐进)
+  - Layer-1(宏观/中观): 基于 market env + 历史离线评估证据推导 risk budget / trader weights
+  - Layer-2(微观): 基于 portfolio/执行可达性做冲突解决与订单生成(复用 Planner/SignalConverter/PositionSizer)
+  - 说明: 允许复用现有 `strategies/double_layer_arbitration.py` 的"分层思想", 但该文件本身不自动成为 canonical; 任何复用必须先对齐输入/输出契约并受测试保护。

@@ -5,8 +5,8 @@
 功能:
 - 日期选择
 - 持仓信息手动输入
-- 调用双层仲裁器生成交易信号
-- 使用增强版Planner生成操作计划
+- 触发/展示 production 落盘计划
+- 计划生成统一走 TradingPlanGenerationService (canonical)
 - 展示市场环境、资金状况、操作建议
 - 导出计划为文本/CSV
 
@@ -77,7 +77,6 @@ class TradingPlanPage(ZBasePage):
 
         # 延迟初始化服务
         self._services_initialized = False
-        self._double_layer_arbitrator = None
         self._opponent_analyzer = None
         self._market_env_judge = None
         self._planner = None
@@ -97,7 +96,6 @@ class TradingPlanPage(ZBasePage):
             sl = get_service_locator()
 
             # 尝试获取核心服务
-            self._double_layer_arbitrator = sl.try_get("double_layer_arbitrator")
             self._opponent_analyzer = sl.try_get("opponent_analyzer")
             self._market_env_judge = sl.try_get("market_env_judge")
             self._planner = sl.try_get("planner")
@@ -106,7 +104,6 @@ class TradingPlanPage(ZBasePage):
 
             logger.info(
                 f"服务初始化完成: "
-                f"DoubleLayerArbitrator={'可用' if self._double_layer_arbitrator else '不可用'}, "
                 f"OpponentAnalyzer={'可用' if self._opponent_analyzer else '不可用'}, "
                 f"MarketEnvJudge={'可用' if self._market_env_judge else '不可用'}, "
                 f"Planner={'可用' if self._planner else '不可用'}"
@@ -487,53 +484,70 @@ class TradingPlanPage(ZBasePage):
             plan_date: 计划日期
             portfolio: 持仓信息
         """
-        with st.spinner("🔍 正在分析市场环境和生成计划..."):
+        with st.spinner("🔍 正在生成落盘交易计划..."):
             try:
-                # 检查服务可用性
                 services_available = self._check_services_availability()
-
                 if not services_available:
-                    st.error(
-                        "⚠️ 核心服务不可用,无法生成计划。\n\n"
-                        "可能原因:\n"
-                        "- 系统服务未启动\n"
-                        "- ServiceLocator未正确配置\n"
-                        "- 依赖组件缺失\n\n"
-                        "请联系管理员或查看日志获取详细信息。"
-                    )
+                    st.error("❌ TradingPlanGenerationService 不可用, 无法生成落盘计划。")
                     return
 
-                # 1. 判断市场环境
-                market_env = self._get_market_environment()
+                as_of_date = plan_date.strftime("%Y-%m-%d")
+                out_dir = self._workflow_plan_root() / as_of_date
+                out_dir.mkdir(parents=True, exist_ok=True)
 
-                # 2. 生成交易信号
-                signals = self._generate_trading_signals(plan_date, portfolio)
-
-                if not signals:
-                    st.warning("⚠️ 未生成有效交易信号，请检查市场数据或稍后再试。")
+                latest_snapshot = _load_latest_stock_selection_snapshot()
+                snapshot_path = str((latest_snapshot or {}).get("_snapshot_path") or "").strip()
+                if not snapshot_path:
+                    st.error("❌ 未找到可用的 stock_selection_by_trader 落盘快照, 请先运行 daily_workflow 的选股任务。")
                     return
 
-                # 3. 生成交易计划
-                trading_plan = self._generate_trading_plan(signals, portfolio)
-
-                # 4. 保存到session
-                full_plan = {
-                    "date": plan_date.strftime("%Y-%m-%d"),
-                    "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "market_env": market_env,
-                    "portfolio": portfolio,
-                    "trading_plan": trading_plan,
+                plan_inputs = {
+                    "default": {
+                        "candidate_pool": {
+                            "stock_selection_snapshot_paths": {
+                                "runtime_history": snapshot_path,
+                            },
+                        },
+                    },
                 }
 
-                st.session_state.current_plan = full_plan
+                from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 
-                # 保存到历史记录
-                self._save_to_history(full_plan)
+                generate_trading_plan_for_date(
+                    as_of_date=as_of_date,
+                    trader_types=None,
+                    account_config=None,
+                    output_dir=str(out_dir),
+                    plan_inputs=plan_inputs,
+                    prefer_governed_output=False,
+                )
 
-                # 5. 渲染计划
-                st.success("✅ 计划生成成功!")
+                plan_path = out_dir / "trading_plan_default.json"
+                raw_plan = _try_read_json_dict(plan_path)
+                if raw_plan is None:
+                    st.error(f"❌ 生成完成但未找到计划文件: {plan_path.as_posix()}")
+                    return
+
+                view_plan: dict[str, Any] = {
+                    "date": as_of_date,
+                    "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "market_env": {},
+                    "portfolio": portfolio,
+                    "trading_plan": raw_plan.get("trading_plan") or {},
+                    "signals": raw_plan.get("signals") or [],
+                    "diagnostics": raw_plan.get("diagnostics") or {},
+                    "_source": {
+                        "plan_path": str(plan_path.as_posix()),
+                        "plan_metadata": raw_plan.get("plan_metadata") or {},
+                    },
+                }
+
+                st.session_state.current_plan = view_plan
+
+                st.success("✅ 已生成并写入落盘计划(trading_plan_default.json)")
+                st.caption("说明: 本页当前仅触发/展示 production 落盘计划; 持仓输入仅用于页面展示, 不参与计划生成语义。")
                 st.markdown("---")
-                self._render_plan(full_plan)
+                self._render_plan(view_plan)
 
             except Exception as e:
                 logger.error(f"生成交易计划时发生错误: {e}", exc_info=True)
@@ -545,13 +559,13 @@ class TradingPlanPage(ZBasePage):
         Returns:
             True表示核心服务可用
         """
-        # 最低要求: 需要有Planner
-        # OpponentAnalyzer和MarketEnvJudge可选
-
-        if not self._planner:
-            logger.warning("Planner服务不可用")
+        try:
+            from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+        except Exception:
+            generate_trading_plan_for_date = None
+        if generate_trading_plan_for_date is None:
+            logger.warning("TradingPlanGenerationService 不可用")
             return False
-
         return True
 
     def _get_market_environment(self) -> dict[str, Any]:
@@ -664,6 +678,11 @@ class TradingPlanPage(ZBasePage):
         Returns:
             交易信号字典
         """
+        logger.info("UI 信号生成路径已废弃: 请使用 daily_workflow + TradingPlanGenerationService 的落盘产物。")
+        _ = plan_date
+        _ = portfolio
+        return {}
+
         if self._double_layer_arbitrator:
             try:
                 # 获取市场数据
@@ -803,6 +822,7 @@ class TradingPlanPage(ZBasePage):
                 st.error(f"❌ 生成失败: {trading_plan.get('error', '未知错误')}")
             else:
                 st.info("📭 暂无操作建议")
+            self._render_plan_evidence(full_plan)
             return
 
         # 按操作类型分组
@@ -823,8 +843,30 @@ class TradingPlanPage(ZBasePage):
 
         st.markdown("---")
 
+        # Evidence/diagnostics: show production artifact metadata and replayable signals
+        self._render_plan_evidence(full_plan)
+
+        st.markdown("---")
+
         # 导出功能
         self._render_export_options(full_plan)
+
+    def _render_plan_evidence(self, full_plan: dict[str, Any]) -> None:
+        """渲染证据字段(只读展示, 不参与交易语义生成)。"""
+        src = full_plan.get("_source") or {}
+        if isinstance(src, dict) and src:
+            with st.expander("🔎 计划来源", expanded=False):
+                st.json(src)
+
+        signals = full_plan.get("signals") or []
+        if isinstance(signals, list) and signals:
+            with st.expander("🧾 Signals Evidence", expanded=False):
+                st.json(signals)
+
+        diagnostics = full_plan.get("diagnostics") or {}
+        if isinstance(diagnostics, dict) and diagnostics:
+            with st.expander("🩺 Diagnostics", expanded=False):
+                st.json(diagnostics)
 
     def _group_orders_by_action(
         self, orders: list[dict[str, Any]]

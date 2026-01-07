@@ -1,5 +1,10 @@
 # fix-liucheng.md
 
+- 关键补充(本轮 Phase B3 背景, 避免脑裂):
+  - `strategies/strategy_arbiter.py` 当前未发现实际调用点(`rg StrategyArbiter\\(` 无命中); 且命名体系与生产链路不一致, 需先做契约与映射再谈复用。
+  - `strategies/double_layer_arbitration.py` 当前实现更偏"单策略选择器", 主要用在 UI 页面与测试/复现脚本, 未接入 production 的 `TRADER_PLAN_EXPORT`。
+  - Phase B3 推荐: 保留"双层仲裁思想"作为中央协调器语义, 但 canonical 实现必须落在 `zservices/trading/*` 并由 `TradingPlanGenerationService` 唯一入口驱动; UI/脚本只能触发/展示落盘事实。
+
 - 结论小结：
   - daily_workflow/DataUpdateScheduler 应该只做时间计划串联；交易语义必须来自团队式链路（trader→融合/仲裁→风控/仓位→落盘），而不是把候选池等权变订单。
   - 当前生产落盘入口以 TRADER_PLAN_EXPORT → trading_plan_generation_service 为准；已移除 tp_v0/candidate_symbols legacy，CandidatePool 仅作为候选事实输入。
@@ -153,3 +158,80 @@
   - `strategies/strategy_arbiter.py`
   - `strategies/double_layer_arbitration.py`
 - 风险提示：上述候选模块依赖面较大且命名体系与 stable/trend/opportunistic/explorer 可能不一致；Phase B1 先落地最小融合器，避免无证据重构造成生产不可用。
+
+## 8) 关键调研结论：交易计划生成存在“多入口/多语义”脑裂风险（必须收敛）
+
+- 结论（先给结论）：
+  - 当前仓库同时存在两条“交易信号/交易计划”路径：**UI 路径** 与 **生产调度路径**。
+  - UI 路径里存在“更接近真实交易”的组件（portfolio-aware 的 Planner / SignalConverter / 再平衡/门控），但该路径不是 production SSOT，且存在潜在“绕过本地数据/绕过 canonical 契约”的风险。
+  - 长期最优方案必须收敛为：**唯一 canonical 决策中枢（team pipeline）→ 唯一默认消费者（`trading_plan_default.json`）**；UI 只读展示/触发 canonical 入口，不得自行拼装交易语义。
+
+- 证据（代码事实）：
+  - 生产导出入口：`TRADER_PLAN_EXPORT` → `zservices/trading/trading_plan_generation_service.py`（canonical）。
+  - UI 交易计划页会直接尝试调用 `DoubleLayerArbitrator.generate_trading_signals`，并在 UI 内部再调用 `Planner.generate_plan`（`zui/pages/trading_plan_page.py`）。
+  - `strategies/planner.py` 明确包含更复杂的真实交易语义（现金缓冲、分批执行、风险检查、换仓/减仓/增仓等 action 语义，且可注入 PositionSizer / OpponentAnalyzer / SignalConverter）。
+  - `zcore/signal_to_order.py` 的 `SignalConverter` 明确处理 A 股一手（100 股）与“先卖后买/资金约束/持仓差分”的订单生成逻辑。
+
+- 收敛原则（长期最优）：
+  - **Planner/SignalConverter/PositionSizer 等“真实交易语义”必须被纳入 canonical team pipeline**（而不是留在 UI 的“演示路径”里）。
+  - UI/脚本只能做：触发某个 canonical 入口 + 展示落盘事实（SSOT/evidence），禁止发明决策逻辑与兜底假数据。
+
+## 9) AI 角色与关键交易模块（全面盘点：设计 vs 实现 vs 是否进入生产主链路）
+
+- AI 角色注册中心（已实现/可发现）：`strategies/ai_role_registry.py`
+  - Trader（4）：Stable/Trend/Opportunistic/Explorer（注意：部分 trader 实现仍含 random/mock 路径，必须清除后才可进入“赚钱主链路”）。
+  - Analyzer：FundamentalAnalyzer / OpponentAnalyzer
+  - Selector：StockSelector（生产主链路已使用）
+  - Arbitrator：StrategyArbiter / DoubleLayerArbitrator（实现存在，但当前生产主链路未接入）
+  - Manager：MarketEnvJudge / RiskManager（实现存在；是否进入当日 plan 生成需要在 Phase B3 明确接入）
+  - Optimizer：GeneticOptimizer（偏训练/研究链路）
+
+- 关键交易模块（已实现，需纳入“最优交易流程”的骨架）：
+  - 市场环境：`zservices/market_env/market_env_judge_service.py`（概率输出、风险等级、回测/验证适配器等）
+  - 风控：`strategies/risk/risk_manager.py`
+  - 仓位定尺：`zcore/position_sizing/*`（统一仓位/组合优化/环境策略）
+  - 订单生成：`zcore/signal_to_order.py`（资金/持仓/一手规则）
+  - 交易计划生成：`strategies/planner.py`（portfolio-aware + 可插拔组件）
+  - 门禁（SSOT）：`zservices/trading/trade_gate_service.py`（facts/preview/governed/enforce 的进化纪律在 DESIGN.md 约束）
+  - 选股服务封装（契约）：`zservices/trading/stock_selection_service.py`（明确“不得生成随机字段”；market_data 缺失则空态）
+
+## 10) 最优长期交易流程设计（以“真实赚钱/可回放/可进化”为唯一目标）
+
+- 总原则（与 DESIGN.md 一致）：
+  - 本地数据 SSOT 优先；禁止运行时开关晋升；影响交易行为必须先有离线对照证据。
+  - A 股 long-only：任何信号/计划不得产生负仓位或做空语义。
+
+- 目标态流程（端到端，team 决策中枢）：
+  - 数据采集（SSOT）→ Universe（核心股票池）→ CandidateGeneration（候选池）→ StockSelector（按 trader 输出 scores）→
+    Trader 团队（各自产出 0-3 单可执行 signals，portfolio-aware）→
+    双层仲裁（宏观/中观：MarketEnv + 历史表现权重；微观：冲突解决/组合约束/再平衡）→
+    RiskManager + PositionSizer（统一口径）→ TradeGate（facts→preview→governed→enforce）→
+    TradingPlan 落盘（default=team final；per-trader=artifact/evidence）→ Offline Eval/训练闭环（证据驱动晋升）。
+
+- “双层仲裁官”是否作为中枢的推荐（军师意见，给理由）：
+  - 推荐保留“**双层仲裁（Two-layer arbitration）**”的语义：它天然匹配“宏观风险预算/权重”与“微观组合/执行可达性”的分层职责。
+  - 但不建议直接把 `strategies/double_layer_arbitration.py` 当作 canonical：其内部包含门控/治理与外部数据依赖痕迹，且与 zservices 的 SSOT/门禁契约存在重复与潜在分层污染。
+  - 最优路线是：在 `zservices/trading/*` 内落地一个 **TeamDecisionCoordinator（canonical）**，吸收 double-layer 的分层思想，并复用现有稳定组件（MarketEnvJudgeService/RiskManager/Planner/SignalConverter/TradeGateService），最终让 `trading_plan_generation_service.py` 成为唯一入口。
+
+## 11) Phase B3（长期最优）工作阶段/工作项（会持续更新）
+
+- B3-0 契约先行（必须）：
+  - 在 DESIGN.md 与本文件固化 TeamDecisionCoordinator 的 I/O 契约（TraderSignals / ArbitrationResult / GateFacts / TradingPlan）。
+  - 明确哪些产物是 SSOT，哪些只是 evidence；明确 fail-fast 规则（缺 SSOT 不得静默降级为“等权下单”）。
+
+- B3-1 收敛入口（先消除脑裂）：
+  - UI 交易计划页仅触发/展示 canonical 产物；禁止 UI 直接调用 DoubleLayerArbitrator/Planner 生成“另一套交易语义”。
+  - 将 Planner/SignalConverter/PositionSizer 的真实交易能力接入 canonical team pipeline（并以本地 portfolio/成本模型为输入）。
+  - `signal_generation_service.py` 的等权信号仅保留为 baseline evidence（或后续被 TraderSignals 彻底替代），不再作为交易语义来源。
+
+- B3-2 trader 信号生产化（清除随机/假数据）：
+  - stable/explorer 等 trader 的 random/mock 路径清零；限定最小数据域为本地 OHLCV + 交易日历（其余因子按证据逐步纳入）。
+  - 每个 trader 输出 0-3 单“可执行信号”（不是“给多少股票就下多少单”），并落盘可回放 evidence。
+
+- B3-3 仲裁/风控/仓位统一口径：
+  - 仲裁使用 MarketEnvJudge 的概率输出与 TradingPlan offline_eval 的历史证据（权重/风险预算）。
+  - 风控/仓位统一到 RiskManager + PositionSizer；门禁统一由 TradeGateService 输出事实并生成对照证据（enforce 必须证据充分）。
+
+- B3-4 评估/晋升闭环（发布级决策）：
+  - 统一线上评估与回测的成本口径（commission/slippage），避免“回测好看、线上口径变了”的脑裂。
+  - 晋升/回滚严格按 DESIGN.md 的发布级与证据规则执行，不做 UI 开关晋升。
