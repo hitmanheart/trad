@@ -622,26 +622,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务6: 信号生成（18:15）
-        task_signal = DataUpdateTask(
-            task_id=f"{workflow_id}_signal",
-            task_type=DataUpdateTaskType.SIGNAL_GENERATION,
-            priority=TaskPriority.NORMAL,
-            max_retries=3,
-            metadata={
-                "workflow_id": workflow_id,
-                "step": 6,
-                "step_name": "交易信号生成",
-                "estimated_duration_minutes": 5,
-                "as_of_date": datetime.date.today().isoformat(),
-                # 兼容期：保留 output_path 字段，值为逻辑子路径，实际物理路径由 PathService 解析
-                "output_path": "runtime_data/daily_signals",
-            },
-            depends_on=[task_selection.task_id],
-            dependent_tasks=[],
-        )
-
-        # 任务7: Trader 计划导出（18:20, 可在配置中调整业务时间）
+        # 任务6: Trader 计划导出（18:15, 可在配置中调整业务时间）
         task_trader_plan = DataUpdateTask(
             task_id=f"{workflow_id}_trader_plan_export",
             task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
@@ -650,7 +631,7 @@ class DataUpdateSchedulerCoreMixin:
             metadata={
                 "workflow_id": workflow_id,
                 "gate_version_id": "gate_v1_governed_artifacts",
-                "step": 7,
+                "step": 6,
                 "step_name": "Trader计划导出",
                 "estimated_duration_minutes": 5,
                 # 默认按当天日期生成计划, 输出路径与 handler 中保持一致
@@ -666,7 +647,30 @@ class DataUpdateSchedulerCoreMixin:
                     "explorer",
                 ],
             },
-            depends_on=[task_signal.task_id],
+            depends_on=[task_selection.task_id],
+            dependent_tasks=[],
+        )
+
+        # 任务7: 信号导出（基于计划, 18:20）
+        # 说明：
+        # - 只导出“可回放证据文件”（CSV + gate preview facts）供 UI/审计；
+        # - 禁止在此任务内把候选列表等权变交易语义（交易语义必须来自 TraderPlan）。
+        task_signal = DataUpdateTask(
+            task_id=f"{workflow_id}_signal",
+            task_type=DataUpdateTaskType.SIGNAL_GENERATION,
+            priority=TaskPriority.NORMAL,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 7,
+                "step_name": "信号导出(基于计划)",
+                "estimated_duration_minutes": 5,
+                "as_of_date": datetime.date.today().isoformat(),
+                "plan_output_root": "reports/trader_plans",
+                # 兼容期：保留 output_path 字段，值为逻辑子路径，实际物理路径由 PathService 解析
+                "output_path": "runtime_data/daily_signals",
+            },
+            depends_on=[task_trader_plan.task_id],
             dependent_tasks=[],
         )
 
@@ -675,8 +679,8 @@ class DataUpdateSchedulerCoreMixin:
         task_stock_pool.dependent_tasks = [task_fundamental.task_id]
         # 基本面分析完成后并行触发：对手盘验证（监控） + 智能选股（决策）
         task_fundamental.dependent_tasks = [task_opponent.task_id, task_selection.task_id]
-        task_selection.dependent_tasks = [task_signal.task_id]
-        task_signal.dependent_tasks = [task_trader_plan.task_id]
+        task_selection.dependent_tasks = [task_trader_plan.task_id]
+        task_trader_plan.dependent_tasks = [task_signal.task_id]
 
         # 将起点任务添加到队列（其他任务由DAG自动触发）
         self._queue_task(task_data_collection)
@@ -690,17 +694,17 @@ class DataUpdateSchedulerCoreMixin:
             self.pending_workflow_tasks[task_fundamental.task_id] = task_fundamental
             self.pending_workflow_tasks[task_opponent.task_id] = task_opponent
             self.pending_workflow_tasks[task_selection.task_id] = task_selection
-            self.pending_workflow_tasks[task_signal.task_id] = task_signal
             self.pending_workflow_tasks[task_trader_plan.task_id] = task_trader_plan
+            self.pending_workflow_tasks[task_signal.task_id] = task_signal
 
         logger.info(f"每日工作流已创建: {workflow_id}")
         logger.info("  - 任务1: 数据采集（起点）")
         logger.info("  - 任务2: 股票池更新 [依赖: 数据采集]")
         logger.info("  - 任务3: 基本面分析 [依赖: 股票池更新]")
         logger.info("  - 任务4: 对手盘分析 [依赖: 基本面分析]")
-        logger.info("  - 任务5: 智能选股 [依赖: 对手盘分析]")
-        logger.info("  - 任务6: 信号生成 [依赖: 智能选股]")
-        logger.info("  - 任务7: Trader计划导出 [依赖: 信号生成]")
+        logger.info("  - 任务5: 智能选股 [依赖: 基本面分析]（与对手盘分析并行）")
+        logger.info("  - 任务6: Trader计划导出 [依赖: 智能选股]")
+        logger.info("  - 任务7: 信号导出(基于计划) [依赖: Trader计划导出]")
         logger.info("=" * 60)
 
     def _create_training_schedule_tasks(self) -> None:

@@ -395,6 +395,34 @@ def _extract_signal_governance_from_completed_tasks(
     return out
 
 
+def _compute_signal_governance_from_opponent_health(*, trace_id: str, logger: Any) -> dict[str, dict[str, Any]]:
+    """Phase B3-3: governance should not depend on SIGNAL_GENERATION ordering.
+
+    Compute a minimal cap_factor recommendation from OpponentAnalyzer health.
+    """
+    try:
+        from zservices.monitoring.module_health_service import get_opponent_analyzer_health
+        from zservices.monitoring.opponent_health_utils import (
+            build_opponent_health_recommendation,
+        )
+
+        health = get_opponent_analyzer_health()
+        rec = build_opponent_health_recommendation(health)
+        grade = str(rec.get("grade", "NA"))
+        cap = float(rec.get("cap_factor", 1.0) or 1.0)
+        if cap <= 0.0 or cap > 1.0:
+            cap = 1.0
+        return {"default": {"grade": grade, "cap_factor": float(cap)}}
+    except Exception as exc:  # pragma: no cover - 防御性兜底
+        logger.warning(
+            "[%s] 读取 Opponent 健康度治理建议失败，将不对计划输出做 cap 治理: %s",
+            trace_id,
+            exc,
+            exc_info=True,
+        )
+        return {}
+
+
 def _infer_unique_workflow_id_for_as_of_date(
     completed_tasks: dict[Any, Any],
     *,
@@ -656,6 +684,11 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     scheduler.completed_tasks,
                     str(workflow_id),
                 )
+                if not governance_by_trader:
+                    governance_by_trader = _compute_signal_governance_from_opponent_health(
+                        trace_id=str(trace_id),
+                        logger=logger,
+                    )
             except Exception as exc:  # pragma: no cover - 防御性兜底
                 logger.warning(
                     "[%s] 从已完成任务中提取选股结果失败, 将不传入 plan_inputs: %s",

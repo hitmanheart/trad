@@ -49,7 +49,7 @@
     {
       "task_id": "opponent_analysis",
       "task_type": "opponent_analysis",
-      "description": "对手盘分析（100-450只候选股）",
+      "description": "对手盘分析（监控任务：不阻断当日选股/计划产出）",
       "priority": "high",
       "max_retries": 3,
       "depends_on": [
@@ -60,22 +60,33 @@
     {
       "task_id": "stock_selection",
       "task_type": "stock_selection",
-      "description": "智能选股（Top 20）",
+      "description": "智能选股（产出候选池，不直接生成交易语义）",
       "priority": "high",
       "max_retries": 3,
       "depends_on": [
-        "opponent_analysis"
+        "fundamental_analysis"
+      ],
+      "estimated_duration_minutes": 5
+    },
+    {
+      "task_id": "trader_plan_export",
+      "task_type": "trader_plan_export",
+      "description": "Trader计划导出（team plan 落盘）",
+      "priority": "low",
+      "max_retries": 3,
+      "depends_on": [
+        "stock_selection"
       ],
       "estimated_duration_minutes": 5
     },
     {
       "task_id": "signal_generation",
       "task_type": "signal_generation",
-      "description": "生成交易信号",
+      "description": "信号导出（基于计划，供UI/审计/离线对照）",
       "priority": "normal",
       "max_retries": 3,
       "depends_on": [
-        "stock_selection"
+        "trader_plan_export"
       ],
       "estimated_duration_minutes": 5
     }
@@ -106,13 +117,23 @@
       "use_moe": true,
       "enable_opponent_boost": true
     },
+    "trader_plan_export": {
+      "plan_output_root": "reports/trader_plans",
+      "trader_types": [
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer"
+      ]
+    },
     "signal_generation": {
       "save_to_file": true,
       "notify_channels": [
         "log",
         "file"
       ],
-      "output_path": "runtime_data/daily_signals"
+      "output_path": "runtime_data/daily_signals",
+      "plan_output_root": "reports/trader_plans"
     }
   },
   "monitoring": {

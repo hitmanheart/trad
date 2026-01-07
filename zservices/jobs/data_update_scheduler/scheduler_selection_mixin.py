@@ -207,73 +207,108 @@ class DataUpdateSchedulerSelectionMixin:
         """执行交易信号生成任务。
 
         当前版本：
-        - 使用 canonical 信号生成服务基于已选股票生成交易信号；
-        - 将信号写入配置路径（CSV 文件）；
-        - 在 metadata 中记录输出文件路径与信号数量。
+        - 从已落盘的 TraderPlan（team default + per-trader artifacts）导出信号 CSV；
+        - 将信号写入配置路径（CSV 文件，供 UI/审计/离线对照回放）；
+        - 输出 TradeGate v1 preview（post-signal）事实，不改变交易行为。
+
+        设计约束：
+        - 禁止在此任务内把候选列表等权变交易语义；
+        - 信号 CSV 必须来自 canonical 计划落盘事实（`reports/trader_plans/...`）。
         """
         try:
             import os
-
-            from zservices.trading.signal_generation_service import generate_signals_dataframe
+            import json
 
             logger.info(f"[{trace_id}] 开始交易信号生成任务...")
 
             as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
-            selection_meta, selection_by_trader = (
-                self._resolve_stock_selection_for_downstream_tasks(
-                    task,
-                    expected_task_type=DataUpdateTaskType.STOCK_SELECTION,
-                )
-            )
-
-            # 优先使用多 Trader 的选股结果；否则回退到旧的单列表结构
-            symbols_by_trader: dict[str, list[str]] = {}
-            if isinstance(selection_by_trader, dict) and selection_by_trader:
-                for trader_type, payload in selection_by_trader.items():
-                    if not isinstance(payload, dict):
-                        continue
-                    symbols = payload.get("selected_symbols") or []
-                    if isinstance(symbols, list) and symbols:
-                        symbols_by_trader[str(trader_type)] = [str(sym) for sym in symbols]
-
-            if symbols_by_trader:
-                preferred_order = ["stable", "trend", "opportunistic", "explorer"]
-                ordered_traders = [t for t in preferred_order if t in symbols_by_trader] + sorted(
-                    [t for t in symbols_by_trader.keys() if t not in preferred_order]
-                )
-                aggregated_symbols: list[str] = []
-                for tr_type in ordered_traders:
-                    aggregated_symbols.extend(symbols_by_trader[tr_type])
-                selected_symbols = self._dedup_keep_order(aggregated_symbols)
-            else:
-                selected_symbols = selection_meta.get("selected_symbols") or []
-
-            if not selected_symbols:
-                msg = "无可用选股结果，拒绝继续生成信号（生产链路必须 fail-fast）"
+            workflow_id = task.metadata.get("workflow_id") or "daily_workflow"
+            plan_output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
+            plan_dir = os.path.join(str(plan_output_root), str(as_of_date))
+            default_plan_path = os.path.join(plan_dir, "trading_plan_default.json")
+            if not os.path.exists(default_plan_path):
+                msg = f"missing trading_plan_default.json: {default_plan_path}"
                 logger.error(f"[{trace_id}] {msg}")
-                task.error_message = "no_selected_symbols"
+                task.error_message = "missing_trading_plan_default"
                 task.metadata["signal_generation"] = {
                     "generated": False,
-                    "reason": "no_selected_symbols",
+                    "reason": "missing_trading_plan_default",
+                    "plan_path": str(default_plan_path).replace("\\", "/"),
                 }
                 return False
 
-            signals_df = generate_signals_dataframe(
-                selected_symbols=selected_symbols,
-                analysis_date=as_of_date,
-            )
-
-            if signals_df.empty:
-                msg = "信号生成服务未生成任何信号（多数情况下表示依赖数据/模块失败）"
-                logger.error(f"[{trace_id}] {msg}")
-                task.error_message = "empty_signals"
-                task.metadata["signal_generation"] = {"generated": False, "reason": "empty_signals"}
+            try:
+                with open(default_plan_path, encoding="utf-8") as f:
+                    default_plan = json.load(f)
+            except Exception as exc:
+                msg = f"load trading_plan_default.json failed: {exc}"
+                logger.error(f"[{trace_id}] {msg}", exc_info=True)
+                task.error_message = "load_trading_plan_default_failed"
+                task.metadata["signal_generation"] = {
+                    "generated": False,
+                    "reason": "load_trading_plan_default_failed",
+                }
                 return False
+
+            try:
+                import pandas as pd
+            except Exception as exc:  # pragma: no cover
+                raise RuntimeError("pandas is required for signal export") from exc
+
+            def _signals_df_from_plan(full_plan: dict[str, Any]) -> Any:
+                rows: list[dict[str, Any]] = []
+                raw = full_plan.get("signals") or []
+                if isinstance(raw, list):
+                    for item in raw:
+                        if not isinstance(item, dict):
+                            continue
+                        sym = str(item.get("symbol") or "")
+                        if not sym:
+                            continue
+                        try:
+                            pos = float(item.get("target_position", 0.0) or 0.0)
+                        except Exception:
+                            pos = 0.0
+                        try:
+                            strength = float(item.get("signal_strength", 0.0) or 0.0)
+                        except Exception:
+                            strength = 0.0
+                        try:
+                            conf = float(item.get("confidence", 0.0) or 0.0)
+                        except Exception:
+                            conf = 0.0
+                        rows.append(
+                            {
+                                "symbol": sym,
+                                "position_size": float(max(0.0, pos)),
+                                "signal_strength": float(max(0.0, strength)),
+                                "confidence": float(min(1.0, max(0.0, conf))),
+                                "analysis_date": str(as_of_date),
+                                "source_traders": item.get("source_traders"),
+                            }
+                        )
+                if rows:
+                    return pd.DataFrame(rows)
+                return pd.DataFrame(
+                    columns=[
+                        "symbol",
+                        "position_size",
+                        "signal_strength",
+                        "confidence",
+                        "analysis_date",
+                        "source_traders",
+                    ]
+                )
+
+            signals_df = _signals_df_from_plan(default_plan)
+            selected_symbols = (
+                [str(s) for s in signals_df["symbol"].tolist()]
+                if "symbol" in signals_df.columns
+                else []
+            )
 
             output_dir = task.metadata.get("output_path", DEFAULT_SIGNAL_OUTPUT_DIR)
             os.makedirs(output_dir, exist_ok=True)
-
-            workflow_id = selection_meta.get("workflow_id") or task.metadata.get("workflow_id")
             base_name = f"{workflow_id or 'daily_workflow'}_signals"
 
             # 生成基于健康度治理的信号文件（预览用，不影响原始信号消费路径）
@@ -307,18 +342,33 @@ class DataUpdateSchedulerSelectionMixin:
                 gov_cap=gov_cap,
             )
 
-            # 2) 新路径：按 Trader 拆分输出（让 explorer 也能进入生产信号链路）
+            # 2) 新路径：按 Trader 拆分输出（从 per-trader TraderPlan artifacts 导出）
             signal_by_trader: dict[str, Any] = {}
-            if symbols_by_trader:
-                for tr_type, symbols in symbols_by_trader.items():
-                    if not symbols:
+            if os.path.isdir(plan_dir):
+                for name in sorted(os.listdir(plan_dir)):
+                    if not (name.startswith("trading_plan_") and name.endswith(".json")):
                         continue
-                    df = generate_signals_dataframe(
-                        selected_symbols=symbols,
-                        analysis_date=as_of_date,
-                    )
-                    if df.empty:
+                    if name == "trading_plan_default.json":
                         continue
+                    if name.startswith("trading_plan_baseline_") or name.startswith(
+                        "trading_plan_governed_"
+                    ):
+                        continue
+                    tr_type = name[len("trading_plan_") : -len(".json")]
+                    if not tr_type:
+                        continue
+                    plan_path = os.path.join(plan_dir, name)
+                    try:
+                        with open(plan_path, encoding="utf-8") as f:
+                            per_plan = json.load(f)
+                    except Exception as exc:
+                        logger.warning(
+                            f"[{trace_id}] 加载 trader 计划失败，将跳过信号导出: {plan_path}: {exc}",
+                            exc_info=True,
+                        )
+                        continue
+
+                    df = _signals_df_from_plan(per_plan)
                     (
                         per_path,
                         per_governed,
@@ -332,8 +382,9 @@ class DataUpdateSchedulerSelectionMixin:
                         gov_grade=gov_grade,
                         gov_cap=gov_cap,
                     )
-                    per_meta = {
+                    per_meta: dict[str, Any] = {
                         "generated": True,
+                        "plan_path": str(plan_path).replace("\\", "/"),
                         "output_path": per_path,
                         "output_history_path": per_history_path,
                         "signal_count": int(len(df)),
@@ -348,7 +399,7 @@ class DataUpdateSchedulerSelectionMixin:
                             "cap_factor": float(gov_cap),
                             "governed_output_path": str(per_governed),
                         }
-                    signal_by_trader[tr_type] = per_meta
+                    signal_by_trader[str(tr_type)] = per_meta
 
             meta: dict[str, Any] = {
                 "generated": True,
