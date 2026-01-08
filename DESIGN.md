@@ -165,6 +165,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     或 `trading_plan_default.json`，并保证 `trading_plan.status` 取值受控（例如 `ok` /
     `no_signals` / `risk_blocked` / `error`）。
     - 证据字段（不改变交易行为，仅用于可回放/可评估）：落盘 JSON 允许包含 `signals`（list），每行至少含 `symbol` 与 `target_position`。
+      - 成本口径一致性（Phase C3，强约束）：
+        - `plan_metadata.cost_model` 必须记录本次计划生成所使用的成本口径快照（至少包含 `commission` 与 `slippage`）。
+        - `runtime_data/trading_plan_offline_eval_last.json` 的回放/评估必须优先复用该 `cost_model`，避免“线上计划 vs 离线评估/回测”口径不一致的脑裂。
+        - 若缺失 cost_model：允许回退默认费率，但必须在评估报告中记录 `cost_model_source`（例如 defaults）。
       - 证据字段允许扩展 `diagnostics`（dict）：必须为本地 SSOT 可回放事实；不得触网取数；不得改变默认交易行为。
         - 推荐包含：`diagnostics.market_env`（MarketEnvJudge 概率输出摘要）与 `diagnostics.data_freshness`（本地 OHLCV 覆盖/最新日期）。
         - `market_env` 若用于风险预算，只允许作为 governed artifacts 的 `cap_factor` 建议来源（不覆盖默认消费者产物）。

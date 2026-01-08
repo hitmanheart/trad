@@ -53,6 +53,7 @@
   - signals：证据字段（list），每行至少含 symbol/target_position；用于离线回放与评估，不改变执行语义。
   - diagnostics：证据/可观测字段（不改变执行语义），当前包含 `market_env`（大盘概率输出）与 `data_freshness`（本地 OHLCV 覆盖/最新日期）。
 - 离线评估报告（TradingPlan）：`runtime_data/trading_plan_offline_eval_last.json`（+ history 目录）。
+  - Phase C3：成本口径一致性：计划落盘必须包含 `plan_metadata.cost_model`；离线评估默认从 plan 复用 commission/slippage，并在报告里记录 `cost_model_source`（避免口径脑裂）。
   - A 基线：cash（全程空仓）；B 基线：equal_weight（同 universe 等权）；C：index（可选，无成本口径）。
   - horizon：5/20/60（按交易日历切片；无日历则按目录日期回退）。
 

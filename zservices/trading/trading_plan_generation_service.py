@@ -34,6 +34,28 @@ class TradingPlanGenerationConfig:
     enable_offline_eval_weights: bool = True
     offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
     offline_eval_horizon: int = 60
+    # Phase C3: cost model SSOT (keep consistent with offline eval/backtest).
+    commission: float = 0.00015
+    slippage: float = 0.0002
+    cost_model_id: str = "cn_a_stock_v0"
+
+    def transaction_cost_rate(self) -> float:
+        """Planner-friendly combined cost rate (facts only; does not change semantics)."""
+        try:
+            return float(self.commission) + float(self.slippage)
+        except Exception:
+            return 0.0
+
+
+def _build_cost_model_snapshot(cfg: TradingPlanGenerationConfig) -> dict[str, Any]:
+    """Return a JSON-able snapshot for plan_metadata.cost_model."""
+    return {
+        "model_id": str(getattr(cfg, "cost_model_id", "") or "cn_a_stock_v0"),
+        "commission": float(getattr(cfg, "commission", 0.0) or 0.0),
+        "slippage": float(getattr(cfg, "slippage", 0.0) or 0.0),
+        "transaction_cost_rate": float(cfg.transaction_cost_rate()),
+        "source": "trading_plan_generation_config",
+    }
 
 
 def get_unified_data_manager():  # noqa: ANN001
@@ -1478,6 +1500,7 @@ def generate_trading_plan_for_date(
                     risk_manager=RiskManager(),
                     position_sizer=None,
                     max_order_size=float(cfg.max_position_size),
+                    transaction_cost_rate=float(cfg.transaction_cost_rate()),
                     enable_position_optimization=False,
                 )
                 trading_plan = planner.generate_plan(signals, portfolio)
@@ -1496,6 +1519,7 @@ def generate_trading_plan_for_date(
                     risk_manager=RiskManager(),
                     position_sizer=None,
                     max_order_size=float(cfg.max_position_size),
+                    transaction_cost_rate=float(cfg.transaction_cost_rate()),
                     enable_position_optimization=False,
                 )
                 # Phase B3-2: try local OHLCV-driven per-trader signals first.
@@ -1638,6 +1662,7 @@ def generate_trading_plan_for_date(
                 "as_of_date": str(as_of_date),
                 "trader_type": str(tr_type) if tr_type else "default",
                 "generator_id": "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline",
+                "cost_model": _build_cost_model_snapshot(cfg),
             },
             "trading_plan": trading_plan,
             # Evidence: persist replayable signals used to generate orders (does not change execution).
@@ -1672,11 +1697,15 @@ def generate_trading_plan_for_date(
                 total_value_default=float(cfg.total_value_default),
                 max_position_size=float(cfg.max_position_size) * float(cap),
                 target_gross_exposure=float(cfg.target_gross_exposure) * float(cap),
+                commission=float(cfg.commission),
+                slippage=float(cfg.slippage),
+                cost_model_id=str(cfg.cost_model_id),
             )
             gov_planner = Planner(
                 risk_manager=RiskManager(),
                 position_sizer=None,
                 max_order_size=float(gov_cfg.max_position_size),
+                transaction_cost_rate=float(gov_cfg.transaction_cost_rate()),
                 enable_position_optimization=False,
             )
             if tr_type is None:
@@ -1718,6 +1747,7 @@ def generate_trading_plan_for_date(
                     "trader_type": str(tr_type) if tr_type else "default",
                     "generator_id": "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:tp_v1_governed",
                     "governed": True,
+                    "cost_model": _build_cost_model_snapshot(gov_cfg),
                 },
                 "trading_plan": gov_plan,
                 "signals": gov_signals_list,
@@ -1748,11 +1778,15 @@ def generate_trading_plan_for_date(
                     total_value_default=float(cfg.total_value_default),
                     max_position_size=float(cfg.max_position_size) * float(cap),
                     target_gross_exposure=float(cfg.target_gross_exposure) * float(cap),
+                    commission=float(cfg.commission),
+                    slippage=float(cfg.slippage),
+                    cost_model_id=str(cfg.cost_model_id),
                 )
                 gov_planner = Planner(
                     risk_manager=RiskManager(),
                     position_sizer=None,
                     max_order_size=float(gov_cfg.max_position_size),
+                    transaction_cost_rate=float(gov_cfg.transaction_cost_rate()),
                     enable_position_optimization=False,
                 )
                 if tr_type is None:
@@ -1794,6 +1828,7 @@ def generate_trading_plan_for_date(
                         "trader_type": str(tr_type) if tr_type else "default",
                         "generator_id": "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:tp_v1_governed",
                         "governed": True,
+                        "cost_model": _build_cost_model_snapshot(gov_cfg),
                     },
                     "trading_plan": gov_plan,
                     "signals": gov_signals_list,

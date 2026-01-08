@@ -32,6 +32,9 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 
+DEFAULT_COMMISSION = 0.00015
+DEFAULT_SLIPPAGE = 0.0002
+
 
 @dataclass(frozen=True)
 class EqualWeightConfig:
@@ -86,6 +89,93 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except Exception:
         return None
+
+
+@dataclass(frozen=True)
+class ResolvedCostModel:
+    commission: float
+    slippage: float
+    source: str
+
+
+def _extract_cost_model_from_plan_payload(plan_payload: dict[str, Any]) -> ResolvedCostModel | None:
+    """Extract cost model from trading plan payload (plan_metadata.cost_model).
+
+    This is used to ensure offline evaluation/backtest uses the same cost model as plan generation.
+    """
+    try:
+        pm = plan_payload.get("plan_metadata")
+        if not isinstance(pm, dict):
+            return None
+        cm = pm.get("cost_model")
+        if not isinstance(cm, dict):
+            return None
+        c = cm.get("commission")
+        s = cm.get("slippage")
+        if c is None or s is None:
+            return None
+        return ResolvedCostModel(
+            commission=float(c),
+            slippage=float(s),
+            source="plan_metadata.cost_model",
+        )
+    except Exception:
+        return None
+
+
+def _resolve_cost_model_for_report(
+    *,
+    plan_root: Path,
+    window_end_day: date,
+    commission: float | None,
+    slippage: float | None,
+) -> ResolvedCostModel:
+    """Resolve cost model for offline evaluation report.
+
+    Priority:
+    1) explicit args (commission/slippage)
+    2) latest default trading plan metadata (window_end_day)
+    3) hardcoded defaults (kept consistent with EvaluationConfig defaults)
+    """
+    if commission is not None and slippage is not None:
+        return ResolvedCostModel(
+            commission=float(commission),
+            slippage=float(slippage),
+            source="explicit_args",
+        )
+
+    # Try to use plan metadata SSOT (best for replayability)
+    try:
+        p = _plan_path_for(plan_root=plan_root, as_of=window_end_day, trader_type="default")
+        payload = _try_read_json_dict(p)
+        if payload is not None:
+            cm = _extract_cost_model_from_plan_payload(payload)
+            if cm is not None:
+                # If only one of commission/slippage is explicitly set, prefer explicit and fill the other.
+                if commission is not None and slippage is None:
+                    return ResolvedCostModel(
+                        commission=float(commission),
+                        slippage=float(cm.slippage),
+                        source="mixed(explicit_commission + plan_metadata.cost_model)",
+                    )
+                if commission is None and slippage is not None:
+                    return ResolvedCostModel(
+                        commission=float(cm.commission),
+                        slippage=float(slippage),
+                        source="mixed(plan_metadata.cost_model + explicit_slippage)",
+                    )
+                return cm
+    except Exception:
+        pass
+
+    # Fallback: stable defaults
+    c = float(DEFAULT_COMMISSION if commission is None else commission)
+    s = float(DEFAULT_SLIPPAGE if slippage is None else slippage)
+    return ResolvedCostModel(
+        commission=c,
+        slippage=s,
+        source="defaults",
+    )
 
 
 def _extract_signals_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -216,8 +306,8 @@ def generate_trading_plan_offline_evaluation_report(
     trader_types: list[str] | None = None,
     horizons: list[int] | None = None,
     initial_capital: float = 100000.0,
-    commission: float = 0.00015,
-    slippage: float = 0.0002,
+    commission: float | None = None,
+    slippage: float | None = None,
     equal_weight: EqualWeightConfig | None = None,
     index_symbol: str | None = "000300.SH",
     retention_days: int = 90,
@@ -245,6 +335,12 @@ def generate_trading_plan_offline_evaluation_report(
     engine = RealDailyBacktestEngine()
     run_id = uuid.uuid4().hex[:12]
     generated_at = _utc_now_iso()
+    cost = _resolve_cost_model_for_report(
+        plan_root=plan_root_path,
+        window_end_day=window_end_day,
+        commission=commission,
+        slippage=slippage,
+    )
 
     out: dict[str, Any] = {
         "run_id": run_id,
@@ -256,8 +352,9 @@ def generate_trading_plan_offline_evaluation_report(
         },
         "config": {
             "initial_capital": float(initial_capital),
-            "commission": float(commission),
-            "slippage": float(slippage),
+            "commission": float(cost.commission),
+            "slippage": float(cost.slippage),
+            "cost_model_source": str(cost.source),
             "equal_weight": {
                 "target_gross_exposure": float(ew_cfg.target_gross_exposure),
                 "max_position_size": float(ew_cfg.max_position_size),
@@ -351,8 +448,8 @@ def generate_trading_plan_offline_evaluation_report(
                 start_date=window_start,
                 end_date=window_end2,
                 initial_capital=float(initial_capital),
-                commission=float(commission),
-                slippage=float(slippage),
+                commission=float(cost.commission),
+                slippage=float(cost.slippage),
                 evaluator_specific_config={"universe": universe},
                 metadata={
                     "source": "zservices.trading.trading_plan_offline_evaluation_service",

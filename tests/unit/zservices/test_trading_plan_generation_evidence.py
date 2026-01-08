@@ -70,6 +70,8 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
         max_orders_per_trader=3,
         enable_offline_eval_weights=False,  # avoid filesystem dependence
         candidate_ohlcv_lookback_days=30,
+        commission=0.00011,
+        slippage=0.00022,
     )
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -90,6 +92,12 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert canonical.exists()
     payload = json.loads(canonical.read_text(encoding="utf-8"))
 
+    pm = payload.get("plan_metadata") or {}
+    cm = pm.get("cost_model") or {}
+    assert abs(float(cm.get("commission")) - 0.00011) < 1e-12
+    assert abs(float(cm.get("slippage")) - 0.00022) < 1e-12
+    assert abs(float(cm.get("transaction_cost_rate")) - 0.00033) < 1e-12
+
     diag = payload.get("diagnostics") or {}
     assert "market_env" in diag
     assert "market_env_trader_suggestion" in diag
@@ -100,3 +108,6 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert governed.exists()
     g = json.loads(governed.read_text(encoding="utf-8"))
     assert (g.get("plan_metadata") or {}).get("governed") is True
+    gcm = (g.get("plan_metadata") or {}).get("cost_model") or {}
+    assert abs(float(gcm.get("commission")) - 0.00011) < 1e-12
+    assert abs(float(gcm.get("slippage")) - 0.00022) < 1e-12
