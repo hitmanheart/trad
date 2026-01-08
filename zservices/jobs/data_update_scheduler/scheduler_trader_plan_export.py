@@ -623,9 +623,22 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         plan_dir = os.path.join(output_root, as_of_date)
         os.makedirs(plan_dir, exist_ok=True)
 
-        gate_version_id = str(task.metadata.get("gate_version_id") or "gate_v1_governed_artifacts")
+        gate_version_id = str(
+            task.metadata.get("gate_version_id") or "gate_v1_governed_artifacts"
+        )
         task.metadata["gate_version_id"] = gate_version_id
-        prefer_governed_output = bool(gate_version_id == "gate_v1_governed_artifacts")
+
+        # NOTE:
+        # - `gate_version_id` controls TradeGate *facts* (preview/governed/enforce).
+        # - `prefer_governed_output` controls which plan artifact becomes canonical
+        #   when governance cap is present (position sizing governance), and must
+        #   not be implicitly coupled to gate evolution.
+        raw_prefer_governed_output = task.metadata.get("prefer_governed_output")
+        if raw_prefer_governed_output is None:
+            prefer_governed_output = bool(gate_version_id == "gate_v1_governed_artifacts")
+        else:
+            prefer_governed_output = bool(raw_prefer_governed_output)
+        task.metadata["prefer_governed_output"] = prefer_governed_output
 
         # 尝试基于同一工作流中的智能选股结果构造统一候选池（仅作为 TP-2 的只读约束输入）。
         # 说明：

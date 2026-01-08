@@ -630,7 +630,8 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "gate_version_id": "gate_v1_governed_artifacts",
+                "gate_version_id": "gate_v1_preview",
+                "prefer_governed_output": True,
                 "step": 6,
                 "step_name": "Trader计划导出",
                 "estimated_duration_minutes": 5,
