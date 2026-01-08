@@ -30,6 +30,7 @@
 
 ## 1) 范围/约束
 - A 股 long-only（不做空）。
+- 类型命名约束（SSOT）：`share.types.TraderType` == `share.types.business_types.TraderType`（团队角色 stable/trend/opportunistic/explorer）。MarketEnv 风格枚举使用 `share.types.market_environment_types.MarketEnvTraderStyle`；策略风险画像使用 `share.types.business.strategy_types.StrategyRiskProfile`；禁止再新增同名 TraderType。
 - 系统只生成次日交易计划，不对接交易所，不自动下单。
 
 ## 2) 三条业务流程对照（README vs 代码事实 vs 业务期望）

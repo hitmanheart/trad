@@ -31,8 +31,8 @@ class StrategyType(Enum):
     HYBRID = "hybrid"
 
 
-class TraderType(Enum):
-    """交易员类型枚举"""
+class StrategyRiskProfile(Enum):
+    """策略/交易的风险画像（与系统 TraderType=团队角色不同维度）。"""
 
     CONSERVATIVE = "conservative"
     MODERATE = "moderate"
@@ -55,7 +55,7 @@ class StrategyFields(BaseEntity):
 class TradingFields:
     """交易字段"""
 
-    trader_type: TraderType
+    trader_type: StrategyRiskProfile
     position_size: float = 0.0
     risk_level: float = 0.5
     trading_status: TaskStatus = TaskStatus.PENDING

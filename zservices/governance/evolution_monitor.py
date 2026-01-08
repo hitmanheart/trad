@@ -1,16 +1,7 @@
 from collections import defaultdict
-from enum import Enum
-
 import pandas as pd
 
-
-# 假设 TraderType 是一个枚举类型，这里定义一个基本版本
-# 在实际代码中，这应该从相应的模块导入
-class TraderType(Enum):
-    STABLE = "stable"
-    TREND = "trend"
-    OPPORTUNISTIC = "opportunistic"
-    EXPLORER = "explorer"
+from share.types.business_types import TraderType
 
 
 class EvolutionMonitor:

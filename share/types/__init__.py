@@ -32,7 +32,6 @@ from .business import (
     # 策略相关
     StrategyStatus,
     StrategyType,
-    TraderType,
     TradingFields,
     ValidationIssue,
     ValidationReport,
@@ -40,6 +39,9 @@ from .business import (
     # 验证相关
     ValidationSeverity,
 )
+
+# TraderType（团队角色）统一从 business_types 导入，避免与 strategy_types/market_env 的同名枚举混淆
+from .business_types import TraderType
 
 # Backward-compatible business enums re-exported at top-level
 from .business.data_types import (

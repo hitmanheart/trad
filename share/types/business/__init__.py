@@ -36,7 +36,7 @@ from .strategy_types import (
     StrategyFields,
     StrategyStatus,
     StrategyType,
-    TraderType,
+    StrategyRiskProfile,
     TradingFields,
 )
 
@@ -61,7 +61,7 @@ __all__ = [
     # 策略相关
     "StrategyStatus",
     "StrategyType",
-    "TraderType",
+    "StrategyRiskProfile",
     "StrategyFields",
     "TradingFields",
     # 市场相关

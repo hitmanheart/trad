@@ -46,8 +46,8 @@ class TrendDirection(Enum):
     SIDEWAYS = "sideways"
 
 
-class TraderType(Enum):
-    """交易员类型枚举"""
+class MarketEnvTraderStyle(Enum):
+    """MarketEnv 内部的交易风格画像（与系统 trader 角色不同维度）。"""
 
     TREND_FOLLOWER = "trend_follower"  # 趋势跟随者
     MEAN_REVERTER = "mean_reverter"  # 均值回归者
@@ -55,6 +55,13 @@ class TraderType(Enum):
     CONTRARIAN = "contrarian"  # 逆向交易者
     SWING = "swing"  # 摆动交易者
     SCALPER = "scalper"  # 剥头皮交易者
+
+
+# Backward compatibility (migration shim):
+# Historically this module exported a `TraderType` Enum, which conflicts with the system
+# trader role `share.types.business_types.TraderType`.
+# New code MUST use `MarketEnvTraderStyle`. Old imports may still reference `TraderType`.
+TraderType = MarketEnvTraderStyle
 
 
 @dataclass

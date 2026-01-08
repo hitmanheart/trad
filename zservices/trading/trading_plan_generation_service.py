@@ -671,22 +671,22 @@ def _merge_cap_factor(*, base: float, extra: float) -> float:
 
 
 def _map_system_trader_to_market_trader_type(trader: str) -> Any | None:
-    """Map system trader names (stable/trend/opportunistic/explorer) to MarketEnv TraderType.
+    """Map system trader names (stable/trend/opportunistic/explorer) to MarketEnv trader style.
 
     This is used for evidence-only suggestions; mapping is intentionally conservative and
     MUST be treated as provisional (recorded in diagnostics).
     """
     t = str(trader or "").strip().lower()
     try:
-        from share.types.market_environment_types import TraderType
+        from share.types.market_environment_types import MarketEnvTraderStyle
     except Exception:
         return None
 
     mapping = {
-        "trend": TraderType.TREND_FOLLOWER,
-        "stable": TraderType.SWING,
-        "opportunistic": TraderType.MOMENTUM,
-        "explorer": TraderType.SCALPER,
+        "trend": MarketEnvTraderStyle.TREND_FOLLOWER,
+        "stable": MarketEnvTraderStyle.SWING,
+        "opportunistic": MarketEnvTraderStyle.MOMENTUM,
+        "explorer": MarketEnvTraderStyle.SCALPER,
     }
     return mapping.get(t)
 
