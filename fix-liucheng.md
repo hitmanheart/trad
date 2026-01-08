@@ -313,3 +313,52 @@
 - B3-4 评估/晋升闭环（发布级决策）：
   - 统一线上评估与回测的成本口径（commission/slippage），避免“回测好看、线上口径变了”的脑裂。
   - 晋升/回滚严格按 DESIGN.md 的发布级与证据规则执行，不做 UI 开关晋升。
+
+## 12) 下一轮实施计划（本轮确认：先对齐文档→再落地；同步测试与清理）
+
+- 结论小结（本轮实施目标）：
+  - 修复对手盘监控任务的“缺模块/导入失败”断点，避免产生误导性红灯。
+  - 收敛 AI 角色 registry 元数据漂移，让 system introspection/调研不再被错误路径误导。
+  - 同步测试与安全清理，防回归到“UI 自造交易语义/监控任务异常失败”。
+
+- B3-5 修复对手盘监控链路（不阻断生产决策）：
+  - 现状证据：
+    - `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py::_execute_opponent_analysis` 引用 `zservices.jobs.opponent_validator_service`，但仓库内不存在该模块（导入失败）。
+    - `strategies/opponent_analyzer_validator.py` 存在回测验证器，但依赖 MongoDB + data_loader，且存在“可能触发非本地取数”的风险点。
+  - 目标语义（契约优先）：
+    - `OPPONENT_ANALYSIS` 属于监控任务：
+      - 允许 `status=skipped`（例如缺历史预测/缺本地行情/缺 Mongo 数据）；
+      - 必须把原因写入 `task.metadata["opponent_validation"]`（可观测，避免静默）；
+      - 不得因为“缺监控数据”而阻断 daily_workflow 的决策链路（DAG 已并行隔离）。
+    - 本地优先：监控任务不得在无显式授权下触发网络取数；缺数据应 `skipped`。
+  - 实施工作项：
+    - 新增 `zservices/jobs/opponent_validator_service.py`（补齐缺失模块）：
+      - `get_validator_service(validation_window: int) -> OpponentValidatorService`
+      - `run_weekly_validation(trace_id: str) -> dict`：优先读取本地 SSOT/Mongo（若已存在），不触网；缺口返回 `skipped`。
+    - 调整 `_execute_opponent_analysis`：导入失败/依赖缺失时写入 `skipped` 并返回 True（监控任务不制造红灯噪音）。
+    - 新增最小单测：缺数据时返回 `skipped` 且不抛异常（防回归）。
+
+- B3-6 收敛 AI 角色 registry 元数据漂移（避免内省/调研脑裂）：
+  - 现状证据：
+    - `strategies/ai_role_registry.py` 中：trader 的 `implementation_file` 指向不存在文件；`MarketEnvJudge` 指向不存在 `zcore/market_env/market_env_judge.py`。
+  - 目标语义：
+    - registry 元数据必须“可打开/可定位”；否则 SystemIntrospector 输出会误导调研与文档。
+    - registry 不作为 SSOT，但至少不应错误指向不存在文件。
+  - 实施工作项：
+    - 修正 `strategies/ai_role_registry.py` 的 `implementation_file`：
+      - Trader → `strategies/ai_traders/trader_*.py`
+      - MarketEnvJudge → `zservices/market_env/market_env_judge_service.py`（或 factory；以真实实现为准）
+    - （可选）在 Web 内省页新增“AI 角色清单”只读展示：显示 `impl_exists`、类型分布、ml/evolution 标记。
+    - 新增最小单测：确保 registry 中所有 `implementation_file` 均存在（防漂移回归）。
+
+- B3-7 测试与安全清理（防回归 + 去噪）：
+  - 测试治理：
+    - 保持“UI 不自造交易语义”的冒烟测试覆盖核心路径；
+    - 对监控类任务（OpponentAnalysis/TradeGate/MarketEnv）补齐“缺数据不炸/可观测 skip”的回归测试。
+  - 安全删除纪律（执行前必须完成引用清单与验证）：
+    - 优先删除“确定无引用且已被替代”的脚本/模块；
+    - 对仍被 tests/工具链使用的 legacy 代码（如 `DoubleLayerArbitrator`）先保留为实验链，等 canonical team pipeline 吸收其价值且验证闭环充分后再删。
+
+- 本轮最小验证清单（容器内）：
+  - 无产物语法检查（最低闸门）
+  - `pytest -q`（只跑新增/相关测试文件；避免扩大回归面）
