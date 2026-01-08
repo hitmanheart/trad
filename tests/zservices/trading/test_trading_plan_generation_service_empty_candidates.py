@@ -23,6 +23,9 @@ def test_generate_trading_plan_for_date_no_candidates_writes_no_signals_plan(
     assert plan_path.exists()
     full_plan = json.loads(plan_path.read_text(encoding="utf-8"))
     plan = full_plan.get("trading_plan") or {}
+    trade_gate = full_plan.get("trade_gate")
+    assert isinstance(trade_gate, dict)
+    assert trade_gate.get("gate_version_id") == "gate_v0"
     assert (plan.get("status") or "").lower() == "no_signals"
     assert "no_candidates" in str(plan.get("reason") or "")
     assert plan.get("orders") == []

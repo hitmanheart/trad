@@ -328,4 +328,4 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 - 双层仲裁语义(长期最优, 但必须渐进)
   - Layer-1(宏观/中观): 基于 market env + 历史离线评估证据推导 risk budget / trader weights
   - Layer-2(微观): 基于 portfolio/执行可达性做冲突解决与订单生成(复用 Planner/SignalConverter/PositionSizer)
-  - 说明: 允许复用现有 `strategies/double_layer_arbitration.py` 的"分层思想", 但该文件本身不自动成为 canonical; 任何复用必须先对齐输入/输出契约并受测试保护。
+    - 说明: 允许复用历史 DoubleLayerArbitrator 的“分层仲裁思想”（legacy 代码已删除），但任何复用必须先对齐输入/输出契约并受测试保护。

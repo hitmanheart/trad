@@ -2660,7 +2660,12 @@ ________________________________________
 - 创建了 SectorRotationAnalyzer 类，实现了板块收益率计算、波动率计算、相对强度分析、热点捕捉与衰减机制
 ________________________________________
 2. 主链路 L2（端到端自动化 & 执行闭环）
-2.0 合规与治理前置（L1 - 核心能力）【✅ 已完成】
+2.0 合规与治理前置（L1 - 核心能力）
+
+口径声明（避免 README 叙事漂移）：
+- DoubleLayerArbitrator 属于历史/legacy 实现，双层仲裁能力已迁移到 TradingPlanGenerationService（team pipeline），并以 TRADER_PLAN_EXPORT 生成落盘计划为准。
+- 若 README 与代码事实冲突：以 fix-liucheng.md 与实际代码为准。
+【✅ 已完成】
 目标：建立可信、可追溯、可审计的决策链路，为后续的"策略自进化"与"合规报告"打下坚实基础。
 工作项：
 1. ✅ 数据溯源与版本化:
@@ -2683,15 +2688,15 @@ ________________________________________
         - [X] 全面检查并固定代码中所有随机数生成器的种子（`numpy`, `random`等），确保算法的确定性。
 
 ________________________________________
-2.1 执行感知仲裁（EAA 模式）【✅ 已完成并测试通过，集成到DoubleLayerArbitrator】
-目标：将理想权重转换为可执行订单，集成到 DoubleLayerArbitrator 内部，并引入资金管理动态博弈能力。
+2.1 执行感知仲裁（EAA 模式）【历史：原集成到 DoubleLayerArbitrator；现以 TradingPlanGenerationService 的 team pipeline 为准】
+目标（更新）：将理想权重转换为可执行订单（历史：曾集成 DoubleLayerArbitrator；现以 TradingPlanGenerationService 的 team pipeline 为准），并引入资金管理与风控约束。
 工作项：
 2.1.1. .	✅ 内嵌 RebalancePolicy（No-Trade Band、健康评分卖出、价值评分买入、资金管理动态博弈参数：根据信号强弱和风险状态动态调整仓位比例）。
 2.1.2. .	✅ 内嵌 Planner（现金预算、买入裁剪、比例缩放、执行批次）。
 2.1.3. .	✅ 生成纸面订单（pre_orders）与执行权重，事前通过 risk_manager 硬线检查。
 已完成集成：
-- RebalancePolicy 和 Planner 已集成到 DoubleLayerArbitrator 类中
-- 交易信号生成流程已更新，包含再平衡检查和交易计划生成
+- RebalancePolicy/Planner 的可执行订单生成能力以 TradingPlanGenerationService（team pipeline）为准
+- 交易计划产物以 TRADER_PLAN_EXPORT 生成的落盘 JSON 为准（避免 UI/脚本自造交易语义）
 ________________________________________
 2.2 核心交易系统重构 (模拟盘)
 核心理念: 从"用回测验证策略"转向"为AI训练和进化打造高保真环境"。回测与模拟交易不再是两个独立的环节，而是统一的、事件驱动的执行核心在不同数据源（历史/实时）下的两种应用模式。这确保了从策略研究、AI训练到模拟交易全流程的逻辑一致性与环境统一性。
@@ -2743,7 +2748,7 @@ AI训练周期理念:
 
 2.2.5.  ✅ 实现信号到订单的转换逻辑:
     *   开发一个独立的组件（如 `SignalToOrderConverter`），负责将策略层生成的 `target_position` 目标仓位，与当前持仓进行对比，生成具体的买卖订单列表 `Order`。
-    *   实现状态: 该功能已在 `DoubleLayerArbitrator` 的 `generate_trading_signals` 方法中，通过内嵌的 `Planner` 实现。`Planner` 会根据 `RebalancePolicy` 的结果，将理想仓位转换为具体的订单请求列表 `OrderRequest`。
+    *   实现状态（更新）：执行感知/调仓/订单生成能力以 canonical 入口 `zservices/trading/trading_plan_generation_service.py` 为准；
     *   验收标准: 能够根据调仓需求，正确生成原子性的订单列表。
     *   【口径声明】: Gate 三态与再平衡降级仅在仲裁链路生效，此处只负责把 `target_position` → 原子订单。
     *   【完成判定】: `ExecutionPlan` 经过 Gate/Risk 审核时能看到 PASS/WARN/BLOCK 与 `degrade_policy` 记录。

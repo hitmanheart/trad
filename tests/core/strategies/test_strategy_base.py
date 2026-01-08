@@ -12,7 +12,6 @@ import pytest
 
 # 导入测试目标
 from strategies.base_trader import BaseTrader
-from strategies.double_layer_arbitration import DoubleLayerArbitrator
 from strategies.strategy_registry import StrategyRegistry
 
 
@@ -195,90 +194,6 @@ class TestStrategyRegistry:
         assert updated_strategy.status == StrategyStatus.ACTIVE.value
 
 
-class TestDoubleLayerArbitrator:
-    """测试双层仲裁器功能"""
-
-    @pytest.fixture
-    def mock_traders(self):
-        """创建Mock交易器"""
-        traders = []
-        for i in range(3):
-            trader = Mock()
-            trader.name = f"trader_{i}"
-            trader.predict.return_value = {"AAPL": 0.1 * (i + 1), "MSFT": -0.1 * (i + 1)}
-            traders.append(trader)
-        return traders
-
-    @pytest.fixture
-    def arbitrator(self, mock_traders):
-        """创建仲裁器实例"""
-        # 创建必需的Mock对象
-        mock_strategy_selector = Mock()
-        mock_risk_manager = Mock()
-        mock_rebalance_policy = Mock()
-        mock_planner = Mock()
-
-        # 配置planner的generate_plan方法返回值
-        mock_planner.generate_plan.return_value = {
-            "orders": [],
-            "total_value": 0.0,
-            "status": "success",
-        }
-
-        return DoubleLayerArbitrator(
-            strategy_selector=mock_strategy_selector,
-            risk_manager=mock_risk_manager,
-            rebalance_policy=mock_rebalance_policy,
-            planner=mock_planner,
-        )
-
-    def test_signal_aggregation(self, arbitrator, mock_traders):
-        """测试信号聚合功能"""
-        # 创建测试数据
-        test_data = pd.DataFrame(
-            {"timestamp": [datetime.now()], "symbol": ["AAPL"], "close": [150.0]}
-        )
-
-        # 模拟组合数据
-        portfolio = {"AAPL": 0.5, "MSFT": 0.3, "cash": 0.2, "total_value": 100000}
-
-        # 测试信号生成
-        signals = arbitrator.generate_trading_signals(test_data, portfolio, "test_trace_001")
-
-        # 验证信号结构
-        assert isinstance(signals, dict)
-        # 由于实际实现可能返回空字典（如果策略选择失败），我们只验证类型
-
-    def test_risk_gate_mechanism(self, arbitrator):
-        """测试风险门控机制"""
-        # 创建测试信号
-        test_signals = {
-            "AAPL": {"target_position": 0.6},  # 超过限制
-            "MSFT": {"target_position": 0.4},
-        }
-
-        # 测试门控应用
-        result = arbitrator._apply_gating_and_governance(test_signals, "test_trace_002", False)
-
-        # 验证门控结果
-        assert isinstance(result, dict)
-
-    def test_gate_integration(self, arbitrator):
-        """测试Gate集成"""
-        # 创建测试数据
-        pd.DataFrame({"timestamp": [datetime.now()], "symbol": ["AAPL"], "close": [150.0]})
-
-        portfolio = {"AAPL": 0.5, "cash": 0.5, "total_value": 100000}
-
-        # 测试交易计划生成
-        signals = {"AAPL": {"target_position": 0.3}}
-        plan = arbitrator.generate_trading_plan(signals, portfolio, "test_trace_003")
-
-        # 验证计划生成
-        assert isinstance(plan, dict)
-        # 验证计划包含必要字段
-        if plan:  # 如果计划不为空，验证结构
-            assert "orders" in plan or "status" in plan
 
 
 class TestStrategyPerformanceMetrics:

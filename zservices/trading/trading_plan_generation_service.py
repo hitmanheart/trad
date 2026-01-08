@@ -130,6 +130,73 @@ def _to_jsonable(obj: Any) -> Any:
     return str(obj)
 
 
+def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
+    """Summarize signals for evidence/trade gate (facts-only)."""
+    sigs = signals or {}
+    count = 0
+    gross = 0.0
+    neg_count = 0
+    max_pos = 0.0
+    for _sym, sig in sigs.items():
+        try:
+            tp = float((sig or {}).get("target_position") or 0.0)
+        except Exception:
+            tp = 0.0
+        if tp < 0.0:
+            neg_count += 1
+            continue
+        if tp <= 0.0:
+            continue
+        count += 1
+        gross += float(tp)
+        if tp > max_pos:
+            max_pos = float(tp)
+    return {
+        "signal_count": int(count),
+        "gross_target_exposure": float(gross),
+        "max_target_position": float(max_pos),
+        "negative_target_position_count": int(neg_count),
+    }
+
+
+def _build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
+    p = plan or {}
+    orders = p.get("orders") or []
+    try:
+        order_count = int(len(orders)) if isinstance(orders, list) else 0
+    except Exception:
+        order_count = 0
+    status = str(p.get("status") or "")
+    return {
+        "status": status,
+        "order_count": order_count,
+    }
+
+
+def _build_trade_gate_fact(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    selected_symbols: list[str],
+    signals_summary: dict[str, Any] | None,
+    plan_summary: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Emit trade gate facts (gate_v0 default; no behavior change)."""
+    try:
+        from zservices.trading.trade_gate_service import TradeGateService
+
+        gate = TradeGateService(gate_version_id="gate_v0")
+        return gate.decide(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type),
+            selected_symbols=[str(s) for s in (selected_symbols or []) if str(s)],
+            signals_summary=dict(signals_summary) if isinstance(signals_summary, dict) else None,
+            plan_summary=dict(plan_summary) if isinstance(plan_summary, dict) else None,
+        )
+    except Exception:
+        return None
+
+
 def _build_signals_from_candidates(
     *,
     symbols_for_orders: list[str],
@@ -1116,6 +1183,17 @@ def generate_trading_plan_for_date(
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
 
+        trade_gate = _build_trade_gate_fact(
+            as_of_date=str(as_of_date),
+            trader_type=str(tr_type) if tr_type else "default",
+            selected_symbols=list((signals or {}).keys()),
+            signals_summary=_build_signals_summary(signals),
+            plan_summary=_build_plan_summary(trading_plan),
+        )
+        if trade_gate is not None and plan_diagnostics is not None:
+            plan_diagnostics = dict(plan_diagnostics)
+            plan_diagnostics["trade_gate"] = dict(trade_gate)
+
         full_plan = {
             "plan_metadata": {
                 "as_of_date": str(as_of_date),
@@ -1125,6 +1203,8 @@ def generate_trading_plan_for_date(
             "trading_plan": trading_plan,
             # Evidence: persist replayable signals used to generate orders (does not change execution).
             "signals": signals_list,
+            # Facts-only gate decision; does not change execution behavior.
+            "trade_gate": trade_gate,
             "diagnostics": plan_diagnostics,
             "plan_inputs": plan_inputs,
         }
@@ -1202,6 +1282,13 @@ def generate_trading_plan_for_date(
                 },
                 "trading_plan": gov_plan,
                 "signals": gov_signals_list,
+                "trade_gate": _build_trade_gate_fact(
+                    as_of_date=str(as_of_date),
+                    trader_type=str(tr_type) if tr_type else "default",
+                    selected_symbols=list((gov_signals or {}).keys()),
+                    signals_summary=_build_signals_summary(gov_signals),
+                    plan_summary=_build_plan_summary(gov_plan),
+                ),
                 "governance": governance,
                 "plan_inputs": plan_inputs,
             }
@@ -1271,6 +1358,13 @@ def generate_trading_plan_for_date(
                     },
                     "trading_plan": gov_plan,
                     "signals": gov_signals_list,
+                    "trade_gate": _build_trade_gate_fact(
+                        as_of_date=str(as_of_date),
+                        trader_type=str(tr_type) if tr_type else "default",
+                        selected_symbols=list((gov_signals or {}).keys()),
+                        signals_summary=_build_signals_summary(gov_signals),
+                        plan_summary=_build_plan_summary(gov_plan),
+                    ),
                     "governance": governance,
                     "plan_inputs": plan_inputs,
                 }

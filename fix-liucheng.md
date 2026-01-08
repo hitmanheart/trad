@@ -11,7 +11,7 @@
     - `zservices/trading/trading_plan_generation_service.py`：`generate_trading_plan_for_date`、`TeamDecisionCoordinator`、`_build_team_signals_from_trader_models`
     - `zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`：`_collect_plan_files` 调用 `generate_trading_plan_for_date`
     - `strategies/strategy_arbiter.py`：`StrategyArbiter`
-    - `strategies/double_layer_arbitration.py`：`DoubleLayerArbitrator`
+    - `zservices/trading/trading_plan_generation_service.py`：`TeamDecisionCoordinator`（双层仲裁官目标态；替代 legacy DoubleLayerArbitrator，legacy 文件已删除）
     - `strategies/planner.py`：`Planner`
     - `strategies/risk/risk_manager.py`：`RiskManager`
     - `zservices/trading/trade_gate_service.py`：`TradeGateService`
@@ -20,7 +20,7 @@
 
 - 关键补充(本轮 Phase B3 背景, 避免脑裂):
   - `strategies/strategy_arbiter.py` 当前未发现实际调用点(全局检索 `StrategyArbiter(` 无命中); 且命名体系与生产链路不一致, 需先做契约与映射再谈复用。
-  - `strategies/double_layer_arbitration.py` 当前实现更偏"单策略选择器", 主要用在 UI 页面与测试/复现脚本, 未接入 production 的 `TRADER_PLAN_EXPORT`。
+  - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
   - Phase B3 推荐: 保留"双层仲裁思想"作为中央协调器语义, 但 canonical 实现必须落在 `zservices/trading/*` 并由 `TradingPlanGenerationService` 唯一入口驱动; UI/脚本只能触发/展示落盘事实。
 
 - 结论小结：
@@ -95,7 +95,7 @@
 
 - 已发现的候选实现（需证据闭环后决定是否复用）：
   - `strategies/strategy_arbiter.py`：基于 OpponentAnalyzer 的权重调整（注意 trader 命名体系需映射）。
-  - `strategies/double_layer_arbitration.py`：双层仲裁（策略选择→风控→再平衡→门控），能力更强但依赖更重（StrategySelector/RiskManager/RebalancePolicy/Planner + market_data 形态）。
+  - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
 - 推荐落地路径（先能跑、再变强）：
   - B1：先落地 “多 trader 输出 + 最小融合器”（确定性、可测、基于本地 SSOT）
   - B2：复用 `RiskManager + Planner + TradeGateService` 做风控/仓位治理与证据落盘（避免脑裂）
@@ -175,7 +175,7 @@
   - TradeGate：`zservices/trading/trade_gate_service.py`（门禁事实落盘）。
 - 已确认存在“仲裁/融合候选实现”（需评估契约/装配稳定性后再决定是否复用）：
   - `strategies/strategy_arbiter.py`
-  - `strategies/double_layer_arbitration.py`
+  - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
 - 风险提示：上述候选模块依赖面较大且命名体系与 stable/trend/opportunistic/explorer 可能不一致；Phase B1 先落地最小融合器，避免无证据重构造成生产不可用。
 
 ## 8) 关键调研结论：交易计划生成存在“多入口/多语义”脑裂风险（必须收敛）
@@ -187,7 +187,7 @@
 
 - 证据（代码事实）：
   - 生产导出入口：`TRADER_PLAN_EXPORT` → `zservices/trading/trading_plan_generation_service.py`（canonical）。
-  - UI 交易计划页会直接尝试调用 `DoubleLayerArbitrator.generate_trading_signals`，并在 UI 内部再调用 `Planner.generate_plan`（`zui/pages/trading_plan_page.py`）。
+  - 历史：UI 交易计划页曾直接调用 DoubleLayerArbitrator/Planner 生成交易语义（已删除；现 UI 只触发/展示 canonical 产物）。
   - `strategies/planner.py` 明确包含更复杂的真实交易语义（现金缓冲、分批执行、风险检查、换仓/减仓/增仓等 action 语义，且可注入 PositionSizer / OpponentAnalyzer / SignalConverter）。
   - `zcore/signal_to_order.py` 的 `SignalConverter` 明确处理 A 股一手（100 股）与“先卖后买/资金约束/持仓差分”的订单生成逻辑。
 
@@ -201,7 +201,7 @@
   - Trader（4）：Stable/Trend/Opportunistic/Explorer（注意：部分 trader 实现仍含 random/mock 路径，必须清除后才可进入“赚钱主链路”）。
   - Analyzer：FundamentalAnalyzer / OpponentAnalyzer
   - Selector：StockSelector（生产主链路已使用）
-  - Arbitrator：StrategyArbiter / DoubleLayerArbitrator（实现存在，但当前生产主链路未接入）
+  - Arbitrator：StrategyArbiter / TeamDecisionCoordinator（实现存在，但当前生产主链路未接入）
   - Manager：MarketEnvJudge / RiskManager（实现存在；是否进入当日 plan 生成需要在 Phase B3 明确接入）
   - Optimizer：GeneticOptimizer（偏训练/研究链路）
 
@@ -256,7 +256,7 @@
     - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 通过 `strategies/stock_selector_moe.create_stock_selector` 构造选择器；该选择器内部会使用 `MarketEnvJudgeService`（`zservices/market_env/market_env_judge_service.py`）参与 MoE 分配/特征。
     - 但在“交易计划生成（TeamDecisionCoordinator → Planner/RiskManager）”链路中尚未接入 MarketEnv 的概率输出作为权重/风险预算输入（Phase B3 需补齐）。
   - 策略仲裁官：`StrategyArbiter` 当前仅有实现文件，未发现被生产链路调用（仅有 `strategies/strategy_arbiter.py` 自己的单例构造点）。
-  - 双层仲裁官：`DoubleLayerArbitrator` 当前主要被测试/复现脚本使用（例如 `tools/reproduce_decision.py`、`tests/strategies/test_double_layer_arbitration.py`），未接入 production 的 `TRADER_PLAN_EXPORT`。
+  - 历史：legacy 复现脚本/测试已删除（git rm），避免回归到非 canonical 入口。
   - 风控/计划：`TradingPlanGenerationService` 当前已复用 `strategies/planner.py` + `strategies/risk/risk_manager.py` 生成 orders；并通过 `TradeGateService` 输出门禁证据事实（不默认改变交易行为）。
 
 - 已识别的“角色元数据漂移”（需要在 Phase B3 收敛，否则调研会脑裂）：
@@ -288,7 +288,7 @@
 
 - “双层仲裁官”是否作为中枢的推荐（军师意见，给理由）：
   - 推荐保留“**双层仲裁（Two-layer arbitration）**”的语义：它天然匹配“宏观风险预算/权重”与“微观组合/执行可达性”的分层职责。
-  - 但不建议直接把 `strategies/double_layer_arbitration.py` 当作 canonical：其内部包含门控/治理与外部数据依赖痕迹，且与 zservices 的 SSOT/门禁契约存在重复与潜在分层污染。
+  - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
   - 最优路线是：在 `zservices/trading/*` 内落地一个 **TeamDecisionCoordinator（canonical）**，吸收 double-layer 的分层思想，并复用现有稳定组件（MarketEnvJudgeService/RiskManager/Planner/SignalConverter/TradeGateService），最终让 `trading_plan_generation_service.py` 成为唯一入口。
 
 ## 11) Phase B3（长期最优）工作阶段/工作项（会持续更新）
@@ -357,8 +357,41 @@
     - 对监控类任务（OpponentAnalysis/TradeGate/MarketEnv）补齐“缺数据不炸/可观测 skip”的回归测试。
   - 安全删除纪律（执行前必须完成引用清单与验证）：
     - 优先删除“确定无引用且已被替代”的脚本/模块；
-    - 对仍被 tests/工具链使用的 legacy 代码（如 `DoubleLayerArbitrator`）先保留为实验链，等 canonical team pipeline 吸收其价值且验证闭环充分后再删。
+    - legacy DoubleLayerArbitrator 已删除（git rm），避免被 tests/工具链复活导致回归。
 
 - 本轮最小验证清单（容器内）：
   - 无产物语法检查（最低闸门）
   - `pytest -q`（只跑新增/相关测试文件；避免扩大回归面）
+
+## 13) 双层仲裁官目标态（canonical: `zservices/trading/*`）
+
+- 目标一句话：
+  - 保留“双层仲裁思想”，但不复用/不晋升 legacy DoubleLayerArbitrator；
+    双层仲裁官的 canonical 实现以 `TradingPlanGenerationService` 的 team pipeline 为准，
+    由 `TRADER_PLAN_EXPORT` 统一触发，确保可回放/可评估/可进化。
+
+- Contract-First（最小稳定口径；不新增远程依赖）：
+  - 输入 SSOT：
+    - Candidate/score（选股快照）：`runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+    - 离线评估证据（权重来源）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
+    - 治理建议（可选，来自 workflow metadata）：`plan_inputs.*.governance`
+  - 输出 SSOT：
+    - 交易计划（默认消费者）：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_default.json`
+    - 交易计划（trader）：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_{trader}.json`
+    - 证据字段（不改变交易行为）：每个 plan JSON 内包含 `signals`（list）与 `diagnostics`（dict）
+    - 门禁事实（facts-only，不改变交易行为）：每个 plan JSON 内包含 `trade_gate`（dict，含 `trade_enabled/decision/reason/evidence/gate_version_id`）
+  - 强约束：
+    - A 股 long-only：不得产生负 `target_position`；
+    - CandidatePool != orders：禁止把候选列表等权变订单；
+    - 本地化与可回放：不得触网取数；同输入必须确定性输出；
+    - 演进纪律：任何影响交易行为的 gate 必须先 shadow/evidence 产物闭环，不允许运行时开关晋升。
+
+- 阶段任务（Phase B3 后续，按“先证据、后晋升、再清理”顺序）：
+  - B3-5（实现）：在 `TradingPlanGenerationService` 中补齐 Layer-2 的 TradeGate facts-only 输出（默认 `gate_v0`），并把 gate 决策写入计划 JSON 的 `trade_gate` 字段（不改变交易行为）。
+  - B3-6（清理，已完成）：已删除 legacy DoubleLayerArbitrator 及其工具/测试引用，防止回归到非 canonical 入口。
+    - 已删除：`strategies/double_layer_arbitration.py`、`tools/reproduce_decision.py`、`tests/strategies/test_double_layer_arbitration.py`
+    - 已清理：`tests/core/strategies/test_strategy_base.py` 中 legacy 测试段
+  - B3-7（回归）：补齐最小回归测试，确保 future tests 不会把 legacy 复活：
+    - `trade_gate` 字段存在且 `gate_version_id=gate_v0`；
+    - `plan_metadata.generator_id` 为 `...:tp_v2_team_pipeline`；
+    - long-only + CandidatePool != orders 不回归。

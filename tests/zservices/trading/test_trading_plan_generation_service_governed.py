@@ -68,6 +68,10 @@ def test_prefer_governed_output_writes_canonical_and_preserves_baseline(tmp_path
     canonical_obj = _read_json(canonical)
     baseline_obj = _read_json(baseline)
 
+    trade_gate = canonical_obj.get("trade_gate")
+    assert isinstance(trade_gate, dict)
+    assert trade_gate.get("gate_version_id") == "gate_v0"
+
     assert canonical_obj["plan_metadata"]["governed"] is True
     assert "tp_v1_governed" in canonical_obj["plan_metadata"]["generator_id"]
     assert baseline_obj["plan_metadata"].get("governed") is None
@@ -116,6 +120,9 @@ def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(
     assert not baseline.exists()
 
     canonical_obj = _read_json(canonical)
+    trade_gate = canonical_obj.get("trade_gate")
+    assert isinstance(trade_gate, dict)
+    assert trade_gate.get("gate_version_id") == "gate_v0"
     assert (
         "tp_v2_team_pipeline" in canonical_obj["plan_metadata"]["generator_id"]
     )

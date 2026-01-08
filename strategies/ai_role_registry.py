@@ -421,16 +421,16 @@ class AIRoleRegistry:
                     tags=["仲裁", "协调", "决策"],
                 ),
                 AIRoleMetadata(
-                    name="DoubleLayerArbitrator",
+                    name="TeamDecisionCoordinator",
                     role_type=AIRoleType.ARBITRATOR,
-                    description="双层仲裁者，提供分层的策略仲裁机制",
-                    implementation_file="strategies/double_layer_arbitration.py",
-                    class_name="DoubleLayerArbitrator",
-                    capabilities=["分层仲裁", "策略评估", "权重分配"],
-                    data_requirements=["策略输出", "历史表现"],
+                    description="双层仲裁官目标态（canonical team pipeline 协调器）",
+                    implementation_file="zservices/trading/trading_plan_generation_service.py",
+                    class_name="TeamDecisionCoordinator",
+                    capabilities=["团队信号融合", "证据驱动权重", "确定性可回放"],
+                    data_requirements=["选股快照", "离线评估证据", "本地行情"],
                     evolution_support=False,
                     ml_enabled=False,
-                    tags=["双层", "仲裁", "权重"],
+                    tags=["双层", "仲裁", "team_pipeline"],
                 ),
                 # 管理器角色
                 AIRoleMetadata(

@@ -1,5 +1,9 @@
 # 开发决策报告
 
+> 口径更新（2026-01-08）：本仓库的生产计划生成已收敛为 TRADER_PLAN_EXPORT → TradingPlanGenerationService（team pipeline）。
+> DoubleLayerArbitrator 属于历史/legacy 实现；双层仲裁思想已迁移到 canonical 链路，本报告仅作为历史调研记录参考。
+
+
 **决策日期**: 2025-10-18
 **决策依据**: 深度代码调研 + 可信度评估
 **决策原则**: 以现实代码为准，不依赖README手工记录
@@ -98,7 +102,7 @@ order = {
 # ❌ 没有调用OpponentAnalyzer
 ```
 
-**DoubleLayerArbitrator调用Planner** (`strategies/double_layer_arbitration.py:494`):
+**DoubleLayerArbitrator调用Planner** (`（已删除）strategies/double_layer_arbitration.py:494`):
 
 ```python
 # 调用Planner生成交易计划

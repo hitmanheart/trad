@@ -52,7 +52,7 @@
 ## 覆盖率工作计划（执行版）
 - 阶段顺序（按 ROI）
   - Stage ZS：zservices 高杠杆路径（handlers/gap_analysis/unified_symbol_service/data_type_specific_handler）。命令示例：`pytest -c pytest.safe.ini -p no:randomly --maxfail=0 -q tests/zservices --cov=zservices --cov-report=term-missing`.
-  - Stage ST：strategies（training_manager/double_layer_arbitration/evaluators）。命令示例：`pytest -c pytest.safe.ini -p no:randomly --maxfail=0 -q tests/strategies tests/unit/test_unified_training_evaluator.py --cov=strategies --cov-report=term-missing`.
+  - Stage ST：strategies（training_manager/evaluators）。命令示例：`pytest -c pytest.safe.ini -p no:randomly --maxfail=0 -q tests/strategies tests/unit/test_unified_training_evaluator.py --cov=strategies --cov-report=term-missing`.
   - Stage ZU：zui 最小烟囱（contract/ui/page 渲染 smoke，不追高覆盖）。命令示例：`pytest -c pytest.safe.ini -p no:randomly --maxfail=0 -q tests/ui tests/contracts/test_ui_component_unified_architecture.py --cov=zui --cov-report=term-missing`.
   - Stage ALL（可选）：全量汇总一轮，验证回归面并产出 /tmp/coverage.all.xml。
 - 每阶段输出

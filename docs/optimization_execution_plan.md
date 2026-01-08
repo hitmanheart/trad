@@ -1,5 +1,9 @@
 # 系统优化执行计划
 
+> 口径更新（2026-01-08）：DoubleLayerArbitrator（legacy）已删除；双层仲裁能力已迁移到 TradingPlanGenerationService（team pipeline）。
+> 本文档为历史优化设想，实施以 fix-liucheng.md 与代码事实为准。
+
+
 **执行日期**: 2025-10-18
 **硬件环境**: 9700X / 96G RAM / 2TB SSD / 5070Ti
 **优化原则**: 单机优化 + 完美融合现有系统 + 高性价比
@@ -52,7 +56,7 @@ strategies/signal_fusion/
 - **多臂老虎机**: Thompson Sampling选择最优信号源组合
 
 **融合现有系统**:
-- 扩展现有 `strategies/double_layer_arbitration.py`
+- 扩展 canonical `zservices/trading/trading_plan_generation_service.py`（team pipeline）
 - 注入到 `strategies/training_orchestrator.py`
 - 与 `strategies/opponent_analyzer.py` 和 `strategies/fund_behavior_analyzer.py` 集成
 

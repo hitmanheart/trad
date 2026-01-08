@@ -93,6 +93,10 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(
     full_plan = json.loads(plan_path.read_text(encoding="utf-8"))
     assert (full_plan.get("plan_metadata") or {}).get("trader_type") == "default"
 
+    trade_gate = full_plan.get("trade_gate")
+    assert isinstance(trade_gate, dict)
+    assert trade_gate.get("gate_version_id") == "gate_v0"
+
     diag = full_plan.get("diagnostics") or {}
     assert (diag.get("arbitration_weights") or {}).get("reason") == "offline_eval_missing"
 

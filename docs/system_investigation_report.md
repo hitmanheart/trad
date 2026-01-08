@@ -1,5 +1,9 @@
 # 系统调研报告 - 现状与优化方向
 
+> 口径更新（2026-01-08）：DoubleLayerArbitrator（legacy）已删除；双层仲裁思想迁移到 TradingPlanGenerationService（team pipeline）。
+> 本文档为历史调研记录，若与代码事实冲突，以 fix-liucheng.md 为准。
+
+
 **调研日期**: 2025-10-18
 **调研人**: Claude Code
 **调研目的**: 评估现有实现，避免重复开发，完善缺失功能
@@ -134,10 +138,10 @@ available_pages = {
 ---
 
 #### 5. 信号融合机制
-**发现位置**: `strategies/double_layer_arbitration.py`
+**发现位置（更新）**: legacy DoubleLayerArbitrator 已删除；请以 `zservices/trading/trading_plan_generation_service.py` 为准
 
 **搜索结果**:
-- ✅ **文件存在**: 有双层仲裁的代码框架
+- ⚠️ **已更新**: legacy DoubleLayerArbitrator 已删除（git rm）；双层仲裁能力迁移到 canonical team pipeline
 - ⚠️ **需要查看详细实现**: 评估是否需要优化
 
 ---
@@ -254,7 +258,7 @@ class TradingDecisionEngine:
 
 ### 3. 信号融合优化 (中优先级)
 
-**现状**: 已有`double_layer_arbitration.py`，需要评估是否需要优化
+**现状（更新）**: legacy double_layer_arbitration.py 已删除；双层仲裁能力以 TradingPlanGenerationService（team pipeline）为准
 
 **待实现**:
 - 机器学习权重优化
@@ -379,7 +383,7 @@ strategies/signal_fusion/
 ## 🔍 需要进一步调研的问题
 
 1. **README中的决策流程**: 需要查看是否有更详细的设计文档
-2. **double_layer_arbitration实现**: 需要详细查看代码，评估优化空间
+2. **双层仲裁（更新）**: legacy double_layer_arbitration.py 已删除；后续优化应面向 canonical team pipeline（TradingPlanGenerationService + TradeGate facts）
 3. **训练计划**: 需要了解训练频率和调度
 4. **增量下载实现**: 确认是否已完整实现
 
