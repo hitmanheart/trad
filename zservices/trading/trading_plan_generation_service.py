@@ -613,6 +613,41 @@ def _try_get_market_env_evidence(
         return out
 
 
+def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None) -> float:
+    """Suggest a conservative cap_factor from MarketEnv evidence (governed artifacts only).
+
+    IMPORTANT: This must not change default consumer behavior by itself. It is only used
+    to emit optional governed artifacts / diagnostics.
+    """
+    e = evidence or {}
+    if str(e.get("status") or "").lower() != "success":
+        return 1.0
+    risk = str(e.get("risk_level") or "").lower()
+    if risk == "high":
+        return 0.6
+    if risk == "medium":
+        return 0.85
+    if risk == "low":
+        return 1.0
+    return 1.0
+
+
+def _merge_cap_factor(*, base: float, extra: float) -> float:
+    try:
+        b = float(base)
+    except Exception:
+        b = 1.0
+    try:
+        x = float(extra)
+    except Exception:
+        x = 1.0
+    if b <= 0.0:
+        b = 1.0
+    if x <= 0.0:
+        x = 1.0
+    return float(min(b, x))
+
+
 def _normalize_trader_prediction(pred: Any) -> dict[str, Any]:
     # Normalized output contract:
     # - action: "buy"|"sell"|"hold"
@@ -1242,6 +1277,10 @@ def generate_trading_plan_for_date(
 
     # Evidence computed once per date (local SSOT only); reused across artifacts.
     market_env_evidence = _try_get_market_env_evidence(as_of_date=str(as_of_date))
+    market_env_cap_factor = _suggest_cap_factor_from_market_env_evidence(market_env_evidence)
+    if isinstance(market_env_evidence, dict):
+        market_env_evidence = dict(market_env_evidence)
+        market_env_evidence["suggested_cap_factor"] = float(market_env_cap_factor)
     try:
         dm_for_fresh = get_unified_data_manager()
     except Exception:
@@ -1407,6 +1446,29 @@ def generate_trading_plan_for_date(
                 "reason": f"market_env_evidence_error: {exc}",
                 "as_of_date": str(as_of_date),
             }
+
+        # Phase B3: MarketEnv may suggest a conservative cap_factor for governed artifacts.
+        # IMPORTANT: do not override canonical output; only generate governed artifacts.
+        if tr_type is None and market_env_cap_factor < 1.0:
+            if governance is None:
+                governance = {
+                    "cap_factor": float(market_env_cap_factor),
+                    "source": "market_env",
+                    "as_of_date": str(as_of_date),
+                    "market_env": dict(market_env_evidence or {}),
+                }
+            else:
+                try:
+                    base_cap = float(governance.get("cap_factor", 1.0) or 1.0)
+                except Exception:
+                    base_cap = 1.0
+                merged_cap = _merge_cap_factor(base=base_cap, extra=float(market_env_cap_factor))
+                governance = dict(governance)
+                governance["cap_factor"] = float(merged_cap)
+                governance["market_env_cap_factor"] = float(market_env_cap_factor)
+                governance.setdefault("sources", [])
+                if isinstance(governance.get("sources"), list):
+                    governance["sources"].append("market_env")
 
         # Evidence: local OHLCV freshness for order symbols (local SSOT only).
         order_symbols: list[str] = []

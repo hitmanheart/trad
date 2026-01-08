@@ -257,7 +257,7 @@
 - 接入现状（代码事实，避免被 README/元数据误导）：
   - 市场环境官：已在“选股链路”中被间接使用
     - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 通过 `strategies/stock_selector_moe.create_stock_selector` 构造选择器；该选择器内部会使用 `MarketEnvJudgeService`（`zservices/market_env/market_env_judge_service.py`）参与 MoE 分配/特征。
-    - 交易计划生成链路已落盘 `plan.diagnostics.market_env`（证据口径、可回放；本地 SSOT only），但尚未把 MarketEnv 概率输出纳入权重/风险预算（Phase B3）。
+    - 交易计划生成链路已落盘 `plan.diagnostics.market_env`（证据口径、可回放；本地 SSOT only）；并基于其 `suggested_cap_factor` 生成 governed artifacts（不覆盖默认产物）；尚未把 MarketEnv 纳入 trader 权重（Phase B3）。
   - 策略仲裁官：`StrategyArbiter` 当前仅有实现文件，未发现被生产链路调用（仅有 `strategies/strategy_arbiter.py` 自己的单例构造点）。
   - 历史：legacy 复现脚本/测试已删除（git rm），避免回归到非 canonical 入口。
   - 风控/计划：`TradingPlanGenerationService` 当前已复用 `strategies/planner.py` + `strategies/risk/risk_manager.py` 生成 orders；并通过 `TradeGateService` 输出门禁证据事实（不默认改变交易行为）。
@@ -327,7 +327,7 @@
 - B3-5 对手盘监控链路（已完成，监控不阻断生产决策）：
   - 代码位置：`zservices/jobs/opponent_validator_service.py` + `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py::_execute_opponent_analysis`
   - 行为：优先读取 Mongo 已落盘验证记录做周度汇总；无 Mongo/无记录/依赖缺失 → `status=skipped`（写入 task.metadata，可观测），不阻断 daily_workflow
-  - 待补（可选）：增加最小单测，验证无 Mongo 时返回 skipped（防回归）
+  - ✅ 已补齐最小单测：`tests/unit/zservices/test_opponent_validator_service.py`（无 Mongo -> skipped）
 
 - B3-6 AI 角色 registry `implementation_file` 漂移（已完成）：
   - 已对齐：`strategies/ai_role_registry.py` 的内置角色 `implementation_file` 均可定位
@@ -335,6 +335,7 @@
   - 待评估（可选）：把 registry 的 capabilities/data_requirements 与“生产链路实际约束”（NEWS/POLICY 非强制等）对齐，避免误导
 
 - B3-7 测试与安全清理（防回归 + 去噪）：
+  - ✅ 新增：`tests/unit/zservices/test_trading_plan_generation_evidence.py`（MarketEnv cap -> governed artifacts；diagnostics 字段存在）
   - 测试治理：
     - 保持“UI 不自造交易语义”的冒烟测试覆盖核心路径；
     - 对监控类任务（OpponentAnalysis/TradeGate/MarketEnv）补齐“缺数据不炸/可观测 skip”的回归测试。

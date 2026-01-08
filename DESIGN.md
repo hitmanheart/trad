@@ -165,10 +165,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     或 `trading_plan_default.json`，并保证 `trading_plan.status` 取值受控（例如 `ok` /
     `no_signals` / `risk_blocked` / `error`）。
     - 证据字段（不改变交易行为，仅用于可回放/可评估）：落盘 JSON 允许包含 `signals`（list），每行至少含 `symbol` 与 `target_position`。
+      - 证据字段允许扩展 `diagnostics`（dict）：必须为本地 SSOT 可回放事实；不得触网取数；不得改变默认交易行为。
+        - 推荐包含：`diagnostics.market_env`（MarketEnvJudge 概率输出摘要）与 `diagnostics.data_freshness`（本地 OHLCV 覆盖/最新日期）。
+        - `market_env` 若用于风险预算，只允许作为 governed artifacts 的 `cap_factor` 建议来源（不覆盖默认消费者产物）。
       - Production rule (Phase B): CandidatePool is NOT an order list.
         Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
         Default generator id is `zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline`.
       - Phase B2 arbitration (contract-first, evidence-driven):
+        - Contracts MUST live in `zservices/trading/contracts/*` (stable dataclasses + JSON mapping).
         - `trading_plan_default.json` MUST be the team final plan artifact (primary consumer).
         - Team fusion MUST be deterministic and based on local SSOT only:
           - Candidate/score SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
