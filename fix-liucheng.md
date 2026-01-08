@@ -57,6 +57,8 @@
 
 ## 4) 串联（daily_workflow）vs 自动执行（模块内部）
 - daily_workflow 串联：定时触发数据采集/选股/计划导出/信号导出等任务（信号导出基于已落盘计划）。
+- as_of_date 对齐：STOCK_SELECTION 会把请求日期对齐到本地 SSOT 可用交易日（metadata.as_of_date_resolution 可回放），下游 TRADER_PLAN_EXPORT / SIGNAL_GENERATION 自动跟随该日期，避免产空。
+- 重跑策略：daily_workflow 的 TRADER_PLAN_EXPORT 默认 force_regenerate，允许同日重复执行覆盖生成 trading_plan 文件，避免陈旧 no_signals。
 - 模块内部自动：`TRADER_PLAN_EXPORT` 读取选股快照 paths 与治理建议，生成计划并落盘；无需在 daily_workflow 再重复实现交易决策逻辑。
 - 周期性证据任务（不阻塞生产链路）：`trading_plan_offline_eval`（默认周日 04:10）。
 

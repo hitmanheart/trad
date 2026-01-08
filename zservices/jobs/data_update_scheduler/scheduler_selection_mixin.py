@@ -221,8 +221,33 @@ class DataUpdateSchedulerSelectionMixin:
 
             logger.info(f"[{trace_id}] 开始交易信号生成任务...")
 
-            as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
+            requested_as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
+            as_of_date: str = str(requested_as_of_date)
             workflow_id = task.metadata.get("workflow_id") or "daily_workflow"
+
+            # Align as_of_date with upstream TRADER_PLAN_EXPORT effective date.
+            # Otherwise this task may look for plan files under the wrong date dir.
+            try:
+                from .context_utils import find_completed_task_metadata
+                from .task_defs import DataUpdateTaskType
+
+                plan_meta = find_completed_task_metadata(
+                    self.completed_tasks,
+                    workflow_id=str(workflow_id),
+                    task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+                )
+                if isinstance(plan_meta, dict):
+                    eff = plan_meta.get("as_of_date") or plan_meta.get("as_of_date_effective")
+                    if eff:
+                        as_of_date = str(eff)
+                        task.metadata["as_of_date"] = str(as_of_date)
+                        task.metadata["as_of_date_resolution"] = {
+                            "requested_as_of_date": str(requested_as_of_date),
+                            "effective_as_of_date": str(as_of_date),
+                            "source": "trader_plan_export_task",
+                        }
+            except Exception:
+                pass
             plan_output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
             plan_dir = os.path.join(str(plan_output_root), str(as_of_date))
             default_plan_path = os.path.join(plan_dir, "trading_plan_default.json")
@@ -312,25 +337,18 @@ class DataUpdateSchedulerSelectionMixin:
             base_name = f"{workflow_id or 'daily_workflow'}_signals"
 
             # 生成基于健康度治理的信号文件（预览用，不影响原始信号消费路径）
+            #
+            # 说明：
+            # - 当前项目版本尚未提供 OpponentAnalyzer 健康度 -> cap_factor 的 SSOT
+            #   服务实现（此前引用的 zservices.monitoring.* 不存在，会造成日志噪音）；
+            # - 因此这里默认不做治理，仅在 metadata 中记录 skipped，避免误导与
+            #   “脑裂式的隐形治理”。
             gov_grade: str | None = None
             gov_cap: float | None = None
-            try:
-                from zservices.monitoring.module_health_service import get_opponent_analyzer_health
-                from zservices.monitoring.opponent_health_utils import (
-                    build_opponent_health_recommendation,
-                )
-
-                health = get_opponent_analyzer_health()
-                rec = build_opponent_health_recommendation(health)
-                gov_grade = str(rec.get("grade", "NA"))
-                gov_cap = float(rec.get("cap_factor", 1.0) or 1.0)
-            except Exception as exc:  # pragma: no cover - 防御性兜底
-                logger.warning(
-                    f"[{trace_id}] 读取 Opponent 健康度治理建议失败，将只输出原始信号: {exc}",
-                    exc_info=True,
-                )
-                gov_grade = None
-                gov_cap = None
+            task.metadata["opponent_governance"] = {
+                "status": "skipped",
+                "reason": "opponent_health_service_unavailable",
+            }
 
             # 1) 兼容旧路径：写入聚合信号文件（默认消费者继续读取该文件）
             output_path, governed_output_path, output_history_path, governed_history_path = self._write_signal_files(

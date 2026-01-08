@@ -400,27 +400,12 @@ def _compute_signal_governance_from_opponent_health(*, trace_id: str, logger: An
 
     Compute a minimal cap_factor recommendation from OpponentAnalyzer health.
     """
-    try:
-        from zservices.monitoring.module_health_service import get_opponent_analyzer_health
-        from zservices.monitoring.opponent_health_utils import (
-            build_opponent_health_recommendation,
-        )
-
-        health = get_opponent_analyzer_health()
-        rec = build_opponent_health_recommendation(health)
-        grade = str(rec.get("grade", "NA"))
-        cap = float(rec.get("cap_factor", 1.0) or 1.0)
-        if cap <= 0.0 or cap > 1.0:
-            cap = 1.0
-        return {"default": {"grade": grade, "cap_factor": float(cap)}}
-    except Exception as exc:  # pragma: no cover - 防御性兜底
-        logger.warning(
-            "[%s] 读取 Opponent 健康度治理建议失败，将不对计划输出做 cap 治理: %s",
-            trace_id,
-            exc,
-            exc_info=True,
-        )
-        return {}
+    # NOTE:
+    # 当前项目版本尚未提供 OpponentAnalyzer 健康度 -> cap_factor 的 SSOT 服务实现。
+    # 之前引用的 zservices.monitoring.* 并不存在，会造成日志噪音与误导。
+    # 因此这里默认不做治理，返回空 dict（不会触发 cap/governed artifacts）。
+    _ = (trace_id, logger)
+    return {}
 
 
 def _infer_unique_workflow_id_for_as_of_date(
@@ -614,14 +599,11 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
 
         logger.info(f"[{trace_id}] 开始 Trader 计划导出任务...")
 
-        as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
+        requested_as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
+        as_of_date: str = str(requested_as_of_date)
         trader_types: list[str] | None = task.metadata.get("trader_types")
         generation_cfg: dict[str, Any] = task.metadata.get("plan_generation") or {}
         mode = generation_cfg.get("mode", "generate_if_missing")
-
-        output_root = task.metadata.get("plan_output_root", "./trader_plans")
-        plan_dir = os.path.join(output_root, as_of_date)
-        os.makedirs(plan_dir, exist_ok=True)
 
         gate_version_id = str(
             task.metadata.get("gate_version_id") or "gate_v1_governed_artifacts"
@@ -667,6 +649,29 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 task.metadata["workflow_id_source"] = "inferred_from_completed_tasks"
             else:
                 task.metadata["workflow_id_source"] = "missing"
+
+        # Align as_of_date with upstream STOCK_SELECTION effective date (SSOT),
+        # otherwise plan generation may see empty local market_data (intraday lag).
+        if workflow_id:
+            sel_meta = find_completed_task_metadata(
+                scheduler.completed_tasks,
+                workflow_id=str(workflow_id),
+                task_type=DataUpdateTaskType.STOCK_SELECTION,
+            )
+            if isinstance(sel_meta, dict):
+                sel_as_of = sel_meta.get("as_of_date_effective") or sel_meta.get("as_of_date")
+                if sel_as_of:
+                    as_of_date = str(sel_as_of)
+                    task.metadata["as_of_date"] = str(as_of_date)
+                    task.metadata["as_of_date_resolution"] = {
+                        "requested_as_of_date": str(requested_as_of_date),
+                        "effective_as_of_date": str(as_of_date),
+                        "source": "stock_selection_task",
+                    }
+
+        output_root = task.metadata.get("plan_output_root", "./trader_plans")
+        plan_dir = os.path.join(str(output_root), str(as_of_date))
+        os.makedirs(plan_dir, exist_ok=True)
         if workflow_id:
             try:
                 (

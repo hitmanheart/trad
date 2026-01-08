@@ -129,6 +129,23 @@ def test_build_plan_inputs_default_merges_by_trader() -> None:
     assert pool["preview"] == ["A", "B", "C"]
 
 
+def test_daily_workflow_trader_plan_export_force_regenerate() -> None:
+    """Prevent regressions to stale plans on same-day reruns."""
+    from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
+
+    s = DataUpdateScheduler()
+    s._create_daily_workflow()
+    plan_tasks = [
+        t
+        for t in (getattr(s, "pending_workflow_tasks", {}) or {}).values()
+        if getattr(t, "task_type", None) == DataUpdateTaskType.TRADER_PLAN_EXPORT
+    ]
+    assert len(plan_tasks) == 1
+    cfg = plan_tasks[0].metadata.get("plan_generation") or {}
+    assert isinstance(cfg, dict)
+    assert cfg.get("mode") == "force_regenerate"
+
+
 def test_aggregate_orders_groups_by_trader_and_action() -> None:
     class _ActionType:
         value = "sell"

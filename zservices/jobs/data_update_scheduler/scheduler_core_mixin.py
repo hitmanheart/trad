@@ -638,7 +638,10 @@ class DataUpdateSchedulerCoreMixin:
                 # 默认按当天日期生成计划, 输出路径与 handler 中保持一致
                 "as_of_date": datetime.date.today().isoformat(),
                 "plan_output_root": "reports/trader_plans",
-                "plan_generation": {"mode": "generate_if_missing"},
+                # daily_workflow is a production-chain orchestrator:
+                # regenerate plans deterministically on reruns (same date) to
+                # reflect latest selection/SSOT snapshots and avoid stale no_signals.
+                "plan_generation": {"mode": "force_regenerate"},
                 # 生产主线：按 4 个 Trader 类型分别生成计划文件
                 # （候选池由 stock_selection_by_trader 约束）
                 "trader_types": [

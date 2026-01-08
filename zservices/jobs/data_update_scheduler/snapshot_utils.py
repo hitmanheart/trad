@@ -6,7 +6,11 @@ from typing import Any
 
 
 def get_runtime_dir(history_dir: str) -> Path:
-    return Path(history_dir) / ".." / ".." / "runtime_data"
+    # SSOT: runtime snapshots live under project-root `runtime_data/`.
+    # Do NOT couple runtime paths to `history_dir`, otherwise Web/UI and
+    # scheduler may observe different snapshot locations.
+    _ = history_dir
+    return Path("runtime_data")
 
 
 def write_json(path: Path, payload: Any) -> None:

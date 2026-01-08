@@ -76,9 +76,15 @@
 📡 信号导出 (约18:20)（基于计划导出 CSV，供UI/审计/离线对照）
    → 输出: runtime_data/daily_signals/
    → 计划: reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json
+   → 关键 SSOT 快照: runtime_data/stock_selection_by_trader.json / runtime_data/trader_plan_summary.json / runtime_data/trade_gate_pre_execution.json
 ```
 
 **预计总时长**: 45-50分钟（取决于数据量和网络状况）
+
+**关键约束（当前实现口径）**:
+- `as_of_date` 以本地 SSOT 可用交易日为准：当日数据尚未落盘时，选股任务会把 `as_of_date` 对齐到本地可读的最近交易日，并在 metadata/diagnostics 中记录原因（避免选股/计划产空）。
+- daily_workflow 的 Trader 计划导出默认 `force_regenerate`：同一天重复执行时覆盖生成 trading_plan 文件，避免读取到历史 `no_signals` 的陈旧产物。
+- SSOT 路径统一为项目根 `runtime_data/`；`cache/runtime_data/` 仅作为缓存镜像（便于回放/对照），Web/UI 默认读取 `runtime_data/`。
 
 #### 技术实现
 
@@ -183,14 +189,14 @@ def _trigger_dependent_tasks(self, completed_task):
 
 #### 测试验证
 
-**测试脚本**: `test_daily_workflow.py`
+**冒烟脚本**: `tools/pytest/testing/smoke_daily_workflow.py`
 
 **测试结果**:
 - ✅ 工作流创建: 1个起点任务 + 6个待触发任务
 - ✅ 任务类型枚举: 已包含关键业务类型（含 TRADER_PLAN_EXPORT）
 - ✅ DAG依赖结构: 完整的7任务依赖结构验证通过
 
-**运行命令**: `docker compose exec app python tools/pytest/testing/smoke_daily_workflow.py`
+**运行命令**: `docker compose exec -T app sh -lc "python tools/pytest/testing/smoke_daily_workflow.py"`
 
 #### 核心优势
 

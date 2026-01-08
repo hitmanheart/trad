@@ -23,6 +23,129 @@ def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
     return normalized, primary
 
 
+def _resolve_effective_as_of_date_for_local_market_data(
+    *,
+    requested_as_of_date: str,
+    universe_sample: list[str],
+    data_manager: Any,
+    trace_id: str,
+    logger: Any,
+) -> tuple[str, dict[str, Any]]:
+    """Resolve an effective as_of_date that actually exists in local SSOT.
+
+    Background:
+    - Daily workflow tasks were historically stamped with `date.today()` as_of_date.
+    - Local SSOT snapshots (daily_basic / OHLCV) may lag (e.g. intraday run).
+    - If we pass a date that has no local rows, `load_equity_market_data` returns
+      empty/None and selection degenerates to empty.
+
+    Contract:
+    - Never fabricate dates.
+    - Prefer <= requested date.
+    - Make the resolution observable via returned diagnostics.
+    """
+    req = str(requested_as_of_date or "").strip()
+    diagnostics: dict[str, Any] = {"requested_as_of_date": req}
+    if not req:
+        return req, diagnostics
+
+    def _iso_to_yyyymmdd(s: str) -> int | None:
+        t = s.replace("-", "").strip()
+        if len(t) >= 8 and t[:8].isdigit():
+            try:
+                return int(t[:8])
+            except Exception:
+                return None
+        return None
+
+    def _yyyymmdd_to_iso(n: int) -> str:
+        s = f"{n:08d}"
+        return f"{s[0:4]}-{s[4:6]}-{s[6:8]}"
+
+    req_ymd = _iso_to_yyyymmdd(req)
+    candidates: list[str] = [req]
+
+    # Prefer dates that exist in local daily_basic snapshots as the authoritative
+    # source of "latest close date" for selection (SSOT).
+    if req_ymd is not None:
+        daily_dir = (
+            Path("trad_data")
+            / "unified"
+            / "raw"
+            / "stock"
+            / "fundamental"
+            / "daily"
+        )
+        if daily_dir.exists():
+            available: list[int] = []
+            for p in daily_dir.glob("*_fundamental.csv"):
+                name = p.name
+                if len(name) < 8 or not name[:8].isdigit():
+                    continue
+                ymd = int(name[:8])
+                if ymd <= req_ymd:
+                    available.append(ymd)
+            available = sorted(set(available), reverse=True)
+            for ymd in available:
+                iso = _yyyymmdd_to_iso(ymd)
+                if iso != req:
+                    candidates.append(iso)
+        else:
+            diagnostics["daily_basic_dir_missing"] = True
+
+    def _market_data_non_empty(market_data: Any) -> bool:
+        try:
+            import pandas as pd  # local import to avoid module import side-effects
+        except Exception:
+            pd = None  # type: ignore[assignment]
+
+        if pd is not None and isinstance(market_data, pd.DataFrame):
+            return bool(not market_data.empty)
+        if isinstance(market_data, dict):
+            for v in market_data.values():
+                if pd is not None and isinstance(v, pd.DataFrame) and not v.empty:
+                    return True
+                # tolerate duck-typing if pandas is not importable (should not happen)
+                if hasattr(v, "empty") and hasattr(v, "columns"):
+                    try:
+                        if not bool(getattr(v, "empty")):
+                            return True
+                    except Exception:
+                        continue
+        return False
+
+    # Verify candidates against local market_data availability.
+    sample = [str(s) for s in (universe_sample or []) if str(s).strip()][:3]
+    if not sample:
+        diagnostics["universe_sample_empty"] = True
+        return req, diagnostics
+
+    checked: list[str] = []
+    for cand in candidates[:10]:
+        checked.append(cand)
+        try:
+            md = data_manager.load_equity_market_data(as_of_date=str(cand), universe=sample)
+        except Exception as exc:  # pragma: no cover
+            logger.warning("[%s] as_of_date=%s load_equity_market_data failed: %s", trace_id, cand, exc)
+            continue
+        if _market_data_non_empty(md):
+            eff = str(cand)
+            diagnostics["effective_as_of_date"] = eff
+            diagnostics["candidates_checked"] = checked
+            if eff != req:
+                diagnostics["resolution"] = "fallback_to_local_ssot_date"
+            else:
+                diagnostics["resolution"] = "requested_date_ok"
+            return eff, diagnostics
+
+    # If we couldn't validate any candidate, keep requested and let downstream
+    # error paths surface the issue (fail-fast, not silent).
+    diagnostics["effective_as_of_date"] = req
+    diagnostics["candidates_checked"] = checked
+    diagnostics["resolution"] = "unresolved_keep_requested"
+    return req, diagnostics
+
+
 def _extract_ranked_symbols_from_completed_tasks(
     completed_tasks: dict[Any, Any],
     workflow_id: str,
@@ -528,6 +651,29 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             task.error_message = msg
             logger.error(f"[{trace_id}] {msg}")
             return False
+
+        # Resolve as_of_date to a local-SSOT-available date to avoid producing
+        # empty selection/plans when data lags (intraday run or download failure).
+        requested_as_of_date = str(as_of_date)
+        effective_as_of_date, as_of_diag = _resolve_effective_as_of_date_for_local_market_data(
+            requested_as_of_date=requested_as_of_date,
+            universe_sample=universe,
+            data_manager=data_manager,
+            trace_id=trace_id,
+            logger=logger,
+        )
+        if effective_as_of_date and effective_as_of_date != requested_as_of_date:
+            logger.warning(
+                "[%s] as_of_date resolved: requested=%s -> effective=%s",
+                trace_id,
+                requested_as_of_date,
+                effective_as_of_date,
+            )
+        task.metadata["as_of_date_requested"] = requested_as_of_date
+        task.metadata["as_of_date_effective"] = str(effective_as_of_date)
+        task.metadata["as_of_date_resolution"] = as_of_diag
+        as_of_date = str(effective_as_of_date)
+        task.metadata["as_of_date"] = str(as_of_date)
 
         # 记录 SSOT universe 快照：后续候选预收敛/交集过滤可能把 universe 收缩为 0，
         # 此时应回退到 SSOT universe（而不是引用不存在的 base_request）。
