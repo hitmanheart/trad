@@ -51,6 +51,7 @@
   - plan_metadata.generator_id（默认：`...:tp_v2_team_pipeline`）。
   - trading_plan.orders：可执行订单集合（必须小）。
   - signals：证据字段（list），每行至少含 symbol/target_position；用于离线回放与评估，不改变执行语义。
+  - diagnostics：证据/可观测字段（不改变执行语义），当前包含 `market_env`（大盘概率输出）与 `data_freshness`（本地 OHLCV 覆盖/最新日期）。
 - 离线评估报告（TradingPlan）：`runtime_data/trading_plan_offline_eval_last.json`（+ history 目录）。
   - A 基线：cash（全程空仓）；B 基线：equal_weight（同 universe 等权）；C：index（可选，无成本口径）。
   - horizon：5/20/60（按交易日历切片；无日历则按目录日期回退）。
@@ -200,10 +201,10 @@
 ## 9) AI 角色与关键交易模块（全面盘点：设计 vs 实现 vs 是否进入生产主链路）
 
 - AI 角色注册中心（已实现/可发现）：`strategies/ai_role_registry.py`
-  - Trader（4）：Stable/Trend/Opportunistic/Explorer（注意：部分 trader 实现仍含 random/mock 路径，必须清除后才可进入“赚钱主链路”）。
+  - Trader（4）：Stable/Trend/Opportunistic/Explorer（事实：生产主链路 B3-2 仅使用 Stable/Trend/Opportunistic 的“确定性 + 本地 OHLCV”推断；部分训练/数据准备辅助方法仍存在 random/mock 占位，需在训练链路启用前清理）。
   - Analyzer：FundamentalAnalyzer / OpponentAnalyzer
   - Selector：StockSelector（生产主链路已使用）
-  - Arbitrator：StrategyArbiter / TeamDecisionCoordinator（实现存在，但当前生产主链路未接入）
+  - Arbitrator：TeamDecisionCoordinator（✅ 已进入生产主链路：`tp_v2_team_pipeline`）；StrategyArbiter（❌ 未接入生产主链路）
   - Manager：MarketEnvJudge / RiskManager（实现存在；是否进入当日 plan 生成需要在 Phase B3 明确接入）
   - Optimizer：GeneticOptimizer（偏训练/研究链路）
 
@@ -231,7 +232,7 @@
 - 代码事实：AI 角色元数据（registry）与实际实现存在漂移（需显式记录，避免脑裂调研）
   - `zcore/introspection/system_introspector.py:get_registered_ai_roles()` 依赖 `strategies/ai_role_registry.py`
     - 当前 UI（`zui/pages/system_introspection_page.py`）尚未接入该清单展示
-    - registry 中多个 `implementation_file` 指向不存在路径（见下方“漂移清单”）
+    - ✅ `implementation_file` 已全部可定位（由 `tests/unit/strategies/test_ai_role_registry_impl_files_exist.py` 回归保护）；registry 仍非 SSOT，以生产调用点为准。
 
 - 角色/模块接入矩阵（以“调用点 + 落盘 SSOT”为准；README/registry 仅作参考）
   - 说明：`✅=生产主链路`，`🟡=只读展示/证据链/实验链`，`❌=当前未接入/不可用`
@@ -241,30 +242,30 @@
 | Universe / StockPoolManager | 垃圾股过滤，形成 Universe | `trad_data/*` + `stock_basic` 等快照（本地） | `runtime_data/stock_pool_last.json` | ✅ | ✅ | 单一口径；缺字段需“跳过+可观测”，禁止产空 |
 | CandidateGeneration | 生成各 trader 的候选集合（训练/研究输入） | Universe（内存/缓存） | `runtime_data/candidate_symbols_by_trader.json`（+ shadow） | ✅ | ✅ | 候选≠订单；候选可大 |
 | FundamentalAnalysis | 基本面分析摘要（为候选预收敛/解释） | 本地基本面/行情快照 | 写入任务 metadata（`data_update_history/*`），非稳定 SSOT | 🟡 | ✅(链路中) | 目前不形成独立 SSOT 文件；如需长期复用需补落盘契约 |
-| OpponentAnalysis（对手盘验证） | 监控/验证 OpponentAnalyzer（不阻断决策） | 预测历史（若存在） | 写入任务 metadata（非稳定 SSOT） | 🟡 | 🟡/❌ | 当前实现引用 `zservices.jobs.opponent_validator_service` 但仓库内不存在该模块：该任务可能无法运行，需修复或降级为可选监控 |
+| OpponentAnalysis（对手盘验证） | 监控/验证 OpponentAnalyzer（不阻断决策） | 预测历史（若存在；通常来自 Mongo 已落盘验证记录） | 写入任务 metadata（非稳定 SSOT） | 🟡 | 🟡 | ✅ 已实现：`zservices/jobs/opponent_validator_service.py`；无 Mongo/无记录时返回 `status=skipped`（可观测），不阻断主链路 |
 | StockSelector（MoE） | 选股：trader→symbols/scores | Universe + 本地行情/基本面子集 | `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` | ✅ | ✅ | 已间接使用 `MarketEnvJudgeService`（选股链路内） |
 | TradingPlanGenerationService（tp_v2_team_pipeline） | 生成 trading_plan_*.json（团队融合→风控→订单） | 选股快照 + 离线评估证据（可缺） | `reports/trader_plans/{date}/trading_plan_*.json` | ✅ | ✅ | 默认计划=team final；禁止候选等权下单；long-only |
-| TeamDecisionCoordinator | team signals 融合器（deterministic） | 同上 | 写入 plan.diagnostics + signals evidence | ✅(经 plan 展示) | ✅ | 当前“per-trader signals”来自本地 OHLCV 派生（非 trader 类实例），属于 Phase B3-2 的可验证闭环基线 |
+| TeamDecisionCoordinator | team signals 融合器（deterministic） | 同上 | 写入 plan.diagnostics + signals evidence | ✅(经 plan 展示) | ✅ | Phase B3-2：per-trader signals 由 Stable/Trend/Opportunistic 的确定性规则（输入=本地 OHLCV）生成；Explorer 当前标记为 unsupported 并可观测 |
 | RiskManager + Planner | 风控/计划（portfolio-aware） | signals + portfolio（当前用默认 portfolio 占位） | trading_plan.orders | ✅ | ✅ | PositionSizer/SignalConverter 等更强交易语义尚未接入 team pipeline（Phase B3） |
 | SignalGeneration（导出） | 把 trading_plan_default.json 导出为 CSV 证据 | `reports/trader_plans/*/trading_plan_default.json` | `runtime_data/daily_signals/*.csv`（+ history） | ✅ | 🟡 | 仅证据导出；不再生成交易语义 |
 | TradingPlanOfflineEval | 离线评估证据（A:cash / B:equal_weight / C:index可选） | `reports/trader_plans` + 本地行情/日历 | `runtime_data/trading_plan_offline_eval_last.json`（+ history） | ✅(概览/审计) | 🟡 | 不改变交易行为；为权重/晋升提供证据 |
 | TradeGateService | 门禁事实输出（facts/preview/governed/enforce） | signals/plan + 规则版本 | `runtime_data/*trade_gate*`（facts/compare） | ✅ | 🟡 | 目前默认不改变交易行为（preview/facts-only） |
-| MarketEnvJudgeService | 市场环境概率输出 + 回滚治理 | 本地指数数据 | `runtime_data/market_env_auto_rollback_last.json`（+ history） | ✅(审批页) | 🟡 | 选股链路已用；plan 生成链路尚未接入其概率输出（Phase B3） |
-| DoubleLayerArbitrator | 双层仲裁思想的 legacy 实现 | 多组件（含外部依赖痕迹） | N/A | ❌ | ❌ | 当前主要用于测试/复现脚本；不应作为 canonical 入口 |
+| MarketEnvJudgeService | 市场环境概率输出 + 回滚治理 | 本地指数数据 | `runtime_data/market_env_auto_rollback_last.json`（+ history） | ✅(审批页) | 🟡 | ✅ 已接入为证据：计划生成会写入 `plan.diagnostics.market_env`（本地 SSOT only），但暂不参与权重/风险预算（Phase B3） |
+| DoubleLayerArbitrator | 双层仲裁思想的 legacy 实现 | N/A | N/A | ❌ | ❌ | ✅ legacy 文件/测试已删除；仅保留“思想/语义”，并迁移到 `zservices/trading/*` 的 canonical team pipeline |
 | StrategyArbiter | 交易员权重/对手盘映射（设想） | OpponentAnalyzer 输出等 | N/A | ❌ | ❌ | 仅实现文件存在，未发现生产调用点；需先做契约与映射再谈复用 |
 
 - 接入现状（代码事实，避免被 README/元数据误导）：
   - 市场环境官：已在“选股链路”中被间接使用
     - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 通过 `strategies/stock_selector_moe.create_stock_selector` 构造选择器；该选择器内部会使用 `MarketEnvJudgeService`（`zservices/market_env/market_env_judge_service.py`）参与 MoE 分配/特征。
-    - 但在“交易计划生成（TeamDecisionCoordinator → Planner/RiskManager）”链路中尚未接入 MarketEnv 的概率输出作为权重/风险预算输入（Phase B3 需补齐）。
+    - 交易计划生成链路已落盘 `plan.diagnostics.market_env`（证据口径、可回放；本地 SSOT only），但尚未把 MarketEnv 概率输出纳入权重/风险预算（Phase B3）。
   - 策略仲裁官：`StrategyArbiter` 当前仅有实现文件，未发现被生产链路调用（仅有 `strategies/strategy_arbiter.py` 自己的单例构造点）。
   - 历史：legacy 复现脚本/测试已删除（git rm），避免回归到非 canonical 入口。
   - 风控/计划：`TradingPlanGenerationService` 当前已复用 `strategies/planner.py` + `strategies/risk/risk_manager.py` 生成 orders；并通过 `TradeGateService` 输出门禁证据事实（不默认改变交易行为）。
 
-- 已识别的“角色元数据漂移”（需要在 Phase B3 收敛，否则调研会脑裂）：
-  - `strategies/ai_role_registry.py` 的内置 `implementation_file` 存在路径漂移：例如 `strategies/ai_traders/stable_trader.py`/`trend_trader.py`/`opportunistic_trader.py`/`explorer_trader.py` 在仓库中并不存在；实际文件为 `strategies/ai_traders/trader_stable.py` 等。
-  - MarketEnv 角色的元数据也存在路径漂移：registry 指向的 `zcore/market_env/market_env_judge.py` 并不存在；当前可用实现位于 `zservices/market_env/market_env_judge_service.py`（并有工厂 `zservices/market_env/market_env_factory.py`）。
-  - 处理策略（本文件先记录，后续再落地）：以“生产入口与调用点”作为 SSOT（而不是 registry/README 的叙事），并在 Phase B3 选择“修正 registry 元数据”或“提供薄 shim（仅 re-export/alias）”之一，避免继续误导。
+- 已识别的“角色元数据漂移”（已部分收敛；仍需持续校准）：
+  - ✅ `implementation_file` 路径漂移已收敛（missing_count=0，且有回归测试防回退）。
+  - 仍可能漂移：capabilities/data_requirements 与当前业务约束不完全一致（例如 NEWS/POLICY 已设为非强制、Explorer 未进入生产主链路）。
+  - SystemIntrospection 页面当前未展示 registry 清单；如要展示，必须只读 + 标注“非 SSOT”。
 
 - 关键交易模块（已实现，需纳入“最优交易流程”的骨架）：
   - 市场环境：`zservices/market_env/market_env_judge_service.py`（概率输出、风险等级、回测/验证适配器等）
@@ -319,39 +320,19 @@
 ## 12) 下一轮实施计划（本轮确认：先对齐文档→再落地；同步测试与清理）
 
 - 结论小结（本轮实施目标）：
-  - 修复对手盘监控任务的“缺模块/导入失败”断点，避免产生误导性红灯。
-  - 收敛 AI 角色 registry 元数据漂移，让 system introspection/调研不再被错误路径误导。
+  - ✅ 已完成：对手盘监控任务不再因缺模块/导入失败产生红灯（缺数据返回 skipped）。
+  - ✅ 已完成：AI 角色 registry 的 `implementation_file` 路径已对齐（有回归测试防回退）；system introspection 是否展示 registry 作为后续可选项。
   - 同步测试与安全清理，防回归到“UI 自造交易语义/监控任务异常失败”。
 
-- B3-5 修复对手盘监控链路（不阻断生产决策）：
-  - 现状证据：
-    - `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py::_execute_opponent_analysis` 引用 `zservices.jobs.opponent_validator_service`，但仓库内不存在该模块（导入失败）。
-    - `strategies/opponent_analyzer_validator.py` 存在回测验证器，但依赖 MongoDB + data_loader，且存在“可能触发非本地取数”的风险点。
-  - 目标语义（契约优先）：
-    - `OPPONENT_ANALYSIS` 属于监控任务：
-      - 允许 `status=skipped`（例如缺历史预测/缺本地行情/缺 Mongo 数据）；
-      - 必须把原因写入 `task.metadata["opponent_validation"]`（可观测，避免静默）；
-      - 不得因为“缺监控数据”而阻断 daily_workflow 的决策链路（DAG 已并行隔离）。
-    - 本地优先：监控任务不得在无显式授权下触发网络取数；缺数据应 `skipped`。
-  - 实施工作项：
-    - 新增 `zservices/jobs/opponent_validator_service.py`（补齐缺失模块）：
-      - `get_validator_service(validation_window: int) -> OpponentValidatorService`
-      - `run_weekly_validation(trace_id: str) -> dict`：优先读取本地 SSOT/Mongo（若已存在），不触网；缺口返回 `skipped`。
-    - 调整 `_execute_opponent_analysis`：导入失败/依赖缺失时写入 `skipped` 并返回 True（监控任务不制造红灯噪音）。
-    - 新增最小单测：缺数据时返回 `skipped` 且不抛异常（防回归）。
+- B3-5 对手盘监控链路（已完成，监控不阻断生产决策）：
+  - 代码位置：`zservices/jobs/opponent_validator_service.py` + `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py::_execute_opponent_analysis`
+  - 行为：优先读取 Mongo 已落盘验证记录做周度汇总；无 Mongo/无记录/依赖缺失 → `status=skipped`（写入 task.metadata，可观测），不阻断 daily_workflow
+  - 待补（可选）：增加最小单测，验证无 Mongo 时返回 skipped（防回归）
 
-- B3-6 收敛 AI 角色 registry 元数据漂移（避免内省/调研脑裂）：
-  - 现状证据：
-    - `strategies/ai_role_registry.py` 中：trader 的 `implementation_file` 指向不存在文件；`MarketEnvJudge` 指向不存在 `zcore/market_env/market_env_judge.py`。
-  - 目标语义：
-    - registry 元数据必须“可打开/可定位”；否则 SystemIntrospector 输出会误导调研与文档。
-    - registry 不作为 SSOT，但至少不应错误指向不存在文件。
-  - 实施工作项：
-    - 修正 `strategies/ai_role_registry.py` 的 `implementation_file`：
-      - Trader → `strategies/ai_traders/trader_*.py`
-      - MarketEnvJudge → `zservices/market_env/market_env_judge_service.py`（或 factory；以真实实现为准）
-    - （可选）在 Web 内省页新增“AI 角色清单”只读展示：显示 `impl_exists`、类型分布、ml/evolution 标记。
-    - 新增最小单测：确保 registry 中所有 `implementation_file` 均存在（防漂移回归）。
+- B3-6 AI 角色 registry `implementation_file` 漂移（已完成）：
+  - 已对齐：`strategies/ai_role_registry.py` 的内置角色 `implementation_file` 均可定位
+  - 回归测试：`tests/unit/strategies/test_ai_role_registry_impl_files_exist.py`
+  - 待评估（可选）：把 registry 的 capabilities/data_requirements 与“生产链路实际约束”（NEWS/POLICY 非强制等）对齐，避免误导
 
 - B3-7 测试与安全清理（防回归 + 去噪）：
   - 测试治理：

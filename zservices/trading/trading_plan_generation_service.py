@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
+import pandas as pd
+
 
 @dataclass(frozen=True)
 class TradingPlanGenerationConfig:
@@ -417,6 +419,198 @@ def _try_load_local_ohlcv(
     if df is None or getattr(df, "empty", True):
         return None
     return df
+
+
+def _as_yyyymmdd(dt: Any) -> str | None:
+    try:
+        if dt is None:
+            return None
+        if isinstance(dt, str):
+            # Accept YYYY-MM-DD or YYYYMMDD; normalize to YYYYMMDD when possible.
+            s = dt.strip()
+            if len(s) == 10 and s[4] == "-" and s[7] == "-":
+                return datetime.strptime(s, "%Y-%m-%d").strftime("%Y%m%d")
+            if len(s) == 8 and s.isdigit():
+                return s
+            return None
+        if hasattr(dt, "strftime"):
+            return dt.strftime("%Y%m%d")
+    except Exception:
+        return None
+    return None
+
+
+def _try_extract_df_max_date_yyyymmdd(df: Any) -> str | None:
+    try:
+        if df is None or getattr(df, "empty", True):
+            return None
+        idx = getattr(df, "index", None)
+        if idx is not None and hasattr(idx, "max"):
+            mx = idx.max()
+            return _as_yyyymmdd(mx)
+        # Fallback to common date columns
+        for col in ("date", "trade_date"):
+            if hasattr(df, "__contains__") and col in df:
+                s = df[col]
+                if hasattr(s, "max"):
+                    return _as_yyyymmdd(s.max())
+    except Exception:
+        return None
+    return None
+
+
+def _compute_local_ohlcv_freshness(
+    *,
+    data_manager: Any | None,
+    symbols: list[str],
+    as_of_date: str,
+    lookback_days: int,
+) -> dict[str, Any]:
+    """Compute observable local OHLCV freshness evidence (local SSOT only)."""
+    out: dict[str, Any] = {
+        "as_of_date": str(as_of_date),
+        "lookback_days": int(lookback_days),
+        "symbol_count": int(len(symbols)),
+    }
+    if data_manager is None:
+        out["status"] = "skipped"
+        out["reason"] = "data_manager_missing"
+        return out
+
+    syms = _dedup_keep_order([str(s) for s in (symbols or []) if str(s)])
+    if not syms:
+        out["status"] = "skipped"
+        out["reason"] = "no_symbols"
+        return out
+
+    start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
+    out["start_date"] = str(start_date)
+
+    max_dates: dict[str, str] = {}
+    missing: list[str] = []
+    for sym in syms:
+        df = _try_load_local_ohlcv(
+            data_manager=data_manager,
+            symbol=str(sym),
+            start_date=str(start_date),
+            end_date=str(as_of_date),
+        )
+        mx = _try_extract_df_max_date_yyyymmdd(df)
+        if mx is None:
+            missing.append(str(sym))
+        else:
+            max_dates[str(sym)] = str(mx)
+
+    out["status"] = "success"
+    out["max_date_by_symbol"] = dict(max_dates)
+    out["missing_symbols"] = list(missing)
+    out["missing_count"] = int(len(missing))
+
+    try:
+        out["max_date_global"] = max(max_dates.values()) if max_dates else None
+    except Exception:
+        out["max_date_global"] = None
+    return out
+
+
+def _try_get_market_env_evidence(
+    *,
+    as_of_date: str,
+    index_symbol: str = "000001.SH",
+    lookback_days: int = 120,
+) -> dict[str, Any]:
+    """Get MarketEnvJudge evidence using local index SSOT only (facts/evidence only)."""
+    out: dict[str, Any] = {
+        "status": "skipped",
+        "as_of_date": str(as_of_date),
+        "index_symbol": str(index_symbol),
+        "lookback_days": int(lookback_days),
+    }
+    try:
+        data_manager = get_unified_data_manager()
+    except Exception as exc:
+        out["reason"] = f"data_manager_load_error: {exc}"
+        return out
+
+    start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
+    out["start_date"] = str(start_date)
+
+    try:
+        idx = data_manager.load_index_data(
+            str(index_symbol),
+            start_date=str(start_date),
+            end_date=str(as_of_date),
+            with_indicators=False,
+        )
+    except Exception as exc:
+        out["reason"] = f"load_index_data_error: {exc}"
+        return out
+
+    if idx is None or getattr(idx, "empty", True):
+        out["reason"] = "index_data_missing"
+        return out
+
+    # Contract expects trade_date; UnifiedDataManager provides `date` as Timestamp.
+    try:
+        df = idx.copy()
+        if "trade_date" not in df.columns:
+            if "date" in df.columns:
+                df["trade_date"] = pd.to_datetime(df["date"]).dt.strftime("%Y%m%d")
+            else:
+                mx = _try_extract_df_max_date_yyyymmdd(df)
+                if mx is not None:
+                    df["trade_date"] = str(mx)
+        # Ensure minimal required columns exist.
+        required = ["trade_date", "close", "open", "high", "low", "volume"]
+        if any(c not in df.columns for c in required):
+            out["reason"] = f"index_data_missing_columns:{[c for c in required if c not in df.columns]}"
+            return out
+    except Exception as exc:
+        out["reason"] = f"index_data_prepare_error: {exc}"
+        return out
+
+    try:
+        from zservices.market_env.market_env_judge_service import (
+            MarketEnvJudgeService,
+            ServiceConfig,
+        )
+
+        svc = MarketEnvJudgeService(config=ServiceConfig())
+        state = svc.judge_market_state(index_data=df)
+        risk_level = None
+        try:
+            risk_level = svc._assess_risk_level(state)  # noqa: SLF001
+        except Exception:
+            risk_level = None
+
+        prob = {}
+        try:
+            for env, p in (state.probability_distribution or {}).items():
+                key = getattr(env, "value", None) or str(env)
+                prob[str(key)] = float(p)
+        except Exception:
+            prob = {}
+
+        out = {
+            "status": "success",
+            "as_of_date": str(as_of_date),
+            "index_symbol": str(index_symbol),
+            "start_date": str(start_date),
+            "end_date": str(as_of_date),
+            "environment": getattr(state.environment, "value", str(state.environment)),
+            "confidence": float(state.confidence),
+            "probability_distribution": prob,
+            "volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
+            "trend_direction": getattr(state.trend_direction, "value", str(state.trend_direction)),
+            "trend_strength": float(state.trend_strength),
+            "model_version": getattr(state, "model_version", None),
+            "processing_time_ms": getattr(state, "processing_time_ms", None),
+            "risk_level": risk_level,
+        }
+        return out
+    except Exception as exc:
+        out["reason"] = f"market_env_judge_error: {exc}"
+        return out
 
 
 def _normalize_trader_prediction(pred: Any) -> dict[str, Any]:
@@ -1046,6 +1240,13 @@ def generate_trading_plan_for_date(
     # 生成计划的对象集合：若提供 trader_types，则逐一输出；否则输出 default。
     targets: list[str | None] = trader_types if trader_types else [None]
 
+    # Evidence computed once per date (local SSOT only); reused across artifacts.
+    market_env_evidence = _try_get_market_env_evidence(as_of_date=str(as_of_date))
+    try:
+        dm_for_fresh = get_unified_data_manager()
+    except Exception:
+        dm_for_fresh = None
+
     for tr_type in targets:
         payload: dict[str, Any] = {}
         symbols_for_orders: list[str] = []
@@ -1193,6 +1394,44 @@ def generate_trading_plan_for_date(
         if trade_gate is not None and plan_diagnostics is not None:
             plan_diagnostics = dict(plan_diagnostics)
             plan_diagnostics["trade_gate"] = dict(trade_gate)
+
+        # Evidence: MarketEnvJudge output (local SSOT only). Does not change execution.
+        if plan_diagnostics is None:
+            plan_diagnostics = {}
+        try:
+            plan_diagnostics = dict(plan_diagnostics)
+            plan_diagnostics["market_env"] = dict(market_env_evidence or {})
+        except Exception as exc:
+            plan_diagnostics["market_env"] = {
+                "status": "skipped",
+                "reason": f"market_env_evidence_error: {exc}",
+                "as_of_date": str(as_of_date),
+            }
+
+        # Evidence: local OHLCV freshness for order symbols (local SSOT only).
+        order_symbols: list[str] = []
+        try:
+            orders = (trading_plan or {}).get("orders") or []
+            if isinstance(orders, list):
+                order_symbols = _dedup_keep_order(
+                    [str(o.get("symbol") or "") for o in orders if isinstance(o, dict) and str(o.get("symbol") or "")]
+                )
+        except Exception:
+            order_symbols = []
+        try:
+            plan_diagnostics["data_freshness"] = _compute_local_ohlcv_freshness(
+                data_manager=dm_for_fresh,
+                symbols=order_symbols,
+                as_of_date=str(as_of_date),
+                lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+            )
+        except Exception as exc:
+            plan_diagnostics["data_freshness"] = {
+                "status": "skipped",
+                "reason": f"data_freshness_error: {exc}",
+                "as_of_date": str(as_of_date),
+                "symbol_count": int(len(order_symbols)),
+            }
 
         full_plan = {
             "plan_metadata": {
