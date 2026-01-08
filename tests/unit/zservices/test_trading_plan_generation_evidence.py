@@ -92,6 +92,7 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
 
     diag = payload.get("diagnostics") or {}
     assert "market_env" in diag
+    assert "market_env_trader_suggestion" in diag
     assert "data_freshness" in diag
     assert (diag.get("market_env") or {}).get("suggested_cap_factor") is not None
 

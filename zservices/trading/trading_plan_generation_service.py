@@ -648,6 +648,132 @@ def _merge_cap_factor(*, base: float, extra: float) -> float:
     return float(min(b, x))
 
 
+def _map_system_trader_to_market_trader_type(trader: str) -> Any | None:
+    """Map system trader names (stable/trend/opportunistic/explorer) to MarketEnv TraderType.
+
+    This is used for evidence-only suggestions; mapping is intentionally conservative and
+    MUST be treated as provisional (recorded in diagnostics).
+    """
+    t = str(trader or "").strip().lower()
+    try:
+        from share.types.market_environment_types import TraderType
+    except Exception:
+        return None
+
+    mapping = {
+        "trend": TraderType.TREND_FOLLOWER,
+        "stable": TraderType.SWING,
+        "opportunistic": TraderType.MOMENTUM,
+        "explorer": TraderType.SCALPER,
+    }
+    return mapping.get(t)
+
+
+def _try_get_market_env_trader_suggestions(
+    *,
+    as_of_date: str,
+    traders: list[str],
+    index_symbol: str = "000001.SH",
+    lookback_days: int = 120,
+) -> dict[str, Any]:
+    """Evidence-only: suggest per-trader adaptation/position based on MarketEnv.
+
+    Local SSOT only; never blocks; returns status=skipped on any dependency issues.
+    """
+    out: dict[str, Any] = {
+        "status": "skipped",
+        "as_of_date": str(as_of_date),
+        "index_symbol": str(index_symbol),
+        "lookback_days": int(lookback_days),
+        "mapping_version": "v0_provisional",
+    }
+    try:
+        dm = get_unified_data_manager()
+    except Exception as exc:
+        out["reason"] = f"data_manager_load_error: {exc}"
+        return out
+
+    start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
+    out["start_date"] = str(start_date)
+
+    try:
+        idx = dm.load_index_data(
+            str(index_symbol),
+            start_date=str(start_date),
+            end_date=str(as_of_date),
+            with_indicators=False,
+        )
+    except Exception as exc:
+        out["reason"] = f"load_index_data_error: {exc}"
+        return out
+
+    if idx is None or getattr(idx, "empty", True):
+        out["reason"] = "index_data_missing"
+        return out
+
+    # Prepare minimal columns for MarketEnv contracts.
+    try:
+        df = idx.copy()
+        if "trade_date" not in df.columns and "date" in df.columns:
+            df["trade_date"] = pd.to_datetime(df["date"]).dt.strftime("%Y%m%d")
+        required = ["trade_date", "close", "open", "high", "low", "volume"]
+        missing = [c for c in required if c not in df.columns]
+        if missing:
+            out["reason"] = f"index_data_missing_columns:{missing}"
+            return out
+    except Exception as exc:
+        out["reason"] = f"index_data_prepare_error: {exc}"
+        return out
+
+    try:
+        from zservices.market_env.market_env_judge_service import (
+            MarketEnvJudgeService,
+            ServiceConfig,
+        )
+    except Exception as exc:
+        out["reason"] = f"market_env_import_error: {exc}"
+        return out
+
+    try:
+        svc = MarketEnvJudgeService(config=ServiceConfig())
+        state = svc.judge_market_state(index_data=df)
+    except Exception as exc:
+        out["reason"] = f"market_env_judge_error: {exc}"
+        return out
+
+    suggestions: dict[str, Any] = {}
+    mapping_diag: dict[str, Any] = {}
+    for tr in _dedup_keep_order([str(t) for t in traders if str(t)]):
+        mt = _map_system_trader_to_market_trader_type(tr)
+        if mt is None:
+            mapping_diag[str(tr)] = {"status": "skipped", "reason": "mapping_missing"}
+            continue
+        try:
+            adap = svc.get_trader_environment_score(trader_type=mt, market_state=state)
+            suggestions[str(tr)] = {
+                "market_trader_type": getattr(mt, "value", str(mt)),
+                "environment": getattr(adap.environment, "value", str(adap.environment)),
+                "adaptation_score": float(adap.adaptation_score),
+                "performance_expectation": float(adap.performance_expectation),
+                "risk_level": str(adap.risk_level),
+                "recommended_position_size": float(adap.recommended_position_size),
+            }
+            mapping_diag[str(tr)] = {"status": "success"}
+        except Exception as exc:
+            mapping_diag[str(tr)] = {"status": "skipped", "reason": f"score_error: {exc}"}
+
+    out["status"] = "success"
+    out["market_env"] = {
+        "environment": getattr(state.environment, "value", str(state.environment)),
+        "confidence": float(state.confidence),
+        "risk_level": (lambda: (svc._assess_risk_level(state)))() if hasattr(svc, "_assess_risk_level") else None,  # noqa: SLF001
+    }
+    out["suggestions"] = suggestions
+    out["mapping"] = mapping_diag
+    out["trader_count"] = int(len(traders or []))
+    return out
+
+
 def _normalize_trader_prediction(pred: Any) -> dict[str, Any]:
     # Normalized output contract:
     # - action: "buy"|"sell"|"hold"
@@ -1281,6 +1407,10 @@ def generate_trading_plan_for_date(
     if isinstance(market_env_evidence, dict):
         market_env_evidence = dict(market_env_evidence)
         market_env_evidence["suggested_cap_factor"] = float(market_env_cap_factor)
+    market_env_trader_suggestions = _try_get_market_env_trader_suggestions(
+        as_of_date=str(as_of_date),
+        traders=["stable", "trend", "opportunistic", "explorer"],
+    )
     try:
         dm_for_fresh = get_unified_data_manager()
     except Exception:
@@ -1440,10 +1570,18 @@ def generate_trading_plan_for_date(
         try:
             plan_diagnostics = dict(plan_diagnostics)
             plan_diagnostics["market_env"] = dict(market_env_evidence or {})
+            plan_diagnostics["market_env_trader_suggestion"] = dict(
+                market_env_trader_suggestions or {}
+            )
         except Exception as exc:
             plan_diagnostics["market_env"] = {
                 "status": "skipped",
                 "reason": f"market_env_evidence_error: {exc}",
+                "as_of_date": str(as_of_date),
+            }
+            plan_diagnostics["market_env_trader_suggestion"] = {
+                "status": "skipped",
+                "reason": f"market_env_trader_suggestion_error: {exc}",
                 "as_of_date": str(as_of_date),
             }
 

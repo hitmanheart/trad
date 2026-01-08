@@ -257,7 +257,7 @@
 - 接入现状（代码事实，避免被 README/元数据误导）：
   - 市场环境官：已在“选股链路”中被间接使用
     - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 通过 `strategies/stock_selector_moe.create_stock_selector` 构造选择器；该选择器内部会使用 `MarketEnvJudgeService`（`zservices/market_env/market_env_judge_service.py`）参与 MoE 分配/特征。
-    - 交易计划生成链路已落盘 `plan.diagnostics.market_env`（证据口径、可回放；本地 SSOT only）；并基于其 `suggested_cap_factor` 生成 governed artifacts（不覆盖默认产物）；尚未把 MarketEnv 纳入 trader 权重（Phase B3）。
+    - 交易计划生成链路已落盘 `plan.diagnostics.market_env`（证据口径、可回放；本地 SSOT only）；并基于其 `suggested_cap_factor` 生成 governed artifacts（不覆盖默认产物）；尚未把 MarketEnv 建议真正纳入 trader 权重（当前仅 shadow/diagnostics + governed artifacts）。
   - 策略仲裁官：`StrategyArbiter` 当前仅有实现文件，未发现被生产链路调用（仅有 `strategies/strategy_arbiter.py` 自己的单例构造点）。
   - 历史：legacy 复现脚本/测试已删除（git rm），避免回归到非 canonical 入口。
   - 风控/计划：`TradingPlanGenerationService` 当前已复用 `strategies/planner.py` + `strategies/risk/risk_manager.py` 生成 orders；并通过 `TradeGateService` 输出门禁证据事实（不默认改变交易行为）。
@@ -379,3 +379,5 @@
     - `trade_gate` 字段存在且 `gate_version_id=gate_v0`；
     - `plan_metadata.generator_id` 为 `...:tp_v2_team_pipeline`；
     - long-only + CandidatePool != orders 不回归。
+
+- 补充：交易计划 `diagnostics` 新增 `market_env_trader_suggestion`（shadow only）。
