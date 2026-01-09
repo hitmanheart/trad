@@ -9,7 +9,10 @@
   - ✅ 已落地：per-trader 计划会携带选股快照路径，并可从快照派生 `signals` evidence，避免 offline eval `empty_universe`。
   - ✅ 已落地：`TRADING_PLAN_OFFLINE_EVAL` 读取 `runtime_data/trading_plan_offline_eval_last.json`（SSOT）并把事实摘要写入 `runtime_data/evolution_monitor_history.json`（不改变交易行为）。
   - ✅ 已落地：交易日历更新改为 weekly（补未来窗口），并覆盖写入 `trad_data/unified/trading_calendar.csv`。
-  - 🟡 待推进：把 Planner/SignalConverter/PositionSizer/RiskManager 等“真实交易语义”完整接入 canonical team pipeline（见文末 Phase B3）。
+  - ✅ 已落地：ExplorerTrader 生产化（纯本地 OHLCV + 确定性），不再依赖随机/模拟/RL 训练占位；已进入 team pipeline，可产出 0-3 单信号/订单。
+  - ✅ 已落地：计划生成会基于 `account_config`（如 Web 持仓输入）构建 portfolio 口径；并为订单附加 `executable`（按 100 股一手取整的可执行数量注释，facts-only，不改变交易行为）。
+  - ✅ 已落地：周度离线评估 horizons 强约束至少包含 `5/20/60`，避免“只跑 5 日导致权重证据缺失”的空评估问题。
+  - 🟡 待评估：PositionSizer 的“组合优化”目前仍含假设协方差/波动率（非本地 SSOT）；暂不接入生产交易语义，后续需先做本地化与 shadow 证据闭环再晋升（见 Phase B3）。
 
 - NOTE (2026-01-09): `TRADING_PLAN_OFFLINE_EVAL` now reads `runtime_data/trading_plan_offline_eval_last.json` (SSOT) and records a facts-only summary into `runtime_data/evolution_monitor_history.json` (via `evolution_monitor.record_generation_performance`). This is monitoring-only and does not change trading behavior.
 - NOTE (2026-01-09): Per-trader plan inputs now always carry `candidate_pool.stock_selection_snapshot_paths` when available (even if candidate preview is empty). Per-trader trading plans attempt to derive `signals` evidence from the snapshot (SSOT) to avoid offline eval `empty_universe`.

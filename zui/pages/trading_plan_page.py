@@ -523,7 +523,7 @@ class TradingPlanPage(ZBasePage):
                 generate_trading_plan_for_date(
                     as_of_date=as_of_date,
                     trader_types=None,
-                    account_config=None,
+                    account_config=portfolio,
                     output_dir=str(out_dir),
                     plan_inputs=plan_inputs,
                     prefer_governed_output=False,
@@ -552,7 +552,7 @@ class TradingPlanPage(ZBasePage):
                 st.session_state.current_plan = view_plan
 
                 st.success("✅ 已生成并写入落盘计划(trading_plan_default.json)")
-                st.caption("说明: 本页当前仅触发/展示 production 落盘计划; 持仓输入仅用于页面展示, 不参与计划生成语义。")
+                st.caption("说明: 本页触发/展示 production 落盘计划；持仓输入会作为 account_config 参与“仓位变化/可执行数量注释”的口径计算（仍严格只用本地数据，不触网）。")
                 st.markdown("---")
                 self._render_plan(view_plan)
 
@@ -878,9 +878,17 @@ class TradingPlanPage(ZBasePage):
             with col2:
                 value = order.get("value", 0)
                 st.markdown(f"`¥{value:,.0f}`")
+                ex = order.get("executable")
+                if isinstance(ex, dict) and ex.get("status") == "success":
+                    try:
+                        qty = int(ex.get("quantity") or 0)
+                    except Exception:
+                        qty = 0
+                    if qty > 0:
+                        st.caption(f"{qty}股")
 
-            # 详细信息(可展开)
-            with st.expander("查看详情", expanded=False):
+        # 详细信息(可展开)
+        with st.expander("查看详情", expanded=False):
                 col1, col2 = st.columns(2)
 
                 with col1:

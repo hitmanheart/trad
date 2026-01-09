@@ -200,17 +200,12 @@ class TradingEnv(gym.Env):
             "volume": f"{primary_stock}_volume",
         }
 
-        # 添加基础列
+        # 添加基础列（强约束：不得为 OHLCV 造假；缺列必须 fail-fast）
         for standard_col, prefixed_col in basic_mappings.items():
             if prefixed_col in data.columns:
                 standard_data[standard_col] = data[prefixed_col]
             else:
-                logger.warning(f"缺少列 {prefixed_col}，使用默认值")
-                # 为缺失的列提供默认值
-                if standard_col == "volume":
-                    standard_data[standard_col] = 1000000  # 默认成交量
-                else:
-                    standard_data[standard_col] = 100.0  # 默认价格
+                raise ValueError(f"missing_required_column:{prefixed_col}")
 
         # 计算技术指标
         standard_data = self._calculate_technical_indicators_for_env(standard_data)

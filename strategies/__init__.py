@@ -30,7 +30,7 @@ _module_mapping = {
     "RLAgent": "ai_traders.base_agent",
     "UnifiedTrainingEvaluator": "ai_traders.unified_training_evaluator",
     "BaseTrader": "base_trader",
-    "ExplorerTrader": "trader_explorer",
+    "ExplorerTrader": "ai_traders.trader_explorer",
     "MarketEnvJudge": "market_env_judge",
     "ParameterOptimizer": "evolutionary_optimizer",
     "AdaptiveThresholdSystem": "adaptive_threshold_system",

@@ -443,6 +443,288 @@ def _try_load_local_ohlcv(
     return df
 
 
+def _try_get_last_close_price(
+    *,
+    data_manager: Any | None,
+    symbol: str,
+    as_of_date: str,
+    lookback_days: int = 30,
+) -> float | None:
+    """Best-effort last close price for a symbol at/within lookback window.
+
+    Contract:
+    - local SSOT only (UnifiedDataManager)
+    - deterministic
+    """
+    if data_manager is None:
+        return None
+    try:
+        start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
+        df = _try_load_local_ohlcv(
+            data_manager=data_manager,
+            symbol=str(symbol),
+            start_date=str(start_date),
+            end_date=str(as_of_date),
+        )
+        if df is None or getattr(df, "empty", True):
+            return None
+        if "close" in df.columns:
+            try:
+                v = df["close"].iloc[-1]
+                p = float(v)
+                return p if p > 0 else None
+            except Exception:
+                return None
+    except Exception:
+        return None
+    return None
+
+
+def _build_portfolio_for_planner(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    as_of_date: str,
+    account_config: Any | None,
+) -> tuple[dict[str, Any], dict[str, float], dict[str, Any]]:
+    """Build a planner-friendly portfolio snapshot.
+
+    Returns:
+    - portfolio_for_planner: {cash,total_value,positions(weights)}
+    - shares_by_symbol: raw share quantities (if provided), used for executable order annotation
+    - diagnostics: facts-only
+    """
+    diag: dict[str, Any] = {"source": "default_empty"}
+    total_value = float(cfg.total_value_default)
+    cash = float(cfg.total_value_default)
+    shares_by_symbol: dict[str, float] = {}
+    cost_by_symbol: dict[str, float] = {}
+
+    if isinstance(account_config, dict):
+        diag["source"] = "account_config"
+        try:
+            total_value = float(account_config.get("total_value", total_value) or total_value)
+        except Exception:
+            total_value = float(cfg.total_value_default)
+        try:
+            cash = float(
+                account_config.get("available_cash", account_config.get("cash", cash)) or cash
+            )
+        except Exception:
+            cash = float(cfg.total_value_default)
+
+        pos = account_config.get("positions")
+        if isinstance(pos, dict):
+            for sym, row in pos.items():
+                if not sym:
+                    continue
+                if isinstance(row, dict):
+                    if "shares" in row:
+                        try:
+                            shares_by_symbol[str(sym)] = float(row.get("shares") or 0.0)
+                        except Exception:
+                            shares_by_symbol[str(sym)] = 0.0
+                    if "cost_price" in row:
+                        try:
+                            cost_by_symbol[str(sym)] = float(row.get("cost_price") or 0.0)
+                        except Exception:
+                            pass
+                elif isinstance(row, (int, float)):
+                    # Backward-compatible: if someone passes a float here, treat it as share count.
+                    shares_by_symbol[str(sym)] = float(row)
+
+    # Convert shares -> weights using local prices when possible (fallback to cost_price).
+    positions: dict[str, float] = {}
+    prices: dict[str, float] = {}
+    try:
+        dm = get_unified_data_manager()
+        dm_reason = "ok"
+    except Exception as exc:
+        dm = None
+        dm_reason = f"data_manager_load_error: {exc}"
+    diag["data_manager"] = {"reason": dm_reason}
+
+    for sym, shares in shares_by_symbol.items():
+        try:
+            qty = float(shares or 0.0)
+        except Exception:
+            qty = 0.0
+        if qty <= 0.0:
+            continue
+        price = _try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
+        if price is None or price <= 0.0:
+            price = float(cost_by_symbol.get(sym, 0.0) or 0.0)
+        if price <= 0.0:
+            continue
+        prices[str(sym)] = float(price)
+        mv = float(qty) * float(price)
+        if total_value > 0.0:
+            positions[str(sym)] = float(mv) / float(total_value)
+
+    portfolio_for_planner = {
+        "cash": float(cash),
+        "total_value": float(total_value),
+        "positions": dict(positions),
+        # facts-only: last close snapshot used for sizing/annotation
+        "market_data": {sym: {"last_price": float(p), "close": float(p)} for sym, p in prices.items()},
+    }
+    diag["positions_symbol_count"] = int(len(positions))
+    return portfolio_for_planner, shares_by_symbol, diag
+
+
+def _annotate_orders_with_executable_quantities(
+    *,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    portfolio: dict[str, Any],
+    shares_by_symbol: dict[str, float],
+    signals: dict[str, dict[str, Any]],
+    orders: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Annotate planner orders with A-share executable quantity (100-share lot).
+
+    This is facts/evidence only: it does not change order selection; it helps humans execute.
+    """
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "reason": "",
+        "lot_size": 100,
+        "order_count": int(len(orders or [])),
+    }
+    if not orders:
+        diag["reason"] = "no_orders"
+        return diag
+
+    try:
+        from datetime import date as _date, timedelta as _timedelta
+
+        from zcore.execution.paper_trading import PaperTradingPortfolio
+        from zcore.signal_to_order import SignalConverter
+        from zinfra.persistence.structures import Signal
+    except Exception as exc:
+        diag["reason"] = f"import_error: {exc}"
+        return diag
+
+    try:
+        dm = get_unified_data_manager()
+        dm_reason = "ok"
+    except Exception as exc:
+        dm = None
+        dm_reason = f"data_manager_load_error: {exc}"
+    diag["data_manager"] = {"reason": dm_reason}
+    if dm is None:
+        diag["reason"] = "data_manager_missing"
+        return diag
+
+    # Build latest market snapshot for symbols we may trade.
+    syms: list[str] = _dedup_keep_order(
+        [str(s) for s in list((signals or {}).keys()) + list((shares_by_symbol or {}).keys()) if str(s)]
+    )
+    latest_market_data: dict[str, dict[str, Any]] = {}
+    missing_price: list[str] = []
+    for sym in syms:
+        p = _try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
+        if p is None or p <= 0.0:
+            missing_price.append(str(sym))
+            continue
+        latest_market_data[str(sym)] = {"last_price": float(p), "close": float(p)}
+    diag["missing_price_count"] = int(len(missing_price))
+
+    # Portfolio adapter: shares-based holdings, used for sell/buy difference.
+    pt = PaperTradingPortfolio(initial_capital=float(portfolio.get("total_value", cfg.total_value_default) or cfg.total_value_default))
+    try:
+        pt.set_cash(float(portfolio.get("cash", cfg.total_value_default) or cfg.total_value_default))
+    except Exception:
+        pass
+    try:
+        as_of = _date.fromisoformat(str(as_of_date))
+    except Exception:
+        as_of = _date.today()
+    for sym, shares in (shares_by_symbol or {}).items():
+        try:
+            qty = float(shares or 0.0)
+        except Exception:
+            qty = 0.0
+        if qty <= 0.0:
+            continue
+        price = None
+        md = latest_market_data.get(str(sym))
+        if isinstance(md, dict):
+            try:
+                price = float(md.get("last_price") or 0.0)
+            except Exception:
+                price = None
+        if not price or price <= 0.0:
+            continue
+        # purchase_date 设为 as_of-1，确保“可卖”，避免 T+1 规则在计划阶段误伤。
+        try:
+            pt.add_position_lot(str(sym), float(qty), float(price), as_of - _timedelta(days=1))
+        except Exception:
+            continue
+
+    # Convert signals -> executable orders (lot-sized).
+    sig_objs: list[Signal] = []
+    for sym, sig in (signals or {}).items():
+        try:
+            w = float((sig or {}).get("target_position") or 0.0)
+        except Exception:
+            w = 0.0
+        if w < 0.0:
+            # Long-only safety: never feed negative into converter.
+            continue
+        sig_objs.append(Signal(symbol=str(sym), target_position=float(w), signal_source="tp_v2_team_pipeline"))
+
+    if not sig_objs:
+        diag["reason"] = "no_signals_for_converter"
+        return diag
+
+    converter = SignalConverter(min_trade_value=200.0)
+    reqs = converter.convert(sig_objs, pt, latest_market_data)
+    by_symbol: dict[str, dict[str, Any]] = {}
+    for r in reqs:
+        try:
+            sym = str(getattr(r, "asset_id", "") or "")
+            side = getattr(r, "side", None)
+            qty = int(getattr(r, "quantity", 0) or 0)
+            if not sym or qty <= 0:
+                continue
+            side_v = getattr(side, "value", None) or str(side)
+            by_symbol[sym] = {"side": str(side_v), "quantity": int(qty)}
+        except Exception:
+            continue
+
+    annotated = 0
+    for o in orders:
+        if not isinstance(o, dict):
+            continue
+        sym = str(o.get("symbol") or "")
+        if not sym:
+            continue
+        info = by_symbol.get(sym)
+        if info is None:
+            o.setdefault("executable", {"status": "skipped", "reason": "below_lot_or_missing_price"})
+            continue
+        price = None
+        md = latest_market_data.get(sym)
+        if isinstance(md, dict):
+            try:
+                price = float(md.get("last_price") or 0.0)
+            except Exception:
+                price = None
+        o["executable"] = {
+            "status": "success",
+            "side": str(info.get("side") or ""),
+            "quantity": int(info.get("quantity") or 0),
+            "price": float(price) if price else None,
+            "estimated_value": float(info.get("quantity") or 0) * float(price or 0.0) if price else None,
+            "lot_size": 100,
+        }
+        annotated += 1
+
+    diag["status"] = "success"
+    diag["annotated_order_count"] = int(annotated)
+    return diag
+
+
 def _as_yyyymmdd(dt: Any) -> str | None:
     try:
         if dt is None:
@@ -868,6 +1150,11 @@ def _create_trader_instance(*, trader_type: str) -> Any | None:
 
         # NEWS/POLICY is non-mandatory in current business constraints.
         return StableTrader({"enable_news_policy_features": False})
+    if t == "explorer":
+        from strategies.ai_traders.trader_explorer import ExplorerTrader
+
+        # Phase B3-2: explorer must be deterministic + local OHLCV only.
+        return ExplorerTrader({"position_size": 0.15})
     return None
 
 
@@ -1418,7 +1705,11 @@ def generate_trading_plan_for_date(
     cfg = config or TradingPlanGenerationConfig()
 
     # account_config 暂作为占位输入：当前阶段以可验证闭环为主，避免引入不确定依赖。
-    _ = account_config
+    portfolio_for_planner, shares_by_symbol, portfolio_diag = _build_portfolio_for_planner(
+        cfg=cfg,
+        as_of_date=str(as_of_date),
+        account_config=account_config,
+    )
 
     # 生成计划的对象集合：若提供 trader_types，则逐一输出；否则输出 default。
     targets: list[str | None] = trader_types if trader_types else [None]
@@ -1469,11 +1760,7 @@ def generate_trading_plan_for_date(
             if isinstance(gov, dict) and gov:
                 governance = dict(gov)
 
-        portfolio = {
-            "cash": float(cfg.total_value_default),
-            "total_value": float(cfg.total_value_default),
-            "positions": {},
-        }
+        portfolio = dict(portfolio_for_planner)
 
         from strategies.planner import Planner
         from strategies.risk.risk_manager import RiskManager
@@ -1570,6 +1857,32 @@ def generate_trading_plan_for_date(
                     enable_position_optimization=False,
                 )
                 trading_plan = planner.generate_plan(signals, portfolio)
+
+        # Evidence: portfolio snapshot used for planning (facts-only).
+        if plan_diagnostics is None:
+            plan_diagnostics = {}
+        if isinstance(plan_diagnostics, dict) and "portfolio" not in plan_diagnostics:
+            plan_diagnostics["portfolio"] = dict(portfolio_diag)
+
+        # Evidence: annotate human-executable quantities (A-share 100-share lots) for orders.
+        try:
+            if isinstance(trading_plan, dict):
+                orders0 = trading_plan.get("orders") or []
+                if isinstance(orders0, list):
+                    exec_diag = _annotate_orders_with_executable_quantities(
+                        as_of_date=str(as_of_date),
+                        cfg=cfg,
+                        portfolio=portfolio,
+                        shares_by_symbol=dict(shares_by_symbol),
+                        signals=dict(signals or {}),
+                        orders=orders0,
+                    )
+                    plan_diagnostics["executable_orders"] = exec_diag
+        except Exception as exc:
+            plan_diagnostics["executable_orders"] = {
+                "status": "skipped",
+                "reason": f"executable_annotation_error: {exc}",
+            }
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
 

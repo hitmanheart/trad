@@ -584,7 +584,19 @@ class DataUpdateSchedulerTrainingMixin:
                 generate_trading_plan_offline_evaluation_report,
             )
 
-            horizons = task.metadata.get("horizons") or [5, 20, 60]
+            # 强约束：离线评估必须至少包含 5/20/60 三档窗口，避免“只跑 5 日”
+            # 导致 team pipeline 的权重证据（默认优先 horizon=60）永远缺失。
+            raw_h = task.metadata.get("horizons")
+            horizons_set: set[int] = {5, 20, 60}
+            if isinstance(raw_h, list):
+                for x in raw_h:
+                    try:
+                        xx = int(x)
+                    except Exception:
+                        continue
+                    if xx > 0:
+                        horizons_set.add(xx)
+            horizons = sorted(horizons_set)
             trader_types = task.metadata.get("trader_types")
             report = generate_trading_plan_offline_evaluation_report(
                 horizons=[int(x) for x in horizons],
@@ -602,6 +614,7 @@ class DataUpdateSchedulerTrainingMixin:
                 "output_path": str(OUT_LAST).replace("\\", "/"),
                 "generated_at": report.get("generated_at"),
                 "window_end": report.get("window_end"),
+                "horizons": horizons,
                 "summary": str(report.get("summary") or ""),
                 "evolution_monitor": evo_diag,
             }

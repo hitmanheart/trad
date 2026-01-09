@@ -1,253 +1,186 @@
+#!/usr/bin/env python3
+"""
+文件路径：strategies/ai_traders/trader_explorer.py
+文件名：trader_explorer.py
+主要功能/职责：ExplorerTrader（探索型交易员）的生产化最小实现：
+- 严格本地化：只消费传入的本地 OHLCV（DataFrame），不触网取数；
+- 严格确定性：同输入必须产出同输出；
+- A 股 long-only：只返回 buy/hold（不产生做空语义）。
+
+说明（重要）：
+- RL/MoE 的训练/晋升属于独立阶段；在 Phase B3-2 里 ExplorerTrader 先提供一个可回放的
+  确定性“异常/机会”信号生成器，用于让团队式主链路端到端可运行、可评估、可演进；
+- 若未来要引入 RL，必须先完成“纯本地数据闭环 + shadow 对照证据”，再考虑生产消费。
+"""
+
+from __future__ import annotations
+
 import logging
 from typing import Any
 
-import gymnasium as gym
-import numpy as np
 import pandas as pd
-from gymnasium import spaces
-from stable_baselines3 import SAC
-from stable_baselines3.common.evaluation import evaluate_policy
 
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 
 logger = logging.getLogger(__name__)
 
 
-class ExplorerTradingEnv(gym.Env):
-    """为探索性交易设计的环境，可能包含更强的随机性或独特的奖励机制。"""
+def _safe_float(v: Any, default: float = 0.0) -> float:
+    try:
+        x = float(v)
+        if x != x:  # NaN
+            return float(default)
+        return x
+    except Exception:
+        return float(default)
 
-    def __init__(self, data: pd.DataFrame, initial_balance: float = 100000, window_size: int = 30):
-        super().__init__()
-        self.data = data
-        self.initial_balance = initial_balance
-        self.window_size = window_size
 
-        # 观察空间: [账户余额, 持有股份, 窗口内历史价格]
-        self.observation_space = spaces.Box(
-            low=0,
-            high=np.inf,
-            shape=(self.window_size + 2,),
-            dtype=np.float32,
-        )
-        # 动作空间: 0: 持有, 1: 买入, 2: 卖出
-        self.action_space = spaces.Discrete(3)
-
-        self.current_step = 0
-        self.balance = self.initial_balance
-        self.shares_held = 0.0
-        self.net_worth = self.initial_balance
-
-    def reset(
-        self,
-        *,
-        seed: int | None = None,
-        options: dict[str, Any] | None = None,
-    ) -> tuple[np.ndarray, dict[str, Any]]:
-        super().reset(seed=seed)
-        self.current_step = self.window_size
-        self.balance = self.initial_balance
-        self.shares_held = 0.0
-        self.net_worth = self.initial_balance
-        return self._next_observation(), {}
-
-    def _next_observation(self) -> np.ndarray:
-        frame = self.data.iloc[self.current_step - self.window_size : self.current_step][
-            "close"
-        ].values
-        obs = np.concatenate(([self.balance, self.shares_held], frame))
-        return obs
-
-    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
-        current_price = self.data["close"].iloc[self.current_step]
-        self._take_action(action, current_price)
-        self.current_step += 1
-
-        reward = self.net_worth - self.initial_balance  # 简单的奖励函数
-        terminated = self.current_step >= len(self.data) - 1
-        truncated = False
-
-        obs = self._next_observation()
-        return obs, reward, terminated, truncated, {}
-
-    def _take_action(self, action: int, current_price: float):
-        if action == 1 and self.balance > current_price:  # Buy
-            self.shares_held += self.balance / current_price
-            self.balance = 0
-        elif action == 2 and self.shares_held > 0:  # Sell
-            self.balance += self.shares_held * current_price
-            self.shares_held = 0.0
-
-        self.net_worth = self.balance + self.shares_held * current_price
+def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame | None:
+    if df is None or getattr(df, "empty", True):
+        return None
+    if "close" not in df.columns:
+        return None
+    out = df.copy()
+    try:
+        out = out.sort_index()
+    except Exception:
+        pass
+    try:
+        out["close"] = pd.to_numeric(out["close"], errors="coerce")
+    except Exception:
+        return None
+    out = out.dropna(subset=["close"])
+    if out.empty:
+        return None
+    return out
 
 
 class ExplorerTrader(BaseEnvTrader):
-    """使用SAC算法进行探索性交易的交易员。"""
+    """探索型交易员（生产化 v0，确定性、仅本地 OHLCV）。"""
 
     def __init__(self, config: dict[str, Any]):
         super().__init__(config)
-        self.model: SAC | None = None
-        self.data: pd.DataFrame | None = None
+        self.position_size = _safe_float(config.get("position_size", 0.15), 0.15)
+        self.short_window = int(config.get("short_window", 5) or 5)
+        self.mid_window = int(config.get("mid_window", 20) or 20)
+        self.long_window = int(config.get("long_window", 60) or 60)
+        self.volume_window = int(config.get("volume_window", 20) or 20)
+        # 默认阈值偏“容易触发一点”，否则在 A 股日频下 5 日窗口过于苛刻容易长期全空，
+        # 导致 explorer 永远退化为 b1_scores fallback。
+        self.buy_threshold = _safe_float(config.get("buy_threshold", 0.03), 0.03)
 
-    def prepare_data(
-        self,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        **kwargs: Any,
-    ) -> pd.DataFrame:
-        """准备训练和推理所需的数据。"""
-        # 这里应该从数据源加载真实数据，暂时使用模拟数据
-        if start_date is None:
-            start_date = self.config.get("data", {}).get("start_date", "2022-01-01")
-        if end_date is None:
-            end_date = self.config.get("data", {}).get("end_date", "2023-12-31")
+    # --------------------
+    # BaseEnvTrader 抽象方法（生产计划生成阶段不使用，但必须提供实现以允许实例化）
+    # --------------------
 
-        # 生成模拟数据，实际应用中应从数据源获取
-        days = (pd.to_datetime(end_date) - pd.to_datetime(start_date)).days
-        days = max(int(days), 2)
-        dates = pd.date_range(start=start_date, periods=days)
-        price = 100 + np.random.randn(days).cumsum()
-        self.data = pd.DataFrame({"close": price}, index=dates)
-        return self.data
+    def prepare_data(self, **kwargs: Any) -> pd.DataFrame:
+        """训练域兼容：ExplorerTrader 的生产化 v0 不在此处拉取数据。
 
-    def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> ExplorerTradingEnv:
-        """根据准备好的数据创建交易环境。"""
-        return ExplorerTradingEnv(
-            data=data,
-            initial_balance=self.config.get("environment", {}).get("initial_balance", 100000),
-            window_size=int(self.config.get("environment", {}).get("window_size", 30)),
-        )
+        约束：不得生成随机/模拟数据；若未显式提供 DataFrame，则返回空 DataFrame。
+        """
+        data = kwargs.get("data")
+        if isinstance(data, pd.DataFrame):
+            return data
+        return pd.DataFrame()
 
-    def train_model(self, data: pd.DataFrame, **kwargs: Any) -> SAC:
-        """训练交易模型。"""
-        self.env = self.create_environment(data)
-        self.model = SAC("MlpPolicy", self.env, verbose=0)
-        total_timesteps = kwargs.get("total_timesteps", 10000)
-        logger.info(f"开始训练SAC模型，总步数: {total_timesteps}")
-        assert self.model is not None
-        self.model.learn(total_timesteps=total_timesteps)
-        self.is_trained = True
-        logger.info("SAC模型训练完成。")
-        return self.model
+    def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> Any:
+        """训练域占位：本阶段不提供 RL 环境。"""
+        _ = (data, kwargs)
+        raise NotImplementedError("ExplorerTrader v0 does not provide an RL environment")
 
-    def _create_environment(self) -> ExplorerTradingEnv:
-        """创建并返回探索性交易环境。"""
-        if self.data is None:
-            self.prepare_data()
-        assert self.data is not None
-        return ExplorerTradingEnv(
-            data=self.data,
-            initial_balance=self.config["environment"].get("initial_balance", 100000),
-            window_size=int(self.config["environment"].get("window_size", 30)),
-        )
+    def train_model(self, data: pd.DataFrame, **kwargs: Any) -> Any | None:
+        """训练域占位：本阶段不提供 RL 训练。"""
+        _ = (data, kwargs)
+        raise NotImplementedError("ExplorerTrader v0 does not provide RL training")
 
-    def train(self, total_timesteps: int = 10000, model_type: str = "SAC"):
-        """训练SAC模型。"""
-        self.env = self._create_environment()
-        self.model = SAC("MlpPolicy", self.env, verbose=0)
-        logger.info(f"开始训练 {model_type} 模型...")
-        assert self.model is not None
-        self.model.learn(total_timesteps=total_timesteps)
-        self.is_trained = True
-        logger.info("模型训练完成。")
+    def generate_signals(self, ohlcv: pd.DataFrame) -> dict[str, Any]:
+        """生成单标的决策（供 team pipeline 批量评估）。"""
+        df = _normalize_ohlcv(ohlcv)
+        if df is None:
+            return {"action": "hold", "position": 0.0, "confidence": 0.0, "reason": "invalid_ohlcv"}
 
-    def predict(self, obs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """使用训练好的模型进行预测。"""
-        if not self.is_trained or self.model is None:
-            raise RuntimeError("模型尚未训练，无法进行预测。")
-        return self.model.predict(obs, deterministic=True)
+        close = df["close"]
+        if len(close) < max(self.short_window + 1, 6):
+            return {
+                "action": "hold",
+                "position": 0.0,
+                "confidence": 0.0,
+                "reason": "insufficient_history",
+                "n": int(len(close)),
+            }
 
-    def generate_trading_signals(self, start_date: str, end_date: str) -> pd.DataFrame:
-        """生成指定时间范围内的交易信号。"""
-        self.prepare_data(start_date, end_date)
-        assert self.data is not None
-        self.env = self._create_environment()
-        obs, _info = self.env.reset()
-        signals = []
+        def _ret(window: int) -> float:
+            w = int(max(1, window))
+            if len(close) <= w:
+                return 0.0
+            p0 = _safe_float(close.iloc[-(w + 1)], 0.0)
+            p1 = _safe_float(close.iloc[-1], 0.0)
+            if p0 <= 0.0:
+                return 0.0
+            return (p1 / p0) - 1.0
 
-        for i in range(self.env.window_size, len(self.data)):
-            action, _ = self.predict(obs)
-            action_int = int(np.asarray(action).item())
-            obs, _, terminated, truncated, _info = self.env.step(action_int)
-            signal = self._actions_to_signals(action_int, i)
-            signals.append(signal)
-            if terminated or truncated:
-                break
+        r_short = _ret(self.short_window)
+        r_mid = _ret(self.mid_window)
+        r_long = _ret(self.long_window)
 
-        return pd.DataFrame(signals)
+        rets = close.pct_change().dropna()
+        vol = 0.0
+        if not rets.empty:
+            tail = rets.iloc[-min(len(rets), 20) :]
+            try:
+                vol = float(tail.std(ddof=0) or 0.0)
+            except Exception:
+                vol = 0.0
 
-    def _actions_to_signals(self, action: int, step: int) -> dict[str, Any]:
-        """将动作转换为交易信号。"""
-        assert self.data is not None
-        signal = "hold"
-        if action == 1:
-            signal = "buy"
-        elif action == 2:
-            signal = "sell"
-        return {
-            "date": self.data.index[step],
-            "signal": signal,
-            "price": float(self.data["close"].iloc[step]),
+        volume_ratio = None
+        if "volume" in df.columns:
+            try:
+                vol_series = pd.to_numeric(df["volume"], errors="coerce").dropna()
+                if len(vol_series) >= 2:
+                    v_last = _safe_float(vol_series.iloc[-1], 0.0)
+                    base = vol_series.iloc[-min(len(vol_series), self.volume_window) :]
+                    v_avg = _safe_float(base.mean(), 0.0)
+                    if v_avg > 0.0:
+                        volume_ratio = v_last / v_avg
+            except Exception:
+                volume_ratio = None
+
+        bonus = 1.0
+        if volume_ratio is not None:
+            bonus = 1.0 + max(0.0, min(2.0, float(volume_ratio) - 1.0))
+
+        penalty = 1.0
+        if vol > 0.0:
+            penalty = 1.0 + min(2.0, float(vol) * 10.0)
+
+        strength = max(0.0, float(r_short)) * float(bonus) / float(penalty)
+
+        raw = {
+            "r_short": float(r_short),
+            "r_mid": float(r_mid),
+            "r_long": float(r_long),
+            "vol": float(vol),
+            "volume_ratio": volume_ratio,
+            "strength": float(strength),
         }
 
-    def evaluate(self, test_env: gym.Env, n_eval_episodes: int = 10) -> tuple[float, float]:
-        """评估模型在测试环境下的表现。"""
-        if not self.model:
-            raise RuntimeError("模型未加载或未训练，无法进行评估。")
-        mean_reward, std_reward = evaluate_policy(
-            self.model,
-            test_env,
-            n_eval_episodes=n_eval_episodes,
-        )
-        logger.info(f"评估结果：平均奖励 {mean_reward:.2f}, 标准差 {std_reward:.2f}")
-        return mean_reward, std_reward
+        # A 股 long-only：不做空；短线为负直接 hold
+        if r_short <= 0.0:
+            return {"action": "hold", "position": 0.0, "confidence": 0.0, "raw": raw, "reason": "negative_short_return"}
 
+        # 中线明显走弱时先不追（避免“下跌趋势中的短线反弹”噪音）
+        if r_mid < -0.05:
+            return {"action": "hold", "position": 0.0, "confidence": 0.0, "raw": raw, "reason": "mid_trend_too_weak"}
 
-if __name__ == "__main__":
-    # 示例：进行一个简单的训练与评估流程
-    def generate_dummy_data(days=500):
-        dates = pd.to_datetime(pd.date_range(start="2022-01-01", periods=days))
-        price = 100 + np.random.randn(days).cumsum()
-        return pd.DataFrame({"close": price}, index=dates)
+        # 未达阈值：返回 hold，但给出“接近阈值”的置信度（用于排序/诊断）
+        if strength < float(self.buy_threshold):
+            conf = max(0.0, min(1.0, strength / float(self.buy_threshold)))
+            return {"action": "hold", "position": 0.0, "confidence": float(conf), "raw": raw, "reason": "below_threshold"}
 
-    # 1. 配置和初始化
-    test_config = {
-        "trader_id": "explorer_trader_test_001",
-        "version": "1.0.0",
-        "data": {
-            "default_stock": "DUMMY_EXPLORER_STOCK",
-            "start_date": "2022-01-01",
-            "end_date": "2023-06-30",
-        },
-        "environment": {"window_size": 30, "initial_balance": 100000},
-        "model_save_dir": "models/test_traders",
-    }
-    trader = ExplorerTrader(config=test_config)
+        pos = max(0.0, min(1.0, float(self.position_size)))
+        conf = max(0.0, min(1.0, 0.5 + min(0.5, (strength - float(self.buy_threshold)) * 5.0)))
+        return {"action": "buy", "position": float(pos), "confidence": float(conf), "raw": raw, "reason": "anomaly_buy"}
 
-    # 2. 数据准备
-    dummy_data = generate_dummy_data()
-    trader.data = dummy_data  # 直接注入数据以便测试
-
-    # 3. 模型训练
-    logger.info("--- 开始模型训练 ---")
-    trader.train(total_timesteps=1024)  # 使用较小的步数进行测试
-
-    # 4. 生成交易信号
-    logger.info("--- 开始生成交易信号 ---")
-    signals_df = trader.generate_trading_signals(start_date="2022-01-01", end_date="2023-06-30")
-    print(signals_df.head())
-
-    # 5. 模型评估
-    logger.info("--- 开始模型评估 ---")
-    test_env = trader._create_environment()
-    trader.evaluate(test_env, n_eval_episodes=5)
-
-    # 6. 模型保存和加载
-    logger.info("--- 开始模型保存和加载 ---")
-    trader.save_model()
-
-    new_trader = ExplorerTrader(config=test_config)
-    new_trader.load_model()
-    logger.info("模型加载成功，验证新交易员是否已训练。")
-    assert new_trader.is_trained
-
-    logger.info("ExplorerTrader 测试流程完成。")
+    def generate_trading_signals(self, data: pd.DataFrame) -> dict[str, Any]:
+        """兼容 BaseEnvTrader.predict：传入 DataFrame 直接返回单次决策。"""
+        return self.generate_signals(data)
