@@ -333,7 +333,7 @@
   - `signal_generation_service.py` 的等权信号仅保留为 baseline evidence（或后续被 TraderSignals 彻底替代），不再作为交易语义来源。
 
 - B3-2 trader 信号生产化（清除随机/假数据）：
-  - stable/explorer 等 trader 的 random/mock 路径清零；限定最小数据域为本地 OHLCV + 交易日历（其余因子按证据逐步纳入）。
+  - stable/explorer 等 trader 的 random/mock 路径清零；限定最小数据域为本地 OHLCV + 交易日历（其余因子按证据逐步纳入）。（已处理：StableTrader.prepare_data 禁止 random/mock，需注入 data_loader；并有回归测试保护）。
   - 每个 trader 输出 0-3 单“可执行信号”（不是“给多少股票就下多少单”），并落盘可回放 evidence。
 
 - B3-3 仲裁/风控/仓位统一口径：
@@ -422,6 +422,7 @@
 
 - B3-7 测试与安全清理（防回归 + 去噪）：
   - ✅ 新增：`tests/unit/zservices/test_trading_plan_generation_evidence.py`（MarketEnv cap -> governed artifacts；`trade_gate.gate_version_id=gate_v0` 回归保护）
+  - ✅ 新增：`tests/unit/strategies/test_stable_trader_no_mock_data.py`（StableTrader.prepare_data 禁止 random/mock；需注入 data_loader）
   - 测试治理：
     - 保持“UI 不自造交易语义”的冒烟测试覆盖核心路径；
     - 对监控类任务（OpponentAnalysis/TradeGate/MarketEnv）补齐“缺数据不炸/可观测 skip”的回归测试。
