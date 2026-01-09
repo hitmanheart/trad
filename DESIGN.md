@@ -214,6 +214,18 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `StockPoolManager` = Universe 垃圾股过滤（字段少、可本地稳定覆盖），其结果与诊断以 `runtime_data/stock_pool_last.json` 为准；
     - `StockSelector` = 在 Universe 内做候选评分/排序（可更丰富，但必须遵守本节的 SSOT 覆盖/降级规则）。
 
+11.4 交易日历(TradingCalendar) SSOT(强约束)
+
+目标: 避免"交易日历窗口回退/多真值源"导致评估与计划链路脑裂。
+
+- 唯一 SSOT: trad_data/unified/trading_calendar.csv
+- 允许的 cache: trad_data/unified/calendar_cache/* (例如 trading_calendar.db)
+  - cache 允许删除/重建; 不得被任何业务逻辑当作真值读取(真值永远以 CSV 为准)。
+  - 若 cache 存在但为空/过期/与 CSV 不一致, 只能作为性能优化线索, 不得影响窗口切片结果。
+- 覆盖要求: SSOT 必须覆盖"过去窗口 + 未来窗口(例如未来 2 个月)"; 覆盖不足时:
+  - 非离线模式: 允许调用 tushare.trade_cal 补齐并覆盖写回 CSV (source=tushare.trade_cal)。
+  - 离线模式: 必须 fail-fast 或返回空并由上游显式处理(不得静默回退为"工作日推断")。
+
 12\. 架构契约（Import Linter）
 
 分层与训练域边界以 Import Linter 合约为准（配置位置：`pyproject.toml` 的 `[tool.importlinter]`）。

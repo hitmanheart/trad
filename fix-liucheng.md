@@ -1,5 +1,16 @@
 # fix-liucheng.md
 
+- 结论小结（先给结论）：
+  - 交易日历唯一 SSOT：`trad_data/unified/trading_calendar.csv`（窗口切片/回放/评估的唯一真值源）。
+  - `trad_data/unified/calendar_cache/trading_calendar.db`：非 SSOT 的缓存/遗留物；允许删除/重建；不得作为真值读取（避免“看起来很新但窗口回退”的脑裂）。
+  - daily_workflow/DataUpdateScheduler 只做时间计划串联；交易语义必须来自 canonical team pipeline（trader→融合/仲裁→风控/仓位→落盘），禁止把候选池等权变订单。
+
+- 实施状态（as-of 2026-01-09）：
+  - ✅ 已落地：per-trader 计划会携带选股快照路径，并可从快照派生 `signals` evidence，避免 offline eval `empty_universe`。
+  - ✅ 已落地：`TRADING_PLAN_OFFLINE_EVAL` 读取 `runtime_data/trading_plan_offline_eval_last.json`（SSOT）并把事实摘要写入 `runtime_data/evolution_monitor_history.json`（不改变交易行为）。
+  - ✅ 已落地：交易日历更新改为 weekly（补未来窗口），并覆盖写入 `trad_data/unified/trading_calendar.csv`。
+  - 🟡 待推进：把 Planner/SignalConverter/PositionSizer/RiskManager 等“真实交易语义”完整接入 canonical team pipeline（见文末 Phase B3）。
+
 - NOTE (2026-01-09): `TRADING_PLAN_OFFLINE_EVAL` now reads `runtime_data/trading_plan_offline_eval_last.json` (SSOT) and records a facts-only summary into `runtime_data/evolution_monitor_history.json` (via `evolution_monitor.record_generation_performance`). This is monitoring-only and does not change trading behavior.
 - NOTE (2026-01-09): Per-trader plan inputs now always carry `candidate_pool.stock_selection_snapshot_paths` when available (even if candidate preview is empty). Per-trader trading plans attempt to derive `signals` evidence from the snapshot (SSOT) to avoid offline eval `empty_universe`.
 
@@ -26,7 +37,7 @@
   - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
   - Phase B3 推荐: 保留"双层仲裁思想"作为中央协调器语义, 但 canonical 实现必须落在 `zservices/trading/*` 并由 `TradingPlanGenerationService` 唯一入口驱动; UI/脚本只能触发/展示落盘事实。
 
-- 结论小结：
+- (duplicate; moved to top) 结论小结：
   - daily_workflow/DataUpdateScheduler 应该只做时间计划串联；交易语义必须来自团队式链路（trader→融合/仲裁→风控/仓位→落盘），而不是把候选池等权变订单。
   - 当前生产落盘入口以 TRADER_PLAN_EXPORT → trading_plan_generation_service 为准；已移除 tp_v0/candidate_symbols legacy，CandidatePool 仅作为候选事实输入。
   - 交易计划落盘 JSON 追加 signals 证据字段（可回放/可评估），不改变交易行为；离线评估报告落盘为 SSOT（cash/equal_weight 基线，horizon=5/20/60）。
@@ -48,6 +59,8 @@
   - daily_workflow 只负责串联需要按时间触发的步骤；模块内部数据传递（例如读取 SSOT 快照）属于自动执行，不必强行挂到 daily_workflow。
 
 ## 3) SSOT 落盘事实（路径/命名/格式）
+- 交易日历（唯一 SSOT）：`trad_data/unified/trading_calendar.csv`
+  - `trad_data/unified/calendar_cache/trading_calendar.db` 为 cache/遗留物（允许删除/重建），不得作为真值读取。
 - 选股快照（按 trader）：`runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
   - 含 selected_symbols 与 scores（同序对齐），作为候选事实 SSOT。
 - 交易信号 CSV：`runtime_data/daily_signals/*.csv`（含 signals_history）。
