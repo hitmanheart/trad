@@ -13,8 +13,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from zinfra.utils.offline_mode import is_offline_mode
-
 logger = logging.getLogger(__name__)
 
 
@@ -87,7 +85,7 @@ class TradingCalendarService:
                 logger.warning(f"日期范围无效: {start_date} ~ {end_date}")
                 return TradingDaysResult(
                     trading_days=[],
-                    source=CalendarSource.WORKDAY_FALLBACK,
+                    source=CalendarSource.LOCAL_FILE,
                     cache_hit=False,
                     error_message="invalid_date_range",
                 )
@@ -113,42 +111,18 @@ class TradingCalendarService:
                     error_message=None,
                 )
 
-            if is_offline_mode():
-                # 强制离线：禁止隐式网络访问；若本地日历缺失则返回空（由上游 fail-fast）。
-                return TradingDaysResult(
-                    trading_days=[],
-                    source=CalendarSource.LOCAL_FILE,
-                    cache_hit=False,
-                    error_message="offline_mode_no_local_calendar",
-                )
-
-            tushare_days = self._get_from_tushare(start_date, end_date)
-            if tushare_days:
-                self._memory_cache[cache_key] = tushare_days
-                logger.info(f"从Tushare获取交易日: {len(tushare_days)}天")
-                return TradingDaysResult(
-                    trading_days=tushare_days,
-                    source=CalendarSource.TUSHARE,
-                    cache_hit=False,
-                    error_message=None,
-                )
-
-            workday_fallback = self._get_workday_fallback(start_date, end_date)
-            self._memory_cache[cache_key] = workday_fallback
-            logger.warning(f"使用工作日降级方案: {len(workday_fallback)}天")
             return TradingDaysResult(
-                trading_days=workday_fallback,
-                source=CalendarSource.WORKDAY_FALLBACK,
+                trading_days=[],
+                source=CalendarSource.LOCAL_FILE,
                 cache_hit=False,
-                error_message=None,
+                error_message="local_calendar_missing_or_insufficient_coverage",
             )
 
         except Exception as e:
             logger.error(f"获取交易日历失败: {e}", exc_info=True)
-            workday_fallback = self._get_workday_fallback(start_date, end_date)
             return TradingDaysResult(
-                trading_days=workday_fallback,
-                source=CalendarSource.WORKDAY_FALLBACK,
+                trading_days=[],
+                source=CalendarSource.LOCAL_FILE,
                 cache_hit=False,
                 error_message=str(e),
             )
@@ -164,12 +138,7 @@ class TradingCalendarService:
             return check_date in trading_days
         except Exception as e:
             logger.error(f"检查交易日失败: {e}")
-            # 降级到工作日判断
-            try:
-                check_dt = pd.to_datetime(check_date)
-                return check_dt.weekday() < 5  # 周一到周五
-            except Exception:
-                return False
+            return False
 
     def clear_cache(self) -> bool:
         """清理内存缓存"""
