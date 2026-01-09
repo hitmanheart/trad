@@ -17,6 +17,8 @@ def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
 
 
 def test_trading_plan_page_generate_uses_generation_service(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
     plan_root = tmp_path / "reports" / "trader_plans"
     snapshot_path = tmp_path / "runtime_data" / "stock_selection_history" / "dummy_stock_selection_by_trader.json"
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,11 +69,14 @@ def test_trading_plan_page_generate_uses_generation_service(tmp_path: Path) -> N
                 page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
 
                 with patch.object(page, "_render_plan") as mock_render_plan:
+                    default_total_value = float(
+                        TradingPlanGenerationConfig().total_value_default
+                    )
                     page._generate_and_display_plan(
                         plan_date=date(2026, 1, 7),
                         portfolio={
-                            "total_value": 100000.0,
-                            "available_cash": 100000.0,
+                            "total_value": default_total_value,
+                            "available_cash": default_total_value,
                             "position_value": 0.0,
                             "current_position_ratio": 0.0,
                             "positions": {},

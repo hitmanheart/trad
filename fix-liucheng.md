@@ -12,6 +12,7 @@
   - ✅ 已落地：ExplorerTrader 生产化（纯本地 OHLCV + 确定性），不再依赖随机/模拟/RL 训练占位；已进入 team pipeline，可产出 0-3 单信号/订单。
   - ✅ 已落地：计划生成会基于 `account_config`（如 Web 持仓输入）构建 portfolio 口径；并为订单附加 `executable`（按 100 股一手取整的可执行数量注释，facts-only，不改变交易行为）。
   - ✅ 已落地：资金口径优先级：`account_config`（Web 输入/未来本地持仓 SSOT） > `TradingPlanGenerationConfig.total_value_default`（无输入时 deterministic default，仅用于 empty state）。
+  - ✅ 已落地：清除隐含“100000 基准现金”缩放：`TradingContext.size_positions` 不再做基准缩放；`Planner` 在 portfolio 缺失 total_value/cash 时 fail-safe 跳过订单生成（避免“无输入却造单”的口径脑裂）。
   - ✅ 已落地：TradeGate 离线对照报告支持同日多 `workflow_id` 的最新证据拼接（prefix_latest），并会过滤空 signals CSV（避免 Universe 为空导致对照失败）。
   - ✅ 已落地：系统概览页展示 “TradeGate 离线对照摘要”（只读事实，不在 UI 内发明交易语义）。
   - ✅ 已落地：Web 读取 DataUpdateScheduler 任务历史使用统一的目录解析（PathManager/`resolve_history_dir()`），避免“任务确实运行但 Web 历史为空”的假象。

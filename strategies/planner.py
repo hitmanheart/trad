@@ -128,7 +128,10 @@ class Planner:
                         symbol: sig.get("target_position", 0.0)
                         for symbol, sig in optimized_signals.items()
                     }
-                    available_cash = portfolio.get("cash", portfolio.get("total_value", 100000.0))
+                    available_cash = portfolio.get(
+                        "cash",
+                        portfolio.get("available_cash", portfolio.get("total_value", 0.0)),
+                    )
 
                     # 调用RiskManager调整仓位
                     adjusted_positions = self.risk_manager.size_positions(
@@ -304,7 +307,14 @@ class Planner:
 
         try:
             current_positions = portfolio.get("positions", {})
-            total_value = portfolio.get("total_value", 100000.0)
+            total_value = portfolio.get("total_value", portfolio.get("cash", 0.0))
+            try:
+                total_value = float(total_value)
+            except Exception:
+                total_value = 0.0
+            if total_value <= 0.0:
+                logger.warning("portfolio.total_value/cash 缺失或无效，跳过订单生成")
+                return []
 
             for symbol, signal in signals.items():
                 target_position = signal.get("target_position", 0.0)
@@ -369,7 +379,14 @@ class Planner:
 
         try:
             current_positions = portfolio.get("positions", {})
-            total_value = portfolio.get("total_value", 100000.0)
+            total_value = portfolio.get("total_value", portfolio.get("cash", 0.0))
+            try:
+                total_value = float(total_value)
+            except Exception:
+                total_value = 0.0
+            if total_value <= 0.0:
+                logger.warning("portfolio.total_value/cash 缺失或无效，跳过订单生成(增强)")
+                return []
 
             for symbol, signal in signals.items():
                 target_position = signal.get("target_position", 0.0)

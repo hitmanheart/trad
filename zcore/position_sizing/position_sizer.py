@@ -68,19 +68,40 @@ class PositionSizer:
             # 3. 转换为字典格式以供风险模型使用
             signal_dict = adjusted_signals.set_index("symbol")["adjusted_strength"].to_dict()
 
-            # 4. 获取风险模型建议的仓位
-            risk_adjusted_positions = self.risk_manager.size_positions(signal_dict, 100000)
+            # 4. 获取现金口径（避免隐含的“100000 基准现金”导致口径脑裂）
+            cash_value = 0.0
+            try:
+                cfg = getattr(self.context, "config", {}) or {}
+                if isinstance(cfg, dict):
+                    cash_value = float(
+                        cfg.get("available_cash")
+                        or cfg.get("cash")
+                        or cfg.get("total_value")
+                        or cfg.get("initial_capital")
+                        or 0.0
+                    )
+            except Exception:
+                cash_value = 0.0
 
-            # 5. 使用交易上下文进一步调整仓位
-            final_positions = self.context.size_positions(risk_adjusted_positions, 100000)
+            # 5. 获取风险模型建议的仓位（无现金口径时降级为不做现金缩放）
+            if cash_value > 0.0:
+                risk_adjusted_positions = self.risk_manager.size_positions(
+                    signal_dict, cash_value
+                )
+                # 6. 使用交易上下文进一步调整仓位
+                final_positions = self.context.size_positions(risk_adjusted_positions, cash_value)
+            else:
+                self.logger.warning("cash_value 缺失/无效，跳过 cash-based sizing（legacy）")
+                risk_adjusted_positions = signal_dict
+                final_positions = risk_adjusted_positions
 
-            # 6. 组合优化逻辑
+            # 7. 组合优化逻辑
             optimized_positions = self._apply_portfolio_optimization(
                 final_positions,
                 adjusted_signals,
             )
 
-            # 7. 转换为DataFrame格式
+            # 8. 转换为DataFrame格式
             final_positions_df = pd.DataFrame(
                 list(optimized_positions.items()),
                 columns=["symbol", "target_position"],
