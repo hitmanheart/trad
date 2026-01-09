@@ -3,6 +3,7 @@
 Guarantees:
 - `diagnostics.market_env` and `diagnostics.data_freshness` exist (evidence only).
 - MarketEnv risk budget suggestion generates governed artifacts (does not overwrite canonical).
+- `trade_gate.gate_version_id` exists and defaults to `gate_v0` (facts-only; no behavior change).
 """
 
 from __future__ import annotations
@@ -103,6 +104,10 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert "market_env_trader_suggestion" in diag
     assert "data_freshness" in diag
     assert (diag.get("market_env") or {}).get("suggested_cap_factor") is not None
+
+    gate = payload.get("trade_gate") or {}
+    assert isinstance(gate, dict)
+    assert str(gate.get("gate_version_id") or "") == "gate_v0"
 
     # Since we forced risk_level=high, governed artifact should exist.
     assert governed.exists()

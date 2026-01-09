@@ -268,7 +268,7 @@
 | OpponentAnalysis（对手盘验证） | 监控/验证 OpponentAnalyzer（不阻断决策） | 预测历史（若存在；通常来自 Mongo 已落盘验证记录） | 写入任务 metadata（非稳定 SSOT） | 🟡 | 🟡 | ✅ 已实现：`zservices/jobs/opponent_validator_service.py`；无 Mongo/无记录时返回 `status=skipped`（可观测），不阻断主链路 |
 | StockSelector（MoE） | 选股：trader→symbols/scores | Universe + 本地行情/基本面子集 | `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` | ✅ | ✅ | 已间接使用 `MarketEnvJudgeService`（选股链路内） |
 | TradingPlanGenerationService（tp_v2_team_pipeline） | 生成 trading_plan_*.json（团队融合→风控→订单） | 选股快照 + 离线评估证据（可缺） | `reports/trader_plans/{date}/trading_plan_*.json` | ✅ | ✅ | 默认计划=team final；禁止候选等权下单；long-only |
-| TeamDecisionCoordinator | team signals 融合器（deterministic） | 同上 | 写入 plan.diagnostics + signals evidence | ✅(经 plan 展示) | ✅ | Phase B3-2：per-trader signals 由 Stable/Trend/Opportunistic 的确定性规则（输入=本地 OHLCV）生成；Explorer 当前标记为 unsupported 并可观测 |
+| TeamDecisionCoordinator | team signals 融合器（deterministic） | 同上 | 写入 plan.diagnostics + signals evidence | ✅(经 plan 展示) | ✅ | Phase B3-2：per-trader signals 由 Stable/Trend/Opportunistic/Explorer 的确定性规则（输入=本地 OHLCV）生成；Explorer 已生产化（纯本地/确定性），可产出 0-3 单信号/订单证据 |
 | RiskManager + Planner | 风控/计划（portfolio-aware） | signals + portfolio（当前用默认 portfolio 占位） | trading_plan.orders | ✅ | ✅ | PositionSizer/SignalConverter 等更强交易语义尚未接入 team pipeline（Phase B3） |
 | SignalGeneration（导出） | 把 trading_plan_default.json 导出为 CSV 证据 | `reports/trader_plans/*/trading_plan_default.json` | `runtime_data/daily_signals/*.csv`（+ history） | ✅ | 🟡 | 仅证据导出；不再生成交易语义 |
 | TradingPlanOfflineEval | 离线评估证据（A:cash / B:equal_weight / C:index可选） | `reports/trader_plans` + 本地行情/日历 | `runtime_data/trading_plan_offline_eval_last.json`（+ history） | ✅(概览/审计) | 🟡 | 不改变交易行为；为权重/晋升提供证据 |

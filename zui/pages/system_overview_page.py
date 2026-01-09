@@ -287,20 +287,100 @@ class SystemOverviewPage(ZBasePage):
 
             results = tp_eval.get("results") if isinstance(tp_eval.get("results"), dict) else {}
             trader_types = ("stable", "trend", "opportunistic", "explorer")
+            st.caption(
+                "说明：cand=交易计划信号回放；eq=同 universe 等权基线；delta=cand-eq。默认展示 horizon=60（不足则回退 20/5）。"
+            )
+
             rows2: list[dict[str, Any]] = []
             for tt2 in trader_types:
-                row: dict[str, Any] = {"trader_type": tt2}
-                for h2 in (5, 20, 60):
+                picked_h: int | None = None
+                picked_item: dict[str, Any] | None = None
+                picked_cand: dict[str, Any] = {}
+                picked_eq: dict[str, Any] = {}
+
+                for h2 in (60, 20, 5):
                     item = results.get(f"{tt2}__{h2}") if isinstance(results, dict) else None
-                    cand = (item or {}).get("candidate") if isinstance(item, dict) else {}
-                    base = (item or {}).get("baselines") if isinstance(item, dict) else {}
-                    m_cand = (cand.get("metrics") if isinstance(cand, dict) else {}) or {}
-                    m_eq = ((base.get("equal_weight") or {}).get("metrics") if isinstance(base, dict) else {}) or {}
-                    row[f"cand_ret_{h2}"] = float(m_cand.get("total_return")) if m_cand.get("success") else None
-                    row[f"eq_ret_{h2}"] = float(m_eq.get("total_return")) if m_eq.get("success") else None
-                rows2.append(row)
+                    if not isinstance(item, dict):
+                        continue
+                    cand = item.get("candidate") if isinstance(item.get("candidate"), dict) else {}
+                    base = item.get("baselines") if isinstance(item.get("baselines"), dict) else {}
+                    m_cand = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
+                    eq_blk = base.get("equal_weight") if isinstance(base.get("equal_weight"), dict) else {}
+                    m_eq = eq_blk.get("metrics") if isinstance(eq_blk.get("metrics"), dict) else {}
+                    if bool(m_cand.get("success")) and bool(m_eq.get("success")):
+                        picked_h = int(h2)
+                        picked_item = item
+                        picked_cand = dict(m_cand)
+                        picked_eq = dict(m_eq)
+                        break
+
+                cand_ret = None
+                eq_ret = None
+                delta_ret = None
+                if picked_h is not None:
+                    try:
+                        cand_ret = float(picked_cand.get("total_return"))
+                        eq_ret = float(picked_eq.get("total_return"))
+                        delta_ret = float(cand_ret - eq_ret)
+                    except Exception:
+                        cand_ret = None
+                        eq_ret = None
+                        delta_ret = None
+
+                cand_sharpe = None
+                cand_max_dd = None
+                cand_trade_count = None
+                if picked_h is not None:
+                    try:
+                        cand_sharpe = float(picked_cand.get("sharpe_ratio"))
+                    except Exception:
+                        cand_sharpe = None
+                    try:
+                        cand_max_dd = float(picked_cand.get("max_drawdown"))
+                    except Exception:
+                        cand_max_dd = None
+                    try:
+                        cand_trade_count = int(picked_cand.get("trade_count"))
+                    except Exception:
+                        cand_trade_count = None
+
+                rows2.append(
+                    {
+                        "trader_type": tt2,
+                        "horizon_used": picked_h,
+                        "cand_ret": cand_ret,
+                        "eq_ret": eq_ret,
+                        "delta_ret": delta_ret,
+                        "cand_sharpe": cand_sharpe,
+                        "cand_max_dd": cand_max_dd,
+                        "cand_trade_count": cand_trade_count,
+                        "universe_size": int((picked_item or {}).get("universe_size") or 0) if picked_h is not None else None,
+                    }
+                )
+
             if rows2:
                 st.dataframe(pd.DataFrame(rows2), use_container_width=True)
+
+            with st.expander("查看全部 horizons（5/20/60）"):
+                rows3: list[dict[str, Any]] = []
+                for tt3 in trader_types:
+                    row: dict[str, Any] = {"trader_type": tt3}
+                    for h3 in (5, 20, 60):
+                        item = results.get(f"{tt3}__{h3}") if isinstance(results, dict) else None
+                        cand = (item or {}).get("candidate") if isinstance(item, dict) else {}
+                        base = (item or {}).get("baselines") if isinstance(item, dict) else {}
+                        m_cand = (cand.get("metrics") if isinstance(cand, dict) else {}) or {}
+                        m_eq = ((base.get("equal_weight") or {}).get("metrics") if isinstance(base, dict) else {}) or {}
+                        row[f"cand_ret_{h3}"] = float(m_cand.get("total_return")) if m_cand.get("success") else None
+                        row[f"eq_ret_{h3}"] = float(m_eq.get("total_return")) if m_eq.get("success") else None
+                        if m_cand.get("success") and m_eq.get("success"):
+                            try:
+                                row[f"delta_ret_{h3}"] = float(row[f"cand_ret_{h3}"] - row[f"eq_ret_{h3}"])
+                            except Exception:
+                                row[f"delta_ret_{h3}"] = None
+                    rows3.append(row)
+                if rows3:
+                    st.dataframe(pd.DataFrame(rows3), use_container_width=True)
 
         st.subheader("🔧 后台服务汇总")
         st.write(f"运行中：{running}｜停止：{stopped}｜异常：{error}｜总数：{len(services)}")
