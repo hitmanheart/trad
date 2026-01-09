@@ -16,6 +16,10 @@ import streamlit as st
 
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
+from zui.services.manual_review_data_service import (
+    TRADE_GATE_OFFLINE_COMPARE_LAST,
+    is_acknowledged,
+)
 from zui.services.system_tools_data_service import (
     get_active_connections_count,
     get_background_services_status,
@@ -381,6 +385,55 @@ class SystemOverviewPage(ZBasePage):
                     rows3.append(row)
                 if rows3:
                     st.dataframe(pd.DataFrame(rows3), use_container_width=True)
+
+        st.divider()
+        st.subheader("🚦 TradeGate 离线对照摘要（只读事实）")
+        st.caption("说明：仅展示 runtime_data 落盘事实；ack 仅用于记录人工已阅，不会自动切换/晋升。")
+
+        tg = _try_read_json_dict(TRADE_GATE_OFFLINE_COMPARE_LAST) or {}
+        if not tg:
+            st.info(f"暂无离线对照报告：{TRADE_GATE_OFFLINE_COMPARE_LAST.as_posix()}")
+        else:
+            report_id = (
+                str(tg.get("run_id") or "").strip()
+                or str(tg.get("generated_at") or "").strip()
+                or "last"
+            )
+            item_id = f"trade_gate_offline_compare:{report_id}"
+            acked = bool(is_acknowledged(item_id=item_id))
+
+            status = str(tg.get("review_status") or "pending").strip() or "pending"
+            generated_at = str(tg.get("generated_at") or "N/A")
+            window_start = str(tg.get("window_start") or "N/A")
+            window_end = str(tg.get("window_end") or "N/A")
+
+            ew = tg.get("evaluation_window") if isinstance(tg.get("evaluation_window"), dict) else {}
+            ew_start = str((ew or {}).get("start_date") or window_start)
+            ew_end = str((ew or {}).get("end_date") or window_end)
+            ew_meta = (ew or {}).get("meta") if isinstance((ew or {}).get("meta"), dict) else {}
+            ew_adjusted = bool(ew_meta.get("adjusted")) if isinstance(ew_meta, dict) else False
+
+            rec = tg.get("recommendation") if isinstance(tg.get("recommendation"), dict) else {}
+            rec_status = str((rec or {}).get("status") or "N/A")
+            rec_candidate = str((rec or {}).get("recommended_candidate") or "N/A")
+            rec_action = str((rec or {}).get("recommended_action") or "N/A")
+
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                st.metric("对照状态", status)
+                st.caption(f"ack: `{'yes' if acked else 'no'}`; id: `{item_id}`")
+            with c2:
+                st.metric("生成时间(UTC)", generated_at)
+            with c3:
+                st.metric("证据窗口", f"{window_start} → {window_end}")
+            with c4:
+                st.metric("评估窗口", f"{ew_start} → {ew_end}" + (" (adjusted)" if ew_adjusted else ""))
+
+            st.write(f"建议状态: `{rec_status}`; candidate: `{rec_candidate}`; action: `{rec_action}`")
+            summary = str(tg.get('summary') or '').strip()
+            if summary:
+                st.write(f"摘要: {summary}")
+            st.caption(f"SSOT: `{TRADE_GATE_OFFLINE_COMPARE_LAST.as_posix()}`")
 
         st.subheader("🔧 后台服务汇总")
         st.write(f"运行中：{running}｜停止：{stopped}｜异常：{error}｜总数：{len(services)}")
