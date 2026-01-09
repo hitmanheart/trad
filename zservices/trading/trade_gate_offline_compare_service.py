@@ -158,9 +158,17 @@ def _join_days_internal(
     *,
     window_days: int,
     allow_date_fallback: bool,
+    allow_prefix_latest: bool = False,
 ) -> tuple[list[JoinedDay], dict[str, Any]]:
     def _dedup_keep_order(items: list[str]) -> list[str]:
         return list(dict.fromkeys(items))
+
+    def _workflow_prefix(wid: str) -> str:
+        parts = [p for p in str(wid).split("_") if p]
+        # Expected examples:
+        # - daily_workflow_YYYYMMDD_HHMMSS
+        # - manual_workflow_YYYYMMDD_HHMM
+        return "_".join(parts[:3]) if len(parts) >= 3 else str(wid)
 
     post: dict[tuple[str, str], tuple[str, str, float | None]] = {}
     for p in sorted(A_POST_SIGNAL_HISTORY_DIR.glob("*.json")):
@@ -276,15 +284,63 @@ def _join_days_internal(
             else:
                 ambiguous_unjoined += 1
 
+    prefix_joined = 0
+    if allow_prefix_latest:
+        for as_of in sorted(post_dates & pre_dates):
+            post_wids = _dedup_keep_order(post_by_date.get(as_of, []))
+            pre_wids = _dedup_keep_order(pre_by_date.get(as_of, []))
+            if not post_wids or not pre_wids:
+                continue
+
+            post_by_prefix: dict[str, list[str]] = {}
+            for w in post_wids:
+                post_by_prefix.setdefault(_workflow_prefix(w), []).append(w)
+            pre_by_prefix: dict[str, list[str]] = {}
+            for w in pre_wids:
+                pre_by_prefix.setdefault(_workflow_prefix(w), []).append(w)
+
+            for prefix in sorted(set(post_by_prefix.keys()) & set(pre_by_prefix.keys())):
+                pws = sorted(_dedup_keep_order(post_by_prefix.get(prefix, [])))
+                bws = sorted(_dedup_keep_order(pre_by_prefix.get(prefix, [])))
+                if not pws or not bws:
+                    continue
+                post_wid = pws[-1]
+                pre_wid = bws[-1]
+                if post_wid == pre_wid:
+                    continue
+                try:
+                    csv_path, post_path, cap_factor = post[(as_of, post_wid)]
+                    block, pre_path = pre[(as_of, pre_wid)]
+                except Exception:
+                    continue
+                joined.append(
+                    JoinedDay(
+                        as_of_date=as_of,
+                        workflow_id=pre_wid,
+                        join_mode="prefix_latest",
+                        post_workflow_id=post_wid,
+                        signals_csv=csv_path,
+                        block_recommended=block,
+                        cap_factor=cap_factor,
+                        pre_exec_path=pre_path,
+                        post_signal_path=post_path,
+                    )
+                )
+                prefix_joined += 1
+
     joined_sorted = sorted(joined, key=lambda x: x.as_of_date)
     if window_days > 0 and len(joined_sorted) > window_days:
         joined_sorted = joined_sorted[-window_days:]
 
     stats: dict[str, Any] = {
         "date_fallback_enabled": bool(allow_date_fallback),
+        "prefix_latest_enabled": bool(allow_prefix_latest),
         "exact_joined_days": int(sum(1 for d in joined_sorted if d.join_mode == "exact")),
         "date_fallback_joined_days": int(
             sum(1 for d in joined_sorted if d.join_mode == "date_only_unique")
+        ),
+        "prefix_latest_joined_days": int(
+            sum(1 for d in joined_sorted if d.join_mode == "prefix_latest")
         ),
         "ambiguous_unjoined_dates": int(ambiguous_unjoined),
         "missing_counterpart_dates": int(missing_counterpart),
@@ -309,6 +365,48 @@ def _previous_full_calendar_month_utc() -> tuple[str, str]:
 def _filter_days_to_window(*, days: list[JoinedDay], window_start: str, window_end: str) -> list[JoinedDay]:
     out = [d for d in days if window_start <= d.as_of_date <= window_end]
     return sorted(out, key=lambda x: x.as_of_date)
+
+
+def _expand_eval_window_if_too_short(
+    *,
+    window_start: str,
+    window_end: str,
+    min_trading_days: int = 10,
+) -> tuple[str, str, dict[str, Any]]:
+    """Ensure evaluation window has enough bars for backtest engine stability.
+
+    This is evidence-only; it must not change production behavior.
+    """
+    meta: dict[str, Any] = {"adjusted": False}
+    try:
+        if not window_start or not window_end:
+            return window_start, window_end, meta
+        if str(window_start) < str(window_end):
+            return window_start, window_end, meta
+
+        # window_start == window_end (single day): expand backward using calendar SSOT.
+        cal = get_calendar_service()
+        start_guess = (date.fromisoformat(str(window_end)) - timedelta(days=90)).isoformat()
+        cal_result = cal.get_trading_days(start_date=start_guess, end_date=str(window_end))
+        days = [str(x) for x in (cal_result.trading_days or []) if str(x)]
+        if len(days) >= int(min_trading_days):
+            new_start = days[-int(min_trading_days)]
+        elif len(days) >= 2:
+            new_start = days[0]
+        else:
+            new_start = (date.fromisoformat(str(window_end)) - timedelta(days=30)).isoformat()
+
+        if str(new_start) < str(window_end):
+            meta = {
+                "adjusted": True,
+                "original_start": str(window_start),
+                "new_start": str(new_start),
+                "min_trading_days": int(min_trading_days),
+            }
+            return str(new_start), str(window_end), meta
+    except Exception as exc:
+        meta = {"adjusted": False, "error": str(exc)}
+    return window_start, window_end, meta
 
 
 def _scale_signals(signals: list[dict[str, Any]], *, cap_factor: float | None) -> list[dict[str, Any]]:
@@ -347,13 +445,13 @@ def generate_trade_gate_offline_compare_report(
     slippage: float = 0.0002,
     write: bool = True,
 ) -> dict[str, Any]:
-    days, join_stats = _join_days_internal(window_days=0, allow_date_fallback=True)  # filter later by window_mode
-    if not days:
-        raise RuntimeError(
-            "No joined history days found. Need both A and B histories; exact match on "
-            "(date, workflow_id) is preferred. Date-only fallback join is allowed only "
-            "when a day has exactly one A and exactly one B."
-        )
+    # Collect joined history candidates. This function must be deterministic and
+    # must NOT change production behavior; failures should be recorded as SSOT.
+    days, join_stats = _join_days_internal(
+        window_days=0,
+        allow_date_fallback=True,
+        allow_prefix_latest=True,
+    )  # filter later by window_mode
 
     if window_mode == "calendar_month_last_full":
         window_start, window_end = _previous_full_calendar_month_utc()
@@ -367,7 +465,92 @@ def generate_trade_gate_offline_compare_report(
         window_end = days[-1].as_of_date
 
     if not days:
-        raise RuntimeError("No joined days within selected window.")
+        out = {
+            "run_id": uuid.uuid4().hex[:12],
+            "generated_at": _utc_now_iso(),
+            "gate_version_id": "gate_v1_preview",
+            "window_start": None,
+            "window_end": None,
+            "window_mode": str(window_mode),
+            "inputs": {
+                "joined_days": [],
+                "join_stats": join_stats,
+            },
+            "review_status": "insufficient_evidence",
+            "summary": "insufficient_evidence: no joined A/B history within window",
+            "recommendation": {"status": "insufficient_evidence"},
+        }
+        if write:
+            hist_path = OUT_HIST_DIR / f"{date.today().isoformat()}_{out['run_id']}_trade_gate_offline_compare.json"
+            _safe_write_json(OUT_LAST, out)
+            _safe_write_json(hist_path, out)
+        return out
+
+    # Filter joined candidates by signals availability (avoid empty-universe crashes).
+    # If multiple candidates exist per date, prefer: exact > date_only_unique > prefix_latest,
+    # and prefer the candidate with more signals rows.
+    def _safe_load_signals(path: str) -> list[dict[str, Any]]:
+        try:
+            return _load_signals_for_day(path)
+        except Exception:
+            return []
+
+    chosen_days: list[JoinedDay] = []
+    chosen_meta: dict[str, dict[str, Any]] = {}
+    by_date_candidates: dict[str, list[tuple[JoinedDay, list[dict[str, Any]]]]] = {}
+    for d in days:
+        sigs = _safe_load_signals(d.signals_csv)
+        by_date_candidates.setdefault(d.as_of_date, []).append((d, sigs))
+
+    priority = {"exact": 0, "date_only_unique": 1, "prefix_latest": 2}
+    filtered_empty = 0
+    for as_of, items in sorted(by_date_candidates.items()):
+        non_empty = [(d, s) for d, s in items if s]
+        filtered_empty += int(len(items) - len(non_empty))
+        if not non_empty:
+            continue
+        non_empty.sort(
+            key=lambda x: (
+                int(priority.get(x[0].join_mode, 9)),
+                -int(len(x[1])),
+                str(x[0].workflow_id),
+                str(x[0].post_workflow_id or ""),
+            )
+        )
+        best_d, best_s = non_empty[0]
+        chosen_days.append(best_d)
+        chosen_meta[best_d.as_of_date] = {
+            "join_mode": str(best_d.join_mode),
+            "workflow_id": str(best_d.workflow_id),
+            "post_workflow_id": str(best_d.post_workflow_id) if best_d.post_workflow_id else None,
+            "signals_count": int(len(best_s)),
+        }
+
+    if not chosen_days:
+        out = {
+            "run_id": uuid.uuid4().hex[:12],
+            "generated_at": _utc_now_iso(),
+            "gate_version_id": "gate_v1_preview",
+            "window_start": window_start,
+            "window_end": window_end,
+            "window_mode": str(window_mode),
+            "inputs": {
+                "joined_days": [],
+                "join_stats": dict(join_stats),
+                "filtered_empty_signal_candidates": int(filtered_empty),
+            },
+            "review_status": "insufficient_evidence",
+            "summary": "insufficient_evidence: joined candidates exist but all signals are empty/unreadable",
+            "recommendation": {"status": "insufficient_evidence"},
+        }
+        if write:
+            hist_path = OUT_HIST_DIR / f"{window_end}_{out['run_id']}_trade_gate_offline_compare.json"
+            _safe_write_json(OUT_LAST, out)
+            _safe_write_json(hist_path, out)
+        return out
+
+    # Re-assign days to the chosen set (deterministic, bounded).
+    days = sorted(chosen_days, key=lambda x: x.as_of_date)
 
     baseline_by_date: dict[str, list[dict[str, Any]]] = {}
     block_by_date: dict[str, list[dict[str, Any]]] = {}
@@ -377,7 +560,7 @@ def generate_trade_gate_offline_compare_report(
     universe: set[str] = set()
 
     for d in days:
-        signals = _load_signals_for_day(d.signals_csv)
+        signals = _safe_load_signals(d.signals_csv)
         baseline_by_date[d.as_of_date] = signals
         block_signals = [] if d.block_recommended else signals
         gov_signals = _scale_signals(signals, cap_factor=d.cap_factor)
@@ -400,19 +583,45 @@ def generate_trade_gate_offline_compare_report(
                 "pre_exec_path": d.pre_exec_path,
                 "post_signal_path": d.post_signal_path,
                 "signals_count": int(len(signals)),
+                "candidate_selection": chosen_meta.get(d.as_of_date, {}),
             }
         )
 
     universe_list = sorted([u for u in universe if u])
     if not universe_list:
-        raise RuntimeError("Universe is empty after loading signals.")
+        out = {
+            "run_id": uuid.uuid4().hex[:12],
+            "generated_at": _utc_now_iso(),
+            "gate_version_id": "gate_v1_preview",
+            "window_start": window_start,
+            "window_end": window_end,
+            "window_mode": str(window_mode),
+            "inputs": {
+                "joined_days": per_day,
+                "join_stats": dict(join_stats),
+            },
+            "review_status": "insufficient_evidence",
+            "summary": "insufficient_evidence: universe empty after loading signals",
+            "recommendation": {"status": "insufficient_evidence"},
+        }
+        if write:
+            hist_path = OUT_HIST_DIR / f"{window_end}_{out['run_id']}_trade_gate_offline_compare.json"
+            _safe_write_json(OUT_LAST, out)
+            _safe_write_json(hist_path, out)
+        return out
+
+    eval_start, eval_end, eval_window_meta = _expand_eval_window_if_too_short(
+        window_start=str(window_start),
+        window_end=str(window_end),
+        min_trading_days=10,
+    )
 
     cfg = EvaluationConfig(
         evaluator_type=EvaluatorType.BACKTEST_ENGINE,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=universe_list[0],
-        start_date=window_start,
-        end_date=window_end,
+        start_date=str(eval_start),
+        end_date=str(eval_end),
         initial_capital=float(initial_capital),
         commission=float(commission),
         slippage=float(slippage),
@@ -422,6 +631,11 @@ def generate_trade_gate_offline_compare_report(
             "window_days": int(window_days),
             "universe_size": int(len(universe_list)),
             "window_mode": str(window_mode),
+            "evaluation_window": {
+                "start_date": str(eval_start),
+                "end_date": str(eval_end),
+                "meta": dict(eval_window_meta),
+            },
         },
     )
 
@@ -436,6 +650,11 @@ def generate_trade_gate_offline_compare_report(
         "window_start": window_start,
         "window_end": window_end,
         "window_mode": str(window_mode),
+        "evaluation_window": {
+            "start_date": str(eval_start),
+            "end_date": str(eval_end),
+            "meta": dict(eval_window_meta),
+        },
         "inputs": {
             "post_signal_history_dir": str(A_POST_SIGNAL_HISTORY_DIR).replace("\\", "/"),
             "pre_execution_history_dir": str(B_PRE_EXEC_HISTORY_DIR).replace("\\", "/"),
@@ -461,24 +680,41 @@ def generate_trade_gate_offline_compare_report(
     except Exception as exc:  # pragma: no cover
         out["calendar"] = {"error": str(exc)}
 
-    baseline_res = engine.run_backtest(
-        cfg,
-        strategy_instance=ReplaySignalsStrategy(signals_by_date=baseline_by_date, name="ReplaySignalsBaseline"),
-    )
-    block_res = engine.run_backtest(
-        cfg,
-        strategy_instance=ReplaySignalsStrategy(signals_by_date=block_by_date, name="ReplaySignalsBlock"),
-    )
-    governed_res = engine.run_backtest(
-        cfg,
-        strategy_instance=ReplaySignalsStrategy(signals_by_date=governed_by_date, name="ReplaySignalsGoverned"),
-    )
-    block_governed_res = engine.run_backtest(
-        cfg,
-        strategy_instance=ReplaySignalsStrategy(
-            signals_by_date=block_governed_by_date, name="ReplaySignalsBlockGoverned"
-        ),
-    )
+    try:
+        baseline_res = engine.run_backtest(
+            cfg,
+            strategy_instance=ReplaySignalsStrategy(
+                signals_by_date=baseline_by_date, name="ReplaySignalsBaseline"
+            ),
+        )
+        block_res = engine.run_backtest(
+            cfg,
+            strategy_instance=ReplaySignalsStrategy(
+                signals_by_date=block_by_date, name="ReplaySignalsBlock"
+            ),
+        )
+        governed_res = engine.run_backtest(
+            cfg,
+            strategy_instance=ReplaySignalsStrategy(
+                signals_by_date=governed_by_date, name="ReplaySignalsGoverned"
+            ),
+        )
+        block_governed_res = engine.run_backtest(
+            cfg,
+            strategy_instance=ReplaySignalsStrategy(
+                signals_by_date=block_governed_by_date,
+                name="ReplaySignalsBlockGoverned",
+            ),
+        )
+    except Exception as exc:
+        out["review_status"] = "error"
+        out["summary"] = f"error: backtest_engine_failed: {exc}"
+        out["error"] = {"stage": "run_backtest", "message": str(exc)}
+        if write:
+            hist_path = OUT_HIST_DIR / f"{window_end}_{run_id}_trade_gate_offline_compare.json"
+            _safe_write_json(OUT_LAST, out)
+            _safe_write_json(hist_path, out)
+        return out
 
     bm = compute_basic_metrics(baseline_res)
     cand_metrics: dict[str, dict[str, Any]] = {
