@@ -1,6 +1,7 @@
 # fix-liucheng.md
 
 - NOTE (2026-01-09): `TRADING_PLAN_OFFLINE_EVAL` now reads `runtime_data/trading_plan_offline_eval_last.json` (SSOT) and records a facts-only summary into `runtime_data/evolution_monitor_history.json` (via `evolution_monitor.record_generation_performance`). This is monitoring-only and does not change trading behavior.
+- NOTE (2026-01-09): Per-trader plan inputs now always carry `candidate_pool.stock_selection_snapshot_paths` when available (even if candidate preview is empty). Per-trader trading plans attempt to derive `signals` evidence from the snapshot (SSOT) to avoid offline eval `empty_universe`.
 
 - B3-2  配置（默认）：
   - `max_candidate_eval_per_trader=60`（候选评估上限；不是订单数）

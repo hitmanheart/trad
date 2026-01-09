@@ -14,6 +14,7 @@ from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _aggregate_orders,
     _build_plan_inputs_default,
+    _build_plan_inputs_for_trader,
     _build_trade_gate_pre_execution_paths,
     _infer_unique_workflow_id_for_as_of_date,
     _resolve_trader_type_label,
@@ -127,6 +128,36 @@ def test_build_plan_inputs_default_merges_by_trader() -> None:
     pool = payload["candidate_pool"]
     assert pool["count"] == 3
     assert pool["preview"] == ["A", "B", "C"]
+
+
+def test_build_plan_inputs_for_trader_includes_snapshot_paths_even_when_empty() -> None:
+    plan_inputs = _build_plan_inputs_for_trader(
+        as_of_date="2025-01-01",
+        trader_type="stable",
+        selected_symbols=None,
+        selected_symbols_by_trader=None,
+        stock_selection_snapshot_paths={"runtime_history": "runtime_data/x.json"},
+    )
+    assert plan_inputs is not None
+    payload = plan_inputs["stable"]
+    pool = payload["candidate_pool"]
+    assert isinstance(pool, dict)
+    assert pool["count"] == 0
+    assert pool["preview"] == []
+    assert pool["stock_selection_snapshot_paths"]["runtime_history"] == "runtime_data/x.json"
+
+
+def test_build_plan_inputs_default_can_fallback_to_snapshot_paths() -> None:
+    plan_inputs = _build_plan_inputs_default(
+        as_of_date="2025-01-01",
+        selected_symbols=None,
+        selected_symbols_by_trader=None,
+        stock_selection_snapshot_paths={"runtime_history": "runtime_data/x.json"},
+    )
+    assert plan_inputs is not None
+    pool = plan_inputs["default"]["candidate_pool"]
+    assert pool["count"] == 0
+    assert pool["stock_selection_snapshot_paths"]["runtime_history"] == "runtime_data/x.json"
 
 
 def test_daily_workflow_trader_plan_export_force_regenerate() -> None:

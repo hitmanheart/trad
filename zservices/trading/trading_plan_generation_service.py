@@ -1506,13 +1506,60 @@ def generate_trading_plan_for_date(
                 trading_plan = planner.generate_plan(signals, portfolio)
         else:
             plan_diagnostics = None
-            if not symbols_for_orders:
-                signals = {}
+            # Phase B3-2: per-trader evidence must be derivable from local SSOT snapshot paths.
+            # Important: even if symbols_for_orders is empty (plan_inputs missing candidates), we still try
+            # to build per-trader signals from the stock selection snapshot; this enables offline eval.
+            snapshot_path = _extract_stock_selection_snapshot_path(payload) if payload else ""
+            snapshot = _try_load_json(snapshot_path) if snapshot_path else None
+            trader_diag: dict[str, Any] | None = None
+            signals = {}
+            if snapshot is not None:
+                try:
+                    dm = get_unified_data_manager()
+                    dm_reason: str | None = "ok"
+                except Exception as exc:
+                    dm = None
+                    dm_reason = f"data_manager_load_error: {exc}"
+                history_cache: dict[str, Any] = {}
+                signals, trader_diag = _build_trader_signals_from_stock_selection_snapshot(
+                    snapshot,
+                    trader_type=str(tr_type),
+                    as_of_date=str(as_of_date),
+                    cfg=cfg,
+                    data_manager=dm,
+                    history_cache=history_cache,
+                )
+                plan_diagnostics = {"data_manager": {"reason": dm_reason}, "trader": trader_diag}
+            else:
+                plan_diagnostics = {
+                    "reason": "missing_stock_selection_snapshot" if snapshot_path else "missing_stock_selection_snapshot_path"
+                }
+
+            # Observable fallback: if trader model path yields nothing AND we have candidate scores, use B1 score-derived signals.
+            if not signals and symbols_for_orders:
+                capped = _rank_and_cap_symbols_for_orders(
+                    symbols_for_orders,
+                    scores_by_symbol,
+                    max_orders=int(cfg.max_orders_per_trader),
+                )
+                signals = _build_signals_from_candidates(
+                    symbols_for_orders=capped,
+                    scores_by_symbol=scores_by_symbol,
+                    cfg=cfg,
+                )
+                if plan_diagnostics is None:
+                    plan_diagnostics = {}
+                plan_diagnostics["fallback_mode"] = "b1_scores"
+                plan_diagnostics["fallback_reason"] = (
+                    (trader_diag or {}).get("reason") if isinstance(trader_diag, dict) else "no_trader_signals"
+                )
+
+            if not signals:
                 trading_plan = {
                     "orders": [],
                     "total_value": float(cfg.total_value_default),
                     "status": "no_signals",
-                    "reason": "no_candidates (tp_v2_team_pipeline)",
+                    "reason": "no_trader_signals (tp_v2_team_pipeline)",
                 }
             else:
                 planner = Planner(
@@ -1522,58 +1569,7 @@ def generate_trading_plan_for_date(
                     transaction_cost_rate=float(cfg.transaction_cost_rate()),
                     enable_position_optimization=False,
                 )
-                # Phase B3-2: try local OHLCV-driven per-trader signals first.
-                snapshot_path = _extract_stock_selection_snapshot_path(payload) if payload else ""
-                snapshot = _try_load_json(snapshot_path)
-                trader_diag: dict[str, Any] | None = None
-                if snapshot is not None:
-                    try:
-                        dm = get_unified_data_manager()
-                        dm_reason: str | None = "ok"
-                    except Exception as exc:
-                        dm = None
-                        dm_reason = f"data_manager_load_error: {exc}"
-                    history_cache: dict[str, Any] = {}
-                    signals, trader_diag = _build_trader_signals_from_stock_selection_snapshot(
-                        snapshot,
-                        trader_type=str(tr_type),
-                        as_of_date=str(as_of_date),
-                        cfg=cfg,
-                        data_manager=dm,
-                        history_cache=history_cache,
-                    )
-                    plan_diagnostics = {"data_manager": {"reason": dm_reason}, "trader": trader_diag}
-                else:
-                    signals = {}
-                    plan_diagnostics = {"reason": "missing_stock_selection_snapshot"}
-
-                # Observable fallback: if trader model path yields nothing, use B1 score-derived signals.
-                if not signals:
-                    capped = _rank_and_cap_symbols_for_orders(
-                        symbols_for_orders,
-                        scores_by_symbol,
-                        max_orders=int(cfg.max_orders_per_trader),
-                    )
-                    signals = _build_signals_from_candidates(
-                        symbols_for_orders=capped,
-                        scores_by_symbol=scores_by_symbol,
-                        cfg=cfg,
-                    )
-                    if plan_diagnostics is None:
-                        plan_diagnostics = {}
-                    plan_diagnostics["fallback_mode"] = "b1_scores"
-                    plan_diagnostics["fallback_reason"] = (
-                        (trader_diag or {}).get("reason") if isinstance(trader_diag, dict) else "no_trader_signals"
-                    )
-                if not signals:
-                    trading_plan = {
-                        "orders": [],
-                        "total_value": float(cfg.total_value_default),
-                        "status": "no_signals",
-                        "reason": "no_positive_scores (tp_v2_team_pipeline)",
-                    }
-                else:
-                    trading_plan = planner.generate_plan(signals, portfolio)
+                trading_plan = planner.generate_plan(signals, portfolio)
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
 

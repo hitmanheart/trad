@@ -42,13 +42,14 @@ def _build_plan_inputs_for_trader(
     gov_map = governance_by_trader or {}
     gov = gov_map.get(trader_type) or gov_map.get("default")
 
+    # 关键：即使 candidates 暂时为空，只要有 stock_selection_snapshot_paths，
+    # 也必须把 snapshot 路径写入 candidate_pool 以便下游按 SSOT 读取并派生信号
+    # （避免 per-trader 计划落盘为空导致离线评估 empty_universe）。
     candidate_pool: dict[str, Any] | None = None
-    if candidates:
+    if candidates or stock_selection_snapshot_paths:
         candidate_pool = {"count": int(len(candidates)), "preview": candidates[:10]}
         if stock_selection_snapshot_paths:
-            candidate_pool["stock_selection_snapshot_paths"] = dict(
-                stock_selection_snapshot_paths
-            )
+            candidate_pool["stock_selection_snapshot_paths"] = dict(stock_selection_snapshot_paths)
 
     return {
         trader_type: {
@@ -76,9 +77,11 @@ def _build_plan_inputs_default(
             [str(sym) for syms in selected_symbols_by_trader.values() for sym in syms]
         )
         candidates = [str(s) for s in merged if str(s)]
-    if not candidates:
+    if not candidates and not stock_selection_snapshot_paths:
         return None
 
+    # 关键：默认计划也允许“仅凭 snapshot paths”生成（按 SSOT 读取），以避免因 plan_inputs
+    # 合并逻辑缺失导致 default/team 计划无法定位 snapshot。
     candidate_pool: dict[str, Any] = {"count": int(len(candidates)), "preview": candidates[:10]}
     if stock_selection_snapshot_paths:
         candidate_pool["stock_selection_snapshot_paths"] = dict(stock_selection_snapshot_paths)

@@ -175,6 +175,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - Production rule (Phase B): CandidatePool is NOT an order list.
       - Monitoring-only: `TRADING_PLAN_OFFLINE_EVAL` may read `runtime_data/trading_plan_offline_eval_last.json` and record a facts-only summary into `runtime_data/evolution_monitor_history.json` (no behavior change).
         Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
+        Per-trader plans MUST carry signals evidence derived from local SSOT snapshots when available (to avoid offline eval empty_universe).
         Default generator id is `zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline`.
       - Phase B2 arbitration (contract-first, evidence-driven):
         - Contracts MUST live in `zservices/trading/contracts/*` (stable dataclasses + JSON mapping).
