@@ -87,7 +87,6 @@ class AdaptiveThresholdSystem:
 
     def _create_mock_trader(self, params: dict) -> BaseTrader:
         """创建一个用于优化的模拟交易器"""
-
         class MockTrader(BaseTrader):
             def __init__(self, **kwargs):
                 super().__init__(**kwargs)
@@ -95,8 +94,17 @@ class AdaptiveThresholdSystem:
 
             def generate_trading_signals(self, data):
                 signals = pd.DataFrame(index=data.index)
-                signals["signal"] = np.random.randint(-1, 2, size=len(data))
-                signals["target_position"] = signals["signal"]
+                if "close" not in data.columns:
+                    raise ValueError(
+                        "close column is required for deterministic mock trader"
+                    )
+                rets = data["close"].pct_change().fillna(0.0)
+                signals["signal"] = np.where(
+                    rets > 0,
+                    1,
+                    np.where(rets < 0, -1, 0),
+                )
+                signals["target_position"] = signals["signal"].astype(float)
                 return signals
 
         return MockTrader(**self.config.get("trader_config", {}))

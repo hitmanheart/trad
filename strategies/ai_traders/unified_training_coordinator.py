@@ -311,27 +311,30 @@ class UnifiedTrainingCoordinator:
             Any: 训练数据
 
         """
-        # 这里应该根据task.training_data_path加载实际数据
-        # 暂时返回模拟数据
-        import numpy as np
+        # NOTE: Synthetic/mock data is forbidden for training evidence.
+        # training_data_path must point to a local dataset file.
         import pandas as pd
+        from pathlib import Path
 
-        # 生成模拟的股票数据
-        dates = pd.date_range(start="2023-01-01", end="2023-12-31", freq="D")
-        np.random.seed(42)  # 固定随机种子
+        raw_path = str(getattr(task, "training_data_path", "") or "").strip()
+        if not raw_path:
+            raise ValueError(
+                "training_data_path is required (synthetic training data removed)."
+            )
 
-        data = pd.DataFrame(
-            {
-                "date": dates,
-                "open": 100 + np.random.randn(len(dates)).cumsum() * 0.5,
-                "high": 100 + np.random.randn(len(dates)).cumsum() * 0.5 + 2,
-                "low": 100 + np.random.randn(len(dates)).cumsum() * 0.5 - 2,
-                "close": 100 + np.random.randn(len(dates)).cumsum() * 0.5,
-                "volume": np.random.randint(1000000, 10000000, len(dates)),
-            },
-        )
+        p = Path(raw_path)
+        if not p.exists() or not p.is_file():
+            raise FileNotFoundError(str(p))
 
-        return data
+        suf = p.suffix.lower()
+        if suf == ".csv":
+            return pd.read_csv(p)
+        if suf in {".parquet", ".pq"}:
+            return pd.read_parquet(p)
+        if suf in {".pkl", ".pickle"}:
+            return pd.read_pickle(p)
+
+        raise ValueError(f"Unsupported training data format: {p}")
 
     def _check_completed_tasks(self) -> None:
         """检查已完成的任务"""

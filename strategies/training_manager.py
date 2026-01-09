@@ -333,13 +333,20 @@ class TrainingManager(TrainingOrchestratorInterface):
         """提交训练任务"""
         if not self.legacy_mode:
             # 新编排器模式：使用UnifiedTrainingCoordinator
+            params = task_config.parameters or {}
+            training_data_path = str(params.get("training_data_path") or "").strip()
+            if not training_data_path:
+                logger.warning(
+                    "TrainingTask %s has empty training_data_path; training will fail-fast (no synthetic data).",
+                    task_config.task_id,
+                )
             training_task = TrainingTask(
                 task_id=task_config.task_id,
                 model_name=task_config.task_id,  # 使用task_id作为model_name
                 task_type=task_config.task_type.value,
                 priority=task_config.priority,
-                training_data_path="",  # 默认空路径，实际训练时会设置
-                config_params=task_config.parameters or {},
+                training_data_path=training_data_path,
+                config_params=dict(params),
             )
 
             # 提交到任务协调器
