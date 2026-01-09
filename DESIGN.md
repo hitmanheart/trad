@@ -303,6 +303,15 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 
 17. TeamDecisionCoordinator (Phase B3, contract-first, strong constraint)
 
+18. Evolution monitor (UI-only, non-blocking)
+
+Goal: provide replayable evolution monitoring facts for Web/UI without impacting the trading-plan production chain.
+
+- canonical service: `zservices/governance/evolution_monitor_service.py` (`EvolutionMonitorService`)
+- DI key: `evolution_monitor` (via `service_locator.try_get("evolution_monitor")`)
+- SSOT: `runtime_data/evolution_monitor_history.json` (facts-only JSON snapshot)
+- UI: `zui/pages/evolution_monitoring_page.py` reads SSOT only (empty state on missing data; no demo data)
+
 目标: 把 "trader -> arbitration/fusion -> risk/position -> gate -> persist" 固化为唯一的 canonical 生产入口, 并与 SSOT/evidence 绑定, 避免 UI/脚本/调度器各自拼装交易语义导致脑裂。
 
 - canonical 入口(强约束)

@@ -229,7 +229,9 @@
   - MarketEnv 回滚审批页：`zui/pages/market_env_review_page.py`
     - SSOT：`runtime_data/market_env_auto_rollback_last.json`（+ history/）+ ack marker
   - 进化监控页：`zui/pages/evolution_monitoring_page.py`
-    - 依赖 `evolution_monitor` 服务注入（未接入则空态）；当前不作为生产主链路依赖
+    - 依赖 `evolution_monitor` 服务注入（✅ 已接入：DI key=`evolution_monitor`）
+    - SSOT：`runtime_data/evolution_monitor_history.json`（JSON 快照；个人使用优先）
+    - 当前不作为“交易计划生成”主链路依赖（仅监控/展示），避免监控故障影响产出
 
 - 代码事实：AI 角色元数据（registry）与实际实现存在漂移（需显式记录，避免脑裂调研）
   - `zcore/introspection/system_introspector.py:get_registered_ai_roles()` 依赖 `strategies/ai_role_registry.py`

@@ -135,3 +135,21 @@ class ZServicesRegistration:
             scope=LifecycleScope.SINGLETON,
             allow_override=True,
         )
+
+        # ---- Web UI 进化监控依赖（真实能力；缺失则返回 None，由 UI 空态处理） ----
+        def create_evolution_monitor():
+            try:
+                from zservices.governance.evolution_monitor_service import (
+                    EvolutionMonitorService,
+                )
+
+                return EvolutionMonitorService()
+            except Exception:
+                return None
+
+        self.container.register(
+            "evolution_monitor",
+            create_evolution_monitor,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )

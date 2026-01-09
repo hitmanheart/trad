@@ -77,7 +77,7 @@ class EvolutionDataAdapter:
                 }
 
             for generation in range(start_gen, end_gen + 1):
-                generation_data = self.evolution_monitor.performance_archive.get(generation, {})
+                generation_data = self._get_generation_data(generation)
                 if not generation_data:
                     continue
 
@@ -175,7 +175,7 @@ class EvolutionDataAdapter:
             records = []
 
             for generation in range(start_gen, end_gen + 1):
-                generation_data = self.evolution_monitor.performance_archive.get(generation, {})
+                generation_data = self._get_generation_data(generation)
 
                 if not generation_data:
                     continue
@@ -378,8 +378,8 @@ class EvolutionDataAdapter:
             return 0.0
 
         try:
-            prev_gen_data = self.evolution_monitor.performance_archive.get(generation - 1, {})
-            curr_gen_data = self.evolution_monitor.performance_archive.get(generation, {})
+            prev_gen_data = self._get_generation_data(generation - 1)
+            curr_gen_data = self._get_generation_data(generation)
 
             if not prev_gen_data or not curr_gen_data:
                 return 0.0
@@ -397,6 +397,47 @@ class EvolutionDataAdapter:
         except Exception as e:
             self.logger.warning(f"Failed to calculate improvement rate: {e}")
             return 0.0
+
+    def _get_generation_data(self, generation: int) -> dict[str, Any]:
+        """兼容读取单代数据的辅助方法。
+
+        历史原因：不同 EvolutionMonitor 实现存在两种 archive 形态：
+        - vA（按 generation 聚合）：performance_archive[generation] -> {trader_id: record}
+        - vB（按 trader_type 聚合）：performance_archive[trader_type][generation] -> [record, ...]
+
+        本适配器优先支持 vA；若检测到 vB，则按 generation 重新聚合为 vA 视图。
+        """
+        try:
+            archive = getattr(self.evolution_monitor, "performance_archive", None)
+            if not isinstance(archive, dict) or not archive:
+                return {}
+
+            # vA: generation keys
+            if any(isinstance(k, int) for k in archive.keys()):
+                raw = archive.get(int(generation), {})
+                return raw if isinstance(raw, dict) else {}
+
+            # vB: trader_type keys
+            out: dict[str, Any] = {}
+            gen = int(generation)
+            for trader_type, gen_map in archive.items():
+                if not isinstance(gen_map, dict):
+                    continue
+                records = gen_map.get(gen)
+                if not isinstance(records, list) or not records:
+                    continue
+                tt = str(trader_type)
+                for idx, rec in enumerate(records):
+                    if not isinstance(rec, dict):
+                        continue
+                    trader_id = str(rec.get("strategy_name") or f"{tt}_{idx}")
+                    merged = dict(rec)
+                    merged.setdefault("generation", gen)
+                    merged.setdefault("trader_type", tt)
+                    out[f"{tt}:{trader_id}:{idx}"] = merged
+            return out
+        except Exception:
+            return {}
 
     def _is_cache_valid(self, cache_key: str) -> bool:
         """Check if cache is valid.
