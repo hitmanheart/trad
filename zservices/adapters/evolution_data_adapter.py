@@ -21,8 +21,6 @@ from share.contracts.evolution_monitoring_contracts import (
 from share.types.business_types import TraderType
 from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zinfra.web_performance.smart_refresh_engine import get_unified_refresh_manager
-from zservices.governance.evolution_monitor import EvolutionMonitor
-
 
 class EvolutionDataAdapter:
     """Adapter for evolution data operations.
@@ -33,7 +31,7 @@ class EvolutionDataAdapter:
 
     def __init__(
         self,
-        evolution_monitor: EvolutionMonitor,
+        evolution_monitor: Any,
         refresh_manager: Any | None = None,
         cache_ttl_seconds: int = 300,
     ):

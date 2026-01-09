@@ -5,7 +5,7 @@ from autogen.evaluator import StrategyEvaluator as Evaluator
 from autogen.generator import StrategyGenerator
 from autogen.persistence.mongo_adapter import MongoPersistenceAdapter as MongoAdapter
 from share.types.business_types import TraderType
-from zservices.governance.evolution_monitor import EvolutionMonitor
+from autogen.monitor import EvolutionMonitor
 
 logger = logging.getLogger(__name__)
 
