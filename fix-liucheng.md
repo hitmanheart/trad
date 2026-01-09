@@ -16,6 +16,7 @@
   - ✅ 已落地：Web 读取 DataUpdateScheduler 任务历史使用统一的目录解析（PathManager/`resolve_history_dir()`），避免“任务确实运行但 Web 历史为空”的假象。
   - ✅ 已落地：训练/协调链路已清除随机/假行情数据路径；训练数据必须来自本地文件输入（缺失则 fail-fast，避免“看起来能跑但不真实”的脑裂）。
   - ✅ 已落地：周度离线评估 horizons 强约束至少包含 `5/20/60`，避免“只跑 5 日导致权重证据缺失”的空评估问题。
+  - ✅ 已落地：计划生成 diagnostics.position_sizing_preview（本地 OHLCV 波动率证据），并在 trading_plan_governed_*.json 的 governance.position_sizing 写入 仓位治理证据（governed artifacts only，不覆盖默认消费者）。
   - 🟡 待评估：PositionSizer 的“组合优化”目前仍含假设协方差/波动率（非本地 SSOT）；暂不接入生产交易语义，后续需先做本地化与 shadow 证据闭环再晋升（见 Phase B3）。
 
 - 注记（2026-01-09，事实说明；不作为“方案承诺”的替代）：`TRADING_PLAN_OFFLINE_EVAL` 当前以 `runtime_data/trading_plan_offline_eval_last.json` 作为评估 SSOT，并将“只读事实摘要”写入 `runtime_data/evolution_monitor_history.json`（监控用途，不改变交易行为）。

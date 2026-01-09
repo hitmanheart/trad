@@ -817,6 +817,267 @@ def _compute_local_ohlcv_freshness(
     return out
 
 
+def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dict[str, Any]]:
+    """Estimate trading days per year from local trading calendar SSOT.
+
+    This is used for annualizing daily volatility without hardcoding 252.
+    """
+    diag: dict[str, Any] = {"status": "skipped", "as_of_date": str(as_of_date)}
+    try:
+        from zservices.trading.calendar_service import TradingCalendarService
+
+        svc = TradingCalendarService()
+    except Exception as exc:
+        diag["reason"] = f"calendar_service_load_error: {exc}"
+        return None, diag
+
+    start_date = _date_minus_days(str(as_of_date), days=365)
+    diag["start_date"] = str(start_date)
+    try:
+        res = svc.get_trading_days(start_date=str(start_date), end_date=str(as_of_date))
+        days = list(getattr(res, "trading_days", []) or [])
+        if not days:
+            diag["reason"] = str(getattr(res, "error_message", None) or "no_trading_days")
+            diag["source"] = getattr(getattr(res, "source", None), "value", None)
+            return None, diag
+        diag["status"] = "success"
+        diag["count"] = int(len(days))
+        diag["source"] = getattr(getattr(res, "source", None), "value", None)
+        return int(len(days)), diag
+    except Exception as exc:
+        diag["reason"] = f"calendar_query_error: {exc}"
+        return None, diag
+
+
+def _compute_local_volatility_evidence(
+    *,
+    data_manager: Any | None,
+    symbols: list[str],
+    as_of_date: str,
+    lookback_days: int,
+    min_return_obs: int = 20,
+) -> dict[str, Any]:
+    """Compute realized volatility evidence from local OHLCV (local SSOT only).
+
+    Output is facts/evidence only. It must be deterministic and must not pull remote data.
+    """
+    out: dict[str, Any] = {
+        "status": "skipped",
+        "as_of_date": str(as_of_date),
+        "lookback_days": int(lookback_days),
+        "min_return_obs": int(min_return_obs),
+    }
+    if data_manager is None:
+        out["reason"] = "data_manager_missing"
+        return out
+
+    syms = _dedup_keep_order([str(s) for s in (symbols or []) if str(s)])
+    out["symbol_count"] = int(len(syms))
+    if not syms:
+        out["reason"] = "no_symbols"
+        return out
+
+    start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
+    out["start_date"] = str(start_date)
+    out["end_date"] = str(as_of_date)
+
+    tdpy, tdpy_diag = _estimate_trading_days_per_year(as_of_date=str(as_of_date))
+    out["annualization"] = dict(tdpy_diag)
+    if tdpy is None or tdpy <= 0:
+        # Fallback is allowed but must be observable.
+        tdpy = 252
+        out["annualization"] = dict(out["annualization"])
+        out["annualization"]["status"] = "fallback"
+        out["annualization"]["fallback_trading_days_per_year"] = int(tdpy)
+
+    ann_sqrt = float(tdpy) ** 0.5
+
+    vol_by_symbol: dict[str, float] = {}
+    daily_by_symbol: dict[str, float] = {}
+    obs_by_symbol: dict[str, int] = {}
+    max_date_by_symbol: dict[str, str] = {}
+    missing_symbols: list[str] = []
+    insufficient_symbols: list[str] = []
+
+    for sym in syms:
+        df = _try_load_local_ohlcv(
+            data_manager=data_manager,
+            symbol=str(sym),
+            start_date=str(start_date),
+            end_date=str(as_of_date),
+        )
+        mx = _try_extract_df_max_date_yyyymmdd(df)
+        if mx is not None:
+            max_date_by_symbol[str(sym)] = str(mx)
+        if df is None or getattr(df, "empty", True):
+            missing_symbols.append(str(sym))
+            continue
+        if "close" not in getattr(df, "columns", []):
+            missing_symbols.append(str(sym))
+            continue
+
+        try:
+            close = pd.to_numeric(df["close"], errors="coerce").astype("float64")
+            rets = close.pct_change().dropna()
+            rets = rets[rets.replace([float("inf"), float("-inf")], pd.NA).notna()]
+            n = int(len(rets))
+            obs_by_symbol[str(sym)] = n
+            if n < int(min_return_obs):
+                insufficient_symbols.append(str(sym))
+                continue
+            daily_vol = float(rets.std(ddof=0))
+            if not (daily_vol > 0.0):
+                insufficient_symbols.append(str(sym))
+                continue
+            ann_vol = float(daily_vol) * float(ann_sqrt)
+            daily_by_symbol[str(sym)] = float(daily_vol)
+            vol_by_symbol[str(sym)] = float(ann_vol)
+        except Exception:
+            insufficient_symbols.append(str(sym))
+            continue
+
+    out["status"] = "success"
+    out["annualized_volatility_by_symbol"] = dict(vol_by_symbol)
+    out["daily_volatility_by_symbol"] = dict(daily_by_symbol)
+    out["return_obs_by_symbol"] = dict(obs_by_symbol)
+    out["max_date_by_symbol"] = dict(max_date_by_symbol)
+    out["missing_symbols"] = list(missing_symbols)
+    out["insufficient_symbols"] = list(insufficient_symbols)
+    out["missing_count"] = int(len(missing_symbols))
+    out["insufficient_count"] = int(len(insufficient_symbols))
+    out["covered_count"] = int(len(vol_by_symbol))
+    return out
+
+
+def _apply_inverse_vol_governance_to_signals(
+    *,
+    signals: dict[str, dict[str, Any]],
+    vol_evidence: dict[str, Any],
+    cfg: TradingPlanGenerationConfig,
+    cap: float,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Apply a deterministic inverse-vol sizing governance to signals (governed artifacts only).
+
+    This must NOT affect canonical output by itself; caller should only use it for governed artifacts.
+    """
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "method": "inverse_vol_preserve_total_exposure",
+        "cap_factor": float(cap),
+    }
+    if not signals:
+        diag["reason"] = "no_signals"
+        return {}, diag
+
+    try:
+        vols = dict((vol_evidence or {}).get("annualized_volatility_by_symbol") or {})
+    except Exception:
+        vols = {}
+
+    # Step 1: baseline scaling by cap + per-symbol max cap (existing behavior).
+    max_pos = float(cfg.max_position_size) * float(cap)
+    baseline: dict[str, float] = {}
+    for sym, sig in (signals or {}).items():
+        try:
+            tp = float((sig or {}).get("target_position") or 0.0)
+        except Exception:
+            tp = 0.0
+        tp2 = min(float(max_pos), max(0.0, float(tp) * float(cap)))
+        if tp2 <= 0.0:
+            continue
+        baseline[str(sym)] = float(tp2)
+
+    if not baseline:
+        diag["reason"] = "no_baseline_signals_after_cap"
+        return {}, diag
+
+    total_base = float(sum(baseline.values()))
+    budget = min(float(cfg.target_gross_exposure) * float(cap), float(total_base))
+    diag["total_exposure_before"] = float(total_base)
+    diag["budget"] = float(budget)
+
+    # Step 2: inverse-vol weights if available; otherwise fallback to equal weights.
+    raw_scores: dict[str, float] = {}
+    missing_vol: list[str] = []
+    for sym, tp2 in baseline.items():
+        v = None
+        try:
+            v = float(vols.get(sym)) if sym in vols else None
+        except Exception:
+            v = None
+        if v is None or not (v > 0.0):
+            missing_vol.append(sym)
+            continue
+        raw_scores[sym] = float(tp2) / float(v)
+
+    weights: dict[str, float] = {}
+    if raw_scores and sum(raw_scores.values()) > 0:
+        s = float(sum(raw_scores.values()))
+        for sym, r in raw_scores.items():
+            weights[sym] = float(r) / s
+        diag["vol_mode"] = "inverse_vol"
+    else:
+        # Equal-weight fallback across baseline symbols.
+        n = int(len(baseline))
+        for sym in baseline:
+            weights[sym] = 1.0 / float(n)
+        diag["vol_mode"] = "equal_weight_fallback"
+
+    diag["missing_vol_symbols"] = list(missing_vol)
+
+    # Step 3: allocate budget and enforce per-symbol caps with redistribution.
+    remaining = float(budget)
+    remaining_syms = set(baseline.keys())
+    final_tp: dict[str, float] = {}
+
+    # Iterate until no cap violations or no remaining symbols.
+    for _ in range(10):
+        if not remaining_syms or remaining <= 0.0:
+            break
+        wsum = float(sum(weights.get(s, 0.0) for s in remaining_syms))
+        if wsum <= 0.0:
+            # fallback equal split for remaining
+            wsum = float(len(remaining_syms))
+            for s in remaining_syms:
+                weights[s] = 1.0 / float(len(remaining_syms))
+        capped_this_round: list[str] = []
+        for sym in list(remaining_syms):
+            w = float(weights.get(sym, 0.0) or 0.0)
+            if w <= 0.0:
+                continue
+            alloc = remaining * (w / wsum)
+            alloc = min(float(max_pos), float(alloc))
+            # Do not exceed baseline preference after cap (avoid amplifying beyond baseline).
+            alloc = min(float(alloc), float(baseline.get(sym, 0.0)))
+            final_tp[sym] = float(alloc)
+            if float(alloc) >= float(max_pos) - 1e-12 or float(alloc) >= float(baseline.get(sym, 0.0)) - 1e-12:
+                capped_this_round.append(sym)
+
+        used = float(sum(final_tp.get(s, 0.0) for s in remaining_syms))
+        if used <= 0.0:
+            break
+        remaining = float(budget) - float(sum(final_tp.values()))
+        if not capped_this_round:
+            break
+        for sym in capped_this_round:
+            remaining_syms.discard(sym)
+
+    # Build signals dict with evidence fields.
+    out_signals: dict[str, dict[str, Any]] = {}
+    for sym, tp2 in final_tp.items():
+        base = dict((signals or {}).get(sym) or {})
+        base["original_target_position"] = float((signals or {}).get(sym, {}).get("target_position", 0.0) or 0.0)
+        base["target_position"] = float(tp2)
+        base["position_sizing_governed"] = True
+        base["position_sizing_method"] = str(diag.get("vol_mode") or "unknown")
+        out_signals[str(sym)] = base
+
+    diag["status"] = "success"
+    diag["total_exposure_after"] = float(sum(float(v) for v in final_tp.values()))
+    diag["symbol_count_after"] = int(len(out_signals))
+    return out_signals, diag
+
+
 def _try_get_market_env_evidence(
     *,
     as_of_date: str,
@@ -1966,6 +2227,21 @@ def generate_trading_plan_for_date(
                 "symbol_count": int(len(order_symbols)),
             }
 
+        # Evidence: local volatility preview for selected symbols (local SSOT only).
+        try:
+            plan_diagnostics["position_sizing_preview"] = _compute_local_volatility_evidence(
+                data_manager=dm_for_fresh,
+                symbols=list((signals or {}).keys()),
+                as_of_date=str(as_of_date),
+                lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+            )
+        except Exception as exc:
+            plan_diagnostics["position_sizing_preview"] = {
+                "status": "skipped",
+                "reason": f"position_sizing_preview_error: {exc}",
+                "as_of_date": str(as_of_date),
+            }
+
         full_plan = {
             "plan_metadata": {
                 "as_of_date": str(as_of_date),
@@ -2018,19 +2294,28 @@ def generate_trading_plan_for_date(
                 enable_position_optimization=False,
             )
             if tr_type is None:
-                gov_signals: dict[str, dict[str, Any]] = {}
-                for sym, sig in (signals or {}).items():
-                    try:
-                        tp = float((sig or {}).get("target_position") or 0.0)
-                    except Exception:
-                        tp = 0.0
-                    tp2 = float(tp) * float(cap)
-                    tp2 = min(float(gov_cfg.max_position_size), max(0.0, tp2))
-                    if tp2 <= 0.0:
-                        continue
-                    merged = dict(sig or {})
-                    merged["target_position"] = float(tp2)
-                    gov_signals[str(sym)] = merged
+                vol_evidence: dict[str, Any] = {}
+                try:
+                    vol_evidence = dict((plan_diagnostics or {}).get("position_sizing_preview") or {})
+                except Exception:
+                    vol_evidence = {}
+                gov_signals, ps_diag = _apply_inverse_vol_governance_to_signals(
+                    signals=dict(signals or {}),
+                    vol_evidence=dict(vol_evidence),
+                    cfg=cfg,
+                    cap=float(cap),
+                )
+                # Attach evidence to governance (governed artifacts only).
+                if governance is None:
+                    governance = {}
+                try:
+                    governance = dict(governance)
+                    governance["position_sizing"] = dict(ps_diag)
+                    governance.setdefault("sources", [])
+                    if isinstance(governance.get("sources"), list):
+                        governance["sources"].append("position_sizing")
+                except Exception:
+                    pass
             else:
                 gov_signals = _build_signals_from_candidates(
                     symbols_for_orders=symbols_for_orders,
@@ -2099,19 +2384,28 @@ def generate_trading_plan_for_date(
                     enable_position_optimization=False,
                 )
                 if tr_type is None:
-                    gov_signals = {}
-                    for sym, sig in (signals or {}).items():
-                        try:
-                            tp = float((sig or {}).get("target_position") or 0.0)
-                        except Exception:
-                            tp = 0.0
-                        tp2 = float(tp) * float(cap)
-                        tp2 = min(float(gov_cfg.max_position_size), max(0.0, tp2))
-                        if tp2 <= 0.0:
-                            continue
-                        merged = dict(sig or {})
-                        merged["target_position"] = float(tp2)
-                        gov_signals[str(sym)] = merged
+                    vol_evidence: dict[str, Any] = {}
+                    try:
+                        vol_evidence = dict((plan_diagnostics or {}).get("position_sizing_preview") or {})
+                    except Exception:
+                        vol_evidence = {}
+                    gov_signals, ps_diag = _apply_inverse_vol_governance_to_signals(
+                        signals=dict(signals or {}),
+                        vol_evidence=dict(vol_evidence),
+                        cfg=cfg,
+                        cap=float(cap),
+                    )
+                    # Attach evidence to governance (governed artifacts only).
+                    if governance is None:
+                        governance = {}
+                    try:
+                        governance = dict(governance)
+                        governance["position_sizing"] = dict(ps_diag)
+                        governance.setdefault("sources", [])
+                        if isinstance(governance.get("sources"), list):
+                            governance["sources"].append("position_sizing")
+                    except Exception:
+                        pass
                 else:
                     gov_signals = _build_signals_from_candidates(
                         symbols_for_orders=symbols_for_orders,

@@ -103,7 +103,12 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert "market_env" in diag
     assert "market_env_trader_suggestion" in diag
     assert "data_freshness" in diag
+    assert "position_sizing_preview" in diag
     assert (diag.get("market_env") or {}).get("suggested_cap_factor") is not None
+    assert str((diag.get("position_sizing_preview") or {}).get("status") or "") in {
+        "success",
+        "skipped",
+    }
 
     gate = payload.get("trade_gate") or {}
     assert isinstance(gate, dict)
@@ -113,6 +118,11 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert governed.exists()
     g = json.loads(governed.read_text(encoding="utf-8"))
     assert (g.get("plan_metadata") or {}).get("governed") is True
+
+    gov = g.get("governance") or {}
+    assert isinstance(gov, dict)
+    assert "position_sizing" in gov
+    assert str((gov.get("position_sizing") or {}).get("status") or "") in {"success", "skipped"}
     gcm = (g.get("plan_metadata") or {}).get("cost_model") or {}
     assert abs(float(gcm.get("commission")) - 0.00011) < 1e-12
     assert abs(float(gcm.get("slippage")) - 0.00022) < 1e-12
