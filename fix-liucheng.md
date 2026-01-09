@@ -1,5 +1,7 @@
 # fix-liucheng.md
 
+- NOTE (2026-01-09): `TRADING_PLAN_OFFLINE_EVAL` now reads `runtime_data/trading_plan_offline_eval_last.json` (SSOT) and records a facts-only summary into `runtime_data/evolution_monitor_history.json` (via `evolution_monitor.record_generation_performance`). This is monitoring-only and does not change trading behavior.
+
 - B3-2  配置（默认）：
   - `max_candidate_eval_per_trader=60`（候选评估上限；不是订单数）
   - `candidate_ohlcv_lookback_days=180`（本地 OHLCV 回看窗口，按自然日）

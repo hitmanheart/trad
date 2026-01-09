@@ -73,11 +73,15 @@ def evaluate_rl_enhanced(
         return _create_fallback_result(config, model_or_engine, "gym dependency missing")
 
     if not SB3_AVAILABLE:
-        logger.warning("stable_baselines3未安装，使用简化评估")
+        # 禁止随机/假数据兜底：缺少 SB3 时无法进行可解释、可回放的策略评估
+        logger.warning("stable_baselines3未安装，返回失败结果（禁止简化/随机评估兜底）")
+        return _create_fallback_result(config, model_or_engine, "stable_baselines3 dependency missing")
 
     try:
         # 处理模型或训练引擎
         model = _extract_model(model_or_engine)
+        if not hasattr(model, "predict"):
+            return _create_fallback_result(config, model_or_engine, "rl model missing predict()")
 
         # 执行策略评估
         n_episodes = enhanced_config.get(

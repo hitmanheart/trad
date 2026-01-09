@@ -173,6 +173,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 推荐包含：`diagnostics.market_env`（MarketEnvJudge 概率输出摘要）与 `diagnostics.data_freshness`（本地 OHLCV 覆盖/最新日期）。
         - `market_env` 若用于风险预算，只允许作为 governed artifacts 的 `cap_factor` 建议来源（不覆盖默认消费者产物）。
       - Production rule (Phase B): CandidatePool is NOT an order list.
+      - Monitoring-only: `TRADING_PLAN_OFFLINE_EVAL` may read `runtime_data/trading_plan_offline_eval_last.json` and record a facts-only summary into `runtime_data/evolution_monitor_history.json` (no behavior change).
         Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
         Default generator id is `zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline`.
       - Phase B2 arbitration (contract-first, evidence-driven):

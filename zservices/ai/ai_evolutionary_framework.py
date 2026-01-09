@@ -217,32 +217,22 @@ class AIEvolutionaryFramework:
             self.logger.info(f"开始RL个体评估 [trace_id: {trace_id}]")
 
             # 使用统一评估器进行评估
-            if self.unified_evaluator:
-                # 使用getattr安全地访问方法
-                evaluate_method = getattr(self.unified_evaluator, "evaluate_individual", None)
-                if evaluate_method and callable(evaluate_method):
-                    evaluation_result = evaluate_method(
-                        individual_config=individual_config,
-                        training_steps=evaluation_config.training_steps,
-                        evaluation_episodes=evaluation_config.evaluation_episodes,
-                        model_type=evaluation_config.model_type,
-                        trace_id=trace_id,
-                    )
-                else:
-                    # 模拟评估结果
-                    evaluation_result = {
-                        "fitness_score": 0.5,
-                        "performance_metrics": {"return": 0.1, "sharpe": 1.0},
-                        "model_path": None,
-                        "evaluation_details": {},
-                    }
-            else:
-                # 模拟评估结果
+            if self.unified_evaluator is None:
+                # fail-fast：禁止使用模拟/随机数据兜底
                 evaluation_result = {
-                    "fitness_score": 0.5,
-                    "performance_metrics": {"return": 0.1, "sharpe": 1.0},
+                    "fitness_score": 0.0,
+                    "performance_metrics": {"success": False, "reason": "unified_evaluator_missing"},
                     "model_path": None,
-                    "evaluation_details": {},
+                    "evaluation_details": {"trace_id": trace_id},
+                }
+            else:
+                # 当前框架仅提供“统一评估器注入点”，不在此处隐式构造 RL 训练/回测环境。
+                # 若上层未注入可用 evaluator，则显式失败（禁止模拟/随机数据兜底）。
+                evaluation_result = {
+                    "fitness_score": 0.0,
+                    "performance_metrics": {"success": False, "reason": "unified_evaluator_not_configured"},
+                    "model_path": None,
+                    "evaluation_details": {"trace_id": trace_id},
                 }
 
             # 转换为标准结果格式

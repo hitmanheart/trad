@@ -359,22 +359,31 @@ class ZonedEvolutionRunner:
             for env, result in results.items():
                 if result.get("success", False):
                     # 构造性能记录
-                    performance_record = {
+                    performance_record: dict[str, Any] = {
                         "generation": self._current_generation,
                         "strategy_name": f"{trader_type}_{env}_strategy",
                         "trader_type": trader_type.value,
+                        "environment": getattr(env, "value", str(env)),
                         "fitness": result.get("fitness", 0.0),
-                        "total_return": result.get("fitness", 0.0) * 0.1,  # 模拟收益
-                        "sharpe_ratio": result.get("fitness", 0.0) * 2.0,  # 模拟夏普比率
-                        "win_rate": min(0.8, result.get("fitness", 0.0) + 0.3),  # 模拟胜率
-                        "max_drawdown": -0.1 * (1 - result.get("fitness", 0.0)),  # 模拟最大回撤
-                        "profit_factor": 1.0 + result.get("fitness", 0.0),  # 模拟盈利因子
-                        "alpha": result.get("fitness", 0.0) * 0.05,  # 模拟Alpha
-                        "beta": 0.8 + result.get("fitness", 0.0) * 0.4,  # 模拟Beta
-                        "volatility": 0.2 - result.get("fitness", 0.0) * 0.1,  # 模拟波动率
-                        "novelty_score": result.get("fitness", 0.0) * 0.9,  # 模拟新颖性分数
                         "timestamp": result.get("timestamp", datetime.now()),
                     }
+
+                    # 严禁造假：不从 fitness 派生“模拟收益/夏普”等；仅在调用链显式提供真实指标时才记录。
+                    metrics = result.get("performance_metrics")
+                    if isinstance(metrics, dict):
+                        for k in [
+                            "total_return",
+                            "sharpe_ratio",
+                            "win_rate",
+                            "max_drawdown",
+                            "profit_factor",
+                            "alpha",
+                            "beta",
+                            "volatility",
+                            "novelty_score",
+                        ]:
+                            if k in metrics:
+                                performance_record[k] = metrics.get(k)
 
                     # 记录到监控器（假设有相应的方法）
                     if hasattr(self.evolution_monitor, "record_generation_performance"):

@@ -591,12 +591,19 @@ class DataUpdateSchedulerTrainingMixin:
                 trader_types=[str(x) for x in trader_types] if isinstance(trader_types, list) else None,
                 write=True,
             )
+
+            evo_diag = self._try_record_offline_eval_to_evolution_monitor(
+                trace_id=trace_id,
+                offline_eval_last_path=OUT_LAST,
+                preferred_horizon=int(task.metadata.get("preferred_horizon", 60) or 60),
+            )
             task.metadata["trading_plan_offline_eval"] = {
                 "generated": True,
                 "output_path": str(OUT_LAST).replace("\\", "/"),
                 "generated_at": report.get("generated_at"),
                 "window_end": report.get("window_end"),
                 "summary": str(report.get("summary") or ""),
+                "evolution_monitor": evo_diag,
             }
             logger.info(
                 "[%s] TradingPlan 离线评估证据生成完成: window_end=%s",
@@ -617,6 +624,150 @@ class DataUpdateSchedulerTrainingMixin:
                 exc_info=True,
             )
             return True
+
+    def _try_record_offline_eval_to_evolution_monitor(
+        self,
+        *,
+        trace_id: str,
+        offline_eval_last_path: object,
+        preferred_horizon: int,
+    ) -> dict[str, object]:
+        """把离线评估 SSOT 的真实指标写入 evolution_monitor（监控事实，不改变交易行为）。
+
+        关键约束：
+        - 仅从“已落盘 SSOT 文件”读取输入，避免内存对象与落盘事实不一致；
+        - 不造假：candidate 指标缺失或失败时不写入（仅在 diagnostics 返回）。
+        """
+        diag: dict[str, object] = {
+            "recorded": False,
+            "reason": "",
+            "preferred_horizon": int(preferred_horizon),
+            "recorded_trader_types": [],
+        }
+        try:
+            import json
+            from pathlib import Path
+
+            from share.types.business_types import TraderType
+            from zinfra.di.service_locator import get_service_locator
+
+            last_path = Path(str(offline_eval_last_path))
+            if not last_path.exists():
+                diag["reason"] = "offline_eval_last_missing"
+                return diag
+            raw = last_path.read_text(encoding="utf-8").strip()
+            if not raw:
+                diag["reason"] = "offline_eval_last_empty"
+                return diag
+            report = json.loads(raw)
+            if not isinstance(report, dict):
+                diag["reason"] = "offline_eval_last_invalid_json"
+                return diag
+
+            sl = get_service_locator()
+            evo = sl.try_get("evolution_monitor")
+            if evo is None:
+                diag["reason"] = "evolution_monitor_not_registered"
+                return diag
+            if not hasattr(evo, "record_generation_performance"):
+                diag["reason"] = "evolution_monitor_missing_record_api"
+                return diag
+
+            window_end = str(report.get("window_end") or "").strip()
+            generation: int | None = None
+            if window_end and len(window_end) == 10 and window_end[4] == "-" and window_end[7] == "-":
+                try:
+                    generation = int(window_end.replace("-", ""))
+                except Exception:
+                    generation = None
+            if generation is None:
+                diag["reason"] = "offline_eval_missing_window_end"
+                return diag
+
+            results = report.get("results")
+            if not isinstance(results, dict) or not results:
+                diag["reason"] = "offline_eval_missing_results"
+                return diag
+
+            def _pick_candidate_metrics(
+                trader_type: str,
+            ) -> tuple[dict[str, object] | None, dict[str, object]]:
+                pick_diag: dict[str, object] = {"picked": False, "reason": "", "horizon": None}
+                for h in [preferred_horizon, 60, 20, 5]:
+                    key = f"{trader_type}__{int(h)}"
+                    per = results.get(key)
+                    if not isinstance(per, dict):
+                        continue
+                    cand = per.get("candidate")
+                    if not isinstance(cand, dict):
+                        continue
+                    metrics = cand.get("metrics")
+                    if not isinstance(metrics, dict):
+                        continue
+                    if not bool(metrics.get("success", False)):
+                        pick_diag["picked"] = False
+                        pick_diag["reason"] = str(metrics.get("reason") or "candidate_failed")
+                        pick_diag["horizon"] = int(h)
+                        continue
+                    pick_diag["picked"] = True
+                    pick_diag["reason"] = ""
+                    pick_diag["horizon"] = int(h)
+                    return metrics, pick_diag
+                if not pick_diag.get("reason"):
+                    pick_diag["reason"] = "candidate_metrics_not_found"
+                return None, pick_diag
+
+            recorded: list[str] = []
+            failures: dict[str, object] = {}
+
+            # 监控口径：fitness 取 sharpe_ratio（真实可回放）；缺失则回退 total_return。
+            for tt in [TraderType.STABLE, TraderType.TREND, TraderType.OPPORTUNISTIC, TraderType.EXPLORER]:
+                trader_key = tt.value
+                metrics, pick = _pick_candidate_metrics(trader_key)
+                if metrics is None:
+                    failures[trader_key] = pick
+                    continue
+
+                fitness_val = metrics.get("sharpe_ratio")
+                if fitness_val is None:
+                    fitness_val = metrics.get("total_return")
+
+                record: dict[str, object] = {
+                    "generation": int(generation),
+                    "strategy_name": "trading_plan_signals",
+                    "trader_type": trader_key,
+                    "timestamp": str(report.get("generated_at") or ""),
+                    "fitness": fitness_val,
+                    "total_return": metrics.get("total_return"),
+                    "sharpe_ratio": metrics.get("sharpe_ratio"),
+                    "volatility": metrics.get("volatility"),
+                    "max_drawdown": metrics.get("max_drawdown"),
+                    "profit_factor": metrics.get("profit_factor"),
+                    "win_rate": metrics.get("win_rate"),
+                    "trade_count": metrics.get("trade_count"),
+                    "source": "trading_plan_offline_eval_last",
+                    "window_end": window_end,
+                    "picked": pick,
+                    "trace_id": trace_id,
+                }
+                evo.record_generation_performance(trader_key, int(generation), record)
+                recorded.append(trader_key)
+
+            diag["recorded_trader_types"] = recorded
+            if recorded:
+                diag["recorded"] = True
+                diag["generation"] = int(generation)
+                diag["window_end"] = window_end
+            if failures:
+                diag["failures"] = failures
+                if not recorded:
+                    diag["reason"] = "no_trader_metrics_recorded"
+            return diag
+
+        except Exception as exc:  # pragma: no cover
+            diag["recorded"] = False
+            diag["reason"] = f"error: {exc}"
+            return diag
 
     def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行基本面分析任务。
