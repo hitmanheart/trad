@@ -429,7 +429,7 @@ data = loader.get_stock_data("000001", "20240101", "20241231")
 22. **基准结果缓存系统**：✅ **已完成** - 实现了专门为 `DataBaselineService` 优化的结果级缓存系统，显著提升基准计算性能。采用双层缓存架构：内存热缓存（2小时TTL）+ 文件持久化缓存（1天TTL），缓存文件存储在 `data_cache/baseline/` 目录。智能缓存键基于 `data_type`、时间范围、股票池版本号、退市/停牌标记生成，确保缓存精确性。透明集成到 `DataBaselineService.calculate_baseline()` 方法，不影响现有接口。支持缓存命中率监控、自动过期清理和性能统计。通过完整的集成测试验证，包括缓存命中、失效、并发访问等场景，确保系统稳定可靠。
 23. **统一数据类型管理体系**：✅ **已完成** - 实现了统一数据类型体系，彻底消除了数据类型管理的复杂性。建立了以 `share.types.data_types.DataType` 枚举为**唯一权威定义源**的统一数据类型架构，所有模块必须从此处导入DataType，禁止重复定义。通过 `UnifiedDataTypeManager` 提供类型转换、验证和审计功能。在关键边界注入点（数据下载、缺口分析、UI触发）实现了透明的类型转换，确保内部统一使用枚举类型。集成完整的审计追踪机制，使用统一 `trace_id` 串联数据流转过程。保持向后兼容性的同时，为系统提供了清晰、一致的数据类型管理架构。**权威定义文件**：`share.types.data_types.DataType` - 系统中所有DataType的唯一定义源，支持股票、基金、指数、新闻、政策等核心数据类型。通过18个单元测试和集成测试验证，包括边界注入、类型转换、审计日志等核心功能，确保架构稳定可靠。
 25. **统一服务工厂架构**：✅ **已完成** - 建立了基于Share层抽象接口的统一服务工厂架构，彻底解决了循环依赖问题。核心设计采用直接导入模式，通过Share层的抽象接口实现层间解耦。技术实现包括：**抽象接口层**（share/interfaces/定义统一契约，包含IServiceFactory、IServiceRegistry、IServiceContainer、IServiceLocator等核心接口）、**服务实现层**（各层通过DI容器注册具体实现）、**服务工厂层**（zinfra/di/service_factory.py通过DI容器获取服务）、**服务注册层**（zinfra/di/service_bootstrap.py负责服务注册和生命周期管理）。架构优势：零循环依赖（通过Share层抽象彻底消除循环依赖）、类型安全（完整的泛型类型注解和契约定义，使用现代Python 3.10+类型语法）、简洁清晰（直接导入Share层接口，无需额外适配层）、测试友好（通过依赖注入实现完美的测试隔离）。通过完整的单元测试、集成测试和契约测试验证，确保架构的稳定性和可维护性。
-26. **组合优化系统**：✅ **已完成** - 实现了完整的组合优化算法体系，集成到统一仓位定尺器（`PositionSizer`）中。支持三种核心优化算法：均值方差优化（基于现代投资组合理论，平衡收益与风险）、风险平价优化（等风险贡献分配，提升组合稳定性）、等权重优化（简单均等分配策略）。系统提供灵活的参数配置，包括风险厌恶系数、权重边界约束等。集成到 `determine_target_positions` 方法中，在风险管理和环境策略调整后进行组合优化，确保最终仓位的科学性和合理性。通过完整的单元测试验证，包括多种市场场景和边界条件测试，确保算法稳定可靠。
+26. **组合优化系统**：✅ **已完成（证据链）** - production 交易计划链路已落地本地 OHLCV inverse-vol 的仓位治理 evidence，并输出 governed artifacts（见 `zservices/trading/trading_plan_generation_service.py`）；`zcore/position_sizing/position_sizer.py` 的均值方差/风险平价/等权优化仍为 legacy/实验，不接入 production。
 27. **监控持久化系统**：✅ **已完成** - 建立了完整的监控数据持久化架构，支持多种存储后端的统一管理。核心组件包括：`BaseAdapter` 抽象基类定义统一接口规范，`MongoAdapter` MongoDB持久化适配器支持文档型数据存储，`FileSystemAdapter` 文件系统适配器提供本地文件存储能力。系统实现了监控指标收集、干预动作触发逻辑和数据查询分析功能。通过适配器模式实现存储后端的灵活切换，支持监控数据的高效保存、查询和分析。集成完整的契约测试和集成测试，验证适配器接口实现、方法签名一致性、错误处理机制和完整工作流程，确保监控数据的可靠性和系统的稳定性。
 28. **数据治理集成系统**：✅ **已完成** - 建立了完整的数据治理架构，实现数据源注册、消费关系映射和治理策略管理的统一化。核心组件包括：`DataGovernanceManager` 数据治理管理器提供统一的数据注册和消费关系管理，`TushareDataInitializer` 和 `ConsumerRegistryInitializer` 提供开箱即用的数据源和消费者配置，`UnifiedDataAccessService` 集成数据治理功能提供统一的数据访问接口。系统支持5种数据类型（股票、资金、指数、新闻、政策）和8个数据消费者（5个AI角色+3个系统组件）的完整治理。通过数据覆盖信息分析、治理摘要生成和消费者映射管理，实现了数据流向的全面追踪和治理策略的自动化执行。集成完整的单元测试和集成测试，包括数据治理系统初始化、消费者注册、覆盖信息分析等8个核心测试场景，确保数据治理功能的稳定性和可靠性。
 
@@ -871,11 +871,15 @@ print("批量事件处理完成")
 
 ## 组合优化系统
 
-系统实现了完整的组合优化算法体系，集成到统一仓位定尺器（`PositionSizer`）中，为投资组合提供科学的仓位分配和风险管理。
+### 口径声明（防脑裂；以赚钱闭环为目标）
+
+- **production（次日交易计划生成链路）**：仓位治理/组合优化以 `zservices/trading/trading_plan_generation_service.py` 的 governed artifacts + evidence 为准（默认 `trading_plan_*.json` 不覆盖；仅产出 `trading_plan_governed_*.json`）。
+- **legacy/实验**：`zcore/position_sizing/position_sizer.py` 含非本地 SSOT 假设（如固定资金/假协方差等），不应被 production 链路调用；清理/迁移计划见 `fix-liucheng.md`。
+- **晋升规则**：更强的组合优化要进入 production 交易语义，必须先本地化输入（OHLCV/交易日历/portfolio/cost_model）→ 产出 evidence → 产出 governed artifacts → 离线对照通过后再考虑晋升。
 
 ### 架构设计
 
-组合优化系统采用模块化设计，核心组件位于 `zcore/position_sizing/position_sizer.py`：
+组合优化系统采用模块化设计：legacy 组件位于 `zcore/position_sizing/position_sizer.py`；production 口径与落盘事实请以 `fix-liucheng.md` + `zservices/trading/trading_plan_generation_service.py` 为准。
 
 ```
 zcore/position_sizing/
@@ -1010,7 +1014,8 @@ def determine_target_positions(self, raw_signals: pd.DataFrame) -> pd.DataFrame:
 #### 基本配置
 
 ```python
-from zcore.position_sizing.position_sizer import PositionSizer
+# (legacy/实验) from zcore.position_sizing.position_sizer import PositionSizer
+# production: see zservices/trading/trading_plan_generation_service.py (governed artifacts + evidence)
 
 # 创建仓位定尺器
 sizer = PositionSizer(risk_manager, env_policy, context)

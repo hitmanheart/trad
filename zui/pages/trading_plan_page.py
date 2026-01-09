@@ -219,15 +219,25 @@ class TradingPlanPage(ZBasePage):
 
         关键语义：
         - 总资产 = 可用现金 + 持仓市值（如你不提供持仓明细，只能展示“推导出来的持仓市值”，无法知道持仓股票）。
-        - 初始默认：总资产=100000，可用现金=100000（即 0% 仓位，避免误导）。
+        - 初始默认：总资产/可用现金默认值来自 TradingPlanGenerationConfig.total_value_default（即 0% 仓位，避免误导）。
 
         Returns:
             包含持仓信息的字典
         """
+        default_total_value = 100000.0
+        try:
+            from zservices.trading.trading_plan_generation_service import (
+                TradingPlanGenerationConfig,
+            )
+
+            default_total_value = float(TradingPlanGenerationConfig().total_value_default)
+        except Exception:
+            default_total_value = 100000.0
+
         if "portfolio_input" not in st.session_state:
             st.session_state.portfolio_input = {
-                "total_value": 100000.0,
-                "available_cash": 100000.0,
+                "total_value": default_total_value,
+                "available_cash": default_total_value,
                 "positions": {},
             }
 
@@ -237,7 +247,9 @@ class TradingPlanPage(ZBasePage):
             total_value = st.number_input(
                 "总资产 (¥)",
                 min_value=0.0,
-                value=float(st.session_state.portfolio_input.get("total_value", 100000.0)),
+                value=float(
+                    st.session_state.portfolio_input.get("total_value", default_total_value)
+                ),
                 step=10000.0,
                 format="%.2f",
                 help="总资产 = 持仓市值 + 可用现金",
