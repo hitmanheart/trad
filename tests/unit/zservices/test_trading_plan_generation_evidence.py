@@ -122,7 +122,23 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     gov = g.get("governance") or {}
     assert isinstance(gov, dict)
     assert "position_sizing" in gov
-    assert str((gov.get("position_sizing") or {}).get("status") or "") in {"success", "skipped"}
+    ps = gov.get("position_sizing") or {}
+    assert isinstance(ps, dict)
+    assert str(ps.get("status") or "") in {"success", "skipped"}
+    # Governance evidence must be structured and replayable (facts-only).
+    for k in {
+        "constraints",
+        "inputs",
+        "baseline_target_position_by_symbol",
+        "final_target_position_by_symbol",
+        "weights_by_symbol",
+        "missing_vol_symbols",
+    }:
+        assert k in ps
+    if str(ps.get("status") or "") == "success":
+        assert isinstance(ps.get("constraints"), dict)
+        assert isinstance(ps.get("baseline_target_position_by_symbol"), dict)
+        assert isinstance(ps.get("final_target_position_by_symbol"), dict)
     gcm = (g.get("plan_metadata") or {}).get("cost_model") or {}
     assert abs(float(gcm.get("commission")) - 0.00011) < 1e-12
     assert abs(float(gcm.get("slippage")) - 0.00022) < 1e-12
