@@ -11,11 +11,19 @@
   - ✅ 已落地：交易日历更新改为 weekly（补未来窗口），并覆盖写入 `trad_data/unified/trading_calendar.csv`。
   - ✅ 已落地：ExplorerTrader 生产化（纯本地 OHLCV + 确定性），不再依赖随机/模拟/RL 训练占位；已进入 team pipeline，可产出 0-3 单信号/订单。
   - ✅ 已落地：计划生成会基于 `account_config`（如 Web 持仓输入）构建 portfolio 口径；并为订单附加 `executable`（按 100 股一手取整的可执行数量注释，facts-only，不改变交易行为）。
+  - ✅ 已落地：TradeGate 离线对照报告支持同日多 `workflow_id` 的最新证据拼接（prefix_latest），并会过滤空 signals CSV（避免 Universe 为空导致对照失败）。
+  - ✅ 已落地：系统概览页展示 “TradeGate 离线对照摘要”（只读事实，不在 UI 内发明交易语义）。
+  - ✅ 已落地：Web 读取 DataUpdateScheduler 任务历史使用统一的目录解析（PathManager/`resolve_history_dir()`），避免“任务确实运行但 Web 历史为空”的假象。
+  - ✅ 已落地：训练/协调链路已清除随机/假行情数据路径；训练数据必须来自本地文件输入（缺失则 fail-fast，避免“看起来能跑但不真实”的脑裂）。
   - ✅ 已落地：周度离线评估 horizons 强约束至少包含 `5/20/60`，避免“只跑 5 日导致权重证据缺失”的空评估问题。
   - 🟡 待评估：PositionSizer 的“组合优化”目前仍含假设协方差/波动率（非本地 SSOT）；暂不接入生产交易语义，后续需先做本地化与 shadow 证据闭环再晋升（见 Phase B3）。
 
-- NOTE (2026-01-09): `TRADING_PLAN_OFFLINE_EVAL` now reads `runtime_data/trading_plan_offline_eval_last.json` (SSOT) and records a facts-only summary into `runtime_data/evolution_monitor_history.json` (via `evolution_monitor.record_generation_performance`). This is monitoring-only and does not change trading behavior.
-- NOTE (2026-01-09): Per-trader plan inputs now always carry `candidate_pool.stock_selection_snapshot_paths` when available (even if candidate preview is empty). Per-trader trading plans attempt to derive `signals` evidence from the snapshot (SSOT) to avoid offline eval `empty_universe`.
+- 注记（2026-01-09，事实说明；不作为“方案承诺”的替代）：`TRADING_PLAN_OFFLINE_EVAL` 当前以 `runtime_data/trading_plan_offline_eval_last.json` 作为评估 SSOT，并将“只读事实摘要”写入 `runtime_data/evolution_monitor_history.json`（监控用途，不改变交易行为）。
+- 注记（2026-01-09，事实说明）：per-trader 计划输入在可用时会携带 `candidate_pool.stock_selection_snapshot_paths`；计划生成会尝试从快照 SSOT 派生 `signals` evidence，以避免离线评估出现 `empty_universe`。
+
+- 文档与实现对齐原则（防“实施随意/文档失真”）：
+  - 本文件用于固化“当前事实 + 目标态契约 + 可执行工作项”；每完成一批关键落地，必须同步更新：实施状态/剩余项/验证命令。
+  - 若 README/旧设计文档与代码事实冲突：以 `DESIGN.md` + 本文件 + 代码事实为准，并在本文件记录“为何偏离/如何迁移/何时清理”。
 
 - B3-2  配置（默认）：
   - `max_candidate_eval_per_trader=60`（候选评估上限；不是订单数）
@@ -39,11 +47,6 @@
   - `strategies/strategy_arbiter.py` 当前未发现实际调用点(全局检索 `StrategyArbiter(` 无命中); 且命名体系与生产链路不一致, 需先做契约与映射再谈复用。
   - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
   - Phase B3 推荐: 保留"双层仲裁思想"作为中央协调器语义, 但 canonical 实现必须落在 `zservices/trading/*` 并由 `TradingPlanGenerationService` 唯一入口驱动; UI/脚本只能触发/展示落盘事实。
-
-- (duplicate; moved to top) 结论小结：
-  - daily_workflow/DataUpdateScheduler 应该只做时间计划串联；交易语义必须来自团队式链路（trader→融合/仲裁→风控/仓位→落盘），而不是把候选池等权变订单。
-  - 当前生产落盘入口以 TRADER_PLAN_EXPORT → trading_plan_generation_service 为准；已移除 tp_v0/candidate_symbols legacy，CandidatePool 仅作为候选事实输入。
-  - 交易计划落盘 JSON 追加 signals 证据字段（可回放/可评估），不改变交易行为；离线评估报告落盘为 SSOT（cash/equal_weight 基线，horizon=5/20/60）。
 
 ## 1) 范围/约束
 - A 股 long-only（不做空）。
@@ -86,7 +89,7 @@
 
 ## 5) 下一步（从 A 到 B 的落地路线）
 - A（已完成/进行中）：移除 tp_v0 与 candidate_symbols legacy；固化 CandidatePool≠订单；计划落盘可回放。
-- B（下一阶段）：把 trader→仲裁/融合→风控/仓位→落盘 串到生产入口；统一成本模型与评估口径，避免线上/回测脑裂。
+- B（下一阶段）：把 trader→仲裁/融合→风控/仓位→落盘串到生产入口；统一成本模型与评估口径，避免线上/回测脑裂。
 
 ## 5.1) 关键澄清：是否需要新增“团队统一计划文件”（避免脑裂）
 
@@ -386,6 +389,17 @@
   - B3-3A facts-only：MarketEnv 概率输出、离线评估权重证据、门禁建议统一写入 `plan.diagnostics`/`trade_gate`（不改变 orders）。
   - B3-3B governed artifacts：触发条件下生成 `trading_plan_governed_*.json`（不覆盖默认消费者），供人工审阅。
   - B3-3C enforce（发布级）：只有离线对照证据充分时才允许启用；严禁 UI 开关晋升。
+
+  - B3-3D PositionSizer 本地化（必须前置，避免(非本地 SSOT 假设)进入交易语义）：
+    - 目标：只使用本地 SSOT（OHLCV + 交易日历 + portfolio/account 快照 + cost_model）计算波动率/风险预算/仓位缩放；同输入必须确定性输出，并把关键中间事实写入 diagnostics 便于回放。
+    - 输入（契约视角）：symbols（来自 team/trader signals）、本地 OHLCV、trading_calendar、portfolio/account_config、risk_profile（如有）、MarketEnv 概率输出（如有）、plan_metadata.cost_model。
+    - 计算口径（推荐默认，后续可证据驱动升级）：
+      - 波动率：优先用日收益率（close-to-close）计算，窗口建议 60/180；年化系数基于交易日历（而不是固定 252 的硬编码）。
+      - 协方差：初期允许对角近似（仅用各自波动率）+ 保守缩放，把真正协方差矩阵优化作为后续 governed 阶段能力（必须有离线对照证据再晋升）。
+      - 约束：A 股 long-only；总仓位/单票上限/现金缓冲（由 RiskManager/Planner 的现有约束统一输出，不在 UI/脚本重复造规则）。
+    - 缺失策略（强约束）：本地行情缺失时允许降级到 facts-only（不改变 orders），但必须在 diagnostics 写明 missing_inputs 与 fallback_mode；禁止静默生成看起来合理的权重。
+    - 落盘与可回放：把 position_sizing.method、vol_windows、annualization_basis、inputs_coverage、constraints_applied 等写入 plan diagnostics；governed artifacts 可额外写入更详细的 per-symbol sizing 明细。
+    - 最小回归验收：新增/更新单测覆盖 long-only、不触网、缺数据不炸且可观测、同输入确定性输出（hash/快照对比）。
   - 停止条件：PositionSizer 若仍依赖非本地 SSOT 的协方差/波动率假设，则不得进入 enforce；最多输出 preview evidence。
 
 - B3-4（评估/晋升闭环）详细工作项（设计）：

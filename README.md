@@ -76,7 +76,7 @@
 📡 信号导出 (约18:20)（基于计划导出 CSV，供UI/审计/离线对照）
    → 输出: runtime_data/daily_signals/
    → 计划: reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json
-   → 关键 SSOT 快照: runtime_data/stock_selection_by_trader.json / runtime_data/trader_plan_summary.json / runtime_data/trade_gate_pre_execution.json
+   → 关键 SSOT 快照: runtime_data/stock_pool_last.json / runtime_data/stock_selection_history/*_stock_selection_by_trader.json / reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json / runtime_data/trade_gate_offline_compare_last.json
 ```
 
 **预计总时长**: 45-50分钟（取决于数据量和网络状况）
@@ -2949,7 +2949,7 @@ ________________________________________
 5.3.1. ✅ 系统现状基线调研
 工作项：
 5.3.1.1. ✅ 现有模块调研：完成对风控系统、仲裁系统、再平衡策略、策略管理、交易计划、市场环境、执行引擎、评估系统的全面调研。
-5.3.1.2. ✅ 缺失模块识别：确定需新建统一仓位定尺器、策略注册表管理、账户分流机制、策略模板库、策略生成器、灰度决策引擎等模块。
+5.3.1.2. ✅ 缺失模块识别（历史记录）：当时识别出需补齐统一仓位定尺/策略注册表/账户分流等；其中统一仓位定尺器已落地于 zcore/position_sizing/sizer_engines.py，生产交易链路收敛与后续阶段请以 fix-liucheng.md 为准。
 验收标准：✅ 完成现有模块能力清单与架构gap分析。
 
 5.3.2. ✅ 统一仓位定尺模块
@@ -2960,7 +2960,7 @@ ________________________________________
     - 实现风险单位法 + 乘子体系 + Kelly-Lite收缩
     - 支持回撤节流 + 组合护栏
     - 核心接口：`propose_size(signal: Dict, account: Dict, market: Dict, env_policy: Dict) -> Dict`
-    - 集成点：在`strategies/double_layer_arbitration.py`中的`generate_trading_signals`方法内插入调用
+    - 集成点（更新）：双层仲裁的目标态以 team pipeline 为准：`zservices/trading/trading_plan_generation_service.py` 负责调用 Planner/SignalConverter/PositionSizer；不再通过 `strategies/double_layer_arbitration.py` 接入。
 5.3.2.2. 环境策略映射器开发：
     - 目标文件：`strategies/env_threshold_mapper.py`（当前实现：EnvironmentThresholdMapper）
     - 配置文件：`config/env_policy_config.yaml`（若未落地则以代码内默认值为准）
@@ -4669,7 +4669,7 @@ docker compose exec app sh -lc "cd /app && python tools/architecture/governance_
 - strategies/risk/risk_manager.py: 风控管理器（风险阈值/约束）
 - zcore/signal_to_order.py: SignalConverter（A股一手/先卖后买/资金与持仓差分）
 - zservices/market_env/market_env_judge_service.py: 市场环境判断服务（概率输出；回滚治理相关逻辑见 zservices/market_env/*）
-- strategies/double_layer_arbitration.py: （legacy/实验链）双层仲裁思想的实现，目前主要用于测试/复现脚本；不作为 production 入口
+- (已删除) strategies/double_layer_arbitration.py: legacy 双层仲裁文件已清理；目标态与现状请以 fix-liucheng.md + zservices/trading/trading_plan_generation_service.py 为准。
 - strategies/base_trader.py: 通用交易员抽象基类（BaseTrader），提供模板方法模式与统一决策流程
 - strategies/ai_traders/ai_base_trader.py: AI交易员抽象基类（BaseEnvTrader），负责数据准备与训练/环境管理
 - strategies/ai_traders/trader_stable.py: 稳健型交易员
@@ -4772,7 +4772,7 @@ docker compose exec app sh -lc "cd /app && python tools/architecture/governance_
 
 ### 分钟级数据配置
 
-如需使用分钟级数据（主要用于 `DoubleLayerArbitrator` 的 `Planner` 模块进行精确择时），请遵循以下步骤：
+如需使用分钟级数据（用于 Planner 的精确择时/执行模拟等研究链路），请遵循以下步骤：
 
 1.  **数据下载**：执行 `python trad_data/sources/tushare/downloader.py --freq 1min` 来下载分钟级数据。
 2.  **配置 Token**：在 `config.json` 文件中，确保已设置有效的 `TUSHARE_TOKEN`。
