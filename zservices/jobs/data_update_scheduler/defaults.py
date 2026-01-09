@@ -15,6 +15,24 @@ DEFAULT_HISTORY_DIR = "data_cache/data_update_history"
 DEFAULT_SIGNAL_OUTPUT_DIR = "runtime_data/daily_signals"
 DEFAULT_TRADER_PLAN_ROOT = "reports/trader_plans"
 
+# ---- Path resolution helpers (to keep UI and scheduler consistent) ----
+def resolve_history_dir(*, history_dir: str | None = None) -> str:
+    """Resolve the effective history dir path used by DataUpdateScheduler.
+
+    NOTE: SchedulerCoreMixin may remap DEFAULT_HISTORY_DIR through PathManager.
+    Web/UI should use the same resolution to avoid showing an empty history list.
+    """
+    raw = str(history_dir or DEFAULT_HISTORY_DIR).strip() or DEFAULT_HISTORY_DIR
+    try:
+        if raw == DEFAULT_HISTORY_DIR:
+            from config.path_manager import get_path_manager
+
+            cache_root = get_path_manager().get_cache_dir("data")
+            return str((cache_root / "data_update_history"))
+    except Exception:
+        pass
+    return raw
+
 # Workflow defaults
 DEFAULT_MAX_FUNDAMENTAL_SYMBOLS = 200
 DEFAULT_TOP_N_SELECTIONS = 20
