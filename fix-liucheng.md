@@ -383,10 +383,10 @@
     - Scheduler：所有计划导出任务必须委托到 canonical 入口；
     - Scripts：只允许 CLI 包装/迁移 shim（薄委托），不得新增业务规则。
 
-- B3-2（4 trader 信号生产化）详细工作项（设计）：
-  - 目标：Stable/Trend/Opportunistic/Explorer 都必须在"纯本地 OHLCV + 交易日历"下确定性地产出 0-3 单 signals（或显式 `no_signals`）。
-  - 已落地：ExplorerTrader 生产化（确定性、本地 OHLCV、long-only）。
-  - 待补齐：对 Stable/Trend/Opportunistic 做"随机/mock 清点"，确保生产计划生成调用链不触发 random/mock（训练辅助函数可保留，但必须与生产链路隔离）。
+  - B3-2（4 trader 信号生产化）详细工作项（设计）：
+    - 目标：Stable/Trend/Opportunistic/Explorer 都必须在"纯本地 OHLCV + 交易日历"下确定性地产出 0-3 单 signals（或显式 `no_signals`）。
+    - 已落地：ExplorerTrader 生产化（确定性、本地 OHLCV、long-only）。
+    - ✅ 已落地：对 Stable/Trend/Opportunistic 做"随机/mock 清点"并补齐回归：production 计划生成链路只消费传入的本地 OHLCV；Opportunistic 的 legacy int 输出已在 canonical adapter 处 long-only 化（避免隐含 short/sell 语义）。
 
 - B3-3（仲裁/风控/仓位）详细工作项（设计，先证据后晋升）：
   - B3-3A facts-only：MarketEnv 概率输出、离线评估权重证据、门禁建议统一写入 `plan.diagnostics`/`trade_gate`（不改变 orders）。

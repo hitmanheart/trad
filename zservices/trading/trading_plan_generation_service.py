@@ -1381,7 +1381,7 @@ def _predict_trader_decision(*, trader: Any, trader_type: str, ohlcv: Any) -> di
 
     This function must be deterministic given the same local OHLCV input.
     """
-    _ = trader_type
+    t = str(trader_type or "").lower()
     try:
         if hasattr(trader, "generate_signals"):
             pred = trader.generate_signals(ohlcv)
@@ -1393,6 +1393,28 @@ def _predict_trader_decision(*, trader: Any, trader_type: str, ohlcv: Any) -> di
             pred = {}
     except Exception as exc:
         return {"action": "hold", "position": 0.0, "confidence": 0.0, "error": str(exc)}
+
+    # Legacy/stub trader may return an int action (-1/0/1). For CN A-stock long-only:
+    # - negative actions do not translate to "short" and should not imply a sell signal here;
+    #   we treat them as hold and let other parts of the system handle exit/portfolio rules.
+    if isinstance(pred, (int, float)):
+        try:
+            a = int(pred)
+        except Exception:
+            a = 0
+        try:
+            pos_size = float(getattr(trader, "position_size", 0.0) or 0.0)
+        except Exception:
+            pos_size = 0.0
+        pos_size = float(max(0.0, min(1.0, pos_size)))
+        if a > 0:
+            return _normalize_trader_prediction(
+                {"action": "buy", "position": pos_size, "confidence": 0.5, "raw": pred, "source": f"legacy_int:{t}"}
+            )
+        return _normalize_trader_prediction(
+            {"action": "hold", "position": 0.0, "confidence": 0.5, "raw": pred, "source": f"legacy_int:{t}"}
+        )
+
     return _normalize_trader_prediction(pred)
 
 

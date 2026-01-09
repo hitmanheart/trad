@@ -23,6 +23,11 @@ class OpportunisticTrader:
         self.is_trained = False
         self.training_engine = None
         self._data_loader = data_loader
+        try:
+            self.position_size = float(cfg.get("position_size", 0.1) or 0.1)
+        except Exception:
+            self.position_size = 0.1
+        self.position_size = float(max(0.0, min(1.0, self.position_size)))
 
         # 契约期望的占位属性
         self.metadata = kwargs.get("metadata", {})

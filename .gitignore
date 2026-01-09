@@ -6,7 +6,7 @@
 # Python Related
 # ---------------------------
 # 生成目录（禁止入库）
-core/
+/core/
 
 # Byte-compiled / optimized files
 __pycache__/
