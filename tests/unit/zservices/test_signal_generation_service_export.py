@@ -1,0 +1,41 @@
+"""
+文件路径：tests/unit/zservices/test_signal_generation_service_export.py
+文件名：test_signal_generation_service_export.py
+主要职责：回归保护：SIGNAL_GENERATION 的 canonical 数据口径来自已落盘 TradingPlan（signals 字段），而不是 UI/候选池自造语义。
+"""
+
+from __future__ import annotations
+
+from zservices.trading.signal_generation_service import (
+    export_signals_dataframe_from_trading_plan,
+)
+
+
+def test_export_signals_dataframe_from_trading_plan_has_stable_contract() -> None:
+    plan = {
+        "plan_metadata": {"as_of_date": "2026-01-07", "trader_type": "default"},
+        "trading_plan": {"orders": [], "status": "ok"},
+        "signals": [
+            {
+                "symbol": "000001.SZ",
+                "target_position": 0.2,
+                "signal_strength": 0.7,
+                "confidence": 0.9,
+                "source_traders": ["stable"],
+            }
+        ],
+    }
+    df = export_signals_dataframe_from_trading_plan(full_plan=plan, analysis_date="2026-01-07")
+
+    assert df is not None
+    assert df.shape[0] == 1
+    assert set(df.columns) >= {
+        "symbol",
+        "position_size",
+        "signal_strength",
+        "confidence",
+        "analysis_date",
+    }
+    row = df.iloc[0].to_dict()
+    assert row["symbol"] == "000001.SZ"
+    assert float(row["position_size"]) == 0.2

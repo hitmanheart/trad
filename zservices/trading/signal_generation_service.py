@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -75,7 +76,93 @@ def generate_signals_dataframe(
     return pd.DataFrame(rows)
 
 
+def export_signals_dataframe_from_trading_plan(
+    *,
+    full_plan: dict[str, Any],
+    analysis_date: str,
+) -> Any:
+    """从已落盘 TradingPlan（plan JSON）导出 signals DataFrame。"""
+    if not analysis_date:
+        raise ValueError("analysis_date is required")
+    if not isinstance(full_plan, dict):
+        raise ValueError("full_plan must be a dict")
+
+    try:
+        import pandas as pd
+    except Exception as exc:  # pragma: no cover
+        raise RuntimeError("pandas is required for signal export") from exc
+
+    rows: list[dict[str, Any]] = []
+    raw = full_plan.get("signals") or []
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            sym = str(item.get("symbol") or "")
+            if not sym:
+                continue
+            try:
+                pos = float(item.get("target_position", 0.0) or 0.0)
+            except Exception:
+                pos = 0.0
+            try:
+                strength = float(item.get("signal_strength", 0.0) or 0.0)
+            except Exception:
+                strength = 0.0
+            try:
+                conf = float(item.get("confidence", 0.0) or 0.0)
+            except Exception:
+                conf = 0.0
+
+            rows.append(
+                {
+                    "symbol": sym,
+                    "position_size": float(max(0.0, pos)),
+                    "signal_strength": float(max(0.0, strength)),
+                    "confidence": float(min(1.0, max(0.0, conf))),
+                    "analysis_date": str(analysis_date),
+                    "source_traders": item.get("source_traders"),
+                }
+            )
+
+    if rows:
+        return pd.DataFrame(rows)
+    return pd.DataFrame(
+        columns=[
+            "symbol",
+            "position_size",
+            "signal_strength",
+            "confidence",
+            "analysis_date",
+            "source_traders",
+        ]
+    )
+
+
+def export_signals_dataframe_from_trading_plan_file(
+    *,
+    plan_path: str,
+    analysis_date: str,
+) -> Any:
+    """从 plan 文件路径读取并导出 signals DataFrame。"""
+    if not plan_path:
+        raise ValueError("plan_path is required")
+    try:
+        with open(plan_path, encoding="utf-8") as f:
+            full_plan = json.load(f)
+    except Exception as exc:
+        raise ValueError(f"load trading plan failed: {plan_path}: {exc}") from exc
+    if not isinstance(full_plan, dict):
+        raise ValueError(f"invalid trading plan json: {plan_path}")
+    return export_signals_dataframe_from_trading_plan(
+        full_plan=full_plan,
+        analysis_date=str(analysis_date),
+    )
+
+
 __all__ = [
     "SignalGenerationConfig",
     "generate_signals_dataframe",
+    "export_signals_dataframe_from_trading_plan",
+    "export_signals_dataframe_from_trading_plan_file",
 ]

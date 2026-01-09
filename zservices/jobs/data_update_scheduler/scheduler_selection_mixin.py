@@ -280,49 +280,14 @@ class DataUpdateSchedulerSelectionMixin:
             except Exception as exc:  # pragma: no cover
                 raise RuntimeError("pandas is required for signal export") from exc
 
+            from zservices.trading.signal_generation_service import (
+                export_signals_dataframe_from_trading_plan,
+            )
+
             def _signals_df_from_plan(full_plan: dict[str, Any]) -> Any:
-                rows: list[dict[str, Any]] = []
-                raw = full_plan.get("signals") or []
-                if isinstance(raw, list):
-                    for item in raw:
-                        if not isinstance(item, dict):
-                            continue
-                        sym = str(item.get("symbol") or "")
-                        if not sym:
-                            continue
-                        try:
-                            pos = float(item.get("target_position", 0.0) or 0.0)
-                        except Exception:
-                            pos = 0.0
-                        try:
-                            strength = float(item.get("signal_strength", 0.0) or 0.0)
-                        except Exception:
-                            strength = 0.0
-                        try:
-                            conf = float(item.get("confidence", 0.0) or 0.0)
-                        except Exception:
-                            conf = 0.0
-                        rows.append(
-                            {
-                                "symbol": sym,
-                                "position_size": float(max(0.0, pos)),
-                                "signal_strength": float(max(0.0, strength)),
-                                "confidence": float(min(1.0, max(0.0, conf))),
-                                "analysis_date": str(as_of_date),
-                                "source_traders": item.get("source_traders"),
-                            }
-                        )
-                if rows:
-                    return pd.DataFrame(rows)
-                return pd.DataFrame(
-                    columns=[
-                        "symbol",
-                        "position_size",
-                        "signal_strength",
-                        "confidence",
-                        "analysis_date",
-                        "source_traders",
-                    ]
+                return export_signals_dataframe_from_trading_plan(
+                    full_plan=full_plan,
+                    analysis_date=str(as_of_date),
                 )
 
             signals_df = _signals_df_from_plan(default_plan)
