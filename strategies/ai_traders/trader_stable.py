@@ -683,11 +683,13 @@ class StableTrader(BaseEnvTrader):
         *,
         news_feature_provider: INewsFeatureProvider | None = None,
         cache_manager: ICacheManager | None = None,
+        data_loader: Any | None = None,
     ):
         """初始化保守型交易员。"""
         super().__init__(config)
         self.logger = logger
         self.cache_manager: ICacheManager = cache_manager or _DictCacheManager()
+        self._data_loader = data_loader
         self.risk_manager = RiskManager()
         self.news_feature_provider = news_feature_provider
         self.enable_news_policy_features = bool(
@@ -800,14 +802,24 @@ class StableTrader(BaseEnvTrader):
             return cached_df
 
         self.logger.info(f"缓存未命中，开始从 DataLoader 获取股票 {stock_code} 的数据。")
-        # Assuming a DataLoader class exists for this
-        # df = self.data_loader.load_stock_data(stock_code, start_date, end_date)
-        # Mocking data loading for now
-        df = pd.DataFrame(
-            np.random.rand(200, 5),
-            columns=["open", "high", "low", "close", "volume"],
-        )
-        df.index = pd.to_datetime(pd.date_range(start=start_date, periods=200))
+        if self._data_loader is None:
+            raise ValueError("StableTrader.prepare_data requires injected data_loader (no random/mock OHLCV allowed)")
+
+        df = None
+        # Prefer common loader method names, but do not import zinfra here.
+        if hasattr(self._data_loader, "load_stock_data"):
+            try:
+                df = self._data_loader.load_stock_data(stock_code, start_date, end_date)
+            except TypeError:
+                df = self._data_loader.load_stock_data(symbol=stock_code, start_date=start_date, end_date=end_date)
+        elif hasattr(self._data_loader, "get_stock_data"):
+            try:
+                df = self._data_loader.get_stock_data(stock_code, start_date, end_date)
+            except TypeError:
+                df = self._data_loader.get_stock_data(symbol=stock_code, start_date=start_date, end_date=end_date)
+
+        if df is None:
+            raise ValueError("StableTrader.prepare_data data_loader returned None")
 
         if df.empty:
             self.logger.error(f"无法获取股票 {stock_code} 的数据。")
