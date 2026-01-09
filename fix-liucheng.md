@@ -319,6 +319,10 @@
 
 ## 11) Phase B3（长期最优）工作阶段/工作项（会持续更新）
 
+- 结论小结（B3 的目标与非目标）：
+  - 目标：把"交易语义"固定在 canonical team pipeline（`TradingPlanGenerationService`）里，并让每一步都能落盘/回放/对照（证据驱动晋升）。
+  - 非目标：不让 UI/脚本/候选列表/等权规则产生交易语义；不做运行时开关晋升；不把 NEWS/POLICY 作为必需依赖。
+
 - B3-0 契约先行（必须）：
   - 在 DESIGN.md 与本文件固化 TeamDecisionCoordinator 的 I/O 契约（TraderSignals / ArbitrationResult / GateFacts / TradingPlan）。
   - 明确哪些产物是 SSOT，哪些只是 evidence；明确 fail-fast 规则（缺 SSOT 不得静默降级为“等权下单”）。
@@ -340,6 +344,65 @@
   - 统一线上评估与回测的成本口径（commission/slippage），避免“回测好看、线上口径变了”的脑裂。
   - 晋升/回滚严格按 DESIGN.md 的发布级与证据规则执行，不做 UI 开关晋升。
 
+### 11.1) Phase B3 详细设计（用于后续实施，不靠口头约定）
+
+- B3-0（Contract-First）详细工作项（设计→后续实施）：
+  - 目标：把会影响交易语义的 I/O 固化到 `zservices/trading/contracts/*`（DESIGN.md 已约束），避免"实现先行导致契约漂移"。
+  - 最小稳定契约（建议以 dataclass 表达，并提供 JSON mapping；只列关键字段）：
+    - `TraderSignal`（evidence）：
+      - `symbol: str`
+      - `target_position: float`（A 股 long-only，必须在 `[0, 1]`）
+      - `source_traders: list[str]`（可选）
+      - `score_by_trader: dict[str, float]`（可选）
+    - `TradeGateFact`（facts-only/preview）：
+      - `trade_enabled: bool`
+      - `decision: str`（PASS/BLOCK/… 取值受控）
+      - `reason: str`
+      - `evidence: dict`
+      - `gate_version_id: str`（默认 `gate_v0`）
+    - `TradingPlanPayload`（SSOT；默认消费者）：
+      - `plan_metadata: {as_of_date, trader_type, generator_id, cost_model{commission, slippage, transaction_cost_rate}}`
+      - `trading_plan: {status, total_value, orders[]}`（orders 必须小）
+      - `signals: TraderSignal[]`（证据字段；允许为空）
+      - `diagnostics: dict`（证据字段；只允许本地 SSOT 可回放事实）
+      - `trade_gate: TradeGateFact`（facts-only/preview）
+  - 回归验收（必须可自动化）：
+    - `trading_plan_default.json` 必含：`plan_metadata.cost_model`、`trade_gate.gate_version_id`；
+    - long-only + CandidatePool != orders 必须有回归测试覆盖（见 B3-7）。
+
+- B3-1（入口收敛/反脑裂）详细工作项（设计）：
+  - 目标：收敛"生成交易语义"的唯一入口为 `zservices/trading/trading_plan_generation_service.py`。
+  - 清点对象（必须给出引用点清单，避免误删）：
+    - UI 页：只允许触发任务/展示/导出，不得直接 new Planner/SignalConverter 生成交易语义；
+    - Scheduler：所有计划导出任务必须委托到 canonical 入口；
+    - Scripts：只允许 CLI 包装/迁移 shim（薄委托），不得新增业务规则。
+
+- B3-2（4 trader 信号生产化）详细工作项（设计）：
+  - 目标：Stable/Trend/Opportunistic/Explorer 都必须在"纯本地 OHLCV + 交易日历"下确定性地产出 0-3 单 signals（或显式 `no_signals`）。
+  - 已落地：ExplorerTrader 生产化（确定性、本地 OHLCV、long-only）。
+  - 待补齐：对 Stable/Trend/Opportunistic 做"随机/mock 清点"，确保生产计划生成调用链不触发 random/mock（训练辅助函数可保留，但必须与生产链路隔离）。
+
+- B3-3（仲裁/风控/仓位）详细工作项（设计，先证据后晋升）：
+  - B3-3A facts-only：MarketEnv 概率输出、离线评估权重证据、门禁建议统一写入 `plan.diagnostics`/`trade_gate`（不改变 orders）。
+  - B3-3B governed artifacts：触发条件下生成 `trading_plan_governed_*.json`（不覆盖默认消费者），供人工审阅。
+  - B3-3C enforce（发布级）：只有离线对照证据充分时才允许启用；严禁 UI 开关晋升。
+  - 停止条件：PositionSizer 若仍依赖非本地 SSOT 的协方差/波动率假设，则不得进入 enforce；最多输出 preview evidence。
+
+- B3-4（评估/晋升闭环）详细工作项（设计）：
+  - Trader 权重证据 SSOT：`runtime_data/trading_plan_offline_eval_last.json`（+ history），优先 horizon=60；缺失必须可解释（diagnostics）。
+  - Gate 晋升证据 SSOT：`runtime_data/trade_gate_offline_compare_last.json`（+ history）+ ack marker（人工确认），支持 facts→preview→governed→enforce 的发布级推进。
+  - 口径一致性：离线评估/回测必须优先复用 `plan_metadata.cost_model`（缺失需记录 source=defaults），避免口径脑裂。
+
+### 11.2) B3 后续实施的"最小验证→停止条件"模板（写入每个工作项）
+
+- 最小验证（容器内）：
+  - `python tools/checks/smart_syntax_check.py --force`
+  - `pytest -q tests/unit/zservices/test_trading_plan_generation_evidence.py`
+- 停止条件（任一命中就暂停扩大改动）：
+  - 任一处出现"候选列表→等权下单/隐式造假字段"回归
+  - 任一处出现"触网取数进入交易语义路径"
+  - 计划/评估 SSOT 口径不一致且无法用证据解释
+
 ## 12) 下一轮实施计划（本轮确认：先对齐文档→再落地；同步测试与清理）
 
 - 结论小结（本轮实施目标）：
@@ -358,7 +421,7 @@
   - 待评估（可选）：把 registry 的 capabilities/data_requirements 与“生产链路实际约束”（NEWS/POLICY 非强制等）对齐，避免误导
 
 - B3-7 测试与安全清理（防回归 + 去噪）：
-  - ✅ 新增：`tests/unit/zservices/test_trading_plan_generation_evidence.py`（MarketEnv cap -> governed artifacts；diagnostics 字段存在）
+  - ✅ 新增：`tests/unit/zservices/test_trading_plan_generation_evidence.py`（MarketEnv cap -> governed artifacts；`trade_gate.gate_version_id=gate_v0` 回归保护）
   - 测试治理：
     - 保持“UI 不自造交易语义”的冒烟测试覆盖核心路径；
     - 对监控类任务（OpponentAnalysis/TradeGate/MarketEnv）补齐“缺数据不炸/可观测 skip”的回归测试。
@@ -394,7 +457,7 @@
     - 演进纪律：任何影响交易行为的 gate 必须先 shadow/evidence 产物闭环，不允许运行时开关晋升。
 
 - 阶段任务（Phase B3 后续，按“先证据、后晋升、再清理”顺序）：
-  - B3-5（实现）：在 `TradingPlanGenerationService` 中补齐 Layer-2 的 TradeGate facts-only 输出（默认 `gate_v0`），并把 gate 决策写入计划 JSON 的 `trade_gate` 字段（不改变交易行为）。
+  - B3-5（已落地）：`trade_gate` facts-only 输出已写入计划 JSON（默认 `gate_v0`），并有回归测试保护（不改变交易行为）。
   - B3-6（清理，已完成）：已删除 legacy DoubleLayerArbitrator 及其工具/测试引用，防止回归到非 canonical 入口。
     - 已删除：`strategies/double_layer_arbitration.py`、`tools/reproduce_decision.py`、`tests/strategies/test_double_layer_arbitration.py`
     - 已清理：`tests/core/strategies/test_strategy_base.py` 中 legacy 测试段
