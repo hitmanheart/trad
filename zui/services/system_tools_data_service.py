@@ -224,9 +224,11 @@ def get_data_update_schedule_config() -> dict[str, str]:
 def get_data_update_history_entries(*, limit: int = 20) -> list[dict[str, Any]]:
     """读取 data_update_history 目录中的任务落盘记录（真实；解析失败会标注 error）。"""
     try:
-        from zservices.jobs.data_update_scheduler.defaults import DEFAULT_HISTORY_DIR
+        from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
 
-        history_dir = Path("/app") / DEFAULT_HISTORY_DIR
+        history_dir = Path(str(resolve_history_dir())).expanduser()
+        if not history_dir.is_absolute():
+            history_dir = (Path("/app") / history_dir).resolve()
     except Exception:
         history_dir = Path("/app/data_cache/data_update_history")
 
