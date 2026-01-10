@@ -84,6 +84,7 @@
 **关键约束（当前实现口径）**:
 - `as_of_date` 以本地 SSOT 可用交易日为准：当日数据尚未落盘时，选股任务会把 `as_of_date` 对齐到本地可读的最近交易日，并在 metadata/diagnostics 中记录原因（避免选股/计划产空）。
 - daily_workflow 的 Trader 计划导出默认 `force_regenerate`：同一天重复执行时覆盖生成 trading_plan 文件，避免读取到历史 `no_signals` 的陈旧产物。
+- 交易日历更新默认入口为 `weekly_trading_calendar_update`（周日03:50），`monthly_trading_calendar_update` 仅保留为兼容别名（同一实现）。
 - SSOT 路径统一为项目根 `runtime_data/`；`cache/runtime_data/` 仅作为缓存镜像（便于回放/对照），Web/UI 默认读取 `runtime_data/`。
 
 #### 技术实现

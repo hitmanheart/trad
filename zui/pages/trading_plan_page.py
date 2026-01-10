@@ -779,21 +779,137 @@ class TradingPlanPage(ZBasePage):
         self._render_export_options(full_plan)
 
     def _render_plan_evidence(self, full_plan: dict[str, Any]) -> None:
-        """渲染证据字段(只读展示, 不参与交易语义生成)。"""
+        """渲染证据字段(只读展示, 不参与交易语义生成)。
+
+        目标：默认展示“人类可读摘要”，原始 JSON 仅在需要时展开查看，避免用户感知为“代码”。
+        """
+
         src = full_plan.get("_source") or {}
-        if isinstance(src, dict) and src:
-            with st.expander("🔎 计划来源", expanded=False):
-                st.json(src)
-
-        signals = full_plan.get("signals") or []
-        if isinstance(signals, list) and signals:
-            with st.expander("🧾 Signals Evidence", expanded=False):
-                st.json(signals)
-
         diagnostics = full_plan.get("diagnostics") or {}
-        if isinstance(diagnostics, dict) and diagnostics:
-            with st.expander("🩺 Diagnostics", expanded=False):
-                st.json(diagnostics)
+        signals = full_plan.get("signals") or []
+
+        if not isinstance(src, dict):
+            src = {}
+        if not isinstance(diagnostics, dict):
+            diagnostics = {}
+        if not isinstance(signals, list):
+            signals = []
+
+        has_any = bool(src) or bool(diagnostics) or bool(signals)
+        if not has_any:
+            return
+
+        with st.expander("🔎 证据与诊断（只读事实，可回放）", expanded=False):
+            # --- Contract validation summary (facts-only)
+            cv = diagnostics.get("contract_validation")
+            if not isinstance(cv, dict):
+                cv = {}
+            ok = bool(cv.get("ok")) if cv else None
+            issues = cv.get("issues") if isinstance(cv.get("issues"), list) else []
+            issue_count = int(len(issues))
+
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                if ok is True:
+                    st.success("契约校验：OK")
+                elif ok is False:
+                    st.error("契约校验：FAIL")
+                else:
+                    st.info("契约校验：未知")
+            with c2:
+                st.metric("契约问题数", issue_count)
+            with c3:
+                st.metric("Signals 条数", int(len(signals)))
+
+            if issues:
+                st.caption("契约问题（最多展示前 5 条）：")
+                for it in issues[:5]:
+                    st.write(f"- {it}")
+
+            # --- Source summary
+            plan_path = str(src.get("plan_path") or "").strip()
+            pm = src.get("plan_metadata") if isinstance(src.get("plan_metadata"), dict) else {}
+            generator_id = str(pm.get("generator_id") or "").strip()
+            gate_version_id = str(pm.get("gate_version_id") or "").strip()
+            workflow_id = str(pm.get("workflow_id") or "").strip()
+
+            st.markdown("**计划来源摘要**")
+            if plan_path:
+                st.code(plan_path)
+            meta_rows: list[tuple[str, str]] = []
+            if generator_id:
+                meta_rows.append(("generator_id", generator_id))
+            if workflow_id:
+                meta_rows.append(("workflow_id", workflow_id))
+            if gate_version_id:
+                meta_rows.append(("gate_version_id", gate_version_id))
+            if meta_rows:
+                for k, v in meta_rows:
+                    st.caption(f"{k}: {v}")
+
+            # --- Signals summary (facts-only)
+            if signals:
+                pos = 0
+                gross = 0.0
+                top: list[tuple[str, float]] = []
+                for s in signals:
+                    if not isinstance(s, dict):
+                        continue
+                    sym = str(s.get("symbol") or "").strip()
+                    try:
+                        tp = float(s.get("target_position") or 0.0)
+                    except Exception:
+                        tp = 0.0
+                    if tp > 0.0:
+                        pos += 1
+                        gross += float(tp)
+                    if sym:
+                        top.append((sym, float(tp)))
+                top.sort(key=lambda x: x[1], reverse=True)
+
+                st.markdown("**Signals 摘要**")
+                st.caption(f"正仓位条数: {pos}，目标总敞口(粗略): {gross:.3f}")
+                if top:
+                    st.caption("Top 5（按 target_position 排序）：")
+                    for sym, tp in top[:5]:
+                        st.write(f"- {sym}: {tp:.4f}")
+
+            # --- Diagnostics highlights (facts-only)
+            st.markdown("**Diagnostics 摘要**")
+            highlights: list[tuple[str, Any]] = []
+            for key in (
+                "missing_inputs",
+                "arbitration_weights",
+                "position_sizing_preview",
+                "data_freshness",
+                "fallback_mode",
+                "evolution_monitor",
+            ):
+                val = diagnostics.get(key)
+                if val is not None:
+                    highlights.append((key, val))
+            if highlights:
+                for k, v in highlights:
+                    # Show compact one-line summary when possible
+                    if isinstance(v, dict):
+                        st.caption(f"{k}: " + ", ".join(sorted([str(x) for x in v.keys()])[:12]))
+                    else:
+                        st.caption(f"{k}: {v}")
+            else:
+                st.caption("（无额外诊断字段）")
+
+            # Raw JSON (opt-in)
+            raw_key = f"tp_show_raw_json::{full_plan.get('date','')}::{plan_path}"
+            if st.checkbox("显示原始 JSON（不建议日常查看）", value=False, key=raw_key):
+                if src:
+                    with st.expander("原始：计划来源", expanded=False):
+                        st.json(src)
+                if signals:
+                    with st.expander("原始：Signals", expanded=False):
+                        st.json(signals)
+                if diagnostics:
+                    with st.expander("原始：Diagnostics", expanded=False):
+                        st.json(diagnostics)
 
     def _group_orders_by_action(
         self, orders: list[dict[str, Any]]

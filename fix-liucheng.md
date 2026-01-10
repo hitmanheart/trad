@@ -5,7 +5,7 @@
   - `trad_data/unified/calendar_cache/trading_calendar.db`：非 SSOT 的缓存/遗留物；允许删除/重建；不得作为真值读取（避免“看起来很新但窗口回退”的脑裂）。
   - daily_workflow/DataUpdateScheduler 只做时间计划串联；交易语义必须来自 canonical team pipeline（trader→融合/仲裁→风控/仓位→落盘），禁止把候选池等权变订单。
 
-- 实施状态（as-of 2026-01-09）：
+- 实施状态（as-of 2026-01-10）：
   - ✅ 已落地：per-trader 计划会携带选股快照路径，并可从快照派生 `signals` evidence，避免 offline eval `empty_universe`。
   - ✅ 已落地：`TRADING_PLAN_OFFLINE_EVAL` 读取 `runtime_data/trading_plan_offline_eval_last.json`（SSOT）并把事实摘要写入 `runtime_data/evolution_monitor_history.json`（不改变交易行为）。
   - ✅ 已落地：交易日历更新改为 weekly（补未来窗口），并覆盖写入 `trad_data/unified/trading_calendar.csv`。
@@ -21,6 +21,7 @@
   - ✅ 已落地：TradeGate 离线对照报告支持同日多 `workflow_id` 的最新证据拼接（prefix_latest），并会过滤空 signals CSV（避免 Universe 为空导致对照失败）。
   - ✅ 已落地：系统概览页展示 “TradeGate 离线对照摘要”（只读事实，不在 UI 内发明交易语义）。
   - ✅ 已落地：Web 读取 DataUpdateScheduler 任务历史使用统一的目录解析（PathManager/`resolve_history_dir()`），避免“任务确实运行但 Web 历史为空”的假象。
+  - ✅ 已落地：TradingPlan 页面“证据与诊断”默认展示人类可读摘要；原始 JSON 仅在需要时展开查看（避免“像代码”）。
   - ✅ 已落地：训练/协调链路已清除随机/假行情数据路径；训练数据必须来自本地文件输入（缺失则 fail-fast，避免“看起来能跑但不真实”的脑裂）。
   - ✅ 已落地：周度离线评估 horizons 强约束至少包含 `5/20/60`，避免“只跑 5 日导致权重证据缺失”的空评估问题。
   - ✅ 已落地：计划生成 diagnostics.position_sizing_preview（本地 OHLCV 波动率证据），并在 trading_plan_governed_*.json 的 governance.position_sizing 写入 仓位治理证据（governed artifacts only，不覆盖默认消费者）。
@@ -150,9 +151,9 @@
   - 现状说明（必须承认）：
     - 已升级 “tp_v2_team_pipeline”：`TeamDecisionCoordinator` 优先以本地 OHLCV 派生 per-trader signals，并融合为 team signals；若本地行情缺失/无法加载，则会在 diagnostics 明确记录 `fallback_mode`，并可观测回退到 B1（分数派生），保证闭环可跑但不静默切换。
 
-- Phase B（待落地，真实团队式链路）：
+- Phase B（已落地：真实团队式链路；后续仅做增强/证据闭环）：
   - 目标语义：每个 trader 基于 CandidatePool（训练输入）产出少量最优信号/订单候选 → 融合/仲裁 → 风控/仓位治理 → 落盘次日计划。
-  - 必做工作项（按依赖顺序）：
+  - 已完成工作项（按依赖顺序，facts）：
     - 调研并复用 “trader 能力”：`traders/trader_manager.py` + `strategies/ai_traders/*` 是否已具备可调用的“生成信号/计划”入口（避免脑裂新作）。
     - 补齐 “仲裁/融合” 现实入口：若仓库内无可用 arbitrator 模块，则先定义最小可用融合器（可回放、可评估、确定性），并在后续替换为更强实现。
     - 风控/仓位：复用已有治理逻辑（例如 `zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py` 的 `position_size_governed` 口径，以及 `market_env_judge_service` 的风险评估/推荐仓位），统一到 trading_plan 生成链路。
