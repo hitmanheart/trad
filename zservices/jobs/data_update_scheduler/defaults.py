@@ -47,6 +47,8 @@ DEFAULT_SCHEDULE_CONFIG = {
     # 交易日历：weekly 刷新，避免“计划日期>日历覆盖”导致离线评估/回测链路失败
     #（建议安排在 trading_plan_offline_eval 之前）。
     "weekly_trading_calendar_update": "50 3 * * 0",
+    # MarketEnv 环境模型训练：weekly 刷新（纯本地指数 SSOT），为 cap_factor/governed artifacts 提供证据来源
+    "market_env_training": "40 3 * * 0",
     # RL / MoE 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
     # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
     "training_schedule_runner": "0 4 * * *",

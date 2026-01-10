@@ -502,10 +502,31 @@
   - 但训练链路允许随机性 ≠ 允许假数据：必须纯本地数据、可复现（seed 可追溯）、结果可回放；生产链路仍保持确定性，只通过“晋升 SSOT + 发布级推进”间接受影响。
   - Direction-1（清理假数/随机数污染面）与 Direction-2（MarketEnv→风险预算/仓位）都要做：按 `facts → governed artifacts → enforce` 的证据闭环推进，不做 UI 开关晋升。
 
-- 现状事实（as-of 2026-01-10，避免脑裂）：
-  - ✅ MoE 训练：`DataUpdateTaskType.MOE_TRAINING` 已接入 runtime（`zservices/training/moe_training_runtime.py`），训练历史落盘：`runtime_data/moe_training_history.json`（+ history）。
-  - ⚠️ MarketEnv 训练：DataUpdateTaskType.MARKET_ENV_TRAINING 当前为 shim（zservices/market_env/training_runtime.py），仅落盘 run manifest/history（不做假训练），尚未形成“产物→生产消费”闭环。
-  - ⚠️ Trader RL 训练：`DataUpdateTaskType.RL_TRAINING` 当前为 shim（`zservices/ai/rl_training_scheduler.py`），只写 `runtime_data/training_history.json` 的 `status=not_implemented`；并落盘 `runtime_data/training_runs/<run_id>/manifest.json` 记录，尚未形成“产物→生产消费”的闭环。
+  - 现状事实（as-of 2026-01-10，避免脑裂）：
+    - ✅ MoE 训练：`DataUpdateTaskType.MOE_TRAINING` 已接入 runtime（`zservices/training/moe_training_runtime.py`），训练历史落盘：`runtime_data/moe_training_history.json`（+ history）。
+    - ✅ MarketEnv 训练：DataUpdateTaskType.MARKET_ENV_TRAINING 已升级为真实训练 runtime（`zservices/market_env/training_runtime.py`），产物写入 `models/registry/models/*.pkl` 并注册版本；训练运行事实/历史落盘（`runtime_data/market_env_training_runs/*/manifest.json` + `runtime_data/market_env_training_history.json`）。
+    - ✅（本轮目标态，方案B / 高价值）：MarketEnv 训练闭环（指数→训练→产物→生产消费）
+      - 业务目标：用本地指数 OHLCV 训练出可回放/可解释的 MarketEnv 模型版本，为 `cap_factor`（风险预算缩放）提供证据来源。
+      - 演进纪律：默认不直接改变交易行为；只在 governed artifacts 并行产物中应用，后续经离线对照 + ack 才允许 enforce。
+      - 输入 SSOT（只读本地）：
+        - 指数日线：`trad_data/unified/raw/index/daily/{symbol}_daily.csv`
+        - 交易日历：`trad_data/unified/trading_calendar.csv`（用于窗口切片/对齐）
+      - 输出 SSOT（可回放）：
+        - 训练运行事实：`runtime_data/market_env_training_runs/<job_id>/manifest.json`
+        - 训练运行历史：`runtime_data/market_env_training_history.json`（+ history）
+        - 模型产物与版本注册：`models/registry/models/<version_id>.pkl` + `models/registry/versions.json`
+      - 版本选择口径：先用“最新版本=当前版本”（`ModelRegistry.get_current_version`）；若未来引入 champion 指针，必须先在本文件固化 SSOT 字段再落地。
+      - 训练输入范围（你已确认训练指数组合；窗口我来定）：
+        - index_universe 默认：`000300.SH` + `000905.SH`（若本地存在可附加 `000001.SH/000852.SH`）
+        - window_days 默认：730（约 2 年；若本地数据不足则自动缩小并在 manifest 记录 actual_window）
+      - 可解释 `label_mapping`（替代当前 `label % n` 任意映射，防止不可解释/不可治理）：
+        - 对每个聚类簇计算统计：20日收益（return_20d）与 20日波动（vol_20d）
+        - 映射规则（确定性 + 一对一）：最高波动→`HIGH_VOLATILITY`；最低波动→`LOW_VOLATILITY`；剩余簇中最高收益→`TREND_UP`；最低收益→`TREND_DOWN`；最后→`NEUTRAL`
+        - 该 mapping 必须写入模型文件（pkl）与 run manifest，保证回放可复现
+      - 核心字段选择（你让我们二选一）：
+        - 选 `cap_factor` 作为核心治理字段（0~1 的风险预算缩放，跨模块可组合/可治理/可回放）
+        - `recommended_position_size` 仅作为派生展示/解释字段（不作为 SSOT 的核心稳定字段）
+    - ⚠️ Trader RL 训练：`DataUpdateTaskType.RL_TRAINING` 当前为 shim（`zservices/ai/rl_training_scheduler.py`），只写 `runtime_data/training_history.json` 的 `status=not_implemented`；并落盘 `runtime_data/training_runs/<run_id>/manifest.json` 记录，尚未形成“产物→生产消费”的闭环。
 
 - Contract-First：Phase C 的“可回放 SSOT”清单（拟定；落地前需在 DESIGN.md/本文件固化字段）：
   - 训练计划 SSOT（已存在）：`config/training_schedule.json`（唯一计划来源）。

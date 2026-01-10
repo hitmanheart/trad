@@ -316,6 +316,7 @@ class DataUpdateSchedulerCoreMixin:
             "news_data_update": DataUpdateTaskType.NEWS_DATA,
             "stock_basic_refresh": DataUpdateTaskType.STOCK_BASIC,
             "weekly_redownload": DataUpdateTaskType.STOCK_PRICE,
+            "market_env_training": DataUpdateTaskType.MARKET_ENV_TRAINING,
             "weekly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,
@@ -334,6 +335,22 @@ class DataUpdateSchedulerCoreMixin:
                     metadata={
                         "download_mode": "weekly_redownload",
                         "weekly_lookback_trading_days": 5,
+                    },
+                    **params,
+                )
+            elif job_id == "market_env_training":
+                # MarketEnv 训练：weekly 刷新（本地指数 SSOT），为 cap_factor/governed artifacts 提供证据来源
+                self.create_task(
+                    task_type,
+                    metadata={
+                        "window_days": 730,
+                        "index_universe": [
+                            "000300.SH",
+                            "000905.SH",
+                            "000001.SH",
+                            "000852.SH",
+                        ],
+                        "sampling_strategy": "index_only",
                     },
                     **params,
                 )

@@ -233,35 +233,41 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         """
         try:
-            logger.info("开始模型训练..")
-
-            # 准备训练数据（使用默认实现）
-            # features_array = self._prepare_training_features(training_data)
-            # labels_array = self._prepare_training_labels(labels) if labels is not None else None
-
-            # 训练模型（使用默认实现）
-            # metrics = self.ml_model.train(features_array, labels_array)
-            metrics = ModelMetrics(
-                silhouette_score=0.6,
-                calinski_harabasz_score=150.0,
-                inertia=100.0,
-                transformer_loss=0.05,
-                accuracy=0.8,
-                training_time=10.0,
-                timestamp=datetime.now(),
+            # 真实训练必须走本地 SSOT runtime：不允许在此方法内使用传入 DF 伪造训练成功
+            logger.warning(
+                "MarketEnvJudgeService.train 已废弃：训练必须走本地 SSOT runtime；"
+                "将忽略传入 training_data/features，仅作为触发器使用。"
             )
 
-            # 保存模型（暂时不使用）
-            _ = self._get_model_path()
-            # self.ml_model.save_model(str(model_path))
+            from zservices.market_env.training_runtime import (
+                run_scheduled_market_env_training_job,
+            )
 
-            self._is_model_loaded = True
-            self._last_training_time = datetime.now()
+            window_days = int(kwargs.get("window_days", 730))
+            index_universe = kwargs.get("index_universe")
+            as_of_date = kwargs.get("as_of_date")
+            sampling_strategy = kwargs.get("sampling_strategy")
 
-            logger.info(f"模型训练完成，指标: {metrics}")
+            extra_meta = dict(kwargs.get("metadata") or {})
+            extra_meta.setdefault("called_from", "MarketEnvJudgeService.train")
 
-            # 返回训练是否成功的布尔值
-            return True
+            result = run_scheduled_market_env_training_job(
+                window_days=window_days,
+                index_universe=index_universe,
+                as_of_date=as_of_date,
+                sampling_strategy=sampling_strategy,
+                trigger_source="market_env_judge_service.train",
+                extra_metadata=extra_meta,
+            )
+
+            ok = bool(result.get("success"))
+            if ok:
+                self._try_load_existing_model()
+                self._last_training_time = datetime.now()
+                return True
+
+            logger.error("MarketEnv 训练触发失败: %s", result.get("error") or result)
+            return False
 
         except Exception as e:
             logger.error(f"模型训练失败: {e}")
@@ -279,7 +285,8 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         """
         try:
-            # self.ml_model.save_model(model_path)
+            self.ml_model.save_model(model_path)
+            self._is_model_loaded = True
             logger.info(f"模型已保存到: {model_path}")
             return True
         except Exception as e:
@@ -298,7 +305,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         """
         try:
-            # self.ml_model.load_model(model_path)
+            self.ml_model.load_model(model_path)
             self._is_model_loaded = True
             logger.info(f"模型已从 {model_path} 加载")
             return True
@@ -441,6 +448,25 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
     def _try_load_existing_model(self) -> None:
         """尝试加载已有模型"""
         try:
+            # 优先：从 models/registry 加载“最新版本”
+            try:
+                from zservices.market_env.model_management import ModelRegistry
+
+                registry = ModelRegistry("models/registry")
+                current = registry.get_current_version("KMeansTransformer")
+                if current is not None:
+                    p = Path("models/registry") / "models" / f"{current.version_id}.pkl"
+                    if p.exists():
+                        self.load_model(str(p), version=current.version_id)
+                        self._last_training_time = current.created_at
+                        logger.info(
+                            "MarketEnvJudgeService 已加载 registry 模型 [version_id=%s]",
+                            current.version_id,
+                        )
+                        return
+            except Exception as e:  # pragma: no cover - 防御性兜底
+                logger.debug("registry model load skipped: %s", e)
+
             model_path = self._get_model_path()
             if model_path.exists():
                 self.load_model(str(model_path))
@@ -674,21 +700,31 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                 try:
                     # 尝试转换为浮点数
                     feature_values.append(float(volume_trend_value))
-                except ValueError:
-                    # 如果无法转换为浮点数，使用hash值
-                    feature_values.append(float(hash(volume_trend_value)) % 1000 / 1000)
+                except (TypeError, ValueError):
+                    # 训练/生产必须可复现：禁止使用 Python hash（进程级随机盐）
+                    feature_values.append(0.0)
             else:
                 feature_values.append(0.0)
 
         # 如果没有特征，返回零数组
         if not feature_values:
-            return np.zeros(1)
+            return np.zeros((1, 1), dtype=float)
 
-        return np.array(feature_values)
+        return np.asarray(feature_values, dtype=float).reshape(1, -1)
 
     def _map_cluster_to_environment(self, cluster_label: int) -> ShareMarketEnvironment:
         """将聚类标签映射到市场环境"""
-        # 简化的映射实现
+        # 优先使用模型内置的可解释 mapping（由训练 runtime 落盘写入）
+        try:
+            mapping = getattr(self.ml_model, "label_mapping", None)
+            if isinstance(mapping, dict) and cluster_label in mapping:
+                env = mapping.get(cluster_label)
+                if isinstance(env, ShareMarketEnvironment):
+                    return env
+        except Exception:
+            pass
+
+        # 回退：历史硬编码映射（迁移期兜底）
         mapping = {
             0: ShareMarketEnvironment.NEUTRAL,
             1: ShareMarketEnvironment.TREND_UP,
@@ -702,21 +738,25 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         self, probabilities: np.ndarray
     ) -> dict[ShareMarketEnvironment, float]:
         """构建概率分布"""
-        environments = [
-            ShareMarketEnvironment.NEUTRAL,
-            ShareMarketEnvironment.TREND_UP,
-            ShareMarketEnvironment.TREND_DOWN,
-            ShareMarketEnvironment.HIGH_VOLATILITY,
-            ShareMarketEnvironment.LOW_VOLATILITY,
-        ]
+        probs = np.asarray(probabilities, dtype=float).reshape(-1)
+        if probs.size == 0:
+            return self._normalize_probability_distribution(
+                {ShareMarketEnvironment.NEUTRAL: 1.0},
+                preferred_env=ShareMarketEnvironment.NEUTRAL,
+            )
 
-        # 确保概率数组长度与环境数量匹配
-        if len(probabilities) != len(environments):
-            # 如果不匹配，创建均匀分布
-            return {env: 1.0 / len(environments) for env in environments}
+        # transformer_probs 是“cluster 概率”，需要按 label_mapping 聚合为“environment 概率”
+        env_probs: dict[ShareMarketEnvironment, float] = {}
+        for cluster_id, p in enumerate(probs.tolist()):
+            env = self._map_cluster_to_environment(int(cluster_id))
+            if not np.isfinite(p):
+                continue
+            env_probs[env] = float(env_probs.get(env, 0.0) + float(p))
 
-        # 创建概率分布字典
-        return {env: float(prob) for env, prob in zip(environments, probabilities, strict=False)}
+        return self._normalize_probability_distribution(
+            env_probs,
+            preferred_env=ShareMarketEnvironment.NEUTRAL,
+        )
 
     def _analyze_volatility_state(self, features: MarketStateFeatures) -> VolatilityState:
         """分析波动性状态"""

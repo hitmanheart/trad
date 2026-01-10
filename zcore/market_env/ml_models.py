@@ -356,9 +356,28 @@ class KMeansTransformerModel(IMarketEnvModel):
             self.config.sequence_length,
         )
 
+        # 数据不足时不训练 Transformer：保留 KMeans 聚类 + one-hot 概率兜底（predict 已支持）
+        if len(dataset) < 2:
+            logger.warning(
+                "训练数据序列不足（dataset_len=%s, sequence_length=%s），跳过 Transformer 训练，回退到 KMeans one-hot 概率。",
+                len(dataset),
+                self.config.sequence_length,
+            )
+            self.input_dim = features.shape[1]
+            self.transformer = None
+            return 0.0, 0.0
+
         # 数据分割
         train_size = int(0.8 * len(dataset))
         val_size = len(dataset) - train_size
+        if train_size <= 0:
+            logger.warning(
+                "训练数据不足以分割训练集（dataset_len=%s），跳过 Transformer 训练，回退到 KMeans one-hot 概率。",
+                len(dataset),
+            )
+            self.input_dim = features.shape[1]
+            self.transformer = None
+            return 0.0, 0.0
 
         train_dataset, val_dataset = torch.utils.data.random_split(
             dataset,
@@ -545,11 +564,10 @@ class KMeansTransformerModel(IMarketEnvModel):
                 raise RuntimeError("KMeans is not initialized")
             kmeans_labels = kmeans.predict(processed_features)
 
-            # Transformer预测
-            if len(processed_features) >= self.config.sequence_length:
+            # Transformer预测（若未训练/数据不足，则退回到 KMeans one-hot 概率）
+            if self.transformer is not None and len(processed_features) >= self.config.sequence_length:
                 transformer_probs = self._predict_transformer(processed_features)
             else:
-                # 如果数据不足，使用KMeans结果
                 transformer_probs = np.eye(self.config.n_clusters)[kmeans_labels]
 
             return kmeans_labels, transformer_probs
