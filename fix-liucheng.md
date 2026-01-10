@@ -516,7 +516,7 @@
     - MarketEnv 回滚审批：`runtime_data/market_env_auto_rollback_last.json`（+ history + ack）
   - 晋升门槛 SSOT（拟新增，避免“口头晋升”）：
     - `runtime_data/promotion_evidence_last.json`（+ history + ack）：汇总“候选→证据→建议晋升/建议回滚”的决策事实；生产消费只读取“已 ack 的版本”，禁止运行时自动晋升。
-      - ack å»ºè®®è½çï¼`runtime_data/promotion_ack_history.jsonl`ï¼ä»è®°å½âäººå·¥ç¡®è®¤äºå®âï¼ä¸è§¦åèªå¨åæ¢ãï¼
+      - ack 建议落盘：`runtime_data/promotion_ack_history.jsonl`（仅记录“人工确认事实”，不触发自动切换。）
 
 - Direction-1：清理假数/随机数污染面（不删能力，只删污染源）
   - C1-1（调研/证据）：全局清点 `np.random/random/synthetic/dummy/placeholder` 引用点，按“生产/训练/回测/实验”分区并列出引用清单（防误删）。
