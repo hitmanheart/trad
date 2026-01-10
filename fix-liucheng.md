@@ -9,6 +9,9 @@
   - ✅ 已落地：per-trader 计划会携带选股快照路径，并可从快照派生 `signals` evidence，避免 offline eval `empty_universe`。
   - ✅ 已落地：`TRADING_PLAN_OFFLINE_EVAL` 读取 `runtime_data/trading_plan_offline_eval_last.json`（SSOT）并把事实摘要写入 `runtime_data/evolution_monitor_history.json`（不改变交易行为）。
   - ✅ 已落地：交易日历更新改为 weekly（补未来窗口），并覆盖写入 `trad_data/unified/trading_calendar.csv`。
+  - ✅ 已落地：调度默认 key 改为 weekly_trading_calendar_update（兼容 monthly_trading_calendar_update）。
+  - ✅ 已落地：交易计划落盘增加 contract_validation（facts-only）+ 回归测试。
+  - ✅ 已落地：移除 stock_price_update 的 cron 兼容分支（只保留 daily_workflow）。
   - ✅ 已落地：ExplorerTrader 生产化（纯本地 OHLCV + 确定性），不再依赖随机/模拟/RL 训练占位；已进入 team pipeline，可产出 0-3 单信号/订单。
   - ✅ 已落地：计划生成会基于 `account_config`（如 Web 持仓输入）构建 portfolio 口径；并为订单附加 `executable`（按 100 股一手取整的可执行数量注释，facts-only，不改变交易行为）。
   - ✅ 已落地：资金口径优先级：`account_config`（Web 输入/未来本地持仓 SSOT） > `TradingPlanGenerationConfig.total_value_default`（无输入时 deterministic default，仅用于 empty state）。

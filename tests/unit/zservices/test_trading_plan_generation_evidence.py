@@ -104,6 +104,9 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert "market_env_trader_suggestion" in diag
     assert "data_freshness" in diag
     assert "position_sizing_preview" in diag
+    cv = diag.get("contract_validation") or {}
+    assert cv.get("ok") is True
+    assert cv.get("issues") == []
     assert (diag.get("market_env") or {}).get("suggested_cap_factor") is not None
     assert str((diag.get("position_sizing_preview") or {}).get("status") or "") in {
         "success",
@@ -121,6 +124,9 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
 
     gov = g.get("governance") or {}
     assert isinstance(gov, dict)
+    gcv = gov.get("contract_validation") or {}
+    assert gcv.get("ok") is True
+    assert gcv.get("issues") == []
     assert "position_sizing" in gov
     ps = gov.get("position_sizing") or {}
     assert isinstance(ps, dict)

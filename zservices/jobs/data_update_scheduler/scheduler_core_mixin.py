@@ -301,23 +301,6 @@ class DataUpdateSchedulerCoreMixin:
         # - 若 daily_workflow 已配置（默认是），则忽略 stock_price_update（避免重复）。
         # - 若用户自定义 schedule_config 且未启用 daily_workflow，则将其降级为“仅数据采集”
         #   （创建一条 STOCK_PRICE 任务，复用与按钮一致的下载逻辑）。
-        if job_id == "stock_price_update":
-            if "daily_workflow" in (self.config.schedule_config or {}):
-                logger.info(
-                    "stock_price_update 已废弃且 daily_workflow 已启用：跳过该任务以避免重复下载"
-                )
-                return
-            logger.warning(
-                "stock_price_update 已废弃：将降级为“仅数据采集”任务（建议改用 daily_workflow）"
-            )
-            params = _TASK_TYPE_PARAMS.get(DataUpdateTaskType.STOCK_PRICE, _DEFAULT_TASK_PARAMS)
-            self.create_task(
-                DataUpdateTaskType.STOCK_PRICE,
-                metadata={"download_mode": "daily", "legacy_job_id": "stock_price_update"},
-                **params,
-            )
-            return
-
         # 每日工作流入口：直接创建一条 6 步 DAG 工作流，而不是简单的单任务
         if job_id == "daily_workflow":
             self._create_daily_workflow()
@@ -333,6 +316,7 @@ class DataUpdateSchedulerCoreMixin:
             "news_data_update": DataUpdateTaskType.NEWS_DATA,
             "stock_basic_refresh": DataUpdateTaskType.STOCK_BASIC,
             "weekly_redownload": DataUpdateTaskType.STOCK_PRICE,
+            "weekly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,
             "moe_canary_governance": DataUpdateTaskType.MOE_CANARY_GOVERNANCE,

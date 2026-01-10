@@ -154,6 +154,39 @@ def _to_jsonable(obj: Any) -> Any:
     return str(obj)
 
 
+def _attach_contract_validation(plan: dict[str, Any]) -> None:
+    """Attach minimal contract validation issues into plan.diagnostics (facts-only).
+
+    This helper MUST NOT introduce business rules or change trading behavior.
+    """
+    container = None
+    diag = plan.get("diagnostics")
+    if isinstance(diag, dict):
+        container = diag
+    else:
+        gov = plan.get("governance")
+        if isinstance(gov, dict):
+            container = gov
+
+    try:
+        from zservices.trading.contracts import TradingPlanArtifact
+    except Exception as exc:
+        if isinstance(container, dict):
+            container["contract_validation"] = {
+                "ok": False,
+                "issues": [f"contract_import_error:{exc}"],
+            }
+        return
+
+    try:
+        issues = TradingPlanArtifact.from_dict(plan).validate_minimal()
+    except Exception as exc:
+        issues = [f"contract_validation_error:{exc}"]
+
+    if isinstance(container, dict):
+        container["contract_validation"] = {"ok": not issues, "issues": list(issues)}
+
+
 def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
     """Summarize signals for evidence/trade gate (facts-only)."""
     sigs = signals or {}
@@ -2363,6 +2396,7 @@ def generate_trading_plan_for_date(
             "plan_inputs": plan_inputs,
         }
         full_plan = _to_jsonable(full_plan)
+        _attach_contract_validation(full_plan)
 
         label = tr_type if tr_type else "default"
         canonical_path = _plan_path_for(output_dir, label)
@@ -2461,6 +2495,7 @@ def generate_trading_plan_for_date(
                 "plan_inputs": plan_inputs,
             }
             governed_full_plan = _to_jsonable(governed_full_plan)
+            _attach_contract_validation(governed_full_plan)
             with open(canonical_path, "w", encoding="utf-8") as f:
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
             # Keep a parallel governed artifact for audit/inspection (backward compatible with stage3 tooling).
@@ -2551,6 +2586,7 @@ def generate_trading_plan_for_date(
                     "plan_inputs": plan_inputs,
                 }
                 governed_full_plan = _to_jsonable(governed_full_plan)
+                _attach_contract_validation(governed_full_plan)
                 with open(governed_path, "w", encoding="utf-8") as f:
                     json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
 
