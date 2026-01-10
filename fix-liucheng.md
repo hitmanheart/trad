@@ -23,6 +23,7 @@
   - ✅ 已落地：Web 读取 DataUpdateScheduler 任务历史使用统一的目录解析（PathManager/`resolve_history_dir()`），避免“任务确实运行但 Web 历史为空”的假象。
   - ✅ 已落地：TradingPlan 页面“证据与诊断”默认展示人类可读摘要；原始 JSON 仅在需要时展开查看（避免“像代码”）。
   - ✅ 已落地：训练/协调链路已清除随机/假行情数据路径；训练数据必须来自本地文件输入（缺失则 fail-fast，避免“看起来能跑但不真实”的脑裂）。
+  - ⚠️ 事实澄清：DataUpdateScheduler 的 RL_TRAINING 当前调用 `zservices/ai/rl_training_scheduler.py`（migration shim），会写入 `runtime_data/training_history.json` 且 `status=not_implemented`；尚未产出可被生产链路消费的 trader 模型（自进化闭环需在 Phase C 落地）。
   - ✅ 已落地：周度离线评估 horizons 强约束至少包含 `5/20/60`，避免“只跑 5 日导致权重证据缺失”的空评估问题。
   - ✅ 已落地：计划生成 diagnostics.position_sizing_preview（本地 OHLCV 波动率证据），并在 trading_plan_governed_*.json 的 governance.position_sizing 写入 仓位治理证据（governed artifacts only，不覆盖默认消费者）。
   - ✅ 已落地：governed artifacts 的 governance.position_sizing 已输出明细（baseline/final/vol/weights/annualization），并有回归测试保护。
@@ -493,3 +494,40 @@
     - long-only + CandidatePool != orders 不回归。
 
 - 补充：交易计划 `diagnostics` 新增 `market_env_trader_suggestion`（shadow only）。
+
+## 14) Phase C：训练/优化/回测/晋升（把“自进化能力”做成可回放 SSOT）
+
+- 结论小结（先给结论）：
+  - 训练/优化/回测验证属于“交易能力”的一部分：没有可回放的训练→评估→晋升闭环，就谈不上可进化的生产系统。
+  - 但训练链路允许随机性 ≠ 允许假数据：必须纯本地数据、可复现（seed 可追溯）、结果可回放；生产链路仍保持确定性，只通过“晋升 SSOT + 发布级推进”间接受影响。
+  - Direction-1（清理假数/随机数污染面）与 Direction-2（MarketEnv→风险预算/仓位）都要做：按 `facts → governed artifacts → enforce` 的证据闭环推进，不做 UI 开关晋升。
+
+- 现状事实（as-of 2026-01-10，避免脑裂）：
+  - ✅ MoE 训练：`DataUpdateTaskType.MOE_TRAINING` 已接入 runtime（`zservices/training/moe_training_runtime.py`），训练历史落盘：`runtime_data/moe_training_history.json`（+ history）。
+  - ✅ MarketEnv 训练：`DataUpdateTaskType.MARKET_ENV_TRAINING` 已接入 runtime（`zservices/market_env/training_runtime.py`），训练/评估元数据落盘到模型 registry（以该 runtime 为准）。
+  - ⚠️ Trader RL 训练：`DataUpdateTaskType.RL_TRAINING` 当前为 shim（`zservices/ai/rl_training_scheduler.py`），只写 `runtime_data/training_history.json` 的 `status=not_implemented` 记录，尚未形成“产物→生产消费”的闭环。
+
+- Contract-First：Phase C 的“可回放 SSOT”清单（拟定；落地前需在 DESIGN.md/本文件固化字段）：
+  - 训练计划 SSOT（已存在）：`config/training_schedule.json`（唯一计划来源）。
+  - 训练历史 SSOT（已存在但需升级结构）：`runtime_data/training_history.json`（建议升级为 run_id 级：数据窗/seed/数据源路径/模型产物路径/评估摘要/是否可晋升）。
+  - 评估证据 SSOT（已存在）：
+    - TradingPlan 离线评估：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
+    - TradeGate 离线对照：`runtime_data/trade_gate_offline_compare_last.json`（+ history + ack）
+    - MarketEnv 回滚审批：`runtime_data/market_env_auto_rollback_last.json`（+ history + ack）
+  - 晋升门槛 SSOT（拟新增，避免“口头晋升”）：
+    - `runtime_data/promotion_evidence_last.json`（+ history + ack）：汇总“候选→证据→建议晋升/建议回滚”的决策事实；生产消费只读取“已 ack 的版本”，禁止运行时自动晋升。
+
+- Direction-1：清理假数/随机数污染面（不删能力，只删污染源）
+  - C1-1（调研/证据）：全局清点 `np.random/random/synthetic/dummy/placeholder` 引用点，按“生产/训练/回测/实验”分区并列出引用清单（防误删）。
+  - C1-2（实现）：删除或隔离“合成行情/假数据生成器”；训练/回测必须提供本地数据路径，缺失则 fail-fast（禁止用随机 OHLCV 继续跑）。
+  - C1-3（可复现）：训练链路保留随机性但必须可复现：seed/超参/数据窗/特征版本必须落盘到训练 SSOT。
+  - C1-4（回归保护）：新增“生产链路禁止导入实验训练模块”的回归测试（import surface guard），防止未来误把实验链路接回生产。
+
+- Direction-2：MarketEnv → 风险预算/仓位（若对业务有利，分阶段晋升）
+  - C2-A facts-only：在 `plan.diagnostics` 写入 MarketEnv 概率输出 + `recommended_position_size`（或 cap_factor）建议；不改变 orders。
+  - C2-B governed artifacts：把 cap_factor 应用到 `trading_plan_governed_*.json`（只并行产物，不覆盖默认消费者），供人工审阅与离线对照。
+  - C2-C enforce（发布级）：只有离线对照证据充分且有 ack 时，才允许默认消费者采用 cap_factor；回滚方式：`git revert` + `gate_version_id` 回退。
+
+- Phase C 最小验证（容器内，避免扩大回归面）：
+  - 无产物语法闸门：`python tools/checks/no_pyc_syntax_gate.py`
+  - 相关 pytest：`pytest -q tests/unit/zservices/test_trading_plan_generation_evidence.py tests/unit/zservices/test_trading_plan_generation_missing_inputs.py`
