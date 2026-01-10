@@ -9,6 +9,7 @@ Date: 2025-01-15
 
 import copy
 import random
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -35,6 +36,8 @@ class OptimizationConfig:
     tournament_size: int = 3
     adaptive_mutation: bool = True
     diversity_threshold: float = 0.01
+    # 可复现性：允许外部指定随机种子；若为 None，将在每次 run_optimization 生成并落盘到 statistics。
+    seed: int | None = None
 
     # 评估配置
     evaluation_config: dict[str, Any] = field(
@@ -243,6 +246,11 @@ class ParameterOptimizer:
         # 集成配置管理体系
         self.config_manager = UnifiedConfigManagerV2()
 
+        # 可复现随机源（仅用于训练/优化链路；生产链路不得依赖随机性）
+        self._rng = random.Random()
+        self._np_rng = np.random.default_rng()
+        self._seed: int | None = None
+
         # 优化状态
         self._current_generation = 0
         self._best_individual: dict[str, Any] | None = None
@@ -297,12 +305,12 @@ class ParameterOptimizer:
                                 continue
 
                             if isinstance(min_val, int) and isinstance(max_val, int):
-                                individual[param_name] = random.randint(min_val, max_val)
+                                individual[param_name] = self._rng.randint(min_val, max_val)
                             else:
-                                individual[param_name] = random.uniform(min_val, max_val)
+                                individual[param_name] = self._rng.uniform(min_val, max_val)
                         else:
                             # 离散选择列表
-                            individual[param_name] = random.choice(param_config)
+                            individual[param_name] = self._rng.choice(param_config)
                     elif isinstance(param_config, dict):
                         # 嵌套参数配置
                         individual[param_name] = self._initialize_nested_params(param_config)
@@ -350,14 +358,14 @@ class ParameterOptimizer:
                         continue
 
                     if isinstance(min_val, int) and isinstance(max_val, int):
-                        nested_params[key] = random.randint(min_val, max_val)
+                        nested_params[key] = self._rng.randint(min_val, max_val)
                     else:
-                        nested_params[key] = random.uniform(min_val, max_val)
+                        nested_params[key] = self._rng.uniform(min_val, max_val)
                 else:
                     # 如果不是数值范围，当作选择列表处理
-                    nested_params[key] = random.choice(value)
+                    nested_params[key] = self._rng.choice(value)
             elif isinstance(value, list):
-                nested_params[key] = random.choice(value)
+                nested_params[key] = self._rng.choice(value)
             elif isinstance(value, dict):
                 # 递归处理更深层的嵌套
                 nested_params[key] = self._initialize_nested_params(value)
@@ -376,6 +384,11 @@ class ParameterOptimizer:
         Returns:
             适应度分数列表
         """
+        if self.ai_framework is None:
+            raise RuntimeError(
+                "ParameterOptimizer.evaluate_population 需要 ai_framework 提供真实评估；"
+                "为避免“随机适应度模拟”误导业务/晋升证据，已禁止无框架评估。"
+            )
         try:
             fitness_scores: list[float] = []
 
@@ -393,9 +406,6 @@ class ParameterOptimizer:
                         base_fitness = float(
                             self.ai_framework._evaluate_individual_with_rl(individual, rl_config)
                         )
-                    else:
-                        # 模拟评估（用于测试）
-                        base_fitness = random.uniform(0.0, 1.0)
 
                     # 计算复合奖励
                     eval_context = {
@@ -484,7 +494,7 @@ class ParameterOptimizer:
         self, population: list[dict[str, Any]], fitness_scores: list[float]
     ) -> dict[str, Any]:
         """锦标赛选择"""
-        tournament_indices = random.sample(
+        tournament_indices = self._rng.sample(
             range(len(population)), min(self.config.tournament_size, len(population))
         )
 
@@ -515,16 +525,16 @@ class ParameterOptimizer:
                 return child1, child2
 
             # 随机选择交叉点
-            crossover_point = random.randint(1, len(crossover_keys))
-            keys_to_swap = random.sample(crossover_keys, crossover_point)
+            crossover_point = self._rng.randint(1, len(crossover_keys))
+            keys_to_swap = self._rng.sample(crossover_keys, crossover_point)
 
             # 执行交叉
             for key in keys_to_swap:
                 child1[key], child2[key] = parent2[key], parent1[key]
 
             # 更新ID
-            child1["id"] = f"gen{self._current_generation}_cross1_{random.randint(1000, 9999)}"
-            child2["id"] = f"gen{self._current_generation}_cross2_{random.randint(1000, 9999)}"
+            child1["id"] = f"gen{self._current_generation}_cross1_{self._rng.randint(1000, 9999)}"
+            child2["id"] = f"gen{self._current_generation}_cross2_{self._rng.randint(1000, 9999)}"
 
             return child1, child2
 
@@ -548,11 +558,11 @@ class ParameterOptimizer:
                 if key == "id":
                     continue
 
-                if random.random() < mutation_rate:
+                if self._rng.random() < mutation_rate:
                     mutated[key] = self._mutate_parameter(key, value)
 
             # 更新ID
-            mutated["id"] = f"gen{self._current_generation}_mut_{random.randint(1000, 9999)}"
+            mutated["id"] = f"gen{self._current_generation}_mut_{self._rng.randint(1000, 9999)}"
 
             return mutated
 
@@ -566,39 +576,37 @@ class ParameterOptimizer:
             # 如果有离散候选集合（如 batch_size），优先保持在合法集合
             base_name = param_name.split(".")[0].split("[")[0]
             if base_name in self._param_choices and self._param_choices[base_name]:
-                return random.choice(self._param_choices[base_name])
+                return self._rng.choice(self._param_choices[base_name])
 
             if isinstance(param_value, (int, float)):
                 # 数值参数：添加高斯噪声
                 noise_scale = abs(param_value) * 0.1 if param_value != 0 else 0.1
-                noise = np.random.normal(0, noise_scale)
+                noise = float(self._np_rng.normal(0, noise_scale))
 
                 if isinstance(param_value, int):
                     return max(0, int(param_value + noise))
-                else:
-                    return max(0.0, param_value + noise)
+                return max(0.0, float(param_value) + noise)
 
-            elif isinstance(param_value, list):
+            if isinstance(param_value, list):
                 # 列表参数：随机修改一个元素
                 if param_value:
-                    idx = random.randint(0, len(param_value) - 1)
+                    idx = self._rng.randint(0, len(param_value) - 1)
                     param_value[idx] = self._mutate_parameter(
                         f"{param_name}[{idx}]", param_value[idx]
                     )
                 return param_value
 
-            elif isinstance(param_value, dict):
+            if isinstance(param_value, dict):
                 # 字典参数：随机修改一个键
                 if param_value:
-                    key = random.choice(list(param_value.keys()))
+                    key = self._rng.choice(list(param_value.keys()))
                     param_value[key] = self._mutate_parameter(
                         f"{param_name}.{key}", param_value[key]
                     )
                 return param_value
 
-            else:
-                # 其他类型保持不变
-                return param_value
+            # 其他类型保持不变
+            return param_value
 
         except Exception as e:
             self.logger.warning(f"参数 {param_name} 变异失败: {e}")
@@ -618,6 +626,26 @@ class ParameterOptimizer:
         try:
             self._stats["start_time"] = datetime.now()
             self.logger.info("开始参数优化")
+
+            # 可复现性：seed 允许来自调用方 context 或 config；若都未提供则生成并落盘到 statistics。
+            seed_source = "generated"
+            seed = context.get("seed") if isinstance(context, dict) else None
+            if seed is not None:
+                seed_source = "context"
+            else:
+                seed = getattr(self.config, "seed", None)
+                if seed is not None:
+                    seed_source = "config"
+
+            if seed is None:
+                seed = int(time.time() * 1000) & 0xFFFFFFFF
+
+            seed = int(seed) & 0xFFFFFFFF
+            self._seed = seed
+            self._rng.seed(seed)
+            self._np_rng = np.random.default_rng(seed)
+            self._stats["seed"] = seed
+            self._stats["seed_source"] = seed_source
 
             # 记录离散参数取值集合，供变异约束使用
             self._param_choices = self._extract_discrete_choices(param_space)
@@ -671,9 +699,9 @@ class ParameterOptimizer:
 
                 # 交叉和变异
                 while len(new_population) < self.config.population_size:
-                    if random.random() < self.config.crossover_rate and len(selected) >= 2:
+                    if self._rng.random() < self.config.crossover_rate and len(selected) >= 2:
                         # 交叉
-                        parent1, parent2 = random.sample(selected, 2)
+                        parent1, parent2 = self._rng.sample(selected, 2)
                         child1, child2 = self.crossover(parent1, parent2)
 
                         # 变异
@@ -683,7 +711,7 @@ class ParameterOptimizer:
                         new_population.extend([child1, child2])
                     else:
                         # 直接变异
-                        parent = random.choice(selected)
+                        parent = self._rng.choice(selected)
                         child = self.mutation(parent, mutation_rate)
                         new_population.append(child)
 

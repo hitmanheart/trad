@@ -504,7 +504,7 @@
 
 - 现状事实（as-of 2026-01-10，避免脑裂）：
   - ✅ MoE 训练：`DataUpdateTaskType.MOE_TRAINING` 已接入 runtime（`zservices/training/moe_training_runtime.py`），训练历史落盘：`runtime_data/moe_training_history.json`（+ history）。
-  - ✅ MarketEnv 训练：`DataUpdateTaskType.MARKET_ENV_TRAINING` 已接入 runtime（`zservices/market_env/training_runtime.py`），训练/评估元数据落盘到模型 registry（以该 runtime 为准）。
+  - ⚠️ MarketEnv 训练：DataUpdateTaskType.MARKET_ENV_TRAINING 当前为 shim（zservices/market_env/training_runtime.py），仅落盘 run manifest/history（不做假训练），尚未形成“产物→生产消费”闭环。
   - ⚠️ Trader RL 训练：`DataUpdateTaskType.RL_TRAINING` 当前为 shim（`zservices/ai/rl_training_scheduler.py`），只写 `runtime_data/training_history.json` 的 `status=not_implemented`；并落盘 `runtime_data/training_runs/<run_id>/manifest.json` 记录，尚未形成“产物→生产消费”的闭环。
 
 - Contract-First：Phase C 的“可回放 SSOT”清单（拟定；落地前需在 DESIGN.md/本文件固化字段）：
@@ -526,8 +526,9 @@
     - 当前已定位的高风险命中（as-of 2026-01-10；仅列关键点，后续用脚本生成全量清单 SSOT）：
       - `zservices/autogen/enhanced_evolutionary_optimizer.py`：适应度/指标使用随机数模拟（实验污染源；不允许作为“优化/回测证据”进入任何晋升或生产决策）。
       - `zservices/jobs/optimization_scheduler.py`：DI 获取失败时会创建模拟 `AIEvolutionaryFramework`（需要评估是否可能被误接入生产；原则上应 fail-fast 或仅允许在 tests/脚本中显式启用）。
+      - `zservices/autogen/parameter_optimizer.py`：已禁止无 ai_framework 的随机适应度模拟；run_optimization 会记录 seed/seed_source 并使用实例 RNG（可复现）。
       - `zservices/data/gap_analysis/mixins/api_mixin.py`：`random.sample` 抽样 symbol（不应影响最终正确性，但会导致“同输入不同日志/诊断”的不可复现；后续应改为确定性抽样）。
-      - `strategies/ai_traders/reinforcement_learning.py`：存在随机 OHLCV/特征生成（必须隔离到实验区或改为“必须提供本地数据路径否则 fail-fast”）。
+      - `strategies/ai_traders/reinforcement_learning.py`：已禁止随机/合成 OHLCV 的 __main__ 入口；EvolutionManager 使用 rng/seed 驱动随机性（可复现）。
       - `strategies/ai_traders/role_training/utils.py`：`_create_placeholder_model`（训练占位已禁止：fail-fast；后续需实现真实训练产物）。
       - `strategies/hyperparameter_optimizer.py`：指标使用随机数生成（实验污染源；不得作为真实评估/晋升证据）。
       - `zservices/market_env/backtest_validator.py`：包含随机选择（当前未发现被生产链路引用；若未来启用必须先移除随机并改为本地可回放对照）。

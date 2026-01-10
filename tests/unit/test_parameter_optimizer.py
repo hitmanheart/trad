@@ -323,17 +323,8 @@ class TestParameterOptimizer:
         population = [{"id": "ind1", "param1": 1.0}, {"id": "ind2", "param1": 2.0}]
         context = {}
 
-        with patch("random.uniform", return_value=0.7):
-            # Mock复合奖励计算，使其返回基础适应度
-            with patch.object(
-                optimizer.reward_mechanism,
-                "calculate_composite_reward",
-                side_effect=lambda ind, ctx: ctx.get("fitness_score", 0.0),
-            ):
-                fitness_scores = optimizer.evaluate_population(population, context)
-
-        assert len(fitness_scores) == 2
-        assert all(score == 0.7 for score in fitness_scores)
+        with pytest.raises(RuntimeError):
+            optimizer.evaluate_population(population, context)
 
     def test_evaluate_population_with_errors(self):
         """测试评估过程中的错误处理"""
@@ -385,10 +376,7 @@ class TestParameterOptimizer:
     def test_mutation_operation(self):
         """测试变异操作"""
         individual = {"id": "ind1", "param1": 1.0, "param2": 100, "param3": [1, 2, 3]}
-
-        with patch("random.random", return_value=0.05):  # 确保变异发生
-            with patch("numpy.random.normal", return_value=0.1):
-                mutated = self.optimizer.mutation(individual, 0.1)
+        mutated = self.optimizer.mutation(individual, 1.0)
 
         # 检查ID更新
         assert mutated["id"] != individual["id"]
@@ -407,8 +395,7 @@ class TestParameterOptimizer:
             "string_param": "test",
         }
 
-        with patch("random.random", return_value=0.0):  # 确保所有参数都变异
-            mutated = self.optimizer.mutation(individual, 1.0)
+        mutated = self.optimizer.mutation(individual, 1.0)
 
         # 检查各种类型的处理
         assert isinstance(mutated["float_param"], float)
@@ -426,8 +413,9 @@ class TestParameterOptimizer:
         ]
         fitness_scores = [0.1, 0.9, 0.3]
 
-        with patch("random.sample", return_value=[0, 1, 2]):
-            winner = self.optimizer._tournament_selection(population, fitness_scores)
+        # 设为全量锦标赛：无论采样顺序如何，都会选出全体中的最优个体
+        self.optimizer.config.tournament_size = len(population)
+        winner = self.optimizer._tournament_selection(population, fitness_scores)
 
         # 应该选择适应度最高的个体
         assert winner["param1"] == 2.0
@@ -614,8 +602,10 @@ class TestIntegrationScenarios:
         # 创建真实的配置
         config = OptimizationConfig(population_size=6, generations=3, early_stopping_patience=5)
 
-        # 不使用AI框架，使用模拟评估
-        optimizer = ParameterOptimizer(config=config)
+        # 关键约束：评估必须来自真实 ai_framework（禁止随机适应度模拟）
+        mock_ai_framework = Mock(spec=AIEvolutionaryFramework)
+        mock_ai_framework._evaluate_individual_with_rl.return_value = 0.8
+        optimizer = ParameterOptimizer(ai_framework=mock_ai_framework, config=config)
 
         # 定义参数空间
         param_space = {

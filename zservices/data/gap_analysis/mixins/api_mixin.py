@@ -368,8 +368,6 @@ class GapAnalysisApiMixin:
         if trace_id is None:
             trace_id = generate_trace_id()
 
-        import random
-
         self.logger.info(
             f"开始抽样缺口分析 data_type={data_type.value}, sample_size={sample_size}",
             extra={"trace_id": trace_id}
@@ -384,7 +382,25 @@ class GapAnalysisApiMixin:
 
             # 2. 抽样
             actual_sample_size = min(sample_size, len(all_symbols))
-            sample_symbols = random.sample(all_symbols, actual_sample_size)
+            # 关键约束：抽样必须确定性（同入参同输出），避免“同输入不同日志/诊断”的不可复现。
+            start_key = (
+                start_date.strftime("%Y-%m-%d")
+                if isinstance(start_date, datetime)
+                else (str(start_date) if start_date is not None else "")
+            )
+            end_key = (
+                end_date.strftime("%Y-%m-%d")
+                if isinstance(end_date, datetime)
+                else (str(end_date) if end_date is not None else "")
+            )
+            sample_salt = f"{data_type.value}|{start_key}|{end_key}|gap_sample_v1"
+
+            def _stable_key(sym: str) -> str:
+                return hashlib.sha256(
+                    f"{sample_salt}|{sym}".encode("utf-8")
+                ).hexdigest()
+
+            sample_symbols = sorted(all_symbols, key=_stable_key)[:actual_sample_size]
 
             self.logger.info(
                 f"从 {len(all_symbols)} 个标的中抽样 {actual_sample_size} 个",

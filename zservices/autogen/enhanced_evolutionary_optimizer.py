@@ -35,6 +35,8 @@ class EnhancedEvolutionaryOptimizer:
         use_constraint_handler: bool = True,
         constraints: dict[str, Any] | None = None,
         adaptive_mutation_config: dict[str, Any] | None = None,
+        evaluate_individual: Callable[[dict[str, Any], Any], tuple[float, dict[str, Any]]] | None = None,
+        allow_synthetic_evaluation: bool = False,
     ):
         """初始化增强的进化优化器.
 
@@ -53,6 +55,8 @@ class EnhancedEvolutionaryOptimizer:
         self.strategy_creator = strategy_creator
         self.param_space = param_space
         self.n_jobs = n_jobs
+        self._evaluate_individual = evaluate_individual
+        self.allow_synthetic_evaluation = allow_synthetic_evaluation
 
         # 自适应变异策略
         self.use_adaptive_mutation = use_adaptive_mutation
@@ -212,21 +216,27 @@ class EnhancedEvolutionaryOptimizer:
         fitness_scores = []
         metrics_list = []
 
-        for _individual in population:
-            # 简化评估: 使用随机适应度模拟
-            # 实际应用中应调用真实的策略评估
-            fitness = np.random.rand()
-
-            # 模拟性能指标
-            metrics = {
-                "total_return": np.random.uniform(-0.1, 0.3),
-                "sharpe_ratio": np.random.uniform(0, 2.0),
-                "max_drawdown": np.random.uniform(0, 0.3),
-                "volatility": np.random.uniform(0.1, 0.3),
-                "annualized_return": np.random.uniform(-0.1, 0.3),
-                "turnover_rate": np.random.uniform(1.0, 6.0),
-                "avg_holding_period": np.random.uniform(1, 10),
-            }
+        for individual in population:
+            if self._evaluate_individual is not None:
+                fitness, metrics = self._evaluate_individual(individual, data)
+            elif self.allow_synthetic_evaluation:
+                # 仅用于测试/实验：明确标记为 synthetic，禁止作为生产/晋升证据来源。
+                fitness = float(np.random.rand())
+                metrics = {
+                    "evaluation_mode": "synthetic",
+                    "total_return": float(np.random.uniform(-0.1, 0.3)),
+                    "sharpe_ratio": float(np.random.uniform(0, 2.0)),
+                    "max_drawdown": float(np.random.uniform(0, 0.3)),
+                    "volatility": float(np.random.uniform(0.1, 0.3)),
+                    "annualized_return": float(np.random.uniform(-0.1, 0.3)),
+                    "turnover_rate": float(np.random.uniform(1.0, 6.0)),
+                    "avg_holding_period": float(np.random.uniform(1, 10)),
+                }
+            else:
+                raise RuntimeError(
+                    "EnhancedEvolutionaryOptimizer 缺少真实评估器(evaluate_individual)；"
+                    "为避免“随机适应度模拟”误导业务/晋升证据，默认已禁止 synthetic 评估。"
+                )
 
             fitness_scores.append(fitness)
             metrics_list.append(metrics)

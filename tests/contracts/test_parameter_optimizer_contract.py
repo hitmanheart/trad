@@ -513,7 +513,9 @@ class TestPerformanceContract:
 
         # 测试大种群的内存使用
         config = OptimizationConfig(population_size=100, generations=2)
-        optimizer = ParameterOptimizer(config=config)
+        mock_ai_framework = Mock(spec=AIEvolutionaryFramework)
+        mock_ai_framework._evaluate_individual_with_rl.return_value = 0.5
+        optimizer = ParameterOptimizer(ai_framework=mock_ai_framework, config=config)
 
         param_space = {"param": (1, 100)}
         # 记录初始内存
@@ -536,7 +538,9 @@ class TestPerformanceContract:
         import time
 
         config = OptimizationConfig(population_size=20, generations=3)
-        optimizer = ParameterOptimizer(config=config)
+        mock_ai_framework = Mock(spec=AIEvolutionaryFramework)
+        mock_ai_framework._evaluate_individual_with_rl.return_value = 0.5
+        optimizer = ParameterOptimizer(ai_framework=mock_ai_framework, config=config)
 
         param_space = {"param": (1, 10)}
         context = {}
