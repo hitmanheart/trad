@@ -356,7 +356,36 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - 可观测降级: 若本地行情缺失/无法加载, 允许回退到 B1(选股分数派生)以保持闭环可跑, 但必须在 `diagnostics` 明确记录 `fallback_mode` 与缺失原因, 禁止静默切换
   - 规模治理: 每个 trader 的最终可执行订单上限由配置约束(默认 0-3)；候选评估上限(例如 top-N 候选)仅用于控制本地读取成本, 不等价于“订单数量”
 
-- 双层仲裁语义(长期最优, 但必须渐进)
-  - Layer-1(宏观/中观): 基于 market env + 历史离线评估证据推导 risk budget / trader weights
-  - Layer-2(微观): 基于 portfolio/执行可达性做冲突解决与订单生成(复用 Planner/SignalConverter/PositionSizer)
-    - 说明: 允许复用历史 DoubleLayerArbitrator 的“分层仲裁思想”（legacy 代码已删除），但任何复用必须先对齐输入/输出契约并受测试保护。
+  - 双层仲裁语义(长期最优, 但必须渐进)
+    - Layer-1(宏观/中观): 基于 market env + 历史离线评估证据推导 risk budget / trader weights
+    - Layer-2(微观): 基于 portfolio/执行可达性做冲突解决与订单生成(复用 Planner/SignalConverter/PositionSizer)
+      - 说明: 允许复用历史 DoubleLayerArbitrator 的“分层仲裁思想”（legacy 代码已删除），但任何复用必须先对齐输入/输出契约并受测试保护。
+
+19. 训练/优化/回测验证（Phase C, 强约束）
+
+目标：补齐系统“自进化能力”的可落地闭环，但必须遵守：本地 SSOT、可回放证据、发布级晋升、
+不污染生产交易语义。
+
+- 分层边界（强约束）
+  - 训练/优化/回测是“证据链路 + 产物链路”，默认不直接影响生产交易行为。
+  - 任何会影响生产交易行为的变更，只允许通过 `preview -> governed_artifacts -> enforce`
+    三阶段推进，并要求离线对照证据充分 + 人工 ack；禁止 UI/运行时开关自动晋升/回滚。
+
+- 数据真实性与随机性政策（强约束）
+  - 禁止：在训练/评估/回测中生成“合成行情/合成基本面/随机收益率”作为事实输入（`tests/` 里的合成
+    数据仅限机制验证，不得落盘/不得被 UI 展示/不得进入训练样本与生产链路）。
+  - 允许：训练算法内部使用随机性（采样/探索/初始化），但必须满足“可复现”：
+    - seed/超参/数据窗口/特征版本/代码版本（git hash）必须写入训练 run 的 manifest（SSOT）。
+    - 任何随机性不得渗透到生产计划生成链路（production plan 必须确定性，除非显式以 SSOT 记录的 governed 产物输入）。
+
+- 训练与评估 SSOT（强约束）
+  - 训练历史：`runtime_data/training_history.json`（事实汇总）+ 可选 history。
+  - 训练 run 产物目录：`runtime_data/training_runs/<run_id>/`（manifest/metrics/artifacts 指针）。
+  - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
+  - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
+  - 约束：任何 governed/enforce 的启用，必须能指向上述 SSOT 并可回放验证。
+
+- MarketEnv → 风险预算/仓位（强约束）
+  - facts-only：只写入 `trading_plan*.json` 的 `diagnostics.market_env` 与建议值（不改变 orders）。
+  - governed_artifacts：可并行输出 `trading_plan_governed_*.json`，将 MarketEnv 建议转换为 `governance.cap_factor/position_size`（证据明细必须落盘）。
+  - enforce：仅在离线对照证据充分且人工 ack 后，才允许发布级切换默认消费者到 governed 口径。

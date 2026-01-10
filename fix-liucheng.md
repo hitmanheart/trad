@@ -516,9 +516,18 @@
     - MarketEnv 回滚审批：`runtime_data/market_env_auto_rollback_last.json`（+ history + ack）
   - 晋升门槛 SSOT（拟新增，避免“口头晋升”）：
     - `runtime_data/promotion_evidence_last.json`（+ history + ack）：汇总“候选→证据→建议晋升/建议回滚”的决策事实；生产消费只读取“已 ack 的版本”，禁止运行时自动晋升。
+      - ack å»ºè®®è½çï¼`runtime_data/promotion_ack_history.jsonl`ï¼ä»è®°å½âäººå·¥ç¡®è®¤äºå®âï¼ä¸è§¦åèªå¨åæ¢ãï¼
 
 - Direction-1：清理假数/随机数污染面（不删能力，只删污染源）
   - C1-1（调研/证据）：全局清点 `np.random/random/synthetic/dummy/placeholder` 引用点，按“生产/训练/回测/实验”分区并列出引用清单（防误删）。
+    - 当前已定位的高风险命中（as-of 2026-01-10；仅列关键点，后续用脚本生成全量清单 SSOT）：
+      - `zservices/autogen/enhanced_evolutionary_optimizer.py`：适应度/指标使用随机数模拟（实验污染源；不允许作为“优化/回测证据”进入任何晋升或生产决策）。
+      - `zservices/jobs/optimization_scheduler.py`：DI 获取失败时会创建模拟 `AIEvolutionaryFramework`（需要评估是否可能被误接入生产；原则上应 fail-fast 或仅允许在 tests/脚本中显式启用）。
+      - `zservices/data/gap_analysis/mixins/api_mixin.py`：`random.sample` 抽样 symbol（不应影响最终正确性，但会导致“同输入不同日志/诊断”的不可复现；后续应改为确定性抽样）。
+      - `strategies/ai_traders/reinforcement_learning.py`：存在随机 OHLCV/特征生成（必须隔离到实验区或改为“必须提供本地数据路径否则 fail-fast”）。
+      - `strategies/ai_traders/role_training/utils.py`：`_create_placeholder_model`（训练占位；必须在 Phase C 中以真实本地数据训练产物替换）。
+      - `strategies/hyperparameter_optimizer.py`：指标使用随机数生成（实验污染源；不得作为真实评估/晋升证据）。
+      - `zservices/market_env/backtest_validator.py`：包含随机选择（当前未发现被生产链路引用；若未来启用必须先移除随机并改为本地可回放对照）。
   - C1-2（实现）：删除或隔离“合成行情/假数据生成器”；训练/回测必须提供本地数据路径，缺失则 fail-fast（禁止用随机 OHLCV 继续跑）。
   - C1-3（可复现）：训练链路保留随机性但必须可复现：seed/超参/数据窗/特征版本必须落盘到训练 SSOT。
   - C1-4（回归保护）：新增“生产链路禁止导入实验训练模块”的回归测试（import surface guard），防止未来误把实验链路接回生产。
