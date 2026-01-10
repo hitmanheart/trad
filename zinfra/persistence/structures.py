@@ -14,7 +14,7 @@ class InsufficientPositionError(Exception):
 
 
 # 先此处直接导入会造成循环依赖:
-# from zcore.algorithms.position_sizing.sizer_engines import AbstractPositionSizer
+# from zcore.position_sizing.sizer_engines import AbstractPositionSizer
 # 调整为仅在类型检查时导入, 运行时不引入依赖, 避免循环导入
 
 

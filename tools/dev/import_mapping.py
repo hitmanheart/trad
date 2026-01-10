@@ -29,7 +29,7 @@ ZCORE_MAPPINGS = {
     # 算法模块
     "from zcore.algorithms.strategies.": "from zcore.algorithms.strategies.",
     "from zcore.algorithms.indicators.": "from zcore.algorithms.indicators.",
-    "from zcore.algorithms.position_sizing.": "from zcore.algorithms.position_sizing.",
+    "from zcore.algorithms.position_sizing.": "from zcore.position_sizing.",
     "from zcore.algorithms.indicators.technical_indicators": (
         "from zcore.algorithms.indicators.tech_indicators"
     ),
