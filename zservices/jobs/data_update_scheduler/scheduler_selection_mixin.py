@@ -1,6 +1,6 @@
 """
-文件路径：zservices/jobs/data_update_scheduler/scheduler_execution_mixin.py
-文件名：scheduler_execution_mixin.py
+文件路径：zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py
+文件名：scheduler_selection_mixin.py
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 """
 

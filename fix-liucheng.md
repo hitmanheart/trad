@@ -52,7 +52,7 @@
     - `strategies/risk/risk_manager.py`：`RiskManager`
     - `zservices/trading/trade_gate_service.py`：`TradeGateService`
     - `zservices/market_env/*`：MarketEnv 训练/评估/服务实现（供后续 Layer-1 宏观预算使用）
-    - `zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py`：仍引用 `signal_generation_service`（后续清理点）
+    - `zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py`：引用 canonical `zservices/trading/signal_generation_service.py` 做 signals CSV 导出（符合 DESIGN.md 单入口约束；非待清理）
 
 - 关键补充(本轮 Phase B3 背景, 避免脑裂):
   - `strategies/strategy_arbiter.py` 当前未发现实际调用点(全局检索 `StrategyArbiter(` 无命中); 且命名体系与生产链路不一致, 需先做契约与映射再谈复用。
