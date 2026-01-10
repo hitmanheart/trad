@@ -520,6 +520,9 @@
 
 - Direction-1：清理假数/随机数污染面（不删能力，只删污染源）
   - C1-1（调研/证据）：全局清点 `np.random/random/synthetic/dummy/placeholder` 引用点，按“生产/训练/回测/实验”分区并列出引用清单（防误删）。
+    - 生成清单（建议每次做 Direction-1 改动前后都跑一次）：
+      - python tools/checks/random_usage_report.py
+      - --out runtime_data/audit_random_usage_last.json
     - 当前已定位的高风险命中（as-of 2026-01-10；仅列关键点，后续用脚本生成全量清单 SSOT）：
       - `zservices/autogen/enhanced_evolutionary_optimizer.py`：适应度/指标使用随机数模拟（实验污染源；不允许作为“优化/回测证据”进入任何晋升或生产决策）。
       - `zservices/jobs/optimization_scheduler.py`：DI 获取失败时会创建模拟 `AIEvolutionaryFramework`（需要评估是否可能被误接入生产；原则上应 fail-fast 或仅允许在 tests/脚本中显式启用）。
