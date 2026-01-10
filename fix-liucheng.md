@@ -27,7 +27,7 @@
   - ✅ 已落地：计划生成 diagnostics.position_sizing_preview（本地 OHLCV 波动率证据），并在 trading_plan_governed_*.json 的 governance.position_sizing 写入 仓位治理证据（governed artifacts only，不覆盖默认消费者）。
   - ✅ 已落地：governed artifacts 的 governance.position_sizing 已输出明细（baseline/final/vol/weights/annualization），并有回归测试保护。
   - ✅ 已落地：缺数据可观测 skip 回归保护（index_data_missing/offline_eval_missing）。
-  - 🟡 待评估：PositionSizer 的“组合优化”目前仍含假设协方差/波动率（非本地 SSOT）；暂不接入生产交易语义，后续需先做本地化与 shadow 证据闭环再晋升（见 Phase B3）。
+  - ✅ 已决策：PositionSizer 的“组合优化”仍含非本地 SSOT 假设（协方差/波动率等）；本轮明确不接入生产交易语义，仅保留为后续 shadow 证据闭环候选。
 
 - 注记（2026-01-09，事实说明；不作为“方案承诺”的替代）：`TRADING_PLAN_OFFLINE_EVAL` 当前以 `runtime_data/trading_plan_offline_eval_last.json` 作为评估 SSOT，并将“只读事实摘要”写入 `runtime_data/evolution_monitor_history.json`（监控用途，不改变交易行为）。
 - 注记（2026-01-09，事实说明）：per-trader 计划输入在可用时会携带 `candidate_pool.stock_selection_snapshot_paths`；计划生成会尝试从快照 SSOT 派生 `signals` evidence，以避免离线评估出现 `empty_universe`。
@@ -301,7 +301,7 @@
 
 - 已识别的“角色元数据漂移”（已部分收敛；仍需持续校准）：
   - ✅ `implementation_file` 路径漂移已收敛（missing_count=0，且有回归测试防回退）。
-  - 仍可能漂移：capabilities/data_requirements 与当前业务约束不完全一致（例如 NEWS/POLICY 已设为非强制、Explorer 未进入生产主链路）。
+  - ✅ 已决策：registry 的 capabilities/data_requirements 漂移不影响生产链路（仅用于展示/检索）；本轮不做对齐，避免引入新的角色/能力语义。
   - SystemIntrospection 页面当前未展示 registry 清单；如要展示，必须只读 + 标注“非 SSOT”。
 
 - 关键交易模块（已实现，需纳入“最优交易流程”的骨架）：
@@ -443,7 +443,7 @@
 - B3-6 AI 角色 registry `implementation_file` 漂移（已完成）：
   - 已对齐：`strategies/ai_role_registry.py` 的内置角色 `implementation_file` 均可定位
   - 回归测试：`tests/unit/strategies/test_ai_role_registry_impl_files_exist.py`
-  - 待评估（可选）：把 registry 的 capabilities/data_requirements 与“生产链路实际约束”（NEWS/POLICY 非强制等）对齐，避免误导
+  - ✅ 已决策（本轮不做）：与生产链路实际约束（NEWS/POLICY 非强制等）的对齐留待后续文档清理；当前 registry 不作为生产门禁来源。
 
 - B3-7 测试与安全清理（防回归 + 去噪）：
   - ✅ 新增：`tests/unit/zservices/test_trading_plan_generation_evidence.py`（MarketEnv cap -> governed artifacts；`trade_gate.gate_version_id=gate_v0` 回归保护）
