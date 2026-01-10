@@ -753,11 +753,12 @@ class DataUpdateSchedulerCoreMixin:
                     # 未知频率: 保守起见不触发
                     continue
 
-                window_days = cfg.get("window_days")
-                metadata = {
-                    "window_days": window_days,
-                    "schedule_source": "training_schedule.json",
-                }
+                # 透传训练计划配置到 task.metadata（用于可复现/可调参），但不包含调度字段本身。
+                metadata: dict[str, Any] = {"schedule_source": "training_schedule.json"}
+                for k, v in cfg.items():
+                    if k in ("enabled", "frequency", "day_of_week"):
+                        continue
+                    metadata[str(k)] = v
 
                 # MoESelector 使用专门的 MOE_TRAINING 任务类型，其余 Trader 仍走 RL_TRAINING 主线
                 if trader_type == "MoESelector":

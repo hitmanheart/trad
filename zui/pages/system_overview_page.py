@@ -76,6 +76,32 @@ def _load_latest_moe_training_history_entry() -> dict[str, Any] | None:
         return None
 
 
+def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
+    """Load latest Trader RL training facts grouped by trader_type (facts-only)."""
+    path = Path("runtime_data") / "training_history.json"
+    try:
+        if not path.exists():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or not raw:
+            return {}
+        items = [x for x in raw if isinstance(x, dict) and x.get("trainer") == "trader_rl_runtime"]
+        latest: dict[str, dict[str, Any]] = {}
+        for item in items:
+            tt = str(item.get("trader_type") or "").strip().lower()
+            if not tt:
+                continue
+            prev = latest.get(tt)
+            if prev is None:
+                latest[tt] = item
+                continue
+            if str(item.get("timestamp") or "") >= str(prev.get("timestamp") or ""):
+                latest[tt] = item
+        return latest
+    except Exception:
+        return {}
+
+
 if TYPE_CHECKING:
     from zservices.governance.service_factory import get_service_factory
     from zservices.governance.service_orchestrator import ServiceOrchestrator
@@ -261,6 +287,20 @@ class SystemOverviewPage(ZBasePage):
             st.metric("监督学习结果", "success" if sl_success is True else ("failed" if sl_success is False else "N/A"))
             if moe_training_last.get("timestamp"):
                 st.caption(f"trained_at: `{moe_training_last.get('timestamp')}`")
+
+        rl_latest = _load_latest_trader_rl_training_entries()
+        st.caption(
+            "Trader RL 训练：只读展示最近一次 per-trader 的训练事实（runtime_data/training_history.json），不在 UI 内发明训练/晋升规则。"
+        )
+        r1, r2, r3, r4 = st.columns(4)
+        for col, tt in zip((r1, r2, r3, r4), ("stable", "trend", "opportunistic", "explorer")):
+            with col:
+                item = rl_latest.get(tt) or {}
+                st.metric(f"{tt} RL", str(item.get("status") or "N/A"))
+                if item.get("timestamp"):
+                    st.caption(f"at: `{item.get('timestamp')}`")
+                if item.get("run_id"):
+                    st.caption(f"run_id: `{item.get('run_id')}`")
 
         if isinstance(selection_last.get("stock_selection_by_trader"), dict):
             rows: list[dict[str, Any]] = []

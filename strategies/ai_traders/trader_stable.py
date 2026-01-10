@@ -58,7 +58,16 @@ class TradingEnv(gym.Env):
         # 基本面分析支持（可选启用，确保向后兼容）
         self.enable_fundamental = enable_fundamental
         self.fundamental_analyzer = fundamental_analyzer
-        self.symbol = data.get("symbol", "000001.SZ") if hasattr(data, "get") else "000001.SZ"
+        # `data` 为 DataFrame 时，data.get("symbol") 会返回整列 Series，不能直接作为 symbol。
+        # 这里仅用于基本面缓存 key/日志；训练域通常会禁用基本面。
+        self.symbol = "000001.SZ"
+        try:
+            if isinstance(self.data, pd.DataFrame) and "symbol" in self.data.columns:
+                s = self.data["symbol"].dropna()
+                if not s.empty:
+                    self.symbol = str(s.iloc[-1])
+        except Exception:
+            self.symbol = "000001.SZ"
 
         # 估值偏差分析支持（可选启用）
         self.enable_valuation_deviation = enable_valuation_deviation
@@ -151,6 +160,11 @@ class TradingEnv(gym.Env):
         """处理多股票数据格式，将带前缀的列名转换为标准列名
         如果检测到多股票格式（如000001_open），则选择第一个股票作为主要交易标的
         """
+        # 若已是标准 OHLCV 列，直接使用（避免把 pre_close 等下划线列误判为“多股票前缀列”）。
+        required = {"open", "high", "low", "close", "volume"}
+        if required.issubset(set(data.columns)):
+            return data
+
         # 检测是否为多股票格式
         columns = data.columns.tolist()
         prefixed_columns = [
@@ -386,15 +400,17 @@ class TradingEnv(gym.Env):
 
                 # 合并技术指标和基本面特征
                 all_features = pd.concat([technical_features, fundamental_df], axis=1)
-                self.scaler.fit(all_features)
+                # 关键：避免 sklearn 的 “fitted with feature names” warning
+                # - fit/transform 统一用 numpy array，避免 scaler 记录 feature_names_in_
+                self.scaler.fit(np.asarray(all_features, dtype=float))
 
             except Exception as e:
                 logger.error(f"基本面特征标准化器拟合失败: {e}，仅使用技术指标")
                 # 如果基本面特征处理失败，回退到仅使用技术指标
-                self.scaler.fit(technical_features)
+                self.scaler.fit(np.asarray(technical_features, dtype=float))
         else:
             # 仅使用技术指标
-            self.scaler.fit(technical_features)
+            self.scaler.fit(np.asarray(technical_features, dtype=float))
 
     def _get_state(self):
         """获取当前状态（包含技术指标和基本面特征）"""
@@ -463,27 +479,34 @@ class TradingEnv(gym.Env):
                 (self.shares_held * current_price) / portfolio_value if portfolio_value > 0 else 0
             )
 
-            # 计算板块加成（使用默认值，避免调用不存在的方法）
-            sector_boost = 0.0
-            # sector_boost = self.risk_manager.get_sector_boost(
-            #     self.trader_id, current_price
-            # ) / portfolio_value if portfolio_value > 0 else 0
+            # 关键修复：buy_ratio 不能依赖不存在的 sector_boost，否则恒为 0 导致 RL 永远不买入。
+            # 语义：每次 Buy 把仓位朝 max_position_size 推进一步（step），并使用可配置的步长。
+            try:
+                buy_step_ratio = float(self.risk_params.get("buy_step_ratio", 0.1) or 0.1)
+            except Exception:
+                buy_step_ratio = 0.1
+            buy_step_ratio = float(max(0.0, min(1.0, buy_step_ratio)))
 
-            buy_ratio = (1 - position_ratio) * sector_boost
-            shares_to_buy = (self.balance * buy_ratio) / current_price
-
-            if position_ratio + buy_ratio <= max_position_size:
-                self.balance -= shares_to_buy * current_price
-                self.shares_held += shares_to_buy
-                self.purchase_dates.append((current_date, shares_to_buy))
-                logger.debug(
-                    f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, "
-                    f"余额: {self.balance:.2f}, 日期: {current_date}, "
-                    f"板块加成: {sector_boost:.2f}",
-                )
+            remaining = float(max(0.0, float(max_position_size) - float(position_ratio)))
+            buy_ratio = float(min(remaining, buy_step_ratio))
+            if buy_ratio <= 0.0:
+                logger.debug("风险控制: 已达最大仓位，无法买入")
+                reward -= 0.1
             else:
-                logger.debug("风险控制: 超过最大仓位限制，无法买入")
-                reward -= 0.1  # Penalty for trying to exceed limits
+                target_value_to_buy = float(portfolio_value) * float(buy_ratio)
+                value_to_buy = float(min(self.balance, target_value_to_buy))
+                if value_to_buy <= 0.0 or current_price <= 0:
+                    reward -= 0.1
+                else:
+                    shares_to_buy = value_to_buy / current_price
+                    self.balance -= shares_to_buy * current_price
+                    self.shares_held += shares_to_buy
+                    self.purchase_dates.append((current_date, shares_to_buy))
+                    logger.debug(
+                        f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, "
+                        f"余额: {self.balance:.2f}, 日期: {current_date}, "
+                        f"buy_ratio: {buy_ratio:.3f}",
+                    )
 
         elif action == 2 and self.shares_held > 0:  # Sell
             # 检查T+1规则

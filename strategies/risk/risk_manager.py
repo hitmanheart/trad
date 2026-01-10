@@ -41,7 +41,14 @@ class RiskManager:
         )
         audit_handler.setFormatter(logging.Formatter("%(asctime)s - %(message)s"))
         self.audit_logger = logging.getLogger("governance_audit")
-        self.audit_logger.addHandler(audit_handler)
+        # 避免重复添加 handler（例如训练域/回测/多实例初始化时），否则会导致日志重复与资源泄漏
+        try:
+            target = os.path.abspath("logs/governance_audit.log")
+            exists = any(getattr(h, "baseFilename", "") == target for h in self.audit_logger.handlers)
+        except Exception:
+            exists = False
+        if not exists:
+            self.audit_logger.addHandler(audit_handler)
         self.audit_logger.setLevel(logging.INFO)
 
         self.logger.info("初始化风险管理模块")
@@ -195,8 +202,10 @@ class RiskManager:
         :param trader_id: 交易员ID
         :return: 风险参数字典
         """
-        if trader_id not in self.trader_performance:
-            self.logger.warning(f"交易员 {trader_id} 不存在")
+        # 说明：
+        # - 多数调用链在“尚无离线评估/表现 SSOT”阶段也会调用该方法；此时刷屏告警没有业务价值；
+        # - 只有在已有 trader_performance 基线时，未知 trader_id 才更值得提示。
+        if not trader_id or not self.trader_performance or trader_id not in self.trader_performance:
             return self.config.copy()
 
         params = self.config.copy()

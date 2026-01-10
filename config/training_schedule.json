@@ -4,5 +4,49 @@
     "frequency": "weekly",
     "day_of_week": "SUN",
     "window_days": 90
+  },
+  "stable": {
+    "enabled": true,
+    "frequency": "weekly",
+    "day_of_week": "SUN",
+    "window_days": 365,
+    "stage1_timesteps": 50000,
+    "stage2_timesteps": 20000,
+    "max_broad_symbols": 200,
+    "max_fine_symbols": 300,
+    "eval_episodes": 6
+  },
+  "trend": {
+    "enabled": true,
+    "frequency": "weekly",
+    "day_of_week": "SUN",
+    "window_days": 365,
+    "stage1_timesteps": 50000,
+    "stage2_timesteps": 20000,
+    "max_broad_symbols": 200,
+    "max_fine_symbols": 300,
+    "eval_episodes": 6
+  },
+  "opportunistic": {
+    "enabled": true,
+    "frequency": "weekly",
+    "day_of_week": "SUN",
+    "window_days": 365,
+    "stage1_timesteps": 50000,
+    "stage2_timesteps": 20000,
+    "max_broad_symbols": 200,
+    "max_fine_symbols": 300,
+    "eval_episodes": 6
+  },
+  "explorer": {
+    "enabled": true,
+    "frequency": "weekly",
+    "day_of_week": "SUN",
+    "window_days": 365,
+    "stage1_timesteps": 50000,
+    "stage2_timesteps": 20000,
+    "max_broad_symbols": 200,
+    "max_fine_symbols": 300,
+    "eval_episodes": 6
   }
 }

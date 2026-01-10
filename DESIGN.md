@@ -385,6 +385,17 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
   - 约束：任何 governed/enforce 的启用，必须能指向上述 SSOT 并可回放验证。
 
+  - Trader RL 训练闭环（Phase C1，契约优先）
+    - canonical 入口：`zservices/training/rl_training_runtime.py`
+      - 只允许读取本地 SSOT（最小：本地 OHLCV + 交易日历）；禁止触网取数。
+      - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
+      - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
+    - 调度入口（migration shim，保持导入面）：`zservices/ai/rl_training_scheduler.py`
+      - 仅允许：纯委托/别名/最小包装；不得在 shim 内新增业务规则/吞错。
+    - 计划来源（唯一）：`config/training_schedule.json`
+      - 训练计划必须明确频率（weekly/daily）与 day_of_week；禁止在代码中硬编码 Trader 集合。
+      - 训练元数据（seed/采样上限/阶段 timesteps 等）允许通过 task.metadata 透传并写入 manifest（用于可复现）。
+
 - MarketEnv → 风险预算/仓位（强约束）
   - facts-only：只写入 `trading_plan*.json` 的 `diagnostics.market_env` 与建议值（不改变 orders）。
   - governed_artifacts：可并行输出 `trading_plan_governed_*.json`，将 MarketEnv 建议转换为 `governance.cap_factor/position_size`（证据明细必须落盘）。

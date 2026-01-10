@@ -3226,10 +3226,19 @@ ________________________________________
 **实现方式：**
 - **策略接收**：各AI交易员通过 `StrategyManager` 从注册表获取匹配的策略
 - **匹配逻辑**：`StockSelector` 中的MoE（Mixture of Experts）架构实现股票-交易员-策略的智能匹配
-- **个性化训练**：各交易员类（如 `TrendTrader`, `StableTrader`）的 `train()` 方法对策略进行个性化优化
-- **信号生成**：`predict()` 方法基于优化后的策略生成交易信号
+  - **个性化训练**：各交易员类（如 `TrendTrader`, `StableTrader`）的 `train()` 方法对策略进行个性化优化
+  - **信号生成**：`predict()` 方法基于优化后的策略生成交易信号
 
-### 关键组件实现状态
+  **当前实现事实（as-of 2026-01-10，避免“文档宏大但代码未落地”的脑裂）：**
+  - ✅ 周度训练调度：DataUpdateScheduler 读取 `config/training_schedule.json`，对 `stable/trend/opportunistic/explorer` 创建 `RL_TRAINING` 任务（周日执行）。
+  - ✅ canonical runtime：`zservices/training/rl_training_runtime.py`（二级火箭：broad 多标的泛化训练 → fine 按 trader 候选池微调）。
+  - ✅ migration shim：`zservices/ai/rl_training_scheduler.py` 仅保持导入面并委托到 runtime（不在 shim 内发明训练语义）。
+  - ✅ 训练输入（只读本地 SSOT）：股票 OHLCV（`trad_data/unified/raw/stock/daily/{symbol}_daily.csv`）+ 交易日历（`trad_data/unified/trading_calendar.csv`）+ 候选池快照（`runtime_data/candidate_symbols_by_trader.json`）。
+  - ✅ 训练输出（可回放事实）：`runtime_data/training_runs/<run_id>/manifest.json` + `runtime_data/training_history.json`（facts-only 汇总）。
+  - ✅ 模型产物落盘：通过 `IModelArtifactStore`/`ModelArtifactStore` 写入 `models/`（容器内默认 `/app/models/*`；测试环境为 `/app/models/test/*`）。
+  - ⚠️ 一级火箭（autogen 策略孵化）目前仅记录 `strategies/strategy_registry.py` 的 active/pending 策略ID快照到训练 manifest，尚未把策略“种子”注入 RL 训练语义（后续需先固化契约再推进）。
+
+  ### 关键组件实现状态
 
 #### 策略注册与推送机制 [✅ 已实现]
 - **策略注册表**：`strategies/strategy_registry.py` 已实现完整功能

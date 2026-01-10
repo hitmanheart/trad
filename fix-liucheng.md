@@ -23,7 +23,7 @@
   - ✅ 已落地：Web 读取 DataUpdateScheduler 任务历史使用统一的目录解析（PathManager/`resolve_history_dir()`），避免“任务确实运行但 Web 历史为空”的假象。
   - ✅ 已落地：TradingPlan 页面“证据与诊断”默认展示人类可读摘要；原始 JSON 仅在需要时展开查看（避免“像代码”）。
   - ✅ 已落地：训练/协调链路已清除随机/假行情数据路径；训练数据必须来自本地文件输入（缺失则 fail-fast，避免“看起来能跑但不真实”的脑裂）。
-  - ⚠️ 事实澄清：DataUpdateScheduler 的 RL_TRAINING 当前调用 `zservices/ai/rl_training_scheduler.py`（migration shim），会写入 `runtime_data/training_history.json` 且 `status=not_implemented`；并落盘 `runtime_data/training_runs/<run_id>/manifest.json`；尚未产出可被生产链路消费的 trader 模型（自进化闭环需在 Phase C 落地）。
+  - ✅ 本批落地（Phase C1）：DataUpdateScheduler 的 RL_TRAINING 通过 `zservices/ai/rl_training_scheduler.py`（migration shim）委托到 `zservices/training/rl_training_runtime.py`（canonical），会写入 `runtime_data/training_history.json`（status=completed/failed）并落盘 `runtime_data/training_runs/<run_id>/manifest.json`，同时产出可回放的模型工件指针（默认不进入生产消费，遵守 `facts → governed artifacts → enforce`）。
   - ✅ 已落地：周度离线评估 horizons 强约束至少包含 `5/20/60`，避免“只跑 5 日导致权重证据缺失”的空评估问题。
   - ✅ 已落地：计划生成 diagnostics.position_sizing_preview（本地 OHLCV 波动率证据），并在 trading_plan_governed_*.json 的 governance.position_sizing 写入 仓位治理证据（governed artifacts only，不覆盖默认消费者）。
   - ✅ 已落地：governed artifacts 的 governance.position_sizing 已输出明细（baseline/final/vol/weights/annualization），并有回归测试保护。
@@ -526,7 +526,10 @@
       - 核心字段选择（你让我们二选一）：
         - 选 `cap_factor` 作为核心治理字段（0~1 的风险预算缩放，跨模块可组合/可治理/可回放）
         - `recommended_position_size` 仅作为派生展示/解释字段（不作为 SSOT 的核心稳定字段）
-    - ⚠️ Trader RL 训练：`DataUpdateTaskType.RL_TRAINING` 当前为 shim（`zservices/ai/rl_training_scheduler.py`），只写 `runtime_data/training_history.json` 的 `status=not_implemented`；并落盘 `runtime_data/training_runs/<run_id>/manifest.json` 记录，尚未形成“产物→生产消费”的闭环。
+    - ✅ Trader RL 训练（Phase C1，二级火箭落地）：`DataUpdateTaskType.RL_TRAINING` 已接入 canonical runtime（`zservices/training/rl_training_runtime.py`），并通过 shim 保持导入面稳定：
+      - 数据源（只读本地 SSOT）：股票 OHLCV（`trad_data/unified/raw/stock/daily/{symbol}_daily.csv`）+ 交易日历（`trad_data/unified/trading_calendar.csv`）。
+      - 训练分两阶段（避免“只训单标的”的伪闭环）：broad（多股票泛化训练）→ fine（按 trader 的 candidate_symbols_by_trader 微调）。
+      - 产物落盘（可回放）：`runtime_data/training_runs/<run_id>/manifest.json` + `runtime_data/training_history.json`（事实汇总）+ 模型产物指针（模型实际落盘路径由 PathManager/IModelArtifactStore 决定，默认 `/app/models/*`）。
 
 - Contract-First：Phase C 的“可回放 SSOT”清单（拟定；落地前需在 DESIGN.md/本文件固化字段）：
   - 训练计划 SSOT（已存在）：`config/training_schedule.json`（唯一计划来源）。
