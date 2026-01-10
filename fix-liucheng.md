@@ -23,7 +23,7 @@
   - ✅ 已落地：Web 读取 DataUpdateScheduler 任务历史使用统一的目录解析（PathManager/`resolve_history_dir()`），避免“任务确实运行但 Web 历史为空”的假象。
   - ✅ 已落地：TradingPlan 页面“证据与诊断”默认展示人类可读摘要；原始 JSON 仅在需要时展开查看（避免“像代码”）。
   - ✅ 已落地：训练/协调链路已清除随机/假行情数据路径；训练数据必须来自本地文件输入（缺失则 fail-fast，避免“看起来能跑但不真实”的脑裂）。
-  - ⚠️ 事实澄清：DataUpdateScheduler 的 RL_TRAINING 当前调用 `zservices/ai/rl_training_scheduler.py`（migration shim），会写入 `runtime_data/training_history.json` 且 `status=not_implemented`；尚未产出可被生产链路消费的 trader 模型（自进化闭环需在 Phase C 落地）。
+  - ⚠️ 事实澄清：DataUpdateScheduler 的 RL_TRAINING 当前调用 `zservices/ai/rl_training_scheduler.py`（migration shim），会写入 `runtime_data/training_history.json` 且 `status=not_implemented`；并落盘 `runtime_data/training_runs/<run_id>/manifest.json`；尚未产出可被生产链路消费的 trader 模型（自进化闭环需在 Phase C 落地）。
   - ✅ 已落地：周度离线评估 horizons 强约束至少包含 `5/20/60`，避免“只跑 5 日导致权重证据缺失”的空评估问题。
   - ✅ 已落地：计划生成 diagnostics.position_sizing_preview（本地 OHLCV 波动率证据），并在 trading_plan_governed_*.json 的 governance.position_sizing 写入 仓位治理证据（governed artifacts only，不覆盖默认消费者）。
   - ✅ 已落地：governed artifacts 的 governance.position_sizing 已输出明细（baseline/final/vol/weights/annualization），并有回归测试保护。
@@ -505,7 +505,7 @@
 - 现状事实（as-of 2026-01-10，避免脑裂）：
   - ✅ MoE 训练：`DataUpdateTaskType.MOE_TRAINING` 已接入 runtime（`zservices/training/moe_training_runtime.py`），训练历史落盘：`runtime_data/moe_training_history.json`（+ history）。
   - ✅ MarketEnv 训练：`DataUpdateTaskType.MARKET_ENV_TRAINING` 已接入 runtime（`zservices/market_env/training_runtime.py`），训练/评估元数据落盘到模型 registry（以该 runtime 为准）。
-  - ⚠️ Trader RL 训练：`DataUpdateTaskType.RL_TRAINING` 当前为 shim（`zservices/ai/rl_training_scheduler.py`），只写 `runtime_data/training_history.json` 的 `status=not_implemented` 记录，尚未形成“产物→生产消费”的闭环。
+  - ⚠️ Trader RL 训练：`DataUpdateTaskType.RL_TRAINING` 当前为 shim（`zservices/ai/rl_training_scheduler.py`），只写 `runtime_data/training_history.json` 的 `status=not_implemented`；并落盘 `runtime_data/training_runs/<run_id>/manifest.json` 记录，尚未形成“产物→生产消费”的闭环。
 
 - Contract-First：Phase C 的“可回放 SSOT”清单（拟定；落地前需在 DESIGN.md/本文件固化字段）：
   - 训练计划 SSOT（已存在）：`config/training_schedule.json`（唯一计划来源）。
@@ -528,7 +528,7 @@
       - `zservices/jobs/optimization_scheduler.py`：DI 获取失败时会创建模拟 `AIEvolutionaryFramework`（需要评估是否可能被误接入生产；原则上应 fail-fast 或仅允许在 tests/脚本中显式启用）。
       - `zservices/data/gap_analysis/mixins/api_mixin.py`：`random.sample` 抽样 symbol（不应影响最终正确性，但会导致“同输入不同日志/诊断”的不可复现；后续应改为确定性抽样）。
       - `strategies/ai_traders/reinforcement_learning.py`：存在随机 OHLCV/特征生成（必须隔离到实验区或改为“必须提供本地数据路径否则 fail-fast”）。
-      - `strategies/ai_traders/role_training/utils.py`：`_create_placeholder_model`（训练占位；必须在 Phase C 中以真实本地数据训练产物替换）。
+      - `strategies/ai_traders/role_training/utils.py`：`_create_placeholder_model`（训练占位已禁止：fail-fast；后续需实现真实训练产物）。
       - `strategies/hyperparameter_optimizer.py`：指标使用随机数生成（实验污染源；不得作为真实评估/晋升证据）。
       - `zservices/market_env/backtest_validator.py`：包含随机选择（当前未发现被生产链路引用；若未来启用必须先移除随机并改为本地可回放对照）。
   - C1-2（实现）：删除或隔离“合成行情/假数据生成器”；训练/回测必须提供本地数据路径，缺失则 fail-fast（禁止用随机 OHLCV 继续跑）。
