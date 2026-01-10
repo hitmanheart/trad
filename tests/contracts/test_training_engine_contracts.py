@@ -264,12 +264,9 @@ class TestRoleEngineContracts:
         ]
 
         for engine in engines:
-            # 直接调用create_model方法，不需要mock不存在的_create_base_model
-            model = engine.create_model(**mock_data)
-
-            # 验证返回了模型对象（当前实现返回None作为占位符）
-            # 在实际实现中，这里应该返回真实的模型对象
-            assert model is None, f"{engine.__class__.__name__} create_model 当前返回占位符None"
+            # 占位模型已明确禁止：未实现真实模型时必须 fail-fast，避免训练链路假成功。
+            with pytest.raises(NotImplementedError):
+                engine.create_model(**mock_data)
 
     def test_evaluate_contract(self, training_config, mock_data):
         """验证evaluate方法契约"""
