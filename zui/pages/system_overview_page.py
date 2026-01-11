@@ -332,7 +332,7 @@ class SystemOverviewPage(ZBasePage):
             results = tp_eval.get("results") if isinstance(tp_eval.get("results"), dict) else {}
             trader_types = ("stable", "trend", "opportunistic", "explorer")
             st.caption(
-                "说明：cand=交易计划信号回放；eq=同 universe 等权基线；delta=cand-eq。默认展示 horizon=60（不足则回退 20/5）。"
+                "说明：cand=交易计划信号回放；gov=governed 并行产物回放；eq=同 universe 等权基线；delta=cand-eq。默认展示 horizon=60（不足则回退 20/5）。"
             )
 
             rows2: list[dict[str, Any]] = []
@@ -340,6 +340,7 @@ class SystemOverviewPage(ZBasePage):
                 picked_h: int | None = None
                 picked_item: dict[str, Any] | None = None
                 picked_cand: dict[str, Any] = {}
+                picked_gov: dict[str, Any] = {}
                 picked_eq: dict[str, Any] = {}
 
                 for h2 in (60, 20, 5):
@@ -347,20 +348,25 @@ class SystemOverviewPage(ZBasePage):
                     if not isinstance(item, dict):
                         continue
                     cand = item.get("candidate") if isinstance(item.get("candidate"), dict) else {}
+                    gov = item.get("candidate_governed") if isinstance(item.get("candidate_governed"), dict) else {}
                     base = item.get("baselines") if isinstance(item.get("baselines"), dict) else {}
                     m_cand = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
+                    m_gov = gov.get("metrics") if isinstance(gov.get("metrics"), dict) else {}
                     eq_blk = base.get("equal_weight") if isinstance(base.get("equal_weight"), dict) else {}
                     m_eq = eq_blk.get("metrics") if isinstance(eq_blk.get("metrics"), dict) else {}
                     if bool(m_cand.get("success")) and bool(m_eq.get("success")):
                         picked_h = int(h2)
                         picked_item = item
                         picked_cand = dict(m_cand)
+                        picked_gov = dict(m_gov) if isinstance(m_gov, dict) else {}
                         picked_eq = dict(m_eq)
                         break
 
                 cand_ret = None
                 eq_ret = None
                 delta_ret = None
+                gov_ret = None
+                delta_gov_ret = None
                 if picked_h is not None:
                     try:
                         cand_ret = float(picked_cand.get("total_return"))
@@ -370,6 +376,13 @@ class SystemOverviewPage(ZBasePage):
                         cand_ret = None
                         eq_ret = None
                         delta_ret = None
+                    try:
+                        if bool(picked_gov.get("success")) and eq_ret is not None:
+                            gov_ret = float(picked_gov.get("total_return"))
+                            delta_gov_ret = float(gov_ret - float(eq_ret))
+                    except Exception:
+                        gov_ret = None
+                        delta_gov_ret = None
 
                 cand_sharpe = None
                 cand_max_dd = None
@@ -393,8 +406,10 @@ class SystemOverviewPage(ZBasePage):
                         "trader_type": tt2,
                         "horizon_used": picked_h,
                         "cand_ret": cand_ret,
+                        "gov_ret": gov_ret,
                         "eq_ret": eq_ret,
                         "delta_ret": delta_ret,
+                        "delta_gov_ret": delta_gov_ret,
                         "cand_sharpe": cand_sharpe,
                         "cand_max_dd": cand_max_dd,
                         "cand_trade_count": cand_trade_count,

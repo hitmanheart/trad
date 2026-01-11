@@ -25,6 +25,8 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
                 values = [100_000.0, 100_000.0]
             elif name == "EqualWeightBaseline":
                 values = [100_000.0, 110_000.0]
+            elif name == "TradingPlanSignalsGoverned":
+                values = [100_000.0, 115_000.0]
             else:
                 values = [100_000.0, 120_000.0]
             return {
@@ -40,6 +42,10 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     _write_json(
         plan_root / "2026-01-02" / "trading_plan_stable.json",
         {"signals": [{"symbol": "000001.SZ", "target_position": 0.5}]},
+    )
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_governed_stable.json",
+        {"signals": [{"symbol": "000001.SZ", "target_position": 0.4}]},
     )
     # Create a later day directory without plan file (missing day is tolerated and recorded).
     (plan_root / "2026-01-03").mkdir(parents=True, exist_ok=True)
@@ -61,6 +67,10 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     cand = row["candidate"]["metrics"]
     assert cand["success"] is True
     assert cand["total_return"] == pytest.approx(0.2)
+
+    gov = row["candidate_governed"]["metrics"]
+    assert gov["success"] is True
+    assert gov["total_return"] == pytest.approx(0.15)
 
     eq = row["baselines"]["equal_weight"]["metrics"]
     assert eq["success"] is True

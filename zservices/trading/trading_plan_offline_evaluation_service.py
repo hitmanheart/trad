@@ -78,6 +78,13 @@ def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     return dirname / f"trading_plan_{trader_type}.json"
 
 
+def _governed_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
+    dirname = plan_root / as_of.isoformat()
+    if trader_type == "default":
+        return dirname / "trading_plan_governed_default.json"
+    return dirname / f"trading_plan_governed_{trader_type}.json"
+
+
 def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         if not path.exists():
@@ -412,9 +419,13 @@ def generate_trading_plan_offline_evaluation_report(
                 "universe_size": 0,
                 "baselines": {},
                 "candidate": {},
+                # Optional governed artifacts replay (cap_factor/position_sizing evidence).
+                "candidate_governed": {},
+                "governed_days_present": 0,
             }
 
             signals_by_date: dict[str, list[dict[str, Any]]] = {}
+            signals_by_date_governed: dict[str, list[dict[str, Any]]] = {}
             uni_syms: list[str] = []
             for d in days2:
                 p = _plan_path_for(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=trader_type)
@@ -422,11 +433,28 @@ def generate_trading_plan_offline_evaluation_report(
                 if payload is None:
                     per["missing_days"].append(d)
                     signals_by_date[d] = []
+                    signals_by_date_governed[d] = []
                     continue
                 sig_list = _extract_signals_list(payload)
                 s_engine = _signals_to_engine_format(sig_list)
                 signals_by_date[d] = s_engine
                 uni_syms.extend([str(x.get("symbol") or "") for x in s_engine])
+
+                gov_payload = _try_read_json_dict(
+                    _governed_plan_path_for(
+                        plan_root=plan_root_path,
+                        as_of=date.fromisoformat(d),
+                        trader_type=trader_type,
+                    )
+                )
+                if gov_payload is None:
+                    signals_by_date_governed[d] = []
+                    continue
+                per["governed_days_present"] = int(per.get("governed_days_present") or 0) + 1
+                gov_sig_list = _extract_signals_list(gov_payload)
+                gov_engine = _signals_to_engine_format(gov_sig_list)
+                signals_by_date_governed[d] = gov_engine
+                uni_syms.extend([str(x.get("symbol") or "") for x in gov_engine])
 
             universe = _dedup_keep_order([s for s in uni_syms if s])
             per["universe"] = universe
@@ -484,6 +512,17 @@ def generate_trading_plan_offline_evaluation_report(
             per["baselines"]["cash"] = _run_safe("CashBaseline", cash_by_date)
             per["baselines"]["equal_weight"] = _run_safe("EqualWeightBaseline", eq_by_date)
             per["candidate"] = _run_safe("TradingPlanSignals", signals_by_date)
+
+            if int(per.get("governed_days_present") or 0) > 0:
+                per["candidate_governed"] = _run_safe(
+                    "TradingPlanSignalsGoverned",
+                    signals_by_date_governed,
+                )
+            else:
+                per["candidate_governed"] = {
+                    "raw": {},
+                    "metrics": {"success": False, "reason": "governed_missing"},
+                }
 
             # optional index baseline (no cost model)
             if index_symbol:
