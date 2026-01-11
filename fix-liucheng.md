@@ -546,7 +546,7 @@
       - `--out runtime_data/audit_random_usage_last.json`
     - 当前已定位的高风险命中（as-of 2026-01-10；仅列关键点，后续用脚本生成全量清单 SSOT）：
       - `zservices/autogen/enhanced_evolutionary_optimizer.py`：适应度/指标使用随机数模拟（实验污染源；不允许作为“优化/回测证据”进入任何晋升或生产决策）。
-      - `zservices/jobs/optimization_scheduler.py`：DI 获取失败时会创建模拟 `AIEvolutionaryFramework`（需要评估是否可能被误接入生产；原则上应 fail-fast 或仅允许在 tests/脚本中显式启用）。
+      - ✅ 已清理：删除 `zservices/jobs/optimization_scheduler.py`（死代码且含“模拟 `AIEvolutionaryFramework` 兜底”，易产生假证据/脑裂风险）。
       - `zservices/autogen/parameter_optimizer.py`：已禁止无 ai_framework 的随机适应度模拟；run_optimization 会记录 seed/seed_source 并使用实例 RNG（可复现）。
       - `zservices/data/gap_analysis/mixins/api_mixin.py`：`random.sample` 抽样 symbol（不应影响最终正确性，但会导致“同输入不同日志/诊断”的不可复现；后续应改为确定性抽样）。
       - `strategies/ai_traders/reinforcement_learning.py`：已禁止随机/合成 OHLCV 的 __main__ 入口；EvolutionManager 使用 rng/seed 驱动随机性（可复现）。
