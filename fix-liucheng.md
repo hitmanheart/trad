@@ -545,7 +545,7 @@
       - `python tools/checks/random_usage_report.py`
       - `--out runtime_data/audit_random_usage_last.json`
     - 当前已定位的高风险命中（as-of 2026-01-10；仅列关键点，后续用脚本生成全量清单 SSOT）：
-      - `zservices/autogen/enhanced_evolutionary_optimizer.py`：适应度/指标使用随机数模拟（实验污染源；不允许作为“优化/回测证据”进入任何晋升或生产决策）。
+      - ✅ 已清理：删除 `zservices/autogen/enhanced_evolutionary_optimizer.py`（随机模拟适应度/实验污染源） + 删除其唯一引用者 `zservices/autogen/evolution_zoned.py`（含模拟 env/strategy/evaluator 兜底）。
       - ✅ 已清理：删除 `zservices/jobs/optimization_scheduler.py`（死代码且含“模拟 `AIEvolutionaryFramework` 兜底”，易产生假证据/脑裂风险）。
       - `zservices/autogen/parameter_optimizer.py`：已禁止无 ai_framework 的随机适应度模拟；run_optimization 会记录 seed/seed_source 并使用实例 RNG（可复现）。
       - `zservices/data/gap_analysis/mixins/api_mixin.py`：`random.sample` 抽样 symbol（不应影响最终正确性，但会导致“同输入不同日志/诊断”的不可复现；后续应改为确定性抽样）。
