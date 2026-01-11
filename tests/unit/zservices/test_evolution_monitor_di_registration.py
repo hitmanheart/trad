@@ -23,34 +23,19 @@ def test_evolution_monitor_registered_in_container() -> None:
 
 
 def test_trading_plan_offline_eval_can_record_to_evolution_monitor(tmp_path, monkeypatch) -> None:
-    """Regression: TRADING_PLAN_OFFLINE_EVAL writes facts-only metrics into evolution_monitor."""
+    """Regression: TRADING_PLAN_OFFLINE_EVAL writes facts-only metrics into evolution_monitor SSOT.
+
+    关键约束：
+    - 写入必须不依赖 Web/DI 的 ServiceLocator 注册（避免“调度进程里未注册导致空态”）。
+    - 写入目标是本地 SSOT 文件：runtime_data/evolution_monitor_history.json
+    """
     from zservices.jobs.data_update_scheduler.scheduler_training_mixin import (
         DataUpdateSchedulerTrainingMixin,
     )
 
-    class _StubEvolutionMonitor:
-        def __init__(self) -> None:
-            self.calls: list[tuple[str, int, dict]] = []
-
-        def record_generation_performance(self, trader_type, generation, performance_record) -> None:
-            self.calls.append((str(trader_type), int(generation), dict(performance_record)))
-
-    class _StubServiceLocator:
-        def __init__(self, evo) -> None:
-            self._evo = evo
-
-        def try_get(self, service_type, name=None):
-            _ = name
-            if str(service_type) == "evolution_monitor":
-                return self._evo
-            return None
-
-    evo = _StubEvolutionMonitor()
-
-    # Patch the global ServiceLocator getter used by the helper.
-    from zinfra.di import service_locator as sl_mod
-
-    monkeypatch.setattr(sl_mod, "get_service_locator", lambda: _StubServiceLocator(evo))
+    # 将 CWD 切到 tmp_path，避免污染仓库内 runtime_data
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
 
     last = tmp_path / "trading_plan_offline_eval_last.json"
     last.write_text(
@@ -78,4 +63,10 @@ def test_trading_plan_offline_eval_can_record_to_evolution_monitor(tmp_path, mon
     )
     assert diag.get("recorded") is True
     assert diag.get("generation") == 20260108
-    assert len(evo.calls) == 4
+
+    hist = tmp_path / "runtime_data" / "evolution_monitor_history.json"
+    assert hist.exists()
+    raw = hist.read_text(encoding="utf-8")
+    assert "performance_archive" in raw
+    # 至少 4 个 trader 记录写入（stable/trend/opportunistic/explorer）
+    assert raw.count('\"trader_type\"') >= 4

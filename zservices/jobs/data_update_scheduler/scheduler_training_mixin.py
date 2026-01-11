@@ -662,7 +662,9 @@ class DataUpdateSchedulerTrainingMixin:
             from pathlib import Path
 
             from share.types.business_types import TraderType
-            from zinfra.di.service_locator import get_service_locator
+            from zservices.governance.evolution_monitor_service import (
+                EvolutionMonitorService,
+            )
 
             last_path = Path(str(offline_eval_last_path))
             if not last_path.exists():
@@ -677,13 +679,11 @@ class DataUpdateSchedulerTrainingMixin:
                 diag["reason"] = "offline_eval_last_invalid_json"
                 return diag
 
-            sl = get_service_locator()
-            evo = sl.try_get("evolution_monitor")
-            if evo is None:
-                diag["reason"] = "evolution_monitor_not_registered"
-                return diag
-            if not hasattr(evo, "record_generation_performance"):
-                diag["reason"] = "evolution_monitor_missing_record_api"
+            try:
+                # 关键约束：不依赖 Web/UI 进程的 DI 注册；直接基于本地 SSOT 文件写入监控事实。
+                evo = EvolutionMonitorService()
+            except Exception as exc:
+                diag["reason"] = f"evolution_monitor_init_failed: {exc}"
                 return diag
 
             window_end = str(report.get("window_end") or "").strip()

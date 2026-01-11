@@ -5,9 +5,9 @@
   - `trad_data/unified/calendar_cache/trading_calendar.db`：非 SSOT 的缓存/遗留物；允许删除/重建；不得作为真值读取（避免“看起来很新但窗口回退”的脑裂）。
   - daily_workflow/DataUpdateScheduler 只做时间计划串联；交易语义必须来自 canonical team pipeline（trader→融合/仲裁→风控/仓位→落盘），禁止把候选池等权变订单。
 
-- 实施状态（as-of 2026-01-10）：
+- 实施状态（as-of 2026-01-11）：
   - ✅ 已落地：per-trader 计划会携带选股快照路径，并可从快照派生 `signals` evidence，避免 offline eval `empty_universe`。
-  - ✅ 已落地：`TRADING_PLAN_OFFLINE_EVAL` 读取 `runtime_data/trading_plan_offline_eval_last.json`（SSOT）并把事实摘要写入 `runtime_data/evolution_monitor_history.json`（不改变交易行为）。
+  - ✅ 已落地：`TRADING_PLAN_OFFLINE_EVAL` 读取 `runtime_data/trading_plan_offline_eval_last.json`（SSOT）并把事实摘要写入 `runtime_data/evolution_monitor_history.json`（不依赖 Web/DI 注册；不改变交易行为）。
   - ✅ 已落地：交易日历更新改为 weekly（补未来窗口），并覆盖写入 `trad_data/unified/trading_calendar.csv`。
   - ✅ 已落地：调度默认 key 改为 weekly_trading_calendar_update（兼容 monthly_trading_calendar_update）。
   - ✅ 已落地：交易计划落盘增加 contract_validation（facts-only）+ 回归测试。
