@@ -43,20 +43,19 @@
   - `max_orders_per_trader=3`（每个 trader 的最终可执行订单上限）
 
 - Anti-Split 检索（证据，避免脑裂开发）：
-  - 检索关键词（<=10）：`TeamDecisionCoordinator` / `trading_plan_generation_service` / `TRADER_PLAN_EXPORT` / `scheduler_trader_plan_export` / `StrategyArbiter` / `DoubleLayerArbitrator` / `Planner` / `RiskManager` / `trade_gate_service` / `market_env_judge`
+  - 检索关键词（<=10）：`TeamDecisionCoordinator` / `trading_plan_generation_service` / `TRADER_PLAN_EXPORT` / `scheduler_trader_plan_export` / `DoubleLayerArbitrator` / `SignalConverter` / `offline_eval` / `cap_factor` / `trade_gate_service` / `market_env_judge`
   - 关键命中（<=10）：
     - `zservices/trading/trading_plan_generation_service.py`：`generate_trading_plan_for_date`、`TeamDecisionCoordinator`、`_build_team_signals_from_trader_models`
     - `zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`：`_collect_plan_files` 调用 `generate_trading_plan_for_date`
-    - `strategies/strategy_arbiter.py`：`StrategyArbiter`
     - `zservices/trading/trading_plan_generation_service.py`：`TeamDecisionCoordinator`（双层仲裁官目标态；替代 legacy DoubleLayerArbitrator，legacy 文件已删除）
-    - `strategies/planner.py`：`Planner`
+    - `zcore/signal_to_order.py`：`SignalConverter`
     - `strategies/risk/risk_manager.py`：`RiskManager`
     - `zservices/trading/trade_gate_service.py`：`TradeGateService`
     - `zservices/market_env/*`：MarketEnv 训练/评估/服务实现（供后续 Layer-1 宏观预算使用）
     - `zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py`：引用 canonical `zservices/trading/signal_generation_service.py` 做 signals CSV 导出（符合 DESIGN.md 单入口约束；非待清理）
 
 - 关键补充(本轮 Phase B3 背景, 避免脑裂):
-  - `strategies/strategy_arbiter.py` 当前未发现实际调用点(全局检索 `StrategyArbiter(` 无命中); 且命名体系与生产链路不一致, 需先做契约与映射再谈复用。
+  - legacy `StrategyArbiter`（命名体系与生产链路不一致）已删除；其“权重/仲裁语义”由 canonical `TeamDecisionCoordinator` 在 `trading_plan_generation_service.py` 内通过“离线评估 SSOT + MarketEnv 证据”实现并落盘（可回放/可观测）。
   - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
   - Phase B3 推荐: 保留"双层仲裁思想"作为中央协调器语义, 但 canonical 实现必须落在 `zservices/trading/*` 并由 `TradingPlanGenerationService` 唯一入口驱动; UI/脚本只能触发/展示落盘事实。
 
@@ -125,20 +124,19 @@
   - 每个 trader 输出 `signals: {symbol -> {target_position, confidence?, edge_score?, reasoning?}}`
   - 约束：A 股 long-only，`target_position` 必须在 `[0, 1]`。
 - 融合/仲裁输出（建议）：
-  - `team_signals`（用于 Planner 生成 orders）
+  - `team_signals`（用于 `SignalConverter` 生成可执行 orders）
   - `diagnostics`（权重、门禁结果、过滤原因、版本号；证据字段，不改变订单语义）
 - 最终计划输出（保持现有最小稳定口径）：
   - `trading_plan_default.json`：`orders` 必须小、可解释；`signals` 作为证据字段可回放。
 
 ## 5.3) Phase B 仲裁/融合：复用评估（避免脑裂）
 
-- 已发现的候选实现（需证据闭环后决定是否复用）：
-  - `strategies/strategy_arbiter.py`：基于 OpponentAnalyzer 的权重调整（注意 trader 命名体系需映射）。
-  - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
+- 历史说明（避免调研误导）：
+  - legacy `StrategyArbiter` / `DoubleLayerArbitrator` 已删除（git rm），不再存在“可接回”的实现面；仅保留其“分层仲裁思想/可取语义”，并迁移到 `zservices/trading/*` 的 canonical 契约与实现中。
 - 推荐落地路径（先能跑、再变强）：
   - B1：先落地 “多 trader 输出 + 最小融合器”（确定性、可测、基于本地 SSOT）
-  - B2：复用 `RiskManager + Planner + TradeGateService` 做风控/仓位治理与证据落盘（避免脑裂）
-  - B3：若 `double_layer_arbitration` 能证明输入契约与装配稳定，再评估是否引入（不做无证据重构）
+  - B2：在 canonical `TeamDecisionCoordinator` 内复用 “离线评估 SSOT + MarketEnv evidence” 推导权重（证据可回放、落盘可观测），并用 `SignalConverter` 生成 A 股 long-only 可执行 orders（不再依赖 UI/legacy Planner 语义）。
+  - B3：把“双层仲裁语义（Layer-1 weights/risk budget + Layer-2 executable orders）”固化为 `zservices/trading/contracts/*` 的契约与测试，而不是把 legacy 文件接回去（不做无证据重构）。
 
 ## 6) 工作阶段/工作项（让方案可落地）
 
@@ -212,10 +210,7 @@
   - 市场环境与风险画像：`zservices/market_env/market_env_judge_service.py`（risk_level/recommended_position_size 等）。
   - 仓位治理痕迹：`zservices/jobs/data_update_scheduler/scheduler_selection_mixin.py`（position_size_governed 等字段）。
   - TradeGate：`zservices/trading/trade_gate_service.py`（门禁事实落盘）。
-- 已确认存在“仲裁/融合候选实现”（需评估契约/装配稳定性后再决定是否复用）：
-  - `strategies/strategy_arbiter.py`
-  - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
-- 风险提示：上述候选模块依赖面较大且命名体系与 stable/trend/opportunistic/explorer 可能不一致；Phase B1 先落地最小融合器，避免无证据重构造成生产不可用。
+- 历史说明：曾存在 legacy 仲裁实现（`StrategyArbiter` / `DoubleLayerArbitrator`），现均已删除（git rm），以 canonical team pipeline 为准（避免“接回 legacy”导致脑裂）。
 
 ## 8) 关键调研结论：交易计划生成存在“多入口/多语义”脑裂风险（必须收敛）
 
@@ -240,7 +235,7 @@
   - Trader（4）：Stable/Trend/Opportunistic/Explorer（事实：生产主链路 B3-2 仅使用 Stable/Trend/Opportunistic 的“确定性 + 本地 OHLCV”推断；部分训练/数据准备辅助方法仍存在 random/mock 占位，需在训练链路启用前清理）。
   - Analyzer：FundamentalAnalyzer / OpponentAnalyzer
   - Selector：StockSelector（生产主链路已使用）
-  - Arbitrator：TeamDecisionCoordinator（✅ 已进入生产主链路：`tp_v2_team_pipeline`）；StrategyArbiter（❌ 未接入生产主链路）
+  - Arbitrator：TeamDecisionCoordinator（✅ 已进入生产主链路：`tp_v2_team_pipeline`）
   - Manager：MarketEnvJudge / RiskManager（实现存在；是否进入当日 plan 生成需要在 Phase B3 明确接入）
   - Optimizer：GeneticOptimizer（偏训练/研究链路）
 
@@ -255,7 +250,7 @@
     - CandidateGeneration 落盘快照：读取 `runtime_data/candidate_symbols_by_trader.json`（含 shadow）
   - 交易计划页：`zui/pages/trading_plan_page.py`
     - 计划生成/历史展示：只读 `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
-    - MarketEnvJudge：当前为 **display-only** 的可选服务（并不改变计划生成语义）
+    - MarketEnvJudge：UI 仅展示 `plan.diagnostics.market_env` 等落盘证据；计划生成链路会在 canonical 入口内用本地指数数据生成 MarketEnv evidence（用于权重 bias + governed 风险预算），UI 不得在页面内发明交易语义/风控规则
   - MoE shadow 周对照页：`zui/pages/stock_selection_moe_weekly_compare_page.py`
     - SSOT：`runtime_data/stock_selection_moe_weekly_compare_last.json`（+ history/）
   - TradeGate 审核页：`zui/pages/trade_gate_review_page.py`
@@ -284,21 +279,21 @@
 | StockSelector（MoE） | 选股：trader→symbols/scores | Universe + 本地行情/基本面子集 | `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` | ✅ | ✅ | 已间接使用 `MarketEnvJudgeService`（选股链路内） |
 | TradingPlanGenerationService（tp_v2_team_pipeline） | 生成 trading_plan_*.json（团队融合→风控→订单） | 选股快照 + 离线评估证据（可缺） | `reports/trader_plans/{date}/trading_plan_*.json` | ✅ | ✅ | 默认计划=team final；禁止候选等权下单；long-only |
 | TeamDecisionCoordinator | team signals 融合器（deterministic） | 同上 | 写入 plan.diagnostics + signals evidence | ✅(经 plan 展示) | ✅ | Phase B3-2：per-trader signals 由 Stable/Trend/Opportunistic/Explorer 的确定性规则（输入=本地 OHLCV）生成；Explorer 已生产化（纯本地/确定性），可产出 0-3 单信号/订单证据 |
-| RiskManager + Planner | 风控/计划（portfolio-aware） | signals + portfolio（当前用默认 portfolio 占位） | trading_plan.orders | ✅ | ✅ | PositionSizer/SignalConverter 等更强交易语义尚未接入 team pipeline（Phase B3） |
+| SignalConverter + PaperTradingPortfolio | 可执行订单生成（A股 long-only + 一手 + 先卖后买 + 资金/持仓差分） | signals + account snapshot（本地/输入；缺失时用 deterministic default 并落盘来源） | trading_plan.orders | ✅ | ✅ | 订单语义已收敛到 canonical（不再由 UI/legacy Planner 生成） |
 | SignalGeneration（导出） | 把 trading_plan_default.json 导出为 CSV 证据 | `reports/trader_plans/*/trading_plan_default.json` | `runtime_data/daily_signals/*.csv`（+ history） | ✅ | 🟡 | 仅证据导出；不再生成交易语义 |
 | TradingPlanOfflineEval | 离线评估证据（A:cash / B:equal_weight / C:index可选） | `reports/trader_plans` + 本地行情/日历 | `runtime_data/trading_plan_offline_eval_last.json`（+ history） | ✅(概览/审计) | 🟡 | 不改变交易行为；为权重/晋升提供证据 |
 | TradeGateService | 门禁事实输出（facts/preview/governed/enforce） | signals/plan + 规则版本 | `runtime_data/*trade_gate*`（facts/compare） | ✅ | 🟡 | 目前默认不改变交易行为（preview/facts-only） |
-| MarketEnvJudgeService | 市场环境概率输出 + 回滚治理 | 本地指数数据 | `runtime_data/market_env_auto_rollback_last.json`（+ history） | ✅(审批页) | 🟡 | ✅ 已接入为证据：计划生成会写入 `plan.diagnostics.market_env`（本地 SSOT only），但暂不参与权重/风险预算（Phase B3） |
+| MarketEnvJudgeService | 市场环境概率输出 + 回滚治理 | 本地指数数据 | `runtime_data/market_env_auto_rollback_last.json`（+ history） | ✅(审批页) | 🟡 | ✅ 已接入为证据：计划生成会写入 `plan.diagnostics.market_env`，并用于（1）trader 权重 bias（可回放）与（2）governed artifacts 的 `cap_factor/position_sizing`（证据明细落盘；默认消费者是否切换由发布级决策） |
 | DoubleLayerArbitrator | 双层仲裁思想的 legacy 实现 | N/A | N/A | ❌ | ❌ | ✅ legacy 文件/测试已删除；仅保留“思想/语义”，并迁移到 `zservices/trading/*` 的 canonical team pipeline |
-| StrategyArbiter | 交易员权重/对手盘映射（设想） | OpponentAnalyzer 输出等 | N/A | ❌ | ❌ | 仅实现文件存在，未发现生产调用点；需先做契约与映射再谈复用 |
 
 - 接入现状（代码事实，避免被 README/元数据误导）：
   - 市场环境官：已在“选股链路”中被间接使用
     - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 通过 `strategies/stock_selector_moe.create_stock_selector` 构造选择器；该选择器内部会使用 `MarketEnvJudgeService`（`zservices/market_env/market_env_judge_service.py`）参与 MoE 分配/特征。
-    - 交易计划生成链路已落盘 `plan.diagnostics.market_env`（证据口径、可回放；本地 SSOT only）；并基于其 `suggested_cap_factor` 生成 governed artifacts（不覆盖默认产物）；尚未把 MarketEnv 建议真正纳入 trader 权重（当前仅 shadow/diagnostics + governed artifacts）。
-  - 策略仲裁官：`StrategyArbiter` 当前仅有实现文件，未发现被生产链路调用（仅有 `strategies/strategy_arbiter.py` 自己的单例构造点）。
+    - 交易计划生成链路已落盘 `plan.diagnostics.market_env`（证据口径、可回放；本地 SSOT only），并用于：
+      - trader 权重 bias（落盘 `diagnostics.arbitration.offline_eval.market_env_bias`）
+      - governed artifacts 的 `cap_factor/position_sizing`（证据明细落盘；默认消费者是否切换由发布级决策）
   - 历史：legacy 复现脚本/测试已删除（git rm），避免回归到非 canonical 入口。
-  - 风控/计划：`TradingPlanGenerationService` 当前已复用 `strategies/planner.py` + `strategies/risk/risk_manager.py` 生成 orders；并通过 `TradeGateService` 输出门禁证据事实（不默认改变交易行为）。
+  - 订单语义：`TradingPlanGenerationService` 统一使用 `SignalConverter` 生成可执行 orders（A 股 long-only + 一手 + 先卖后买 + 资金/持仓差分），并通过 `TradeGateService` 输出门禁证据事实（默认不改变交易行为）。
 
 - 已识别的“角色元数据漂移”（已部分收敛；仍需持续校准）：
   - ✅ `implementation_file` 路径漂移已收敛（missing_count=0，且有回归测试防回退）。
@@ -330,7 +325,7 @@
 - “双层仲裁官”是否作为中枢的推荐（军师意见，给理由）：
   - 推荐保留“**双层仲裁（Two-layer arbitration）**”的语义：它天然匹配“宏观风险预算/权重”与“微观组合/执行可达性”的分层职责。
   - 历史：曾存在 strategies/double_layer_arbitration.py（DoubleLayerArbitrator）；现已删除（git rm），以 canonical team pipeline 为准。
-  - 最优路线是：在 `zservices/trading/*` 内落地一个 **TeamDecisionCoordinator（canonical）**，吸收 double-layer 的分层思想，并复用现有稳定组件（MarketEnvJudgeService/RiskManager/Planner/SignalConverter/TradeGateService），最终让 `trading_plan_generation_service.py` 成为唯一入口。
+  - 最优路线是：在 `zservices/trading/*` 内落地一个 **TeamDecisionCoordinator（canonical）**，吸收 double-layer 的分层思想，并复用现有稳定组件（MarketEnvJudgeService/SignalConverter/TradeGateService + governance artifacts），最终让 `trading_plan_generation_service.py` 成为唯一入口。
 
 ## 11) Phase B3（长期最优）工作阶段/工作项（会持续更新）
 
@@ -408,7 +403,7 @@
     - 计算口径（推荐默认，后续可证据驱动升级）：
       - 波动率：优先用日收益率（close-to-close）计算，窗口建议 60/180；年化系数基于交易日历（而不是固定 252 的硬编码）。
       - 协方差：初期允许对角近似（仅用各自波动率）+ 保守缩放，把真正协方差矩阵优化作为后续 governed 阶段能力（必须有离线对照证据再晋升）。
-      - 约束：A 股 long-only；总仓位/单票上限/现金缓冲（由 RiskManager/Planner 的现有约束统一输出，不在 UI/脚本重复造规则）。
+      - 约束：A 股 long-only；总仓位/单票上限/现金缓冲（由 `TradingPlanGenerationConfig` + `SignalConverter` + governance artifacts 的统一口径输出，不在 UI/脚本重复造规则）。
     - 缺失策略（强约束）：本地行情缺失时允许降级到 facts-only（不改变 orders），但必须在 diagnostics 写明 missing_inputs 与 fallback_mode；禁止静默生成看起来合理的权重。
     - 落盘与可回放：把 position_sizing.method、vol_windows、annualization_basis、inputs_coverage、constraints_applied 等写入 plan diagnostics；governed artifacts 可额外写入更详细的 per-symbol sizing 明细。
     - 最小回归验收：新增/更新单测覆盖 long-only、不触网、缺数据不炸且可观测、同输入确定性输出（hash/快照对比）。

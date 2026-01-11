@@ -159,23 +159,20 @@ def _attach_contract_validation(plan: dict[str, Any]) -> None:
 
     This helper MUST NOT introduce business rules or change trading behavior.
     """
-    container = None
     diag = plan.get("diagnostics")
-    if isinstance(diag, dict):
-        container = diag
-    else:
-        gov = plan.get("governance")
-        if isinstance(gov, dict):
-            container = gov
+    gov = plan.get("governance")
+    diag_container = diag if isinstance(diag, dict) else None
+    gov_container = gov if isinstance(gov, dict) else None
+    containers: list[dict[str, Any]] = [
+        c for c in [diag_container, gov_container] if isinstance(c, dict)
+    ]
 
     try:
         from zservices.trading.contracts import TradingPlanArtifact
     except Exception as exc:
-        if isinstance(container, dict):
-            container["contract_validation"] = {
-                "ok": False,
-                "issues": [f"contract_import_error:{exc}"],
-            }
+        payload = {"ok": False, "issues": [f"contract_import_error:{exc}"]}
+        for c in containers:
+            c["contract_validation"] = payload
         return
 
     try:
@@ -183,8 +180,9 @@ def _attach_contract_validation(plan: dict[str, Any]) -> None:
     except Exception as exc:
         issues = [f"contract_validation_error:{exc}"]
 
-    if isinstance(container, dict):
-        container["contract_validation"] = {"ok": not issues, "issues": list(issues)}
+    payload = {"ok": not issues, "issues": list(issues)}
+    for c in containers:
+        c["contract_validation"] = payload
 
 
 def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
@@ -308,6 +306,7 @@ def _load_trader_weights_from_offline_eval(
     *,
     cfg: TradingPlanGenerationConfig,
     trader_types: list[str],
+    market_env_trader_suggestions: dict[str, Any] | None = None,
 ) -> tuple[dict[str, float], dict[str, Any]]:
     """Phase B2: derive per-trader weights from offline evaluation SSOT (local only).
 
@@ -346,8 +345,21 @@ def _load_trader_weights_from_offline_eval(
     raw_scores: dict[str, float] = {}
     raw_meta: dict[str, Any] = {}
 
+    # Long-term weights: blend multi-horizon evidence when available.
+    # Rationale:
+    # - 单一 horizon 容易被短期噪音/节假日扰动；
+    # - 5/20/60 是项目约束的最小集合（fix-liucheng.md 已固化），做加权融合更稳。
+    horizon_weights: dict[int, float] = {60: 0.5, 20: 0.3, 5: 0.2}
+    try:
+        preferred_h = int(cfg.offline_eval_horizon)
+    except Exception:
+        preferred_h = 60
+    if preferred_h not in horizon_weights:
+        # 若用户配置了非标准 horizon（例如 90），也允许参与，但权重保持保守。
+        horizon_weights[int(preferred_h)] = 0.5
+
     horizons_to_try: list[int] = []
-    for h in [cfg.offline_eval_horizon, 60, 20, 5]:
+    for h in [preferred_h, 60, 20, 5]:
         try:
             hh = int(h)
         except Exception:
@@ -355,6 +367,7 @@ def _load_trader_weights_from_offline_eval(
         if hh not in horizons_to_try:
             horizons_to_try.append(hh)
     out_diag["horizons_to_try"] = list(horizons_to_try)
+    out_diag["horizon_weights"] = dict(horizon_weights)
 
     def _safe_metric(d: Any, key: str) -> float | None:
         if not isinstance(d, dict):
@@ -367,68 +380,100 @@ def _load_trader_weights_from_offline_eval(
         except Exception:
             return None
 
+    # Evidence-only: MarketEnv suggestions can be used as a multiplicative bias,
+    # but must be recorded in diagnostics to avoid hidden behavior changes.
+    me_status = str((market_env_trader_suggestions or {}).get("status") or "").lower()
+    me_suggestions = (
+        (market_env_trader_suggestions or {}).get("suggestions")
+        if isinstance(market_env_trader_suggestions, dict)
+        else None
+    )
+    me_suggestions = me_suggestions if isinstance(me_suggestions, dict) else {}
+    out_diag["market_env_bias"] = {
+        "status": me_status or "skipped",
+        "mapping_version": (market_env_trader_suggestions or {}).get("mapping_version")
+        if isinstance(market_env_trader_suggestions, dict)
+        else None,
+    }
+
     for tr in trader_types:
-        selected_key: str | None = None
-        selected_horizon: int | None = None
-        per: dict[str, Any] | None = None
+        per_horizon: dict[str, Any] = {}
+        score_sum = 0.0
+        weight_sum = 0.0
+
         for h in horizons_to_try:
+            if int(h) not in horizon_weights:
+                continue
             k = f"{tr}__{h}"
-            maybe = results.get(k)
-            if isinstance(maybe, dict) and maybe:
-                selected_key = k
-                selected_horizon = h
-                per = maybe
-                break
-        if per is None:
-            raw_scores[tr] = 0.5
-            raw_meta[tr] = {
-                "reason": "offline_eval_missing_trader_key",
-                "used_key": None,
-                "used_horizon": None,
-                "delta_return_vs_equal_weight": None,
-                "delta_drawdown_vs_equal_weight": None,
+            per = results.get(k)
+            if not isinstance(per, dict) or not per:
+                continue
+
+            cand_metrics = (
+                ((per.get("candidate") or {}).get("metrics") or {})
+                if isinstance(per.get("candidate"), dict)
+                else {}
+            )
+            eq_metrics = (
+                (((per.get("baselines") or {}).get("equal_weight") or {}).get("metrics") or {})
+                if isinstance(per.get("baselines"), dict)
+                else {}
+            )
+            cand_ok = bool(isinstance(cand_metrics, dict) and cand_metrics.get("success") is True)
+            eq_ok = bool(isinstance(eq_metrics, dict) and eq_metrics.get("success") is True)
+
+            cand_ret = _safe_metric(cand_metrics, "total_return") if cand_ok else None
+            eq_ret = _safe_metric(eq_metrics, "total_return") if eq_ok else None
+            cand_dd = _safe_metric(cand_metrics, "max_drawdown") if cand_ok else None
+            eq_dd = _safe_metric(eq_metrics, "max_drawdown") if eq_ok else None
+
+            if cand_ret is None or eq_ret is None:
+                raw = 0.5
+                delta_ret = None
+            else:
+                delta_ret = float(cand_ret - eq_ret)
+                raw = 0.5 + max(-0.5, min(0.5, delta_ret))
+
+            if cand_dd is not None and eq_dd is not None:
+                delta_dd = abs(float(cand_dd)) - abs(float(eq_dd))
+                raw = float(raw) - 0.25 * max(-0.5, min(0.5, float(delta_dd)))
+            else:
+                delta_dd = None
+
+            raw = float(max(0.05, min(1.0, raw)))
+            w_h = float(horizon_weights.get(int(h), 0.0))
+            score_sum += float(raw) * w_h
+            weight_sum += w_h
+            per_horizon[str(int(h))] = {
+                "used_key": k,
+                "delta_return_vs_equal_weight": delta_ret,
+                "delta_drawdown_vs_equal_weight": delta_dd,
+                "candidate_success": bool(cand_ok),
+                "equal_weight_success": bool(eq_ok),
             }
-            continue
 
-        cand_metrics = ((per.get("candidate") or {}).get("metrics") or {}) if isinstance(per.get("candidate"), dict) else {}
-        eq_metrics = (
-            (((per.get("baselines") or {}).get("equal_weight") or {}).get("metrics") or {})
-            if isinstance(per.get("baselines"), dict)
-            else {}
-        )
-        cand_ok = bool(isinstance(cand_metrics, dict) and cand_metrics.get("success") is True)
-        eq_ok = bool(isinstance(eq_metrics, dict) and eq_metrics.get("success") is True)
-
-        cand_ret = _safe_metric(cand_metrics, "total_return") if cand_ok else None
-        eq_ret = _safe_metric(eq_metrics, "total_return") if eq_ok else None
-        cand_dd = _safe_metric(cand_metrics, "max_drawdown") if cand_ok else None
-        eq_dd = _safe_metric(eq_metrics, "max_drawdown") if eq_ok else None
-
-        # Neutral fallback when evidence is missing.
-        if cand_ret is None or eq_ret is None:
-            raw = 0.5
-            delta_ret = None
+        if weight_sum <= 0.0:
+            base_raw = 0.5
+            raw_meta[tr] = {"reason": "offline_eval_missing_trader_key", "per_horizon": {}}
         else:
-            delta_ret = float(cand_ret - eq_ret)
-            raw = 0.5 + max(-0.5, min(0.5, delta_ret))
+            base_raw = float(score_sum) / float(weight_sum)
+            raw_meta[tr] = {"reason": "ok", "per_horizon": per_horizon}
 
-        # Optional drawdown penalty (relative to equal_weight baseline).
-        if cand_dd is not None and eq_dd is not None:
-            delta_dd = abs(float(cand_dd)) - abs(float(eq_dd))
-            raw = float(raw) - 0.25 * max(-0.5, min(0.5, float(delta_dd)))
-        else:
-            delta_dd = None
+        # Apply MarketEnv bias (evidence-only, deterministic).
+        multiplier = 1.0
+        if me_status == "success":
+            per = me_suggestions.get(str(tr))
+            if isinstance(per, dict):
+                try:
+                    adap = float(per.get("adaptation_score"))
+                except Exception:
+                    adap = None
+                if adap is not None:
+                    # Map [0,1] -> [0.5,1.5]
+                    multiplier = float(0.5 + max(0.0, min(1.0, adap)))
 
-        raw = float(max(0.05, min(1.0, raw)))
-        raw_scores[tr] = raw
-        raw_meta[tr] = {
-            "used_key": selected_key,
-            "used_horizon": selected_horizon,
-            "delta_return_vs_equal_weight": delta_ret,
-            "delta_drawdown_vs_equal_weight": delta_dd,
-            "candidate_success": bool(cand_ok),
-            "equal_weight_success": bool(eq_ok),
-        }
+        raw_scores[tr] = float(max(0.01, base_raw * float(multiplier)))
+        raw_meta[tr]["market_env_multiplier"] = float(multiplier)
 
     missing = [
         t for t, meta in raw_meta.items() if (meta or {}).get("reason") == "offline_eval_missing_trader_key"
@@ -604,28 +649,32 @@ def _build_portfolio_for_planner(
     return portfolio_for_planner, shares_by_symbol, diag
 
 
-def _annotate_orders_with_executable_quantities(
+def _build_executable_orders_from_signals(
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
     portfolio: dict[str, Any],
     shares_by_symbol: dict[str, float],
     signals: dict[str, dict[str, Any]],
-    orders: list[dict[str, Any]],
-) -> dict[str, Any]:
-    """Annotate planner orders with A-share executable quantity (100-share lot).
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Build executable A-share orders (100-share lots) from replayable signals.
 
-    This is facts/evidence only: it does not change order selection; it helps humans execute.
+    Contract:
+    - local SSOT only (UnifiedDataManager)
+    - deterministic given the same inputs (signals/portfolio/as_of_date)
+    - output orders MUST include: {symbol, action, value}
+      (scheduler_trader_plan_export aggregates by these fields)
     """
     diag: dict[str, Any] = {
         "status": "skipped",
         "reason": "",
         "lot_size": 100,
-        "order_count": int(len(orders or [])),
+        "signal_count": int(len(signals or {})),
+        "order_count": 0,
     }
-    if not orders:
-        diag["reason"] = "no_orders"
-        return diag
+    if not signals:
+        diag["reason"] = "no_signals"
+        return [], diag
 
     try:
         from datetime import date as _date, timedelta as _timedelta
@@ -635,7 +684,7 @@ def _annotate_orders_with_executable_quantities(
         from zinfra.persistence.structures import Signal
     except Exception as exc:
         diag["reason"] = f"import_error: {exc}"
-        return diag
+        return [], diag
 
     try:
         dm = get_unified_data_manager()
@@ -646,9 +695,9 @@ def _annotate_orders_with_executable_quantities(
     diag["data_manager"] = {"reason": dm_reason}
     if dm is None:
         diag["reason"] = "data_manager_missing"
-        return diag
+        return [], diag
 
-    # Build latest market snapshot for symbols we may trade.
+    # Build latest market snapshot for symbols we may trade (signals + current holdings).
     syms: list[str] = _dedup_keep_order(
         [str(s) for s in list((signals or {}).keys()) + list((shares_by_symbol or {}).keys()) if str(s)]
     )
@@ -663,7 +712,9 @@ def _annotate_orders_with_executable_quantities(
     diag["missing_price_count"] = int(len(missing_price))
 
     # Portfolio adapter: shares-based holdings, used for sell/buy difference.
-    pt = PaperTradingPortfolio(initial_capital=float(portfolio.get("total_value", cfg.total_value_default) or cfg.total_value_default))
+    pt = PaperTradingPortfolio(
+        initial_capital=float(portfolio.get("total_value", cfg.total_value_default) or cfg.total_value_default)
+    )
     try:
         pt.set_cash(float(portfolio.get("cash", cfg.total_value_default) or cfg.total_value_default))
     except Exception:
@@ -679,14 +730,14 @@ def _annotate_orders_with_executable_quantities(
             qty = 0.0
         if qty <= 0.0:
             continue
-        price = None
         md = latest_market_data.get(str(sym))
-        if isinstance(md, dict):
-            try:
-                price = float(md.get("last_price") or 0.0)
-            except Exception:
-                price = None
-        if not price or price <= 0.0:
+        if not isinstance(md, dict):
+            continue
+        try:
+            price = float(md.get("last_price") or 0.0)
+        except Exception:
+            price = 0.0
+        if price <= 0.0:
             continue
         # purchase_date 设为 as_of-1，确保“可卖”，避免 T+1 规则在计划阶段误伤。
         try:
@@ -694,7 +745,6 @@ def _annotate_orders_with_executable_quantities(
         except Exception:
             continue
 
-    # Convert signals -> executable orders (lot-sized).
     sig_objs: list[Signal] = []
     for sym, sig in (signals or {}).items():
         try:
@@ -702,60 +752,55 @@ def _annotate_orders_with_executable_quantities(
         except Exception:
             w = 0.0
         if w < 0.0:
-            # Long-only safety: never feed negative into converter.
+            # A 股 long-only：不生成负权重订单。
             continue
         sig_objs.append(Signal(symbol=str(sym), target_position=float(w), signal_source="tp_v2_team_pipeline"))
 
     if not sig_objs:
-        diag["reason"] = "no_signals_for_converter"
-        return diag
+        diag["reason"] = "no_valid_signals"
+        return [], diag
 
     converter = SignalConverter(min_trade_value=200.0)
     reqs = converter.convert(sig_objs, pt, latest_market_data)
-    by_symbol: dict[str, dict[str, Any]] = {}
+
+    orders: list[dict[str, Any]] = []
     for r in reqs:
         try:
             sym = str(getattr(r, "asset_id", "") or "")
-            side = getattr(r, "side", None)
-            qty = int(getattr(r, "quantity", 0) or 0)
-            if not sym or qty <= 0:
+            if not sym:
                 continue
+            qty = int(getattr(r, "quantity", 0) or 0)
+            if qty <= 0:
+                continue
+            side = getattr(r, "side", None)
             side_v = getattr(side, "value", None) or str(side)
-            by_symbol[sym] = {"side": str(side_v), "quantity": int(qty)}
+            action = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
+            md = latest_market_data.get(sym) or {}
+            try:
+                price = float(md.get("last_price") or md.get("close") or 0.0)
+            except Exception:
+                price = 0.0
+            value = float(qty) * float(price) if price > 0 else 0.0
+            orders.append(
+                {
+                    "symbol": sym,
+                    "action": action,
+                    "action_type": action,
+                    "quantity": int(qty),
+                    "price": float(price) if price > 0 else None,
+                    "value": float(value),
+                    "lot_size": 100,
+                    "transaction_cost_estimate": float(value) * float(cfg.transaction_cost_rate()),
+                    "source": "signal_converter",
+                }
+            )
         except Exception:
             continue
 
-    annotated = 0
-    for o in orders:
-        if not isinstance(o, dict):
-            continue
-        sym = str(o.get("symbol") or "")
-        if not sym:
-            continue
-        info = by_symbol.get(sym)
-        if info is None:
-            o.setdefault("executable", {"status": "skipped", "reason": "below_lot_or_missing_price"})
-            continue
-        price = None
-        md = latest_market_data.get(sym)
-        if isinstance(md, dict):
-            try:
-                price = float(md.get("last_price") or 0.0)
-            except Exception:
-                price = None
-        o["executable"] = {
-            "status": "success",
-            "side": str(info.get("side") or ""),
-            "quantity": int(info.get("quantity") or 0),
-            "price": float(price) if price else None,
-            "estimated_value": float(info.get("quantity") or 0) * float(price or 0.0) if price else None,
-            "lot_size": 100,
-        }
-        annotated += 1
-
     diag["status"] = "success"
-    diag["annotated_order_count"] = int(annotated)
-    return diag
+    diag["order_count"] = int(len(orders))
+    return orders, diag
+
 
 
 def _as_yyyymmdd(dt: Any) -> str | None:
@@ -1699,6 +1744,7 @@ def _build_team_signals_from_trader_models(
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
+    market_env_trader_suggestions: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Phase B3-2: team plan = trader signals -> arbitration weights -> fused signals."""
     by_trader = snapshot.get("stock_selection_by_trader") or {}
@@ -1742,6 +1788,7 @@ def _build_team_signals_from_trader_models(
     weights_by_trader, weights_diag = _load_trader_weights_from_offline_eval(
         cfg=cfg,
         trader_types=trader_types,
+        market_env_trader_suggestions=market_env_trader_suggestions,
     )
 
     contribs: dict[str, list[tuple[str, float, float]]] = {}
@@ -2093,7 +2140,7 @@ def generate_trading_plan_for_date(
     - 输出：在 output_dir 下写入 `trading_plan_{trader_type}.json`（或 default）
     - full_plan 结构（最小稳定口径）：
       - plan_metadata: {as_of_date, trader_type, generator_id}
-      - trading_plan: Planner 输出，至少包含 {orders, total_value, status}
+      - trading_plan: 可执行订单输出（SignalConverter long-only + 一手规则），至少包含 {orders, total_value, status}
     """
     if not as_of_date:
         raise ValueError("as_of_date is required")
@@ -2146,6 +2193,7 @@ def generate_trading_plan_for_date(
                         team_signals, team_diagnostics = coordinator.build_team_signals(
                             snapshot,
                             as_of_date=str(as_of_date),
+                            market_env_trader_suggestions=market_env_trader_suggestions,
                         )
                     else:
                         team_signals = {}
@@ -2160,9 +2208,6 @@ def generate_trading_plan_for_date(
                 governance = dict(gov)
 
         portfolio = dict(portfolio_for_planner)
-
-        from strategies.planner import Planner
-        from strategies.risk.risk_manager import RiskManager
 
         # Phase B: CandidatePool is NOT an order list.
         # - Per-trader plan: bounded and derived from that trader's scores.
@@ -2181,15 +2226,29 @@ def generate_trading_plan_for_date(
                     "status": "no_signals",
                     "reason": f"{reason} (tp_v2_team_pipeline)",
                 }
+                exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                planner = Planner(
-                    risk_manager=RiskManager(),
-                    position_sizer=None,
-                    max_order_size=float(cfg.max_position_size),
-                    transaction_cost_rate=float(cfg.transaction_cost_rate()),
-                    enable_position_optimization=False,
+                orders, exec_diag = _build_executable_orders_from_signals(
+                    as_of_date=str(as_of_date),
+                    cfg=cfg,
+                    portfolio=portfolio,
+                    shares_by_symbol=dict(shares_by_symbol),
+                    signals=dict(signals or {}),
                 )
-                trading_plan = planner.generate_plan(signals, portfolio)
+                if not orders:
+                    trading_plan = {
+                        "orders": [],
+                        "total_value": float(cfg.total_value_default),
+                        "status": "no_signals",
+                        "reason": "no_executable_orders (tp_v2_team_pipeline)",
+                    }
+                else:
+                    trading_plan = {
+                        "orders": list(orders),
+                        "total_value": float(sum(float(o.get("value") or 0.0) for o in orders)),
+                        "status": "success",
+                        "source": "signal_converter",
+                    }
         else:
             plan_diagnostics = None
             # Phase B3-2: per-trader evidence must be derivable from local SSOT snapshot paths.
@@ -2239,23 +2298,53 @@ def generate_trading_plan_for_date(
                 plan_diagnostics["fallback_reason"] = (
                     (trader_diag or {}).get("reason") if isinstance(trader_diag, dict) else "no_trader_signals"
                 )
+                if not signals:
+                    try:
+                        if capped and all(
+                            float(scores_by_symbol.get(sym, 0.0) or 0.0) <= 0.0 for sym in capped
+                        ):
+                            plan_diagnostics["fallback_reason"] = "no_positive_scores"
+                    except Exception:
+                        pass
 
             if not signals:
+                reason = "no_trader_signals (tp_v2_team_pipeline)"
+                try:
+                    if not symbols_for_orders and not str(snapshot_path or ""):
+                        reason = "no_candidates (tp_v2_team_pipeline)"
+                    if isinstance(plan_diagnostics, dict) and str(plan_diagnostics.get("fallback_reason") or "") == "no_positive_scores":
+                        reason = "no_positive_scores (tp_v2_team_pipeline)"
+                except Exception:
+                    pass
                 trading_plan = {
                     "orders": [],
                     "total_value": float(cfg.total_value_default),
                     "status": "no_signals",
-                    "reason": "no_trader_signals (tp_v2_team_pipeline)",
+                    "reason": reason,
                 }
+                exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                planner = Planner(
-                    risk_manager=RiskManager(),
-                    position_sizer=None,
-                    max_order_size=float(cfg.max_position_size),
-                    transaction_cost_rate=float(cfg.transaction_cost_rate()),
-                    enable_position_optimization=False,
+                orders, exec_diag = _build_executable_orders_from_signals(
+                    as_of_date=str(as_of_date),
+                    cfg=cfg,
+                    portfolio=portfolio,
+                    shares_by_symbol=dict(shares_by_symbol),
+                    signals=dict(signals or {}),
                 )
-                trading_plan = planner.generate_plan(signals, portfolio)
+                if not orders:
+                    trading_plan = {
+                        "orders": [],
+                        "total_value": float(cfg.total_value_default),
+                        "status": "no_signals",
+                        "reason": "no_executable_orders (tp_v2_team_pipeline)",
+                    }
+                else:
+                    trading_plan = {
+                        "orders": list(orders),
+                        "total_value": float(sum(float(o.get("value") or 0.0) for o in orders)),
+                        "status": "success",
+                        "source": "signal_converter",
+                    }
 
         # Evidence: portfolio snapshot used for planning (facts-only).
         if plan_diagnostics is None:
@@ -2263,25 +2352,11 @@ def generate_trading_plan_for_date(
         if isinstance(plan_diagnostics, dict) and "portfolio" not in plan_diagnostics:
             plan_diagnostics["portfolio"] = dict(portfolio_diag)
 
-        # Evidence: annotate human-executable quantities (A-share 100-share lots) for orders.
+        # Evidence: executable order conversion result (A-share 100-share lots).
         try:
-            if isinstance(trading_plan, dict):
-                orders0 = trading_plan.get("orders") or []
-                if isinstance(orders0, list):
-                    exec_diag = _annotate_orders_with_executable_quantities(
-                        as_of_date=str(as_of_date),
-                        cfg=cfg,
-                        portfolio=portfolio,
-                        shares_by_symbol=dict(shares_by_symbol),
-                        signals=dict(signals or {}),
-                        orders=orders0,
-                    )
-                    plan_diagnostics["executable_orders"] = exec_diag
-        except Exception as exc:
-            plan_diagnostics["executable_orders"] = {
-                "status": "skipped",
-                "reason": f"executable_annotation_error: {exc}",
-            }
+            plan_diagnostics["executable_orders"] = dict(exec_diag or {})
+        except Exception:
+            plan_diagnostics["executable_orders"] = {"status": "skipped", "reason": "exec_diag_error"}
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
 
@@ -2412,26 +2487,23 @@ def generate_trading_plan_for_date(
 
         should_govern = bool(governance is not None and cap > 0.0 and cap < 1.0)
 
-        if prefer_governed_output and should_govern:
-            # Preserve baseline as evidence artifact, but make canonical output governed.
-            with open(baseline_backup_path, "w", encoding="utf-8") as f:
-                json.dump(full_plan, f, ensure_ascii=False, indent=2)
-
+        governed_full_plan: dict[str, Any] | None = None
+        if should_govern:
             gov_cfg = TradingPlanGenerationConfig(
                 total_value_default=float(cfg.total_value_default),
                 max_position_size=float(cfg.max_position_size) * float(cap),
                 target_gross_exposure=float(cfg.target_gross_exposure) * float(cap),
+                max_orders_per_trader=int(cfg.max_orders_per_trader),
+                max_candidate_eval_per_trader=int(cfg.max_candidate_eval_per_trader),
+                candidate_ohlcv_lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+                enable_offline_eval_weights=bool(cfg.enable_offline_eval_weights),
+                offline_eval_report_path=str(cfg.offline_eval_report_path),
+                offline_eval_horizon=int(cfg.offline_eval_horizon),
                 commission=float(cfg.commission),
                 slippage=float(cfg.slippage),
                 cost_model_id=str(cfg.cost_model_id),
             )
-            gov_planner = Planner(
-                risk_manager=RiskManager(),
-                position_sizer=None,
-                max_order_size=float(gov_cfg.max_position_size),
-                transaction_cost_rate=float(gov_cfg.transaction_cost_rate()),
-                enable_position_optimization=False,
-            )
+
             if tr_type is None:
                 vol_evidence: dict[str, Any] = {}
                 try:
@@ -2444,11 +2516,8 @@ def generate_trading_plan_for_date(
                     cfg=cfg,
                     cap=float(cap),
                 )
-                # Attach evidence to governance (governed artifacts only).
-                if governance is None:
-                    governance = {}
                 try:
-                    governance = dict(governance)
+                    governance = dict(governance or {})
                     governance["position_sizing"] = dict(ps_diag)
                     governance.setdefault("sources", [])
                     if isinstance(governance.get("sources"), list):
@@ -2456,11 +2525,23 @@ def generate_trading_plan_for_date(
                 except Exception:
                     pass
             else:
-                gov_signals = _build_signals_from_candidates(
-                    symbols_for_orders=symbols_for_orders,
-                    scores_by_symbol=scores_by_symbol,
-                    cfg=gov_cfg,
-                )
+                # Per-trader governed artifacts: scale existing signals by cap.
+                gov_signals = {}
+                for sym, sig in (signals or {}).items():
+                    if not isinstance(sig, dict):
+                        continue
+                    try:
+                        tp = float(sig.get("target_position") or 0.0)
+                    except Exception:
+                        tp = 0.0
+                    if tp <= 0.0:
+                        continue
+                    capped_tp = min(float(gov_cfg.max_position_size), float(tp) * float(cap))
+                    if capped_tp <= 0.0:
+                        continue
+                    row = dict(sig)
+                    row["target_position"] = float(capped_tp)
+                    gov_signals[str(sym)] = row
 
             if not gov_signals:
                 gov_plan = {
@@ -2469,11 +2550,38 @@ def generate_trading_plan_for_date(
                     "status": "no_signals",
                     "reason": "no_governed_signals (tp_v2_team_pipeline)",
                 }
+                gov_exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
-            gov_signals_list = [
-                {"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()
-            ]
+                gov_orders, gov_exec_diag = _build_executable_orders_from_signals(
+                    as_of_date=str(as_of_date),
+                    cfg=gov_cfg,
+                    portfolio=portfolio,
+                    shares_by_symbol=dict(shares_by_symbol),
+                    signals=dict(gov_signals or {}),
+                )
+                if not gov_orders:
+                    gov_plan = {
+                        "orders": [],
+                        "total_value": float(cfg.total_value_default),
+                        "status": "no_signals",
+                        "reason": "no_executable_orders (tp_v2_team_pipeline:governed)",
+                    }
+                else:
+                    gov_plan = {
+                        "orders": list(gov_orders),
+                        "total_value": float(sum(float(o.get("value") or 0.0) for o in gov_orders)),
+                        "status": "success",
+                        "source": "signal_converter",
+                    }
+
+            gov_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()]
+            gov_plan_diagnostics: dict[str, Any] = dict(plan_diagnostics or {})
+            try:
+                gov_plan_diagnostics["executable_orders"] = dict(gov_exec_diag or {})
+                gov_plan_diagnostics["governed"] = True
+            except Exception:
+                pass
+
             governed_full_plan = {
                 "plan_metadata": {
                     "as_of_date": str(as_of_date),
@@ -2491,105 +2599,24 @@ def generate_trading_plan_for_date(
                     signals_summary=_build_signals_summary(gov_signals),
                     plan_summary=_build_plan_summary(gov_plan),
                 ),
+                "diagnostics": gov_plan_diagnostics,
                 "governance": governance,
                 "plan_inputs": plan_inputs,
             }
             governed_full_plan = _to_jsonable(governed_full_plan)
             _attach_contract_validation(governed_full_plan)
-            with open(canonical_path, "w", encoding="utf-8") as f:
-                json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
-            # Keep a parallel governed artifact for audit/inspection (backward compatible with stage3 tooling).
             with open(governed_path, "w", encoding="utf-8") as f:
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
+
+        if prefer_governed_output and governed_full_plan is not None:
+            # Preserve baseline as evidence artifact, but make canonical output governed.
+            with open(baseline_backup_path, "w", encoding="utf-8") as f:
+                json.dump(full_plan, f, ensure_ascii=False, indent=2)
+            with open(canonical_path, "w", encoding="utf-8") as f:
+                json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
         else:
-            # Baseline canonical output (default behavior).
             with open(canonical_path, "w", encoding="utf-8") as f:
                 json.dump(full_plan, f, ensure_ascii=False, indent=2)
-
-            # governed artifacts (stage3): optional extra plan output, not consumed by default
-            if should_govern:
-                gov_cfg = TradingPlanGenerationConfig(
-                    total_value_default=float(cfg.total_value_default),
-                    max_position_size=float(cfg.max_position_size) * float(cap),
-                    target_gross_exposure=float(cfg.target_gross_exposure) * float(cap),
-                    commission=float(cfg.commission),
-                    slippage=float(cfg.slippage),
-                    cost_model_id=str(cfg.cost_model_id),
-                )
-                gov_planner = Planner(
-                    risk_manager=RiskManager(),
-                    position_sizer=None,
-                    max_order_size=float(gov_cfg.max_position_size),
-                    transaction_cost_rate=float(gov_cfg.transaction_cost_rate()),
-                    enable_position_optimization=False,
-                )
-                if tr_type is None:
-                    vol_evidence: dict[str, Any] = {}
-                    try:
-                        vol_evidence = dict((plan_diagnostics or {}).get("position_sizing_preview") or {})
-                    except Exception:
-                        vol_evidence = {}
-                    gov_signals, ps_diag = _apply_inverse_vol_governance_to_signals(
-                        signals=dict(signals or {}),
-                        vol_evidence=dict(vol_evidence),
-                        cfg=cfg,
-                        cap=float(cap),
-                    )
-                    # Attach evidence to governance (governed artifacts only).
-                    if governance is None:
-                        governance = {}
-                    try:
-                        governance = dict(governance)
-                        governance["position_sizing"] = dict(ps_diag)
-                        governance.setdefault("sources", [])
-                        if isinstance(governance.get("sources"), list):
-                            governance["sources"].append("position_sizing")
-                    except Exception:
-                        pass
-                else:
-                    gov_signals = _build_signals_from_candidates(
-                        symbols_for_orders=symbols_for_orders,
-                        scores_by_symbol=scores_by_symbol,
-                        cfg=gov_cfg,
-                    )
-
-                if not gov_signals:
-                    gov_plan = {
-                        "orders": [],
-                        "total_value": float(cfg.total_value_default),
-                        "status": "no_signals",
-                        "reason": "no_governed_signals (tp_v2_team_pipeline)",
-                    }
-                else:
-                    gov_plan = gov_planner.generate_plan(gov_signals, portfolio)
-                gov_signals_list = [
-                    {"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()
-                ]
-                governed_full_plan = {
-                    "plan_metadata": {
-                        "as_of_date": str(as_of_date),
-                        "trader_type": str(tr_type) if tr_type else "default",
-                        "generator_id": "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:tp_v1_governed",
-                        "governed": True,
-                        "cost_model": _build_cost_model_snapshot(gov_cfg),
-                    },
-                    "trading_plan": gov_plan,
-                    "signals": gov_signals_list,
-                    "trade_gate": _build_trade_gate_fact(
-                        as_of_date=str(as_of_date),
-                        trader_type=str(tr_type) if tr_type else "default",
-                        selected_symbols=list((gov_signals or {}).keys()),
-                        signals_summary=_build_signals_summary(gov_signals),
-                        plan_summary=_build_plan_summary(gov_plan),
-                    ),
-                    "governance": governance,
-                    "plan_inputs": plan_inputs,
-                }
-                governed_full_plan = _to_jsonable(governed_full_plan)
-                _attach_contract_validation(governed_full_plan)
-                with open(governed_path, "w", encoding="utf-8") as f:
-                    json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
-
 
 class TeamDecisionCoordinator:
     """Team decision coordinator (canonical, Phase B/B3).
@@ -2609,11 +2636,13 @@ class TeamDecisionCoordinator:
         snapshot: dict[str, Any],
         *,
         as_of_date: str,
+        market_env_trader_suggestions: dict[str, Any] | None = None,
     ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         return _build_team_signals_from_trader_models(
             snapshot,
             as_of_date=str(as_of_date),
             cfg=self._cfg,
+            market_env_trader_suggestions=market_env_trader_suggestions,
         )
 
 

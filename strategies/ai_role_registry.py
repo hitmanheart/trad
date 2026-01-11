@@ -407,19 +407,6 @@ class AIRoleRegistry:
                     ml_enabled=True,
                     tags=["选股", "多因子", "组合"],
                 ),
-                # 仲裁者角色
-                AIRoleMetadata(
-                    name="StrategyArbiter",
-                    role_type=AIRoleType.ARBITRATOR,
-                    description="策略仲裁者，协调多个策略的决策冲突",
-                    implementation_file="strategies/strategy_arbiter.py",
-                    class_name="StrategyArbiter",
-                    capabilities=["决策仲裁", "策略协调", "冲突解决"],
-                    data_requirements=["策略信号", "市场状态"],
-                    evolution_support=False,
-                    ml_enabled=False,
-                    tags=["仲裁", "协调", "决策"],
-                ),
                 AIRoleMetadata(
                     name="TeamDecisionCoordinator",
                     role_type=AIRoleType.ARBITRATOR,

@@ -84,6 +84,9 @@
 **关键约束（当前实现口径）**:
 - `as_of_date` 以本地 SSOT 可用交易日为准：当日数据尚未落盘时，选股任务会把 `as_of_date` 对齐到本地可读的最近交易日，并在 metadata/diagnostics 中记录原因（避免选股/计划产空）。
 - daily_workflow 的 Trader 计划导出默认 `force_regenerate`：同一天重复执行时覆盖生成 trading_plan 文件，避免读取到历史 `no_signals` 的陈旧产物。
+- 交易计划生成（生产语义）统一入口：`TRADER_PLAN_EXPORT` → `zservices/trading/trading_plan_generation_service.py`（`tp_v2_team_pipeline`）。
+  - `trading_plan_default.json` 为团队最终计划（默认消费者）；`trading_plan_{trader}.json` 为证据/工件（回放/评估/排障）。
+  - `orders` 由 `SignalConverter` 生成（A 股 long-only + 一手 + 先卖后买 + 资金/持仓差分），禁止把候选池/candidate_symbols 静默等权转订单。
 - 交易日历更新默认入口为 `weekly_trading_calendar_update`（周日03:50），`monthly_trading_calendar_update` 仅保留为兼容别名（同一实现）。
 - SSOT 路径统一为项目根 `runtime_data/`；`cache/runtime_data/` 仅作为缓存镜像（便于回放/对照），Web/UI 默认读取 `runtime_data/`。
 
