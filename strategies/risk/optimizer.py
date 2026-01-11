@@ -35,6 +35,8 @@ class RiskParameterOptimizer:
 
     def __init__(self, config: dict | None = None):
         self.config = config or {}
+        seed = self.config.get("seed")
+        self._rng = random.Random(seed) if seed is not None else random.SystemRandom()
         self.model: RiskOptimizerModel | None = None
         self.train_history: list[dict] = []
         self.best_params: dict = {}
@@ -100,7 +102,7 @@ class RiskParameterOptimizer:
         self.memory.append((state, action, reward, next_state, done))
 
         if len(self.memory) > self.batch_size:
-            minibatch = random.sample(self.memory, self.batch_size)
+            minibatch = self._rng.sample(self.memory, self.batch_size)
 
             states = torch.tensor([i[0] for i in minibatch], dtype=torch.float32)
             actions = torch.tensor([i[1] for i in minibatch], dtype=torch.float32)

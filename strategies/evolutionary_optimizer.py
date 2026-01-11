@@ -94,11 +94,16 @@ class ParameterOptimizer:
         strategy_creator: Callable,
         param_space: dict,
         n_jobs: int = 1,
+        *,
+        seed: int | None = None,
     ):
         self.env_creator = env_creator
         self.strategy_creator = strategy_creator
         self.param_space = param_space
         self.n_jobs = n_jobs
+        self.seed = seed
+        self._rng = random.Random(seed) if seed is not None else random.SystemRandom()
+        self._np_rng = np.random.default_rng(seed) if seed is not None else np.random.default_rng()
         self.best_params: dict | None = None
         self.best_score = -np.inf
         self.no_improvement_count = 0
@@ -195,12 +200,12 @@ class ParameterOptimizer:
             params = {}
             for name, (low, high) in self.param_space.items():
                 if isinstance(low, int) and isinstance(high, int):
-                    params[name] = random.randint(low, high)
+                    params[name] = self._rng.randint(low, high)
                 else:
                     # Use normal distribution for sampling, favoring middle values
                     mean = (low + high) / 2
                     std_dev = (high - low) / 6  # 99.7% within range
-                    value = np.random.normal(mean, std_dev)
+                    value = self._np_rng.normal(mean, std_dev)
                     params[name] = np.clip(value, low, high)
             population.append(self._apply_constraints(params))
 
@@ -271,7 +276,7 @@ class ParameterOptimizer:
         parents = []
         if method == "tournament":
             for _ in range(num_parents):
-                competitors_indices = random.sample(range(len(population)), tournament_size)
+                competitors_indices = self._rng.sample(range(len(population)), tournament_size)
                 competitor_scores = [scores[i] for i in competitors_indices]
                 winner_index_in_competitors = np.argmax(competitor_scores)
                 winner_index = competitors_indices[winner_index_in_competitors]
@@ -281,8 +286,8 @@ class ParameterOptimizer:
             rank_probs = [1 / (i + 1) for i in range(len(population))]
             rank_probs_sum = sum(rank_probs)
             selection_probs = [p / rank_probs_sum for p in rank_probs]
-            selected_indices = np.random.choice(sorted_indices, size=num_parents, p=selection_probs)
-            parents = [population[i] for i in selected_indices]
+            selected_indices = self._np_rng.choice(sorted_indices, size=num_parents, p=selection_probs)
+            parents = [population[int(i)] for i in selected_indices]
         else:
             raise ValueError(f"Unsupported selection method: {method}")
 
@@ -297,7 +302,7 @@ class ParameterOptimizer:
         """Performs crossover and mutation."""
         offspring: list[dict] = []
         while len(offspring) < population_size:
-            parent1, parent2 = random.sample(parents, 2)
+            parent1, parent2 = self._rng.sample(parents, 2)
             child = self._uniform_crossover(parent1, parent2)
             mutated_child = self._mutate_individual(child, mutation_rate)
             offspring.append(self._apply_constraints(mutated_child))
@@ -307,7 +312,7 @@ class ParameterOptimizer:
         """Performs uniform crossover."""
         child = {}
         for name in parent1:
-            if random.random() < 0.5:
+            if self._rng.random() < 0.5:
                 child[name] = parent1[name]
             else:
                 child[name] = parent2[name]
@@ -317,13 +322,13 @@ class ParameterOptimizer:
         """Mutates an individual."""
         mutated = deepcopy(individual)
         for name in mutated:
-            if random.random() < mutation_rate:
+            if self._rng.random() < mutation_rate:
                 low, high = self.param_space[name]
                 if isinstance(low, int) and isinstance(high, int):
-                    mutated[name] = random.randint(low, high)
+                    mutated[name] = self._rng.randint(low, high)
                 else:
                     # Add a small random value
-                    mutation_value = np.random.normal(0, (high - low) * 0.1)
+                    mutation_value = self._np_rng.normal(0, (high - low) * 0.1)
                     mutated[name] += mutation_value
         return mutated
 
@@ -364,6 +369,8 @@ class ParameterOptimizer:
                 "best_score": self.best_score,
                 "timestamp": datetime.now().isoformat(),
                 "version": commit_hash,
+                "seed": self.seed,
+                "seed_source": "provided" if self.seed is not None else "system_random",
             },
         }
 
