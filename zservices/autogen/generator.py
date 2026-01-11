@@ -1,7 +1,6 @@
 import copy
 import logging
 import random
-import secrets
 from datetime import datetime
 from typing import Any
 
@@ -17,12 +16,17 @@ class StrategyGenerator:
     负责根据预定义的组件,自动生成完整的交易策略配置
     """
 
-    def __init__(self, search_space: StrategySearchSpace):
+    def __init__(self, search_space: StrategySearchSpace, *, seed: int | None = None):
         """
         初始化生成器
         :param search_space: 一个定义了策略生成搜索空间的StrategySearchSpace对象
         """
+        self._rng = random.Random(seed) if seed is not None else random.SystemRandom()
         self.search_space = self._convert_search_space(search_space)
+
+    def _token_hex(self, nbytes: int = 4) -> str:
+        bits = int(nbytes) * 8
+        return f"{self._rng.getrandbits(bits):0{nbytes * 2}x}"
 
     def _convert_search_space(self, search_space_obj: StrategySearchSpace) -> dict:
         """将StrategySearchSpace对象转换为生成器期望的字典格式"""
@@ -67,10 +71,10 @@ class StrategyGenerator:
             # 解析主指标
             if indicator_name not in indicator_map:
                 continue  # 跳过不存在的指标
-            instance_id = secrets.choice(indicator_map[indicator_name])
+            instance_id = self._rng.choice(indicator_map[indicator_name])
             # 解析右侧值或指标
             if isinstance(value_or_indicator, str) and value_or_indicator in indicator_map:
-                value_instance_id = secrets.choice(indicator_map[value_or_indicator])
+                value_instance_id = self._rng.choice(indicator_map[value_or_indicator])
                 resolved.append((instance_id, operator, value_instance_id))
             else:
                 # 字面值
@@ -86,15 +90,15 @@ class StrategyGenerator:
         max_attempts = 100  # 最大尝试次数限制
         for _ in range(max_attempts):
             # 1. 生成指标实例配置
-            num_indicators = secrets.randbelow(min(len(self.search_space["indicators"]), 5)) + 1
-            indicator_names_to_use = random.sample(
+            num_indicators = self._rng.randrange(min(len(self.search_space["indicators"]), 5)) + 1
+            indicator_names_to_use = self._rng.sample(
                 list(self.search_space["indicators"].keys()), num_indicators
             )
             indicators_config = []
             indicator_map = {}
             for name in indicator_names_to_use:
                 indicator_data = self.search_space["indicators"][name]
-                instance_id = f"{name}_{secrets.token_hex(4)}"
+                instance_id = f"{name}_{self._token_hex(4)}"
                 indicator_params = {
                     "name": name,
                     "id": instance_id,
@@ -105,22 +109,22 @@ class StrategyGenerator:
                 for param_name, values in params_space.items():
                     if not values:
                         continue
-                    indicator_params[param_name] = secrets.choice(values)
+                    indicator_params[param_name] = self._rng.choice(values)
                 indicators_config.append(indicator_params)
                 if name not in indicator_map:
                     indicator_map[name] = []
                 indicator_map[name].append(instance_id)
             # 2. 生成买卖条件
             num_buy_conditions = (
-                secrets.randbelow(len(self.search_space.get("buy_conditions", []))) + 1
+                self._rng.randrange(len(self.search_space.get("buy_conditions", []))) + 1
             )
             num_sell_conditions = (
-                secrets.randbelow(len(self.search_space.get("sell_conditions", []))) + 1
+                self._rng.randrange(len(self.search_space.get("sell_conditions", []))) + 1
             )
-            buy_conditions_sample = random.sample(
+            buy_conditions_sample = self._rng.sample(
                 self.search_space.get("buy_conditions", []), num_buy_conditions
             )
-            sell_conditions_sample = random.sample(
+            sell_conditions_sample = self._rng.sample(
                 self.search_space.get("sell_conditions", []), num_sell_conditions
             )
             buy_conditions = self._resolve_conditions(buy_conditions_sample, indicator_map)
@@ -178,7 +182,7 @@ class StrategyGenerator:
                 self._mutate_remove_indicator: 0.05,
             }
             # 选择变异算子
-            operator_func = random.choices(
+            operator_func = self._rng.choices(
                 list(mutation_operators.keys()), weights=list(mutation_operators.values()), k=1
             )[0]
             # 变异
@@ -231,7 +235,7 @@ class StrategyGenerator:
         if not indicators:
             return False
         # 随机选择一个指标
-        indicator = random.choice(indicators)
+        indicator = self._rng.choice(indicators)
         indicator_name = indicator["name"]
         if indicator_name not in self.search_space["indicators"]:
             return False
@@ -241,8 +245,8 @@ class StrategyGenerator:
         if not mutable_params:
             return False
         # 随机选择一个参数进行变异
-        param_name = random.choice(mutable_params)
-        new_value = secrets.choice(param_space[param_name])
+        param_name = self._rng.choice(mutable_params)
+        new_value = self._rng.choice(param_space[param_name])
         indicator[param_name] = new_value
         return True
 
@@ -250,7 +254,7 @@ class StrategyGenerator:
         """添加条件"""
         params = strategy.parameters
         # 随机选择添加买入或卖出条件
-        if random.choice([True, False]):
+        if self._rng.choice([True, False]):
             target = "buy_logic"
             conditions_pool = self.search_space.get("buy_conditions", [])
         else:
@@ -265,7 +269,7 @@ class StrategyGenerator:
                 indicator_map[ind["name"]] = []
             indicator_map[ind["name"]].append(ind["id"])
         # 随机选择条件
-        new_condition = random.choice(conditions_pool)
+        new_condition = self._rng.choice(conditions_pool)
         resolved_condition = self._resolve_conditions([new_condition], indicator_map)
         if not resolved_condition:
             return False
@@ -279,7 +283,7 @@ class StrategyGenerator:
         """移除条件"""
         params = strategy.parameters
         # 随机选择移除买入或卖出条件
-        if random.choice([True, False]):
+        if self._rng.choice([True, False]):
             target = "buy_logic"
         else:
             target = "sell_logic"
@@ -289,7 +293,7 @@ class StrategyGenerator:
         if len(conditions) <= 1:  # 至少保留一个条件
             return False
         # 随机移除一个条件
-        conditions.remove(random.choice(conditions))
+        conditions.remove(self._rng.choice(conditions))
         return True
 
     def _mutate_env_affinity(self, strategy: GeneratedStrategy) -> bool:
@@ -297,15 +301,15 @@ class StrategyGenerator:
         environments = ["stable", "trend", "opportunistic", "explorer"]
         # 随机调整一个环境的亲和度
         if strategy.env_affinity:
-            env_to_mutate = random.choice(list(strategy.env_affinity.keys()))
-            new_value = random.uniform(0, 1)
+            env_to_mutate = self._rng.choice(list(strategy.env_affinity.keys()))
+            new_value = self._rng.uniform(0, 1)
             strategy.env_affinity[env_to_mutate] = new_value
             # 重新归一化
             total = sum(strategy.env_affinity.values())
             strategy.env_affinity = {k: v / total for k, v in strategy.env_affinity.items()}
         else:
             # 初始化亲和度
-            affinity_scores = {env: random.uniform(0, 1) for env in environments}
+            affinity_scores = {env: self._rng.uniform(0, 1) for env in environments}
             total = sum(affinity_scores.values())
             strategy.env_affinity = {env: score / total for env, score in affinity_scores.items()}
         return True
@@ -316,9 +320,9 @@ class StrategyGenerator:
         all_indicators = list(self.search_space["indicators"].keys())
         if not all_indicators:
             return False
-        new_indicator_name = random.choice(all_indicators)
+        new_indicator_name = self._rng.choice(all_indicators)
         indicator_data = self.search_space["indicators"][new_indicator_name]
-        instance_id = f"{new_indicator_name}_{secrets.token_hex(4)}"
+        instance_id = f"{new_indicator_name}_{self._token_hex(4)}"
         new_indicator = {
             "name": new_indicator_name,
             "id": instance_id,
@@ -328,7 +332,7 @@ class StrategyGenerator:
         params_space = indicator_data.get("params", {})
         for param_name, values in params_space.items():
             if values:
-                new_indicator[param_name] = secrets.choice(values)
+                new_indicator[param_name] = self._rng.choice(values)
         params.setdefault("indicators", []).append(new_indicator)
         return True
 
@@ -339,7 +343,7 @@ class StrategyGenerator:
         if len(indicators) <= 1:  # 至少保留一个指标
             return False
         # 随机移除一个指标
-        removed_indicator = random.choice(indicators)
+        removed_indicator = self._rng.choice(indicators)
         indicators.remove(removed_indicator)
         # 移除相关条件
         removed_id = removed_indicator["id"]
@@ -371,7 +375,7 @@ class StrategyGenerator:
         # 确保至少有一个条件
         if not repaired_conditions and available_ids:
             # 添加一个简单的条件
-            indicator_id = random.choice(available_ids)
+            indicator_id = self._rng.choice(available_ids)
             repaired_conditions.append((indicator_id, ">", 0))
         return repaired_conditions
 
@@ -384,7 +388,7 @@ class StrategyGenerator:
             变异算子名称
         """
         operators = ["mutate_parameter", "add_condition", "remove_condition"]
-        return random.choice(operators)
+        return self._rng.choice(operators)
 
     def _execute_mutation(self, individual: GeneratedStrategy, operator: str) -> GeneratedStrategy:
         """执行变异操作

@@ -549,6 +549,7 @@
       - ✅ 已清理：删除 `zservices/jobs/optimization_scheduler.py`（死代码且含“模拟 `AIEvolutionaryFramework` 兜底”，易产生假证据/脑裂风险）。
       - `zservices/autogen/parameter_optimizer.py`：已禁止无 ai_framework 的随机适应度模拟；run_optimization 会记录 seed/seed_source 并使用实例 RNG（可复现）。
       - ✅ 已修复：`zservices/data/gap_analysis/mixins/api_mixin.py` 抽样改为确定性（`sha256(salt|symbol)` 稳定排序取前 N），避免同输入不同诊断/日志不可复现。
+      - ✅ 已修复：`autogen/generator.py` 与 `zservices/autogen/generator.py` 统一使用实例 RNG（支持 seed），移除 secrets 依赖并消除全局 random 调用，提升可复现与可回放。
       - `strategies/ai_traders/reinforcement_learning.py`：已禁止随机/合成 OHLCV 的 __main__ 入口；EvolutionManager 使用 rng/seed 驱动随机性（可复现）。
       - `strategies/ai_traders/role_training/utils.py`：`_create_placeholder_model`（训练占位已禁止：fail-fast；后续需实现真实训练产物）。
       - `strategies/hyperparameter_optimizer.py`：指标使用随机数生成（实验污染源；不得作为真实评估/晋升证据）。

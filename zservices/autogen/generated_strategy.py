@@ -2,7 +2,7 @@ import importlib
 from dataclasses import dataclass, field
 from typing import Any
 
-from zcore.strategies.base_trader import BaseTrader
+from strategies.base_trader import BaseTrader
 
 
 @dataclass

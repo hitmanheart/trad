@@ -14,6 +14,8 @@ def test_trading_plan_generation_does_not_import_experimental_modules() -> None:
     forbidden = [
         "strategies.ai_traders.reinforcement_learning",
         "strategies.hyperparameter_optimizer",
+        "autogen.generator",
+        "zservices.autogen.generator",
         "zservices.autogen.enhanced_evolutionary_optimizer",
     ]
     code = (
