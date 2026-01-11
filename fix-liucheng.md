@@ -556,7 +556,7 @@
       - `strategies/ai_traders/reinforcement_learning.py`：已禁止随机/合成 OHLCV 的 __main__ 入口；EvolutionManager 使用 rng/seed 驱动随机性（可复现）。
       - `strategies/ai_traders/role_training/utils.py`：`_create_placeholder_model`（训练占位已禁止：fail-fast；后续需实现真实训练产物）。
       - `strategies/hyperparameter_optimizer.py`：指标使用随机数生成（实验污染源；不得作为真实评估/晋升证据）。
-      - `zservices/market_env/backtest_validator.py`：包含随机选择（当前未发现被生产链路引用；若未来启用必须先移除随机并改为本地可回放对照）。
+      - ✅ 已清理：删除 `zservices/market_env/backtest_validator.py`（全模拟/随机“伪回测/伪预测”，且无代码引用点；为避免假证据污染与未来误接入）。
   - C1-2（实现）：删除或隔离“合成行情/假数据生成器”；训练/回测必须提供本地数据路径，缺失则 fail-fast（禁止用随机 OHLCV 继续跑）。
   - C1-3（可复现）：训练链路保留随机性但必须可复现：seed/超参/数据窗/特征版本必须落盘到训练 SSOT。
   - C1-4（回归保护）：新增“生产链路禁止导入实验训练模块”的回归测试（import surface guard），防止未来误把实验链路接回生产。

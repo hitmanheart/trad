@@ -194,7 +194,7 @@ zui/pages/realtime_monitoring_dashboard.py  # 新增页面
 - Tail Ratio (尾部比率)
 
 **实现位置**:
-- 扩展 `zservices/market_env/backtest_validator.py`
+- （已清理）原计划中的 `zservices/market_env/backtest_validator.py` 为全模拟实现且无引用点，已删除；后续验证能力以 `zservices/market_env/training_runtime.py` + `zservices/market_env/market_env_judge_service.py` 为准。
 - 新增 `zcore/evaluation/advanced_metrics.py`
 
 ---

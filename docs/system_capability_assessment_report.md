@@ -2634,7 +2634,7 @@ class SignalFusionEngine:
 
 ### 4.3 回测验证 (中成熟度)
 
-**核心文件**: `zservices/market_env/backtest_validator.py`
+**核心文件**: `zservices/market_env/training_runtime.py`（事实落盘训练运行时） + `zservices/market_env/market_env_judge_service.py`（推理/裁决入口）
 
 ```python
 class BacktestValidator:
