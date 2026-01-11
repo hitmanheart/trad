@@ -11,6 +11,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -67,6 +68,76 @@ def get_unified_data_manager():  # noqa: ANN001
 
 def _ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _load_manual_review_ack_ids() -> set[str]:
+    """Read ack SSOT written by Web UI (facts-only)."""
+    path = Path("runtime_data") / "manual_review_ack.json"
+    payload = _try_read_json_dict(path) or {}
+    ack = payload.get("ack") if isinstance(payload, dict) else None
+    if not isinstance(ack, dict):
+        return set()
+    return {str(k) for k in ack.keys() if str(k)}
+
+
+def _should_prefer_governed_output_from_promotion_evidence() -> tuple[bool, dict[str, Any]]:
+    """Phase C2-C enforce (发布级)：仅在“证据充分 + 人工 ack”后允许默认消费者切换到 governed artifacts。
+
+    Notes:
+    - 只读取本地 SSOT：runtime_data/promotion_evidence_last.json + manual_review_ack.json
+    - 不做自动晋升：必须人工 ack（Web 审核中心）
+    """
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "source": "promotion_evidence_last",
+        "decision": None,
+        "acked": False,
+        "item_id": None,
+    }
+    pe_path = Path("runtime_data") / "promotion_evidence_last.json"
+    pe = _try_read_json_dict(pe_path)
+    if pe is None:
+        diag["reason"] = "promotion_evidence_missing"
+        return False, diag
+
+    report_id = (
+        str(pe.get("run_id") or "").strip()
+        or str(pe.get("generated_at") or "").strip()
+        or "last"
+    )
+    item_id = f"promotion_evidence:{report_id}"
+    diag["item_id"] = item_id
+
+    rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
+    decision = str((rec or {}).get("decision") or "").strip() or None
+    diag["decision"] = decision
+
+    acked = item_id in _load_manual_review_ack_ids()
+    diag["acked"] = bool(acked)
+    if not acked:
+        diag["reason"] = "not_acked"
+        return False, diag
+
+    if decision != "propose_enforce_governed":
+        diag["reason"] = "decision_not_enforce"
+        diag["status"] = "ack_only"
+        return False, diag
+
+    diag["status"] = "enforce"
+    return True, diag
 
 
 def _date_minus_days(date_str: str, *, days: int) -> str:
@@ -1374,129 +1445,85 @@ def _merge_cap_factor(*, base: float, extra: float) -> float:
     return float(min(b, x))
 
 
-def _map_system_trader_to_market_trader_type(trader: str) -> Any | None:
-    """Map system trader names (stable/trend/opportunistic/explorer) to MarketEnv trader style.
-
-    This is used for evidence-only suggestions; mapping is intentionally conservative and
-    MUST be treated as provisional (recorded in diagnostics).
-    """
-    t = str(trader or "").strip().lower()
-    try:
-        from share.types.market_environment_types import MarketEnvTraderStyle
-    except Exception:
-        return None
-
-    mapping = {
-        "trend": MarketEnvTraderStyle.TREND_FOLLOWER,
-        "stable": MarketEnvTraderStyle.SWING,
-        "opportunistic": MarketEnvTraderStyle.MOMENTUM,
-        "explorer": MarketEnvTraderStyle.SCALPER,
-    }
-    return mapping.get(t)
-
-
-def _try_get_market_env_trader_suggestions(
+def _derive_market_env_trader_suggestions_from_evidence(
     *,
     as_of_date: str,
+    evidence: dict[str, Any] | None,
     traders: list[str],
-    index_symbol: str = "000001.SH",
-    lookback_days: int = 120,
 ) -> dict[str, Any]:
-    """Evidence-only: suggest per-trader adaptation/position based on MarketEnv.
+    """Evidence-only: per-trader adaptation suggestions derived from MarketEnv evidence.
 
-    Local SSOT only; never blocks; returns status=skipped on any dependency issues.
+    Design:
+    - No additional MarketEnv “trader style” mapping to avoid brainsplit.
+    - Deterministic, local-only, and fully observable in diagnostics.
     """
     out: dict[str, Any] = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
-        "index_symbol": str(index_symbol),
-        "lookback_days": int(lookback_days),
-        "mapping_version": "v0_provisional",
+        "mapping_version": "local_prob_matrix_v1",
+        "suggestions": {},
     }
-    try:
-        dm = get_unified_data_manager()
-    except Exception as exc:
-        out["reason"] = f"data_manager_load_error: {exc}"
+    e = evidence or {}
+    if str(e.get("status") or "").lower() != "success":
+        out["reason"] = "market_env_evidence_missing_or_failed"
         return out
+    prob_raw = e.get("probability_distribution")
+    prob = prob_raw if isinstance(prob_raw, dict) else {}
 
-    start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
-    out["start_date"] = str(start_date)
+    def _p(key: str) -> float:
+        try:
+            return float(prob.get(key, 0.0) or 0.0)
+        except Exception:
+            return 0.0
 
-    try:
-        idx = dm.load_index_data(
-            str(index_symbol),
-            start_date=str(start_date),
-            end_date=str(as_of_date),
-            with_indicators=False,
-        )
-    except Exception as exc:
-        out["reason"] = f"load_index_data_error: {exc}"
-        return out
-
-    if idx is None or getattr(idx, "empty", True):
-        out["reason"] = "index_data_missing"
-        return out
-
-    # Prepare minimal columns for MarketEnv contracts.
-    try:
-        df = idx.copy()
-        if "trade_date" not in df.columns and "date" in df.columns:
-            df["trade_date"] = pd.to_datetime(df["date"]).dt.strftime("%Y%m%d")
-        required = ["trade_date", "close", "open", "high", "low", "volume"]
-        missing = [c for c in required if c not in df.columns]
-        if missing:
-            out["reason"] = f"index_data_missing_columns:{missing}"
-            return out
-    except Exception as exc:
-        out["reason"] = f"index_data_prepare_error: {exc}"
-        return out
-
-    try:
-        from zservices.market_env.market_env_judge_service import (
-            MarketEnvJudgeService,
-            ServiceConfig,
-        )
-    except Exception as exc:
-        out["reason"] = f"market_env_import_error: {exc}"
-        return out
-
-    try:
-        svc = MarketEnvJudgeService(config=ServiceConfig())
-        state = svc.judge_market_state(index_data=df)
-    except Exception as exc:
-        out["reason"] = f"market_env_judge_error: {exc}"
-        return out
+    # Preference weights (business-owned, minimal, deterministic):
+    # - stable: prefer low volatility / range-bound / neutral
+    # - trend: prefer trend up/down
+    # - opportunistic: prefer high volatility
+    # - explorer: prefer high volatility + trend (exploration-friendly)
+    prefs: dict[str, dict[str, float]] = {
+        "stable": {
+            "low_volatility": 1.0,
+            "calm_sideways": 0.8,
+            "range_bound": 0.8,
+            "neutral": 0.6,
+        },
+        "trend": {
+            "trend_up": 1.0,
+            "trend_down": 1.0,
+            "bull_market": 0.6,
+            "bear_market": 0.6,
+        },
+        "opportunistic": {"high_volatility": 1.0, "volatile_sideways": 0.6},
+        "explorer": {"high_volatility": 0.8, "trend_up": 0.6, "trend_down": 0.6},
+    }
 
     suggestions: dict[str, Any] = {}
-    mapping_diag: dict[str, Any] = {}
     for tr in _dedup_keep_order([str(t) for t in traders if str(t)]):
-        mt = _map_system_trader_to_market_trader_type(tr)
-        if mt is None:
-            mapping_diag[str(tr)] = {"status": "skipped", "reason": "mapping_missing"}
+        key = str(tr).strip().lower()
+        w = prefs.get(key, {})
+        if not w:
             continue
-        try:
-            adap = svc.get_trader_environment_score(trader_type=mt, market_state=state)
-            suggestions[str(tr)] = {
-                "market_trader_type": getattr(mt, "value", str(mt)),
-                "environment": getattr(adap.environment, "value", str(adap.environment)),
-                "adaptation_score": float(adap.adaptation_score),
-                "performance_expectation": float(adap.performance_expectation),
-                "risk_level": str(adap.risk_level),
-                "recommended_position_size": float(adap.recommended_position_size),
-            }
-            mapping_diag[str(tr)] = {"status": "success"}
-        except Exception as exc:
-            mapping_diag[str(tr)] = {"status": "skipped", "reason": f"score_error: {exc}"}
+        num = 0.0
+        den = 0.0
+        for env_key, weight in w.items():
+            num += float(max(0.0, float(weight))) * float(_p(str(env_key)))
+            den += float(max(0.0, float(weight)))
+        adap = float(num / den) if den > 0 else 0.0
+        adap = float(max(0.0, min(1.0, adap)))
+        suggestions[key] = {
+            "adaptation_score": float(adap),
+            "recommended_position_size": float(0.5 + 0.5 * adap),
+        }
 
     out["status"] = "success"
-    out["market_env"] = {
-        "environment": getattr(state.environment, "value", str(state.environment)),
-        "confidence": float(state.confidence),
-        "risk_level": (lambda: (svc._assess_risk_level(state)))() if hasattr(svc, "_assess_risk_level") else None,  # noqa: SLF001
-    }
     out["suggestions"] = suggestions
-    out["mapping"] = mapping_diag
     out["trader_count"] = int(len(traders or []))
+    out["market_env"] = {
+        "environment": str(e.get("environment") or ""),
+        "confidence": e.get("confidence"),
+        "risk_level": str(e.get("risk_level") or ""),
+    }
     return out
 
 
@@ -2166,10 +2193,14 @@ def generate_trading_plan_for_date(
     if isinstance(market_env_evidence, dict):
         market_env_evidence = dict(market_env_evidence)
         market_env_evidence["suggested_cap_factor"] = float(market_env_cap_factor)
-    market_env_trader_suggestions = _try_get_market_env_trader_suggestions(
+    market_env_trader_suggestions = _derive_market_env_trader_suggestions_from_evidence(
         as_of_date=str(as_of_date),
+        evidence=dict(market_env_evidence or {}),
         traders=["stable", "trend", "opportunistic", "explorer"],
     )
+
+    # Phase C2-C (发布级)：证据+ack 才允许默认消费者切换到 governed artifacts。
+    auto_prefer_governed_output, auto_prefer_diag = _should_prefer_governed_output_from_promotion_evidence()
     try:
         dm_for_fresh = get_unified_data_manager()
     except Exception:
@@ -2380,6 +2411,8 @@ def generate_trading_plan_for_date(
             plan_diagnostics["market_env_trader_suggestion"] = dict(
                 market_env_trader_suggestions or {}
             )
+            if tr_type is None:
+                plan_diagnostics["governed_enforcement"] = dict(auto_prefer_diag or {})
         except Exception as exc:
             plan_diagnostics["market_env"] = {
                 "status": "skipped",
@@ -2391,6 +2424,12 @@ def generate_trading_plan_for_date(
                 "reason": f"market_env_trader_suggestion_error: {exc}",
                 "as_of_date": str(as_of_date),
             }
+            if tr_type is None:
+                plan_diagnostics["governed_enforcement"] = {
+                    "status": "skipped",
+                    "reason": f"governed_enforcement_error: {exc}",
+                    "as_of_date": str(as_of_date),
+                }
 
         # Phase B3: MarketEnv may suggest a conservative cap_factor for governed artifacts.
         # IMPORTANT: do not override canonical output; only generate governed artifacts.
@@ -2608,7 +2647,10 @@ def generate_trading_plan_for_date(
             with open(governed_path, "w", encoding="utf-8") as f:
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
 
-        if prefer_governed_output and governed_full_plan is not None:
+        prefer_governed_output_effective = bool(prefer_governed_output) or (
+            bool(auto_prefer_governed_output) if tr_type is None else False
+        )
+        if prefer_governed_output_effective and governed_full_plan is not None:
             # Preserve baseline as evidence artifact, but make canonical output governed.
             with open(baseline_backup_path, "w", encoding="utf-8") as f:
                 json.dump(full_plan, f, ensure_ascii=False, indent=2)

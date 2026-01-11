@@ -564,7 +564,7 @@
 - Direction-2：MarketEnv → 风险预算/仓位（若对业务有利，分阶段晋升）
   - C2-A facts-only：在 `plan.diagnostics` 写入 MarketEnv 概率输出 + `recommended_position_size`（或 cap_factor）建议；不改变 orders。
   - C2-B governed artifacts：把 cap_factor 应用到 `trading_plan_governed_*.json`（只并行产物，不覆盖默认消费者），供人工审阅与离线对照。
-  - C2-C enforce（发布级）：只有离线对照证据充分且有 ack 时，才允许默认消费者采用 cap_factor；回滚方式：`git revert` + `gate_version_id` 回退。
+  - C2-C enforce（发布级）：✅ 已落地（默认只对 `trading_plan_default.json` 生效）：读取 `runtime_data/promotion_evidence_last.json` 的 decision + `runtime_data/manual_review_ack.json` 的 ack；满足 “decision=propose_enforce_governed 且已 ack” 时，默认消费者才切换为 governed（并保留 baseline 证据备份）；回滚方式：`git revert` + 重新生成计划（`gate_version_id` 仍作为证据字段保留）。
 
 - Phase C 最小验证（容器内，避免扩大回归面）：
   - 无产物语法闸门：`python tools/checks/no_pyc_syntax_gate.py`

@@ -82,11 +82,26 @@ def _append_history(history_path: Path, entry: dict[str, Any], max_keep: int = 2
     else:
         history = []
 
-    history.append(entry)
+    # Migration cleanup:
+    # - Old placeholder runs may have status=not_implemented. They are not replayable
+    #   and confuse Web display, so we drop them on the next real append.
+    cleaned: list[dict[str, Any]] = []
+    for x in history:
+        if not isinstance(x, dict):
+            continue
+        if str(x.get("status") or "").lower() == "not_implemented":
+            continue
+        cleaned.append(x)
+    history = cleaned
+
+    history.append(dict(entry))
     if len(history) > max_keep:
         history = history[-max_keep:]
 
-    history_path.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+    history_path.write_text(
+        json.dumps(history, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 def _hash_bytes(data: bytes) -> str:

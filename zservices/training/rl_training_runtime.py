@@ -120,6 +120,14 @@ def _append_history(*, history_path: Path, entry: dict[str, Any], max_keep: int 
                 history = [x for x in obj if isinstance(x, dict)]
         except Exception:
             history = []
+    # Migration cleanup:
+    # - Older code/tests may have written "scheduled" placeholders without `trainer`.
+    #   They are not replayable and confuse UI, so drop them on the next real append.
+    history = [
+        x
+        for x in history
+        if str(x.get("trainer") or "").strip() or str(x.get("run_id") or "").strip()
+    ]
     history.append(entry)
     if len(history) > int(max_keep):
         history = history[-int(max_keep) :]
