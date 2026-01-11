@@ -9,6 +9,7 @@
   - ✅ 已落地：per-trader 计划会携带选股快照路径，并可从快照派生 `signals` evidence，避免 offline eval `empty_universe`。
   - ✅ 已落地：`TRADING_PLAN_OFFLINE_EVAL` 读取 `runtime_data/trading_plan_offline_eval_last.json`（SSOT）并把事实摘要写入 `runtime_data/evolution_monitor_history.json`（不依赖 Web/DI 注册；不改变交易行为）。
   - ✅ 已落地：TradingPlan 离线评估会在可用时同时回放 `trading_plan_governed_*.json`（并行产物），生成 `candidate_governed` 指标用于 cap_factor/仓位治理证据对照（不改变交易行为）。
+  - ✅ 已落地：晋升证据 SSOT：`runtime_data/promotion_evidence_last.json`（+history）由 `TRADING_PLAN_OFFLINE_EVAL` 自动派生生成；并进入 Web 人工审核中心（仅 ack，不触发自动切换/晋升）。
   - ✅ 已落地：交易日历更新改为 weekly（补未来窗口），并覆盖写入 `trad_data/unified/trading_calendar.csv`。
   - ✅ 已落地：调度默认 key 改为 weekly_trading_calendar_update（兼容 monthly_trading_calendar_update）。
   - ✅ 已落地：交易计划落盘增加 contract_validation（facts-only）+ 回归测试。

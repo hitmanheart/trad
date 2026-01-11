@@ -22,7 +22,7 @@ def render_data_management() -> None:
         st.session_state[cache_key] = DataManagementPage()
 
     page = st.session_state[cache_key]
-    page.render_content()
+    page.render()
 
 
 def render_stock_pool_stats() -> None:
@@ -178,6 +178,18 @@ def render_market_env_review() -> None:
 
     page = st.session_state[cache_key]
     page.render()
+
+def render_promotion_review() -> None:
+    """渲染 TradingPlan 晋升证据审核详情页（从人工审核中心跳转）"""
+    from zui.pages.promotion_review_page import PromotionReviewPage
+
+    cache_key = "page_instance_promotion_review"
+    if cache_key not in st.session_state:
+        logger.info("初始化 TradingPlan 晋升证据审核详情页实例")
+        st.session_state[cache_key] = PromotionReviewPage()
+
+    page = st.session_state[cache_key]
+    page.render_content()
 
 
 def render_stock_selection_moe_weekly_compare() -> None:

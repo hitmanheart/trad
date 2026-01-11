@@ -618,6 +618,27 @@ class DataUpdateSchedulerTrainingMixin:
                 "summary": str(report.get("summary") or ""),
                 "evolution_monitor": evo_diag,
             }
+
+            # 晋升/切换证据（facts-only）：从离线评估 SSOT 派生 promotion_evidence_last.json
+            try:
+                from zservices.trading.promotion_evidence_service import (
+                    OUT_LAST as PROMOTION_LAST,
+                    generate_promotion_evidence_report,
+                )
+
+                pe = generate_promotion_evidence_report(write=True)
+                rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
+                task.metadata["promotion_evidence"] = {
+                    "generated": True,
+                    "output_path": str(PROMOTION_LAST).replace("\\", "/"),
+                    "decision": str(rec.get("decision") or ""),
+                    "status": str(rec.get("status") or ""),
+                }
+            except Exception as exc:  # pragma: no cover - 证据增强兜底
+                task.metadata["promotion_evidence"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
             logger.info(
                 "[%s] TradingPlan 离线评估证据生成完成: window_end=%s",
                 trace_id,

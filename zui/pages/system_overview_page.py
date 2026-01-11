@@ -490,6 +490,46 @@ class SystemOverviewPage(ZBasePage):
                 st.write(f"摘要: {summary}")
             st.caption(f"SSOT: `{TRADE_GATE_OFFLINE_COMPARE_LAST.as_posix()}`")
 
+        st.subheader("🧾 晋升/切换证据摘要（只读事实）")
+        st.caption(
+            "说明：仅展示 promotion_evidence_last.json 落盘事实；ack 仅用于记录人工已阅，不会自动切换/晋升。"
+        )
+        pe_path = Path("runtime_data") / "promotion_evidence_last.json"
+        pe = _try_read_json_dict(pe_path) or {}
+        if not pe:
+            st.info(f"暂无晋升证据：{pe_path.as_posix()}")
+        else:
+            report_id2 = (
+                str(pe.get("run_id") or "").strip()
+                or str(pe.get("generated_at") or "").strip()
+                or "last"
+            )
+            item_id2 = f"promotion_evidence:{report_id2}"
+            acked2 = bool(is_acknowledged(item_id=item_id2))
+
+            rec2 = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
+            summ2 = pe.get("summary") if isinstance(pe.get("summary"), dict) else {}
+            decision2 = str(rec2.get("decision") or "N/A")
+            status2 = str(rec2.get("status") or "N/A")
+            avg2 = summ2.get("avg_gov_minus_cand_ret")
+            traders2 = summ2.get("traders_with_governed")
+
+            cc1, cc2, cc3, cc4 = st.columns(4)
+            with cc1:
+                st.metric("decision", decision2)
+                st.caption(f"ack: `{'yes' if acked2 else 'no'}`; id: `{item_id2}`")
+            with cc2:
+                st.metric("status", status2)
+            with cc3:
+                st.metric("avg(gov-cand)", str(avg2) if avg2 is not None else "N/A")
+            with cc4:
+                st.metric("governed样本(trader数)", str(traders2) if traders2 is not None else "N/A")
+
+            if st.button("打开晋升证据审核页", use_container_width=True):
+                st.session_state.current_page = "promotion_review"
+                st.rerun()
+            st.caption(f"SSOT: `{pe_path.as_posix()}`")
+
         st.subheader("🔧 后台服务汇总")
         st.write(f"运行中：{running}｜停止：{stopped}｜异常：{error}｜总数：{len(services)}")
 

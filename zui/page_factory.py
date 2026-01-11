@@ -92,6 +92,9 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "market_env_review", "zui.pages.page_renders", "render_market_env_review"
         )
         self._register_lazy_page(
+            "promotion_review", "zui.pages.page_renders", "render_promotion_review"
+        )
+        self._register_lazy_page(
             "stock_selection_moe_weekly_compare",
             "zui.pages.page_renders",
             "render_stock_selection_moe_weekly_compare",

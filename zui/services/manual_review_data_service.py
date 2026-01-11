@@ -29,6 +29,9 @@ STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST = (
     RUNTIME_DIR / "stock_selection_moe_weekly_compare_last.json"
 )
 
+# ---- TradingPlan: 晋升/切换证据（例如 cap_factor governed artifacts 是否值得进入下一阶段） ----
+PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
+
 # ---- 审核确认（避免忘记人工介入） ----
 MANUAL_REVIEW_ACK_PATH = RUNTIME_DIR / "manual_review_ack.json"
 
@@ -189,6 +192,44 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     page_key="stock_selection_moe_weekly_compare",
                     summary=summary,
                     detail_hint=str(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST).replace("\\", "/"),
+                )
+            )
+
+    # 4) TradingPlan: 晋升/切换证据（facts-only；需要人工确认 ack，不触发自动切换）
+    pe = _read_json(PROMOTION_EVIDENCE_LAST)
+    if pe is not None:
+        rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
+        status2 = str(rec.get("status") or "").strip().lower() or "unknown"
+        decision2 = str(rec.get("decision") or "").strip().lower()
+        if status2 in {"pending_review"} and decision2 in {
+            "propose_enforce_governed",
+            "propose_keep_default",
+        }:
+            report_id = (
+                str(pe.get("run_id") or "").strip()
+                or str(pe.get("generated_at") or "").strip()
+                or "last"
+            )
+            item_id = f"promotion_evidence:{report_id}"
+            updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
+            reason = str(rec.get("reason") or "").strip()
+            summary = reason or "存在新的晋升/切换证据（需人工确认）"
+            severity = "warning" if decision2 == "propose_enforce_governed" else "info"
+            title = (
+                "TradingPlan 晋升证据：建议考虑纳入 governed"
+                if decision2 == "propose_enforce_governed"
+                else "TradingPlan 晋升证据：建议保持默认"
+            )
+            items.append(
+                ManualReviewItem(
+                    item_id=item_id,
+                    title=title,
+                    status="pending",
+                    severity=severity,
+                    updated_at_utc=updated,
+                    page_key="promotion_review",
+                    summary=summary,
+                    detail_hint=str(PROMOTION_EVIDENCE_LAST).replace("\\", "/"),
                 )
             )
 
