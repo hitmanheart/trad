@@ -17,9 +17,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import random
+import os
 import time
-import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -258,7 +257,7 @@ def run_scheduled_market_env_training_job(
     meta = dict(extra_metadata or {})
     seed = int(meta.get("seed", 42))
 
-    job_id = f"market_env_{uuid.uuid4().hex[:12]}"
+    job_id = f"market_env_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
     base_dir = Path("runtime_data") / "market_env_training_runs" / job_id
     _ensure_dir(base_dir)
 
@@ -303,8 +302,6 @@ def run_scheduled_market_env_training_job(
         _flush_manifest()
 
         # 可复现：训练链路允许随机，但必须可追溯（seed 落盘）
-        random.seed(seed)
-        np.random.seed(seed)
         try:
             import torch
 

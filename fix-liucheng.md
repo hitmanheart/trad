@@ -552,6 +552,7 @@
       - ✅ 已修复：`autogen/generator.py` 与 `zservices/autogen/generator.py` 统一使用实例 RNG（支持 seed），移除 secrets 依赖并消除全局 random 调用，提升可复现与可回放。
       - ✅ 已修复：`strategies/evolutionary_optimizer.py` 与 `strategies/risk/optimizer.py` 随机抽样改为实例 RNG（可选 seed），并在参数优化元数据中落盘 seed/seed_source，提升可复现与可回放。
       - ✅ 已收敛：`zservices/utils/random_utils.py` 改为迁移期 shim（重导出 `zcore/utils/random_utils.py` 的唯一实现），避免两套 set_global_seed 口径脑裂。
+      - ✅ 已修复：`zservices/market_env/model_management.py` 训练 job_id 生成去随机（不再使用 `np.random.randint`）；`zservices/market_env/training_runtime.py` 去全局 random/np.random seed 且 job_id 不再使用 uuid4。
       - `strategies/ai_traders/reinforcement_learning.py`：已禁止随机/合成 OHLCV 的 __main__ 入口；EvolutionManager 使用 rng/seed 驱动随机性（可复现）。
       - `strategies/ai_traders/role_training/utils.py`：`_create_placeholder_model`（训练占位已禁止：fail-fast；后续需实现真实训练产物）。
       - `strategies/hyperparameter_optimizer.py`：指标使用随机数生成（实验污染源；不得作为真实评估/晋升证据）。

@@ -7,6 +7,7 @@
 import hashlib
 import json
 import logging
+import os
 import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -655,8 +656,8 @@ class ModelManager:
 
     def _generate_job_id(self) -> str:
         """生成任务ID"""
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        return f"train_{timestamp}_{np.random.randint(1000, 9999)}"
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        return f"train_{timestamp}_{os.getpid()}"
 
     def _generate_version_id(self, config: ModelConfig, training_data: pd.DataFrame) -> str:
         """生成版本ID"""
