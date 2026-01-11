@@ -46,6 +46,27 @@ from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, G
 _module_logger = logging.getLogger(__name__)
 
 
+def _deterministic_sample_symbols(
+    all_symbols: list[str],
+    sample_size: int,
+    *,
+    salt: str,
+) -> list[str]:
+    """确定性抽样：同入参同输出（与输入顺序无关），用于可回放/可复现的诊断与估算。
+
+    注意：这里不是“随机抽样”，而是“稳定抽样”。目标是避免同一输入在不同运行中产出
+    不同日志/诊断，影响回放与审计一致性。
+    """
+    actual_sample_size = min(sample_size, len(all_symbols))
+    if actual_sample_size <= 0:
+        return []
+
+    def _stable_key(sym: str) -> str:
+        return hashlib.sha256(f"{salt}|{sym}".encode("utf-8")).hexdigest()
+
+    return sorted(all_symbols, key=_stable_key)[:actual_sample_size]
+
+
 class GapAnalysisApiMixin:
     if TYPE_CHECKING:
         _initialized: bool
@@ -394,13 +415,11 @@ class GapAnalysisApiMixin:
                 else (str(end_date) if end_date is not None else "")
             )
             sample_salt = f"{data_type.value}|{start_key}|{end_key}|gap_sample_v1"
-
-            def _stable_key(sym: str) -> str:
-                return hashlib.sha256(
-                    f"{sample_salt}|{sym}".encode("utf-8")
-                ).hexdigest()
-
-            sample_symbols = sorted(all_symbols, key=_stable_key)[:actual_sample_size]
+            sample_symbols = _deterministic_sample_symbols(
+                all_symbols,
+                actual_sample_size,
+                salt=sample_salt,
+            )
 
             self.logger.info(
                 f"从 {len(all_symbols)} 个标的中抽样 {actual_sample_size} 个",
