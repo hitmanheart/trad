@@ -102,7 +102,7 @@
     - 建议：连续 N 周（建议 N>=4），至少 2 个 horizon（建议 20/60）上，净成本后 candidate 不显著劣于 equal_weight；否则暂停扩展改动先排查数据/成本/执行语义。
     - 实现：晋升证据派生时计算 profitability_gate（facts-only），并在 gate FAIL 时把 recommendation 降级为 propose_pause_and_investigate（仅建议，不自动切换）。
     - 字段位置：`runtime_data/promotion_evidence_last.json` 的 `profitability_gate` + `recommendation.profitability_gate_status`。
-    - 触发：先生成离线评估（`runtime_data/trading_plan_offline_eval_last.json` + history），再运行 `tools/trading/promotion_evidence.py`。
+    - 触发：先生成离线评估（`runtime_data/trading_plan_offline_eval_last.json` + history），再生成 promotion evidence（由调度器周度任务派生；或在 Web 的“晋升证据审核详情页”点击“生成/刷新晋升证据”）。
     - 验收：门槛以离线评估 SSOT 报告字段为准（通过 gate 派生汇总，可回放、可复核）；测试：`pytest -q tests/unit/zservices/test_promotion_evidence_service.py`。
   - D0-3：废弃脚本/迁移 shim 审查（避免生产链路暗依赖脚本）
     - 调研范围：`scripts/*`、`zservices/*` 中标注 migration shim/legacy 的模块（例如 `scripts/ai/generate_trading_plan_from_trader.py`、`zservices/*` shim）。
@@ -168,7 +168,6 @@
     - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
     - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
-  - 触发一次证据链路（离线评估→门禁对照→晋升证据；均为 facts-only）
-    - `docker compose exec -T app sh -lc "cd /app && python tools/trading/offline_eval.py --horizons 5 20 60"`
-    - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-mode trading_days --window-days 20"`
-    - `docker compose exec -T app sh -lc "cd /app && python tools/trading/promotion_evidence.py"`
+  - 证据链路（Web-only；SSOT 自动落盘，UI 只读展示 + ack）
+    - 默认方式：由调度器按周度/治理任务生成 `runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/trade_gate_offline_compare_last.json`、`runtime_data/promotion_evidence_last.json`。
+    - Web 查看：打开人工审核中心/系统总览页，查看 promotion evidence 与 profitability_gate；必要时可在“晋升证据审核详情页”点击“生成/刷新晋升证据”（仅 facts-only 写入，不做自动切换/不 enforce）。
