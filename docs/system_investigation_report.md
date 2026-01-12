@@ -1,7 +1,7 @@
 # 系统调研报告 - 现状与优化方向
 
 > 口径更新（2026-01-08）：DoubleLayerArbitrator（legacy）已删除；双层仲裁思想迁移到 TradingPlanGenerationService（team pipeline）。
-> 本文档为历史调研记录，若与代码事实冲突，以 fix-liucheng.md 为准。
+> 本文档为历史调研记录，若与代码事实冲突，以 my/fix-liucheng.md 为准。
 
 
 **调研日期**: 2025-10-18

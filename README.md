@@ -878,12 +878,12 @@ print("批量事件处理完成")
 ### 口径声明（防脑裂；以赚钱闭环为目标）
 
 - **production（次日交易计划生成链路）**：仓位治理/组合优化以 `zservices/trading/trading_plan_generation_service.py` 的 governed artifacts + evidence 为准（默认 `trading_plan_*.json` 不覆盖；仅产出 `trading_plan_governed_*.json`）。
-- **legacy/实验**：`zcore/position_sizing/position_sizer.py` 含非本地 SSOT 假设（如固定资金/假协方差等），不应被 production 链路调用；清理/迁移计划见 `fix-liucheng.md`。
+- **legacy/实验**：`zcore/position_sizing/position_sizer.py` 含非本地 SSOT 假设（如固定资金/假协方差等），不应被 production 链路调用；清理/迁移计划见 `my/fix-liucheng.md`。
 - **晋升规则**：更强的组合优化要进入 production 交易语义，必须先本地化输入（OHLCV/交易日历/portfolio/cost_model）→ 产出 evidence → 产出 governed artifacts → 离线对照通过后再考虑晋升。
 
 ### 架构设计
 
-组合优化系统采用模块化设计：legacy 组件位于 `zcore/position_sizing/position_sizer.py`；production 口径与落盘事实请以 `fix-liucheng.md` + `zservices/trading/trading_plan_generation_service.py` 为准。
+组合优化系统采用模块化设计：legacy 组件位于 `zcore/position_sizing/position_sizer.py`；production 口径与落盘事实请以 `my/fix-liucheng.md` + `zservices/trading/trading_plan_generation_service.py` 为准。
 
 ```
 zcore/position_sizing/
@@ -2679,7 +2679,7 @@ ________________________________________
 
 口径声明（避免 README 叙事漂移）：
 - DoubleLayerArbitrator 属于历史/legacy 实现，双层仲裁能力已迁移到 TradingPlanGenerationService（team pipeline），并以 TRADER_PLAN_EXPORT 生成落盘计划为准。
-- 若 README 与代码事实冲突：以 fix-liucheng.md 与实际代码为准。
+- 若 README 与代码事实冲突：以 my/fix-liucheng.md 与实际代码为准。
 【✅ 已完成】
 目标：建立可信、可追溯、可审计的决策链路，为后续的"策略自进化"与"合规报告"打下坚实基础。
 工作项：
@@ -2958,7 +2958,7 @@ ________________________________________
 5.3.1. ✅ 系统现状基线调研
 工作项：
 5.3.1.1. ✅ 现有模块调研：完成对风控系统、仲裁系统、再平衡策略、策略管理、交易计划、市场环境、执行引擎、评估系统的全面调研。
-5.3.1.2. ✅ 缺失模块识别（历史记录）：当时识别出需补齐统一仓位定尺/策略注册表/账户分流等；其中统一仓位定尺器已落地于 zcore/position_sizing/sizer_engines.py，生产交易链路收敛与后续阶段请以 fix-liucheng.md 为准。
+5.3.1.2. ✅ 缺失模块识别（历史记录）：当时识别出需补齐统一仓位定尺/策略注册表/账户分流等；其中统一仓位定尺器已落地于 zcore/position_sizing/sizer_engines.py，生产交易链路收敛与后续阶段请以 my/fix-liucheng.md 为准。
 验收标准：✅ 完成现有模块能力清单与架构gap分析。
 
 5.3.2. ✅ 统一仓位定尺模块
@@ -4687,7 +4687,7 @@ docker compose exec app sh -lc "cd /app && python tools/architecture/governance_
 - strategies/risk/risk_manager.py: 风控管理器（风险阈值/约束）
 - zcore/signal_to_order.py: SignalConverter（A股一手/先卖后买/资金与持仓差分）
 - zservices/market_env/market_env_judge_service.py: 市场环境判断服务（概率输出；回滚治理相关逻辑见 zservices/market_env/*）
-- (已删除) strategies/double_layer_arbitration.py: legacy 双层仲裁文件已清理；目标态与现状请以 fix-liucheng.md + zservices/trading/trading_plan_generation_service.py 为准。
+- (已删除) strategies/double_layer_arbitration.py: legacy 双层仲裁文件已清理；目标态与现状请以 my/fix-liucheng.md + zservices/trading/trading_plan_generation_service.py 为准。
 - strategies/base_trader.py: 通用交易员抽象基类（BaseTrader），提供模板方法模式与统一决策流程
 - strategies/ai_traders/ai_base_trader.py: AI交易员抽象基类（BaseEnvTrader），负责数据准备与训练/环境管理
 - strategies/ai_traders/trader_stable.py: 稳健型交易员
