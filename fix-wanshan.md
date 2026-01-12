@@ -149,6 +149,12 @@
       - 当前未发现仓库内引用点（优先直接移除；避免“僵尸 shim”无限期存在）
         - zservices/validation/validation/validation_service_factory.py：已移除（旧路径薄委托）。验证：容器内 grep -R "zservices/validation/validation/validation_service_factory.py" -n . + 运行“质量闸门（全绿）”。
 
+- D0-5：周度证据积累进度（facts-only，Web 可读）
+  - 目标：显式展示“离 min_weeks 还差多少周”，避免误以为重跑同一 window_end 就能积累证据。
+  - 产物 SSOT：`runtime_data/weekly_evidence_progress_last.json`（+ history）。
+  - 生成位置：由调度器 `TRADING_PLAN_OFFLINE_EVAL` 在生成/跳过离线评估后派生（不阻塞生产链路）。
+  - Web 展示：系统总览页展示 unique_window_ends / weeks_remaining / min_weeks_target。
+
 - D1（把执行语义固化为“可测试的真实规则”，减少假收益）
   - D1-1：为 `PaperTradingVenue` 补齐关键规则单测（把规则变成不可回归的契约）
     - 必测：一手规则（买入100股倍数）、T+1 卖出限制、涨跌停价校验（依赖 prev_close）、费用/滑点模型分支（Constant vs Realistic/VolumeBased）。

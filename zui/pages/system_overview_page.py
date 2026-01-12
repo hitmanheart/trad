@@ -624,7 +624,32 @@ class SystemOverviewPage(ZBasePage):
                 st.metric("ok_count", str(ok_cnt) if ok_cnt is not None else "N/A")
             with rr4:
                 st.metric("missing_files", str(miss) if miss is not None else "N/A")
-            st.caption(f"SSOT: `{cov_path.as_posix()}`")
+        st.caption(f"SSOT: `{cov_path.as_posix()}`")
+
+        st.subheader("📅 周度证据积累进度（只读事实）")
+        st.caption(
+            "说明：基于 trading_plan_offline_eval_history 汇总 unique window_end 计数；"
+            "用于判断 profitability_gate 距离 min_weeks 还差多少周。"
+        )
+        prog_path = Path("runtime_data") / "weekly_evidence_progress_last.json"
+        prog = _try_read_json_dict(prog_path) or {}
+        if not prog:
+            st.info(f"暂无周度证据进度：{prog_path.as_posix()}")
+        else:
+            summ_p = prog.get("summary") if isinstance(prog.get("summary"), dict) else {}
+            target = (prog.get("inputs") if isinstance(prog.get("inputs"), dict) else {}).get("min_weeks_target")
+            p1, p2, p3 = st.columns(3)
+            with p1:
+                st.metric("unique_window_ends", str(summ_p.get("unique_window_ends") or "N/A"))
+            with p2:
+                st.metric("weeks_remaining", str(summ_p.get("weeks_remaining") or "N/A"))
+            with p3:
+                st.metric("min_weeks_target", str(target) if target is not None else "N/A")
+            st.caption(
+                f"latest_window_end={summ_p.get('latest_window_end')}, "
+                f"oldest_window_end={summ_p.get('oldest_window_end')}"
+            )
+            st.caption(f"SSOT: `{prog_path.as_posix()}`")
 
         st.subheader("🕵️ 隐形主线扫描摘要（只读事实）")
         st.caption(

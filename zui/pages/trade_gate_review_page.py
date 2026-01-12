@@ -18,9 +18,6 @@ from typing import Any
 
 import streamlit as st
 
-from zservices.trading.trade_gate_offline_compare_service import (
-    generate_trade_gate_offline_compare_report,
-)
 from zui.base import ZBasePage
 from zui.services.manual_review_data_service import TRADE_GATE_OFFLINE_COMPARE_LAST, acknowledge
 
@@ -81,29 +78,12 @@ class TradeGateReviewPage(ZBasePage):
             "不在此处自动切换 gate_version_id/不自动启用 enforce。"
         )
 
-        st.subheader("操作")
-        col_a, col_b, col_c = st.columns([2, 2, 3])
-        with col_a:
-            window_mode = st.selectbox(
-                "证据窗口模式",
-                options=["上一个自然月(完整月)", "最近N个交易日(滚动)"],
-                index=0,
-            )
-        with col_b:
-            window_days = st.number_input("N(仅滚动模式生效)", min_value=1, max_value=365, value=45, step=1)
-        with col_c:
-            if st.button("生成/刷新离线对照报告", type="secondary", use_container_width=True):
-                try:
-                    mode = "calendar_month_last_full" if window_mode.startswith("上一个自然月") else "trading_days"
-                    generate_trade_gate_offline_compare_report(
-                        window_days=int(window_days),
-                        window_mode=mode,
-                        write=True,
-                    )
-                    st.success("已生成离线对照报告(写入 runtime_data)。")
-                    st.rerun()
-                except Exception as exc:
-                    st.error(f"生成失败: {exc}")
+        st.subheader("生成方式（只读）")
+        st.info(
+            "离线对照报告由调度器生成并写入 runtime_data；本页不提供“生成/刷新”按钮，"
+            "以避免 UI 写入造成隐形主线。"
+        )
+        st.caption(f"SSOT: `{TRADE_GATE_OFFLINE_COMPARE_LAST.as_posix()}`")
 
         if st.button("返回人工审核中心", use_container_width=True):
             st.session_state.current_page = "manual_review"

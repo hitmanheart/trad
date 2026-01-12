@@ -622,6 +622,26 @@ class DataUpdateSchedulerTrainingMixin:
                     "last_offline_eval_window_end": precheck.get("last_offline_eval_window_end"),
                     "force_rerun": force_rerun,
                 }
+                # Still update progress SSOT for Web visibility.
+                try:
+                    from zservices.preflight.weekly_evidence_progress_service import (
+                        OUT_LAST as PROGRESS_LAST,
+                        generate_weekly_evidence_progress_report,
+                    )
+
+                    progress = generate_weekly_evidence_progress_report(write=True)
+                    summ_p = progress.get("summary") if isinstance(progress.get("summary"), dict) else {}
+                    task.metadata["weekly_evidence_progress"] = {
+                        "generated": True,
+                        "output_path": str(PROGRESS_LAST).replace("\\", "/"),
+                        "unique_window_ends": int(summ_p.get("unique_window_ends", 0) or 0),
+                        "weeks_remaining": int(summ_p.get("weeks_remaining", 0) or 0),
+                    }
+                except Exception as exc:  # pragma: no cover
+                    task.metadata["weekly_evidence_progress"] = {
+                        "generated": False,
+                        "error": str(exc),
+                    }
                 logger.info(
                     "[%s] TradingPlan 离线评估证据跳过（无新 window_end）: latest=%s last=%s",
                     trace_id,
@@ -744,6 +764,28 @@ class DataUpdateSchedulerTrainingMixin:
                 }
             except Exception as exc:  # pragma: no cover - 证据增强兜底
                 task.metadata["promotion_evidence"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
+
+            # 周度证据进度（facts-only）：用于 Web 展示“距离 min_weeks 还差多少周”
+            # 不阻塞生产链路。
+            try:
+                from zservices.preflight.weekly_evidence_progress_service import (
+                    OUT_LAST as PROGRESS_LAST,
+                    generate_weekly_evidence_progress_report,
+                )
+
+                progress = generate_weekly_evidence_progress_report(write=True)
+                summ_p = progress.get("summary") if isinstance(progress.get("summary"), dict) else {}
+                task.metadata["weekly_evidence_progress"] = {
+                    "generated": True,
+                    "output_path": str(PROGRESS_LAST).replace("\\", "/"),
+                    "unique_window_ends": int(summ_p.get("unique_window_ends", 0) or 0),
+                    "weeks_remaining": int(summ_p.get("weeks_remaining", 0) or 0),
+                }
+            except Exception as exc:  # pragma: no cover
+                task.metadata["weekly_evidence_progress"] = {
                     "generated": False,
                     "error": str(exc),
                 }

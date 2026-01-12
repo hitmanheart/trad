@@ -3,7 +3,7 @@
 文件名: stock_selection_moe_weekly_compare_page.py
 主要功能/职责:
 - “MoE shadow 周对照”详情页：展示 SL vs MoE 的自然周对照结果（信号层10交易日 + 组合层周调仓B）。
-- 仅展示可追溯的真实落盘事实（runtime_data/*.json）；需要时提供“一键生成/刷新报告”的入口。
+- 仅展示可追溯的真实落盘事实（runtime_data/*.json）；不在 Web/UI 中触发重算/下载/写入 SSOT，避免隐形主线。
 """
 
 from __future__ import annotations
@@ -36,59 +36,17 @@ class StockSelectionMoEWeeklyComparePage(ZBasePage):
         pass
 
     def render_content(self) -> None:
-        st.caption("说明：本页只读展示与生成对照报告；不会自动切换生产选股配置。")
+        st.caption("说明：本页只读展示周对照报告；不会自动切换生产选股配置。")
 
         st.markdown("### 监督学习 baseline（可选）")
         st.caption("用途：为选股提供一个可落地的监督学习 baseline；不引入 NEWS/POLICY。")
         _render_supervised_status()
 
-        col1, col2 = st.columns([2, 3])
-        with col1:
-            months = st.number_input("窗口(月)", min_value=1, max_value=36, value=12, step=1)
-            horizon = st.number_input("信号层持有期(交易日)", min_value=1, max_value=60, value=10, step=1)
-            st.caption("组合层：周调仓(B)，RealDailyBacktestEngine(T+1 open) 分周复利。")
-        with col2:
-            trader_types = st.multiselect(
-                "交易员类型",
-                options=["stable", "trend", "opportunistic", "explorer"],
-                default=["stable", "trend", "opportunistic"],
-            )
-            deep_only_stable = st.checkbox("深度回测仅评估 stable（推荐：节省时间）", value=True)
-            recompute = st.checkbox(
-                "离线重算选股（可能耗时/可能触发数据下载；默认优先复用 runtime_data 历史事实）",
-                value=False,
-            )
-
-        if st.button("生成/刷新周对照报告", type="primary"):
-            with st.spinner("生成中（可能较慢，取决于本地数据完整性）..."):
-                try:
-                    from zservices.trading.stock_selection_moe_weekly_compare_service import (
-                        ComparePolicy,
-                        generate_stock_selection_moe_weekly_compare_report,
-                    )
-
-                    pol = ComparePolicy(
-                        months=int(months),
-                        signal_horizon_trading_days=int(horizon),
-                        deep_backtest_trader_types=("stable",) if bool(deep_only_stable) else tuple(trader_types),
-                    )
-                    generate_stock_selection_moe_weekly_compare_report(
-                        policy=pol,
-                        trader_types=list(trader_types),
-                        write=True,
-                        recompute=bool(recompute),
-                        trace_id="web_ui",
-                    )
-                    st.success("报告已生成/更新。")
-                except Exception as exc:  # noqa: BLE001
-                    logger.error("生成周对照报告失败: %s", exc, exc_info=True)
-                    st.error(f"生成失败：{exc!s}")
-
         st.divider()
 
         report = _load_report()
         if report is None:
-            st.info("暂无报告：请点击“生成/刷新周对照报告”。")
+            st.info("暂无报告：SSOT 尚未生成（本页不提供“生成/刷新”按钮，以避免 UI 写入造成隐形主线）。")
             return
 
         _render_report(report)
