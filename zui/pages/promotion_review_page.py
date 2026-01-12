@@ -16,7 +16,7 @@ from typing import Any
 
 import streamlit as st
 
-from zservices.trading.promotion_evidence_service import OUT_LAST, generate_promotion_evidence_report
+from zservices.trading.promotion_evidence_service import OUT_LAST
 from zui.base import ZBasePage
 from zui.services.manual_review_data_service import acknowledge
 
@@ -52,19 +52,9 @@ class PromotionReviewPage(ZBasePage):
         )
 
         st.subheader("操作")
-        c1, c2 = st.columns([2, 2])
-        with c1:
-            if st.button("生成/刷新晋升证据", type="secondary", use_container_width=True):
-                try:
-                    generate_promotion_evidence_report(write=True)
-                    st.success("已生成晋升证据（写入 runtime_data）。")
-                    st.rerun()
-                except Exception as exc:
-                    st.error(f"生成失败: {exc}")
-        with c2:
-            if st.button("返回人工审核中心", use_container_width=True):
-                st.session_state.current_page = "manual_review"
-                st.rerun()
+        if st.button("返回人工审核中心", use_container_width=True):
+            st.session_state.current_page = "manual_review"
+            st.rerun()
 
         payload = _read_json(Path(OUT_LAST))
         if payload is None:
@@ -88,6 +78,20 @@ class PromotionReviewPage(ZBasePage):
 
         if rec.get("reason"):
             st.write(f"reason: `{rec.get('reason')}`")
+
+        inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+        pg = inputs.get("profitability_gate") if isinstance(inputs.get("profitability_gate"), dict) else {}
+        if pg:
+            st.caption(
+                "profitability_gate（只读阈值快照）: "
+                f"min_weeks={pg.get('min_weeks')}, horizons={pg.get('horizons')}, epsilon_ret={pg.get('epsilon_ret')}"
+            )
+        if "trader_evidence_complete" in inputs:
+            missing = inputs.get("trader_evidence_missing_traders")
+            st.caption(
+                "trader_evidence（只读完整性）: "
+                f"complete={inputs.get('trader_evidence_complete')}, missing={missing}"
+            )
 
         st.subheader("证据正文(只读)")
         st.json(payload)

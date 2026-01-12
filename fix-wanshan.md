@@ -40,6 +40,11 @@
     - Web 审核确认：
       - runtime_data/manual_review_ack.json（KV 快照）
       - runtime_data/promotion_ack_history.jsonl（append-only）
+  - 预检与反脑裂（facts-only）
+    - 本地数据覆盖率预检：
+      - runtime_data/local_data_coverage_last.json（+ history）
+    - 隐形主线扫描：
+      - runtime_data/invisible_mainline_scan_last.json（+ history）
 
 - Anti-Split（反脑裂）调研（证明复用现有能力，不另起炉灶）
   - 检索关键词（<=10）
@@ -100,14 +105,25 @@
     - 验收：任何新窗口仅凭本文即可准确定位执行语义与口径来源，不再出现“旧路径/旧引擎”指引。
   - D0-2：把“赚钱”的验收门槛写成可执行规则（防止只在单周/单窗口自嗨）
     - 建议：连续 N 周（建议 N>=4），至少 2 个 horizon（建议 20/60）上，净成本后 candidate 不显著劣于 equal_weight；否则暂停扩展改动先排查数据/成本/执行语义。
+    - 参数解释（与代码/证据一致）：
+      - min_weeks：最近多少个周度离线评估历史报告作为窗口（越大越稳健，越小越敏感）。
+      - horizons：对照的评估窗口长度（交易日数；例如 20/60），避免只在短窗有效。
+      - epsilon_ret：容忍带；允许 candidate 相对 equal_weight 的轻微劣化仍视为可接受（用于对抗噪声/成本估计误差）。
     - 实现：晋升证据派生时计算 profitability_gate（facts-only），并在 gate FAIL 时把 recommendation 降级为 propose_pause_and_investigate（仅建议，不自动切换）。
     - 字段位置：`runtime_data/promotion_evidence_last.json` 的 `profitability_gate` + `recommendation.profitability_gate_status`。
-    - 触发：先生成离线评估（`runtime_data/trading_plan_offline_eval_last.json` + history），再生成 promotion evidence（由调度器周度任务派生；或在 Web 的“晋升证据审核详情页”点击“生成/刷新晋升证据”）。
+    - 触发：先生成离线评估（`runtime_data/trading_plan_offline_eval_last.json` + history），再由调度器周度证据任务派生 promotion evidence（Web 只读展示 + ack）。
     - 验收：门槛以离线评估 SSOT 报告字段为准（通过 gate 派生汇总，可回放、可复核）；测试：`pytest -q tests/unit/zservices/test_promotion_evidence_service.py`。
   - D0-3：废弃脚本/迁移 shim 审查（避免生产链路暗依赖脚本）
     - 调研范围：`scripts/*`、`zservices/*` 中标注 migration shim/legacy 的模块（例如 `scripts/ai/generate_trading_plan_from_trader.py`、`zservices/*` shim）。
     - 输出：列出“仍被生产链路引用”的 shim 清单、替代 canonical、移除窗口、验证命令。
     - 验收：生产链路只依赖 canonical 入口（`zservices/trading/*`、scheduler），脚本只作为 CLI/shim 且可被逐步移除。
+
+  - D0-4：本地数据覆盖率/缺失率预检（facts-only，防止“回测结果来自数据缺口”）
+    - 目标：在每次周度离线评估窗口上，预检本地 `stock_daily` 覆盖情况（文件存在/关键列存在/日期范围覆盖）。
+    - 产物 SSOT：`runtime_data/local_data_coverage_last.json`（+ history）。
+    - 生成位置：由调度器 `TRADING_PLAN_OFFLINE_EVAL` 任务在生成离线评估后派生（不触发任何下载）。
+    - Web 展示：系统总览页显示覆盖率摘要，用于判断“收益波动是否可能是数据缺失导致”。
+    - 验收：覆盖率 ok=False 时，默认暂停扩大策略改动，先修复数据口径/覆盖。
 
     - 已调研命中（as-of 2026-01-12）
       - 允许的迁移 shim（文档/兼容面；生产主链路不得依赖 scripts）
@@ -146,6 +162,18 @@
     - 字段位置：`results.*.candidate.execution_diagnostics`（trade_count/idle_days/signals_last_day.top3_weight_sum 等）。
     - 验收：新增字段为诊断/证据，不改变默认交易行为。
 
+  - D2-3：Trader 输出契约硬化（证据更全，避免“隐形主线”）
+    - 目标：每个 Trader 的输出除 signals 外，必须同步输出 facts-only 的 `trader_evidence`（输入快照路径/版本/关键理由码/候选池统计/过滤原因统计）。
+    - 约束：证据只允许引用 SSOT 路径，不允许在 Trader 内部“兜底下载/触网取数”。
+    - 实现：trading_plan_*.json 增加 trader_evidence（facts-only）；离线评估把 window_end 的 evidence 摘要写入 inputs.trader_evidence_*；晋升证据在 evidence 缺失时把 recommendation 降级为 propose_pause_and_investigate。
+    - 验收：离线评估 SSOT 与晋升证据 SSOT 能显示每个 Trader 的 evidence 摘要；缺失 evidence 的 Trader 不允许进入晋升评估（仅影响“晋升建议”，不改变交易行为）。
+  - D2-4：隐形主线扫描（反脑裂）
+    - 目标：对 `scripts/*`、`news/*`、`strategies/*`、`zservices/*` 中任何“绕开 scheduler→trading_plan_generation_service 的路径”做显式扫描与隔离；禁止出现第二条“隐形选股/决策主线”。
+    - 方式：新增只读扫描报告（facts-only）列出可疑入口/引用链；先告警再清理。
+    - 产物 SSOT：runtime_data/invisible_mainline_scan_last.json（+ history）。
+    - 生成位置：由调度器 TRADING_PLAN_OFFLINE_EVAL 任务在生成离线评估后派生（不阻塞生产链路）。
+    - 验收：扫描报告为 ok（或可疑入口均为已登记 shim/替代路径），且 import-linter 分层不被绕过。
+
 - D3（发布级晋升/enforce + 清理；避免长期技术债）
   - D3-1：晋升门槛与发布级切换 Runbook
     - 输入：promotion_evidence + 人工 ack（仅记录）
@@ -170,4 +198,5 @@
     - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
   - 证据链路（Web-only；SSOT 自动落盘，UI 只读展示 + ack）
     - 默认方式：由调度器按周度/治理任务生成 `runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/trade_gate_offline_compare_last.json`、`runtime_data/promotion_evidence_last.json`。
-    - Web 查看：打开人工审核中心/系统总览页，查看 promotion evidence 与 profitability_gate；必要时可在“晋升证据审核详情页”点击“生成/刷新晋升证据”（仅 facts-only 写入，不做自动切换/不 enforce）。
+    - Web 查看：打开人工审核中心/系统总览页，查看 promotion evidence / profitability_gate / trader_evidence 完整性 / 预检摘要。
+    - 说明：已移除“生成/刷新晋升证据”按钮，避免 UI 写入造成隐形主线；证据默认由周度任务派生生成。

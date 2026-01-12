@@ -529,10 +529,73 @@ class SystemOverviewPage(ZBasePage):
             with cc4:
                 st.metric("governed样本(trader数)", str(traders2) if traders2 is not None else "N/A")
 
+            # profitability_gate 阈值快照（只读）
+            inputs2 = pe.get("inputs") if isinstance(pe.get("inputs"), dict) else {}
+            pg2 = (inputs2.get("profitability_gate") if isinstance(inputs2.get("profitability_gate"), dict) else {}) or {}
+            if pg2:
+                st.caption(
+                    "profitability_gate（只读阈值快照）: "
+                    f"min_weeks={pg2.get('min_weeks')}, horizons={pg2.get('horizons')}, epsilon_ret={pg2.get('epsilon_ret')}"
+                )
+            if "trader_evidence_complete" in inputs2:
+                st.caption(
+                    "trader_evidence（只读完整性）: "
+                    f"complete={inputs2.get('trader_evidence_complete')}, missing={inputs2.get('trader_evidence_missing_traders')}"
+                )
+
             if st.button("打开晋升证据审核页", use_container_width=True):
                 st.session_state.current_page = "promotion_review"
                 st.rerun()
             st.caption(f"SSOT: `{pe_path.as_posix()}`")
+
+        st.subheader("🧪 本地数据覆盖率预检摘要（只读事实）")
+        st.caption(
+            "说明：仅基于 trad_data/unified 下的本地落盘文件做覆盖率预检（facts-only），不触发下载；用于判断回测/评估结果是否可能受数据缺失影响。"
+        )
+        cov_path = Path("runtime_data") / "local_data_coverage_last.json"
+        cov = _try_read_json_dict(cov_path) or {}
+        if not cov:
+            st.info(f"暂无覆盖率预检：{cov_path.as_posix()}")
+        else:
+            sd = cov.get("stock_daily") if isinstance(cov.get("stock_daily"), dict) else {}
+            stats = sd.get("stats") if isinstance(sd.get("stats"), dict) else {}
+            ok_flag = bool(sd.get("ok")) if sd else False
+            checked = stats.get("checked")
+            ok_cnt = stats.get("ok")
+            miss = stats.get("missing_files")
+            rr1, rr2, rr3, rr4 = st.columns(4)
+            with rr1:
+                st.metric("ok", "yes" if ok_flag else "no")
+            with rr2:
+                st.metric("checked", str(checked) if checked is not None else "N/A")
+            with rr3:
+                st.metric("ok_count", str(ok_cnt) if ok_cnt is not None else "N/A")
+            with rr4:
+                st.metric("missing_files", str(miss) if miss is not None else "N/A")
+            st.caption(f"SSOT: `{cov_path.as_posix()}`")
+
+        st.subheader("🕵️ 隐形主线扫描摘要（只读事实）")
+        st.caption(
+            "说明：只读扫描代码库中可能绕开 scheduler→trading_plan_generation_service 的调用点；"
+            "用于反脑裂与治理告警，不改变交易行为。"
+        )
+        scan_path = Path("runtime_data") / "invisible_mainline_scan_last.json"
+        scan = _try_read_json_dict(scan_path) or {}
+        if not scan:
+            st.info(f"暂无隐形主线扫描：{scan_path.as_posix()}")
+        else:
+            summ = scan.get("summary") if isinstance(scan.get("summary"), dict) else {}
+            status = str(scan.get("status") or "N/A")
+            suspicious = summ.get("suspicious_findings")
+            total = summ.get("total_findings")
+            s1, s2, s3 = st.columns(3)
+            with s1:
+                st.metric("status", status)
+            with s2:
+                st.metric("suspicious", str(suspicious) if suspicious is not None else "N/A")
+            with s3:
+                st.metric("total_findings", str(total) if total is not None else "N/A")
+            st.caption(f"SSOT: `{scan_path.as_posix()}`")
 
         st.subheader("🔧 后台服务汇总")
         st.write(f"运行中：{running}｜停止：{stopped}｜异常：{error}｜总数：{len(services)}")

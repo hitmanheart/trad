@@ -604,6 +604,59 @@ class DataUpdateSchedulerTrainingMixin:
                 write=True,
             )
 
+            # 本地数据覆盖率预检（facts-only，不触发下载）：用于识别“回测结果不稳定
+            # 是否来自数据缺失/口径问题”。不阻塞生产链路。
+            try:
+                from zservices.preflight.local_data_coverage_service import (
+                    OUT_LAST as COVERAGE_LAST,
+                    generate_local_stock_daily_coverage_report,
+                )
+
+                window_end = str(report.get("window_end") or "").strip()
+                max_h = max(horizons) if horizons else 60
+                cov = generate_local_stock_daily_coverage_report(
+                    end_date=window_end,
+                    lookback_trading_days=int(max_h),
+                    sample_limit=int(task.metadata.get("coverage_sample_limit", 200) or 200),
+                    write=True,
+                )
+                stock_daily = cov.get("stock_daily") if isinstance(cov.get("stock_daily"), dict) else {}
+                inputs = cov.get("inputs") if isinstance(cov.get("inputs"), dict) else {}
+                task.metadata["local_data_coverage"] = {
+                    "generated": True,
+                    "output_path": str(COVERAGE_LAST).replace("\\", "/"),
+                    "ok": bool(stock_daily.get("ok")),
+                    "end_date": str(inputs.get("end_date") or window_end),
+                }
+            except Exception as exc:  # pragma: no cover - 证据增强兜底
+                task.metadata["local_data_coverage"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
+
+            # 隐形主线扫描（facts-only）：用于反脑裂，识别是否存在绕开
+            # scheduler→trading_plan_generation_service 的第二条主线入口。
+            # 不阻塞生产链路。
+            try:
+                from zservices.preflight.invisible_mainline_scan_service import (
+                    OUT_LAST as INVISIBLE_SCAN_LAST,
+                    generate_invisible_mainline_scan_report,
+                )
+
+                scan = generate_invisible_mainline_scan_report(write=True)
+                summary = scan.get("summary") if isinstance(scan.get("summary"), dict) else {}
+                task.metadata["invisible_mainline_scan"] = {
+                    "generated": True,
+                    "output_path": str(INVISIBLE_SCAN_LAST).replace("\\", "/"),
+                    "status": str(scan.get("status") or ""),
+                    "suspicious_findings": int(summary.get("suspicious_findings", 0) or 0),
+                }
+            except Exception as exc:  # pragma: no cover - 证据增强兜底
+                task.metadata["invisible_mainline_scan"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
+
             evo_diag = self._try_record_offline_eval_to_evolution_monitor(
                 trace_id=trace_id,
                 offline_eval_last_path=OUT_LAST,

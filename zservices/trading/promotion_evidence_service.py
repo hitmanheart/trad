@@ -262,6 +262,23 @@ def generate_promotion_evidence_report(
     window_end = str(report.get("window_end") or "").strip() or None
     run_id = str(report.get("run_id") or "").strip() or None
 
+    # Trader evidence completeness (facts-only): used to prevent promote decisions
+    # based on metrics that cannot be replayed/audited.
+    report_inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    trader_evidence_complete: bool | None = None
+    if isinstance(report_inputs, dict) and "trader_evidence_complete" in report_inputs:
+        trader_evidence_complete = bool(report_inputs.get("trader_evidence_complete"))
+    trader_evidence_missing = (
+        list(report_inputs.get("trader_evidence_missing_traders") or [])
+        if isinstance(report_inputs, dict) and isinstance(report_inputs.get("trader_evidence_missing_traders"), list)
+        else []
+    )
+    trader_evidence_window_end = (
+        dict(report_inputs.get("trader_evidence_window_end") or {})
+        if isinstance(report_inputs, dict) and isinstance(report_inputs.get("trader_evidence_window_end"), dict)
+        else {}
+    )
+
     rows: list[TraderCompareRow] = []
     trader_types = ["stable", "trend", "opportunistic", "explorer"]
     for tt in trader_types:
@@ -381,6 +398,14 @@ def generate_promotion_evidence_report(
         recommendation["status"] = "pending_review"
         recommendation["decision"] = "propose_pause_and_investigate"
         recommendation["reason"] = "profitability_gate_failed"
+
+    # Apply trader evidence completeness override (more conservative): missing evidence means
+    # offline metrics are not auditable/replayable.
+    if trader_evidence_complete is False:
+        recommendation["status"] = "pending_review"
+        recommendation["decision"] = "propose_pause_and_investigate"
+        recommendation["reason"] = "missing_trader_evidence"
+        recommendation["missing_trader_evidence"] = list(trader_evidence_missing)
     recommendation["profitability_gate_status"] = str(
         profitability_gate.get("status") if isinstance(profitability_gate, dict) else "unknown"
     )
@@ -409,6 +434,13 @@ def generate_promotion_evidence_report(
         "rows": [r.__dict__ for r in rows],
         "recommendation": recommendation,
     }
+
+    if trader_evidence_complete is not None:
+        out_inputs = out.get("inputs") if isinstance(out.get("inputs"), dict) else None
+        if isinstance(out_inputs, dict):
+            out_inputs["trader_evidence_complete"] = bool(trader_evidence_complete)
+            out_inputs["trader_evidence_missing_traders"] = list(trader_evidence_missing)
+            out_inputs["trader_evidence_window_end"] = trader_evidence_window_end
 
     if write:
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)

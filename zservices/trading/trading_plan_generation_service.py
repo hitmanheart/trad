@@ -228,6 +228,98 @@ def _build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _build_trader_evidence_snapshot(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    plan_inputs: dict[str, Any] | None,
+    diagnostics: dict[str, Any] | None,
+    signals_list: list[dict[str, Any]],
+    trading_plan: dict[str, Any] | None,
+    governance: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build per-trader evidence snapshot (facts-only; stable contract).
+
+    Notes:
+    - This snapshot is designed for offline evaluation/promotion evidence to consume,
+      without understanding internal diagnostics schema.
+    - It MUST NOT change trading behavior.
+    """
+
+    def _pick_keys(d: dict[str, Any], keys: list[str]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k in keys:
+            if k in d:
+                out[k] = d.get(k)
+        return out
+
+    # Resolve plan_inputs payload for this trader.
+    payload: dict[str, Any] | None = None
+    if isinstance(plan_inputs, dict):
+        raw = plan_inputs.get(str(trader_type)) or plan_inputs.get("default")
+        if isinstance(raw, dict):
+            payload = raw
+
+    snapshot_path: str = ""
+    try:
+        snapshot_path = _extract_stock_selection_snapshot_path(payload or {})
+    except Exception:
+        snapshot_path = ""
+
+    candidate_pool = payload.get("candidate_pool") if isinstance(payload, dict) else None
+    cp = candidate_pool if isinstance(candidate_pool, dict) else {}
+    ss_paths = cp.get("stock_selection_snapshot_paths")
+    has_snapshot_paths = bool(isinstance(ss_paths, dict) and ss_paths)
+    candidate_count = cp.get("count")
+
+    diag = diagnostics if isinstance(diagnostics, dict) else {}
+    trader_diag = diag.get("trader") if isinstance(diag.get("trader"), dict) else {}
+    dm_diag = diag.get("data_manager") if isinstance(diag.get("data_manager"), dict) else {}
+
+    reason = str(trader_diag.get("reason") or diag.get("reason") or "")
+    plan_sum = _build_plan_summary(trading_plan)
+
+    gov: dict[str, Any] = {}
+    if isinstance(governance, dict) and governance:
+        gov = _pick_keys(dict(governance), ["cap_factor", "market_env_cap_factor", "sources"])
+
+    return {
+        "facts_only": True,
+        "version": "v1",
+        "as_of_date": str(as_of_date),
+        "trader_type": str(trader_type),
+        "stock_selection_snapshot_path": snapshot_path or None,
+        "candidate_pool": {
+            "count": candidate_count,
+            "has_snapshot_paths": bool(has_snapshot_paths),
+        },
+        "signals": {"count": int(len(signals_list))},
+        "plan_summary": dict(plan_sum),
+        "diagnostics": {
+            "reason": reason,
+            "trader": _pick_keys(
+                dict(trader_diag),
+                [
+                    "reason",
+                    "trader_type",
+                    "candidate_count",
+                    "eval_candidate_count",
+                    "data_loaded",
+                    "data_missing",
+                    "chosen_count",
+                    "start_date",
+                    "end_date",
+                ],
+            )
+            if isinstance(trader_diag, dict)
+            else {},
+            "data_manager": _pick_keys(dict(dm_diag), ["reason"]) if isinstance(dm_diag, dict) else {},
+        },
+        "governance": gov,
+        "source": "zservices.trading.trading_plan_generation_service",
+    }
+
+
 def _build_trade_gate_fact(
     *,
     as_of_date: str,
@@ -2422,6 +2514,16 @@ def generate_trading_plan_for_date(
             "trading_plan": trading_plan,
             # Evidence: persist replayable signals used to generate orders (does not change execution).
             "signals": signals_list,
+            # Evidence: stable per-trader snapshot (facts-only).
+            "trader_evidence": _build_trader_evidence_snapshot(
+                as_of_date=str(as_of_date),
+                trader_type=str(tr_type) if tr_type else "default",
+                plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
+                diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+                signals_list=list(signals_list),
+                trading_plan=trading_plan if isinstance(trading_plan, dict) else None,
+                governance=governance if isinstance(governance, dict) else None,
+            ),
             # Facts-only gate decision; does not change execution behavior.
             "trade_gate": trade_gate,
             "diagnostics": plan_diagnostics,
@@ -2549,6 +2651,15 @@ def generate_trading_plan_for_date(
                 },
                 "trading_plan": gov_plan,
                 "signals": gov_signals_list,
+                "trader_evidence": _build_trader_evidence_snapshot(
+                    as_of_date=str(as_of_date),
+                    trader_type=str(tr_type) if tr_type else "default",
+                    plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
+                    diagnostics=gov_plan_diagnostics if isinstance(gov_plan_diagnostics, dict) else None,
+                    signals_list=list(gov_signals_list),
+                    trading_plan=gov_plan if isinstance(gov_plan, dict) else None,
+                    governance=governance if isinstance(governance, dict) else None,
+                ),
                 "trade_gate": _build_trade_gate_fact(
                     as_of_date=str(as_of_date),
                     trader_type=str(tr_type) if tr_type else "default",

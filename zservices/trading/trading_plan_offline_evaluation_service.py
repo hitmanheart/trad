@@ -290,6 +290,31 @@ def _extract_signals_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _extract_trader_evidence(plan_payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Extract stable per-trader evidence snapshot from a plan payload (facts-only)."""
+    te = plan_payload.get("trader_evidence")
+    if isinstance(te, dict) and te:
+        return dict(te)
+
+    # Backward compatible fallback (best-effort): evidence might be embedded in diagnostics.
+    diag = plan_payload.get("diagnostics")
+    if isinstance(diag, dict) and diag:
+        out: dict[str, Any] = {"facts_only": True, "version": "fallback_v0"}
+        pm = plan_payload.get("plan_metadata")
+        if isinstance(pm, dict):
+            out["as_of_date"] = str(pm.get("as_of_date") or "")
+            out["trader_type"] = str(pm.get("trader_type") or "")
+        trader_diag = diag.get("trader")
+        if isinstance(trader_diag, dict) and trader_diag:
+            out["diagnostics"] = {"trader": dict(trader_diag)}
+        reason = str((trader_diag or {}).get("reason") or diag.get("reason") or "")
+        if reason:
+            out["reason"] = reason
+        return out if out else None
+
+    return None
+
+
 def _signals_to_engine_format(signals_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for row in signals_list:
@@ -470,6 +495,31 @@ def generate_trading_plan_offline_evaluation_report(
         },
         "results": {},
     }
+
+    # Trader evidence snapshot (facts-only): record window_end day's per-trader evidence
+    # for governance and to prevent "invisible mainline" drift. Missing evidence is a
+    # strong signal that offline metrics may not be replayable.
+    missing_evidence: list[str] = []
+    ev_by_trader: dict[str, Any] = {}
+    for tr in trader_types_norm:
+        try:
+            p = _plan_path_for(plan_root=plan_root_path, as_of=window_end_day, trader_type=str(tr))
+            payload = _try_read_json_dict(p)
+            if payload is None:
+                missing_evidence.append(str(tr))
+                continue
+            ev = _extract_trader_evidence(payload)
+            if not isinstance(ev, dict) or not ev:
+                missing_evidence.append(str(tr))
+                continue
+            ev_by_trader[str(tr)] = ev
+        except Exception:
+            missing_evidence.append(str(tr))
+
+    if isinstance(out.get("inputs"), dict):
+        out["inputs"]["trader_evidence_window_end"] = ev_by_trader
+        out["inputs"]["trader_evidence_missing_traders"] = missing_evidence
+        out["inputs"]["trader_evidence_complete"] = bool(not missing_evidence)
 
     # calendar: use trading day calendar to avoid holiday drift; fallback to directory days.
     trading_days: list[str] = []
