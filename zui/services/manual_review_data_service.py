@@ -34,6 +34,7 @@ PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 
 # ---- 审核确认（避免忘记人工介入） ----
 MANUAL_REVIEW_ACK_PATH = RUNTIME_DIR / "manual_review_ack.json"
+PROMOTION_ACK_HISTORY_JSONL = RUNTIME_DIR / "promotion_ack_history.jsonl"
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,12 @@ class ManualReviewItem:
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _append_jsonl(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(payload, ensure_ascii=False) + "\n")
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -98,11 +105,26 @@ def acknowledge(*, item_id: str, note: str | None = None) -> bool:
         if not isinstance(ack, dict):
             payload["ack"] = {}
             ack = payload["ack"]
-        ack[str(item_id)] = {"ack_at": _utc_now_iso(), "note": str(note or "")}
+        ack_at = _utc_now_iso()
+        ack[str(item_id)] = {"ack_at": ack_at, "note": str(note or "")}
         MANUAL_REVIEW_ACK_PATH.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        # Evidence-only: promotion ack history is an append-only SSOT for replay/audit.
+        # It MUST NOT trigger any automatic switching/promotion.
+        try:
+            if str(item_id).startswith("promotion_evidence:"):
+                _append_jsonl(
+                    PROMOTION_ACK_HISTORY_JSONL,
+                    {
+                        "item_id": str(item_id),
+                        "acked_at": ack_at,
+                        "note": str(note or ""),
+                    },
+                )
+        except Exception:
+            pass
         return True
     except Exception:
         return False

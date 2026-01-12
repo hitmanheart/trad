@@ -81,47 +81,15 @@ class SystemIntrospector:
             }
 
         except Exception as e:
-            # 如果注册中心不可用，回退到硬编码方式
-            logger.warning(f"无法从AI角色注册中心获取角色信息，使用默认配置: {e}")
+            # 约束：内省/工具类接口不得返回演示/硬编码的“看起来合理”的数据，避免误导。
+            logger.warning(f"无法从AI角色注册中心获取角色信息: {e}")
             return {
-                "ai_roles": [
-                    {
-                        "name": "StableTrader",
-                        "type": "trader",
-                        "description": "稳健型交易者，注重风险控制和长期稳定收益",
-                        "features": ["基本面分析", "技术面分析", "新闻情感分析"],
-                        "status": "active",
-                    },
-                    {
-                        "name": "TrendTrader",
-                        "type": "trader",
-                        "description": "趋势跟踪交易者，捕捉市场趋势",
-                        "features": ["趋势识别", "动量分析", "技术指标"],
-                        "status": "active",
-                    },
-                    {
-                        "name": "OpportunisticTrader",
-                        "type": "trader",
-                        "description": "机会主义交易者，捕捉短期机会",
-                        "features": ["资金流向分析", "市场异常检测", "快速决策"],
-                        "status": "active",
-                    },
-                    {
-                        "name": "ExplorerTrader",
-                        "type": "trader",
-                        "description": "探索型交易者，发现新策略",
-                        "features": ["策略探索", "参数优化", "自适应学习"],
-                        "status": "active",
-                    },
-                ],
-                "system_components": [
-                    {"name": "MarketEnvJudge", "description": "市场环境判断"},
-                    {"name": "RiskManager", "description": "风险管理"},
-                    {"name": "TrainingManager", "description": "训练管理"},
-                ],
-                "total_count": 4,
+                "ai_roles": [],
+                "system_components": [],
+                "total_count": 0,
                 "timestamp": datetime.now().isoformat(),
-                "error": "Registry unavailable, using fallback data",
+                "status": "error",
+                "error": str(e),
             }
 
     def get_data_consumption_map(self) -> dict[str, Any]:
@@ -140,11 +108,12 @@ class SystemIntrospector:
         except Exception as e:
             logger.warning(f"获取数据消费关系失败: {e}")
             return {
-                "data_types": 5,
-                "consumers": 8,
+                "data_types": 0,
+                "consumers": 0,
                 "relationships": [],
-                "coverage_status": "unknown",
+                "coverage_status": "error",
                 "timestamp": datetime.now().isoformat(),
+                "error": str(e),
             }
 
     def get_evolution_capabilities(self) -> dict[str, Any]:

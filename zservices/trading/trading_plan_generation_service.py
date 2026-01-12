@@ -11,7 +11,6 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -68,76 +67,6 @@ def get_unified_data_manager():  # noqa: ANN001
 
 def _ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
-
-
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        raw = path.read_text(encoding="utf-8").strip()
-        if not raw:
-            return None
-        obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return None
-
-
-def _load_manual_review_ack_ids() -> set[str]:
-    """Read ack SSOT written by Web UI (facts-only)."""
-    path = Path("runtime_data") / "manual_review_ack.json"
-    payload = _try_read_json_dict(path) or {}
-    ack = payload.get("ack") if isinstance(payload, dict) else None
-    if not isinstance(ack, dict):
-        return set()
-    return {str(k) for k in ack.keys() if str(k)}
-
-
-def _should_prefer_governed_output_from_promotion_evidence() -> tuple[bool, dict[str, Any]]:
-    """Phase C2-C enforce (发布级)：仅在“证据充分 + 人工 ack”后允许默认消费者切换到 governed artifacts。
-
-    Notes:
-    - 只读取本地 SSOT：runtime_data/promotion_evidence_last.json + manual_review_ack.json
-    - 不做自动晋升：必须人工 ack（Web 审核中心）
-    """
-    diag: dict[str, Any] = {
-        "status": "skipped",
-        "source": "promotion_evidence_last",
-        "decision": None,
-        "acked": False,
-        "item_id": None,
-    }
-    pe_path = Path("runtime_data") / "promotion_evidence_last.json"
-    pe = _try_read_json_dict(pe_path)
-    if pe is None:
-        diag["reason"] = "promotion_evidence_missing"
-        return False, diag
-
-    report_id = (
-        str(pe.get("run_id") or "").strip()
-        or str(pe.get("generated_at") or "").strip()
-        or "last"
-    )
-    item_id = f"promotion_evidence:{report_id}"
-    diag["item_id"] = item_id
-
-    rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
-    decision = str((rec or {}).get("decision") or "").strip() or None
-    diag["decision"] = decision
-
-    acked = item_id in _load_manual_review_ack_ids()
-    diag["acked"] = bool(acked)
-    if not acked:
-        diag["reason"] = "not_acked"
-        return False, diag
-
-    if decision != "propose_enforce_governed":
-        diag["reason"] = "decision_not_enforce"
-        diag["status"] = "ack_only"
-        return False, diag
-
-    diag["status"] = "enforce"
-    return True, diag
 
 
 def _date_minus_days(date_str: str, *, days: int) -> str:
@@ -2198,9 +2127,6 @@ def generate_trading_plan_for_date(
         evidence=dict(market_env_evidence or {}),
         traders=["stable", "trend", "opportunistic", "explorer"],
     )
-
-    # Phase C2-C (发布级)：证据+ack 才允许默认消费者切换到 governed artifacts。
-    auto_prefer_governed_output, auto_prefer_diag = _should_prefer_governed_output_from_promotion_evidence()
     try:
         dm_for_fresh = get_unified_data_manager()
     except Exception:
@@ -2411,8 +2337,6 @@ def generate_trading_plan_for_date(
             plan_diagnostics["market_env_trader_suggestion"] = dict(
                 market_env_trader_suggestions or {}
             )
-            if tr_type is None:
-                plan_diagnostics["governed_enforcement"] = dict(auto_prefer_diag or {})
         except Exception as exc:
             plan_diagnostics["market_env"] = {
                 "status": "skipped",
@@ -2424,12 +2348,6 @@ def generate_trading_plan_for_date(
                 "reason": f"market_env_trader_suggestion_error: {exc}",
                 "as_of_date": str(as_of_date),
             }
-            if tr_type is None:
-                plan_diagnostics["governed_enforcement"] = {
-                    "status": "skipped",
-                    "reason": f"governed_enforcement_error: {exc}",
-                    "as_of_date": str(as_of_date),
-                }
 
         # Phase B3: MarketEnv may suggest a conservative cap_factor for governed artifacts.
         # IMPORTANT: do not override canonical output; only generate governed artifacts.
@@ -2647,10 +2565,7 @@ def generate_trading_plan_for_date(
             with open(governed_path, "w", encoding="utf-8") as f:
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
 
-        prefer_governed_output_effective = bool(prefer_governed_output) or (
-            bool(auto_prefer_governed_output) if tr_type is None else False
-        )
-        if prefer_governed_output_effective and governed_full_plan is not None:
+        if bool(prefer_governed_output) and governed_full_plan is not None:
             # Preserve baseline as evidence artifact, but make canonical output governed.
             with open(baseline_backup_path, "w", encoding="utf-8") as f:
                 json.dump(full_plan, f, ensure_ascii=False, indent=2)

@@ -266,7 +266,7 @@
 
 - 代码事实：AI 角色元数据（registry）与实际实现存在漂移（需显式记录，避免脑裂调研）
   - `zcore/introspection/system_introspector.py:get_registered_ai_roles()` 依赖 `strategies/ai_role_registry.py`
-    - 当前 UI（`zui/pages/system_introspection_page.py`）尚未接入该清单展示
+  - ✅ 已接入：SystemIntrospection 页面新增“AI角色/Registry”页签，只读展示 `strategies/ai_role_registry.py` 注册清单，并明确标注“非 SSOT/仅供调研”（避免误导生产语义）。
     - ✅ `implementation_file` 已全部可定位（由 `tests/unit/strategies/test_ai_role_registry_impl_files_exist.py` 回归保护）；registry 仍非 SSOT，以生产调用点为准。
 
 - 角色/模块接入矩阵（以“调用点 + 落盘 SSOT”为准；README/registry 仅作参考）
@@ -528,16 +528,16 @@
       - 训练分两阶段（避免“只训单标的”的伪闭环）：broad（多股票泛化训练）→ fine（按 trader 的 candidate_symbols_by_trader 微调）。
       - 产物落盘（可回放）：`runtime_data/training_runs/<run_id>/manifest.json` + `runtime_data/training_history.json`（事实汇总）+ 模型产物指针（模型实际落盘路径由 PathManager/IModelArtifactStore 决定，默认 `/app/models/*`）。
 
-- Contract-First：Phase C 的“可回放 SSOT”清单（拟定；落地前需在 DESIGN.md/本文件固化字段）：
+- Contract-First：Phase C 的“可回放 SSOT”清单（已固化；以 DESIGN.md 第 19 节为准）：
   - 训练计划 SSOT（已存在）：`config/training_schedule.json`（唯一计划来源）。
-  - 训练历史 SSOT（已存在但需升级结构）：`runtime_data/training_history.json`（建议升级为 run_id 级：数据窗/seed/数据源路径/模型产物路径/评估摘要/是否可晋升）。
+  - ✅ 训练历史 SSOT（已升级为 run_id 级事实汇总）：`runtime_data/training_history.json`（list[dict]；每条至少包含 `run_id/trader_type/status/window_days/seed/manifest_path/artifact_id/metrics`；失败同样落盘，供回放/审计/晋升证据使用）。
   - 评估证据 SSOT（已存在）：
     - TradingPlan 离线评估：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
     - TradeGate 离线对照：`runtime_data/trade_gate_offline_compare_last.json`（+ history + ack）
     - MarketEnv 回滚审批：`runtime_data/market_env_auto_rollback_last.json`（+ history + ack）
-  - 晋升门槛 SSOT（拟新增，避免“口头晋升”）：
-    - `runtime_data/promotion_evidence_last.json`（+ history + ack）：汇总“候选→证据→建议晋升/建议回滚”的决策事实；生产消费只读取“已 ack 的版本”，禁止运行时自动晋升。
-      - ack 建议落盘：`runtime_data/promotion_ack_history.jsonl`（仅记录“人工确认事实”，不触发自动切换。）
+  - ✅ 晋升/切换证据 SSOT（已存在，避免“口头晋升”）：
+      - `runtime_data/promotion_evidence_last.json`（+ history）：汇总“候选→证据→建议晋升/建议回滚”的决策事实；仅用于 Web 审核与发布级决策参考，禁止在运行时自动切换/晋升。
+        - ack（人工已阅）落盘：`runtime_data/manual_review_ack.json`（KV 快照） + `runtime_data/promotion_ack_history.jsonl`（append-only）
 
 - Direction-1：清理假数/随机数污染面（不删能力，只删污染源）
   - C1-1（调研/证据）：全局清点 `np.random/random/synthetic/dummy/placeholder` 引用点，按“生产/训练/回测/实验”分区并列出引用清单（防误删）。
@@ -564,7 +564,7 @@
 - Direction-2：MarketEnv → 风险预算/仓位（若对业务有利，分阶段晋升）
   - C2-A facts-only：在 `plan.diagnostics` 写入 MarketEnv 概率输出 + `recommended_position_size`（或 cap_factor）建议；不改变 orders。
   - C2-B governed artifacts：把 cap_factor 应用到 `trading_plan_governed_*.json`（只并行产物，不覆盖默认消费者），供人工审阅与离线对照。
-  - C2-C enforce（发布级）：✅ 已落地（默认只对 `trading_plan_default.json` 生效）：读取 `runtime_data/promotion_evidence_last.json` 的 decision + `runtime_data/manual_review_ack.json` 的 ack；满足 “decision=propose_enforce_governed 且已 ack” 时，默认消费者才切换为 governed（并保留 baseline 证据备份）；回滚方式：`git revert` + 重新生成计划（`gate_version_id` 仍作为证据字段保留）。
+  - C2-C enforce（发布级）：✅ 已收敛为“发布级切换”（符合 DESIGN.md）：是否让默认消费者 prefer governed artifacts 由 `DataUpdateScheduler/TRADER_PLAN_EXPORT` 的任务元数据 `prefer_governed_output` 决定（默认随 `gate_version_id == gate_v1_governed_artifacts`）；Web 的 ack 只记录“已阅事实”，不得在运行时自动切换/晋升；回滚方式：`git revert` + 重新生成计划（`gate_version_id` 仍作为证据字段保留）。
 
 - Phase C 最小验证（容器内，避免扩大回归面）：
   - 无产物语法闸门：`python tools/checks/no_pyc_syntax_gate.py`

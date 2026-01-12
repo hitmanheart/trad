@@ -43,7 +43,9 @@ class SystemIntrospectionPage(ZBasePage):
     def render_content(self) -> None:
         st.markdown("---")
 
-        tab_env, tab_services, tab_config = st.tabs(["🧾 环境/版本", "⚙️ 服务/任务", "🧩 配置/目录"])
+        tab_env, tab_services, tab_config, tab_roles = st.tabs(
+            ["🧾 环境/版本", "⚙️ 服务/任务", "🧩 配置/目录", "🤖 AI角色/Registry"]
+        )
 
         with tab_env:
             self._render_env_tab()
@@ -53,6 +55,9 @@ class SystemIntrospectionPage(ZBasePage):
 
         with tab_config:
             self._render_config_tab()
+
+        with tab_roles:
+            self._render_ai_roles_tab()
 
         st.markdown("---")
         st.caption("系统内省页：仅展示真实可追溯信息；缺失则明确空态。")
@@ -155,6 +160,77 @@ class SystemIntrospectionPage(ZBasePage):
                 st.write(f"- ✅ {label}: exists")
             else:
                 st.write(f"- ❌ {label}: missing")
+
+    def _render_ai_roles_tab(self) -> None:
+        st.subheader("🤖 AI 角色 / 模块（registry，仅供调研；非 SSOT）")
+        st.caption(
+            "只读展示 strategies/ai_role_registry.py 注册信息；生产主链路以调用点与落盘 SSOT 为准。"
+        )
+        try:
+            from strategies.ai_role_registry import ai_role_registry
+        except Exception as e:
+            st.warning(f"导入 registry 失败：{e!s}")
+            return
+
+        try:
+            all_roles = ai_role_registry.get_all_roles()
+        except Exception as e:
+            st.warning(f"读取 registry 失败：{e!s}")
+            return
+
+        if not isinstance(all_roles, dict) or not all_roles:
+            st.info("registry 为空：未发现已注册 AI 角色。")
+            return
+
+        rows: list[dict[str, object]] = []
+        for name, meta in all_roles.items():
+            impl = ""
+            try:
+                impl = str(getattr(meta, "implementation_file", "") or "")
+            except Exception:
+                impl = ""
+            exists = False
+            try:
+                exists = bool(impl and Path(impl).exists())
+            except Exception:
+                exists = False
+
+            rows.append(
+                {
+                    "name": str(getattr(meta, "name", name) or name),
+                    "role_type": str(getattr(getattr(meta, "role_type", None), "value", "") or ""),
+                    "status": str(getattr(getattr(meta, "status", None), "value", "") or ""),
+                    "ml_enabled": bool(getattr(meta, "ml_enabled", False)),
+                    "evolution_support": bool(getattr(meta, "evolution_support", False)),
+                    "version": str(getattr(meta, "version", "") or ""),
+                    "class_name": str(getattr(meta, "class_name", "") or ""),
+                    "implementation_file": impl,
+                    "impl_exists": bool(exists),
+                }
+            )
+
+        df = pd.DataFrame(rows)
+        preferred = [
+            "name",
+            "role_type",
+            "status",
+            "ml_enabled",
+            "evolution_support",
+            "version",
+            "class_name",
+            "implementation_file",
+            "impl_exists",
+        ]
+        cols = [c for c in preferred if c in df.columns]
+        st.dataframe(df[cols], use_container_width=True)
+
+        try:
+            summary = ai_role_registry.get_registry_summary()
+        except Exception:
+            summary = None
+        if isinstance(summary, dict) and summary:
+            st.markdown("#### Registry 摘要（非 SSOT）")
+            st.json(summary)
 
 
 def _redact_uri(uri: str) -> str:

@@ -101,7 +101,7 @@ class TestDownloadMixin(unittest.TestCase):
             patch("zui.mixins.download_mixin.unified_status_query_service") as mock_query_service,
         ):
             # Simulate successful cache refresh
-            mock_data_service.invalidate_all_caches.return_value = None
+            mock_data_service.clear_cache.return_value = True
             mock_query_service.invalidate_cache.return_value = None
 
             results = self.mixin._refresh_download_caches()
@@ -116,7 +116,7 @@ class TestDownloadMixin(unittest.TestCase):
             patch("zui.mixins.download_mixin.unified_status_query_service") as mock_query_service,
         ):
             # Simulate first service failure, second success
-            mock_data_service.invalidate_all_caches.side_effect = Exception(
+            mock_data_service.clear_cache.side_effect = Exception(
                 "Data service exception"
             )
             mock_query_service.invalidate_cache.return_value = None
