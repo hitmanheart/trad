@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 
 from zservices.trading.promotion_evidence_service import OUT_LAST
@@ -66,28 +67,71 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
     elif status == "warn":
         st.info("提示：存在少量拒单，请重点关注拒单原因是否来自口径/数据/市场状态。")
 
+    top_cat = summ.get("top_rejection_reason_categories") if isinstance(summ.get("top_rejection_reason_categories"), list) else []
+    if top_cat:
+        txt = ", ".join(f"{str((it or {}).get('key') or '')}:{int((it or {}).get('count') or 0)}" for it in top_cat if isinstance(it, dict))
+        if txt.strip():
+            st.caption(f"拒单原因分类（汇总，top）：{txt}")
+
     by_trader = ex.get("by_trader") if isinstance(ex.get("by_trader"), dict) else {}
     if by_trader:
-        st.caption("分 Trader 摘要（只读）")
+        rows: list[dict[str, Any]] = []
         for tt in sorted(by_trader.keys()):
             info = by_trader.get(tt) if isinstance(by_trader.get(tt), dict) else {}
-            s = str(info.get("status") or "N/A")
-            reason = str(info.get("reason") or "")
             orders = info.get("orders") if isinstance(info.get("orders"), dict) else {}
             cost = info.get("cost") if isinstance(info.get("cost"), dict) else {}
             top_reasons = orders.get("top_rejection_reasons") if isinstance(orders.get("top_rejection_reasons"), list) else []
-            top_txt = ", ".join(
-                f"{str((it or {}).get('reason') or '')}:{int((it or {}).get('count') or 0)}"
-                for it in top_reasons
-                if isinstance(it, dict)
+            top_reason = ""
+            if top_reasons and isinstance(top_reasons[0], dict):
+                top_reason = str(top_reasons[0].get("reason") or "")
+            top_cats = orders.get("top_rejection_reason_categories") if isinstance(orders.get("top_rejection_reason_categories"), list) else []
+            top_cat = ""
+            if top_cats and isinstance(top_cats[0], dict):
+                top_cat = str(top_cats[0].get("key") or "")
+            rows.append(
+                {
+                    "trader": tt,
+                    "status": str(info.get("status") or "N/A"),
+                    "reason": str(info.get("reason") or ""),
+                    "orders_total": orders.get("total"),
+                    "rejected": orders.get("rejected"),
+                    "rejected_ratio": orders.get("rejected_ratio"),
+                    "cash_partial": orders.get("cash_constrained_partial_fill"),
+                    "top_reason": top_reason,
+                    "top_reason_category": top_cat,
+                    "turnover": cost.get("turnover"),
+                    "fees_total": cost.get("fees_total"),
+                    "slippage_cost_abs": cost.get("slippage_cost_abs"),
+                }
             )
-            st.write(
-                f"- `{tt}`: status=`{s}`"
-                + (f", reason=`{reason}`" if reason else "")
-                + f"; total={orders.get('total')}, rejected={orders.get('rejected')}, cash_partial={orders.get('cash_constrained_partial_fill')}"
-                + (f"; top_reasons=({top_txt})" if top_txt else "")
-                + f"; turnover={_fmt_float(cost.get('turnover'))}, fees={_fmt_float(cost.get('fees_total'))}, slippage_abs={_fmt_float(cost.get('slippage_cost_abs'))}"
+        if rows:
+            st.caption("分 Trader 摘要（只读）")
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    calib = (
+        payload.get("execution_sanity_calibration")
+        if isinstance(payload.get("execution_sanity_calibration"), dict)
+        else {}
+    )
+    if calib:
+        st.subheader("阈值校准（只读事实：基于已有离线评估历史）")
+        obs = calib.get("observed") if isinstance(calib.get("observed"), dict) else {}
+        thr = calib.get("thresholds_current") if isinstance(calib.get("thresholds_current"), dict) else {}
+        cc1, cc2, cc3 = st.columns(3)
+        with cc1:
+            st.metric("reports_seen", str(obs.get("reports_seen") if obs else "N/A"))
+        with cc2:
+            st.metric("samples_with_diag", str(obs.get("samples_with_execution_diagnostics") if obs else "N/A"))
+        with cc3:
+            st.metric(
+                "thresholds",
+                f"ratio_fail={thr.get('rejected_ratio_fail')}, min_total={thr.get('min_total_orders_for_ratio')}",
             )
+        top_cat2 = obs.get("top_rejection_reason_categories") if isinstance(obs.get("top_rejection_reason_categories"), list) else []
+        if top_cat2:
+            txt = ", ".join(f"{str((it or {}).get('key') or '')}:{int((it or {}).get('count') or 0)}" for it in top_cat2 if isinstance(it, dict))
+            if txt.strip():
+                st.caption(f"历史拒单分类（top）：{txt}")
 
 
 class PromotionReviewPage(ZBasePage):

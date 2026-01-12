@@ -570,9 +570,18 @@ class SystemOverviewPage(ZBasePage):
             ex2 = pe.get("execution_sanity") if isinstance(pe.get("execution_sanity"), dict) else {}
             if ex2:
                 summ_ex2 = ex2.get("summary") if isinstance(ex2.get("summary"), dict) else {}
+                top_cat2 = (
+                    summ_ex2.get("top_rejection_reason_categories")
+                    if isinstance(summ_ex2.get("top_rejection_reason_categories"), list)
+                    else []
+                )
+                top_cat_txt = ""
+                if top_cat2 and isinstance(top_cat2[0], dict):
+                    top_cat_txt = str(top_cat2[0].get("key") or "")
                 st.caption(
                     "execution_sanity（只读，可交易性/成本摘要）: "
                     f"status={ex2.get('status')}, rejected={summ_ex2.get('orders_rejected')}, cash_partial={summ_ex2.get('cash_constrained_partial_fill')}"
+                    + (f", top_cat={top_cat_txt}" if top_cat_txt else "")
                 )
 
             if st.button("打开晋升证据审核页", use_container_width=True):

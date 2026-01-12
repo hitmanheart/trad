@@ -66,6 +66,62 @@ def _safe_int(x: Any) -> int | None:
         return None
 
 
+def _sorted_top_counts(d: dict[str, int], *, limit: int = 10) -> list[dict[str, Any]]:
+    pairs = sorted([(str(k), int(v)) for k, v in (d or {}).items()], key=lambda kv: kv[1], reverse=True)
+    out: list[dict[str, Any]] = []
+    for k, v in pairs[: max(0, int(limit))]:
+        if not k.strip() or int(v) <= 0:
+            continue
+        out.append({"key": k, "count": int(v)})
+    return out
+
+
+def _categorize_rejection_reason(reason: str) -> str:
+    """Coarse mapping for human review; always keep raw reasons as SSOT."""
+
+    r = str(reason or "").strip().lower()
+    if not r:
+        return "unknown"
+
+    if "insufficient cash" in r or "cash" in r or "资金不足" in r:
+        return "cash"
+    if "t+1" in r or "shares bought today" in r or "t1" in r or "tplus1" in r:
+        return "t_plus_1"
+    if "multiple of 100" in r or "lot" in r or "一手" in r or "100" in r:
+        return "lot_size"
+    if "price limit" in r or "涨停" in r or "跌停" in r or "limit up" in r or "limit down" in r:
+        return "price_limit"
+    if "insufficient position" in r or "position" in r:
+        return "position"
+    if "invalid order" in r or "invalid" in r:
+        return "invalid_order"
+
+    return "other"
+
+
+def _aggregate_rejection_reason_categories(rejection_reasons: dict[str, int]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for k, v in (rejection_reasons or {}).items():
+        cat = _categorize_rejection_reason(str(k))
+        out[cat] = int(out.get(cat, 0)) + int(_safe_int(v) or 0)
+    return dict(sorted(out.items(), key=lambda kv: kv[1], reverse=True))
+
+
+def _percentile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    if q <= 0:
+        return float(min(values))
+    if q >= 1:
+        return float(max(values))
+    vals = sorted(float(v) for v in values)
+    pos = (len(vals) - 1) * float(q)
+    lo = int(pos)
+    hi = min(lo + 1, len(vals) - 1)
+    frac = float(pos - lo)
+    return float(vals[lo] * (1.0 - frac) + vals[hi] * frac)
+
+
 @dataclass(frozen=True)
 class TraderCompareRow:
     trader_type: str
@@ -137,6 +193,8 @@ def _compute_execution_sanity(
     total_orders = 0
     total_rejected = 0
     total_cash_partial = 0
+    rejection_reason_counts_overall: dict[str, int] = {}
+    rejection_reason_categories_overall: dict[str, int] = {}
     any_warn = False
     any_fail = False
 
@@ -165,18 +223,27 @@ def _compute_execution_sanity(
         rejected_ratio: float | None = None
         if isinstance(o_total, int) and o_total > 0:
             rejected_ratio = float(o_rejected) / float(o_total)
+        cash_partial_ratio: float | None = None
+        if isinstance(o_total, int) and o_total > 0:
+            cash_partial_ratio = float(o_cash_partial) / float(o_total)
 
         rejection_reasons = orders.get("rejection_reasons") if isinstance(orders.get("rejection_reasons"), dict) else {}
         top_reasons: list[dict[str, Any]] = []
         if isinstance(rejection_reasons, dict):
-            pairs: list[tuple[str, int]] = []
             for k, v in rejection_reasons.items():
-                kk = str(k)
+                kk = str(k).strip() or "unknown"
                 vv = _safe_int(v) or 0
-                if vv > 0 and kk.strip():
-                    pairs.append((kk, vv))
-            pairs.sort(key=lambda x: x[1], reverse=True)
-            top_reasons = [{"reason": k, "count": int(v)} for (k, v) in pairs[:5]]
+                rejection_reason_counts_overall[kk] = int(rejection_reason_counts_overall.get(kk, 0)) + int(vv)
+            top_reasons = [{"reason": it["key"], "count": int(it["count"])} for it in _sorted_top_counts(rejection_reasons, limit=5)]
+
+        rejection_reason_categories = (
+            _aggregate_rejection_reason_categories(rejection_reasons)
+            if isinstance(rejection_reasons, dict)
+            else {}
+        )
+        for k, v in rejection_reason_categories.items():
+            rejection_reason_categories_overall[k] = int(rejection_reason_categories_overall.get(k, 0)) + int(v)
+        top_categories = _sorted_top_counts(rejection_reason_categories, limit=5)
 
         status = "pass"
         reason = "ok"
@@ -184,13 +251,30 @@ def _compute_execution_sanity(
             status = "insufficient_data"
             reason = "missing_orders_total"
         elif o_cash_partial > 0:
-            status = "fail"
-            reason = "cash_constrained_partial_fill_detected"
-        elif rejected_ratio is not None and o_total >= int(min_total_orders_for_ratio) and rejected_ratio >= float(
-            rejected_ratio_fail
-        ):
+            # Cash constraint is usually a sizing/capital issue (not necessarily “untradable”).
+            # Treat as WARN unless it is frequent enough to be a strong signal.
+            cash_partial_fail = False
+            if o_cash_partial >= 2:
+                cash_partial_fail = True
+            if (
+                cash_partial_ratio is not None
+                and o_total >= int(min_total_orders_for_ratio)
+                and cash_partial_ratio >= 0.2
+            ):
+                cash_partial_fail = True
+            if cash_partial_fail:
+                status = "fail"
+                reason = "cash_constrained_partial_fill_too_frequent"
+            else:
+                status = "warn"
+                reason = "cash_constrained_partial_fill_present"
+        elif rejected_ratio is not None and o_total >= int(min_total_orders_for_ratio) and rejected_ratio >= float(rejected_ratio_fail):
             status = "fail"
             reason = "rejected_ratio_too_high"
+        elif o_rejected >= 2:
+            # Small-sample fallback: when total orders are few, ratio-based gating is noisy.
+            status = "fail"
+            reason = "rejected_count_too_high"
         elif o_rejected > 0:
             status = "warn"
             reason = "rejected_orders_present"
@@ -205,6 +289,8 @@ def _compute_execution_sanity(
                 "cash_constrained_partial_fill": int(o_cash_partial),
                 "rejected_ratio": rejected_ratio,
                 "top_rejection_reasons": top_reasons,
+                "rejection_reason_categories": rejection_reason_categories,
+                "top_rejection_reason_categories": top_categories,
             },
             "cost": {
                 "turnover": _safe_float(cost.get("turnover")),
@@ -240,8 +326,103 @@ def _compute_execution_sanity(
             "orders_total": int(total_orders),
             "orders_rejected": int(total_rejected),
             "cash_constrained_partial_fill": int(total_cash_partial),
+            "top_rejection_reasons": _sorted_top_counts(rejection_reason_counts_overall, limit=10),
+            "top_rejection_reason_categories": _sorted_top_counts(rejection_reason_categories_overall, limit=10),
         },
         "by_trader": by_trader,
+    }
+
+
+def _compute_execution_sanity_calibration(
+    *,
+    reports: list[dict[str, Any]],
+    trader_types: list[str],
+    preferred_horizon: int,
+    rejected_ratio_fail: float,
+    min_total_orders_for_ratio: int,
+) -> dict[str, Any]:
+    """Summarize observed distributions from available offline-eval reports (facts-only).
+
+    This helps humans decide whether thresholds are too strict/too loose, without adding
+    runtime-only configs or hidden UI switches.
+    """
+
+    orders_totals: list[float] = []
+    rejected_ratios: list[float] = []
+    rejected_counts: list[float] = []
+    cash_partial_flags = 0
+    samples = 0
+    diag_samples = 0
+    rejection_reason_categories_overall: dict[str, int] = {}
+
+    def _sort_key(r: dict[str, Any]) -> tuple[str, str]:
+        return (str(r.get("window_end") or ""), str(r.get("_path") or ""))
+
+    ordered = sorted([r for r in (reports or []) if isinstance(r, dict)], key=_sort_key)
+    for rep in ordered:
+        res = rep.get("results")
+        if not isinstance(res, dict) or not res:
+            continue
+        for tt in trader_types:
+            samples += 1
+            _h_used, item = _pick_metrics(results=res, trader_type=tt, preferred_horizon=int(preferred_horizon))
+            if not isinstance(item, dict):
+                continue
+            diag = _extract_candidate_execution_diagnostics(item)
+            if not isinstance(diag, dict):
+                continue
+            diag_samples += 1
+            orders = diag.get("orders") if isinstance(diag.get("orders"), dict) else {}
+            o_total = _safe_int(orders.get("total"))
+            o_rejected = _safe_int(orders.get("rejected")) or 0
+            o_cash_partial = _safe_int(orders.get("cash_constrained_partial_fill")) or 0
+            if o_cash_partial > 0:
+                cash_partial_flags += 1
+
+            if isinstance(o_total, int) and o_total >= 0:
+                orders_totals.append(float(o_total))
+                rejected_counts.append(float(o_rejected))
+                if o_total > 0:
+                    rejected_ratios.append(float(o_rejected) / float(o_total))
+
+            rejection_reasons = orders.get("rejection_reasons") if isinstance(orders.get("rejection_reasons"), dict) else {}
+            cats = _aggregate_rejection_reason_categories(rejection_reasons) if isinstance(rejection_reasons, dict) else {}
+            for k, v in cats.items():
+                rejection_reason_categories_overall[k] = int(rejection_reason_categories_overall.get(k, 0)) + int(v)
+
+    return {
+        "facts_only": True,
+        "config": {
+            "preferred_horizon": int(preferred_horizon),
+            "trader_types": list(trader_types),
+        },
+        "thresholds_current": {
+            "rejected_ratio_fail": float(rejected_ratio_fail),
+            "min_total_orders_for_ratio": int(min_total_orders_for_ratio),
+        },
+        "observed": {
+            "reports_seen": int(len(ordered)),
+            "samples_total": int(samples),
+            "samples_with_execution_diagnostics": int(diag_samples),
+            "orders_total": {
+                "count": int(len(orders_totals)),
+                "p50": _percentile(orders_totals, 0.5),
+                "p90": _percentile(orders_totals, 0.9),
+            },
+            "rejected_ratio": {
+                "count": int(len(rejected_ratios)),
+                "p50": _percentile(rejected_ratios, 0.5),
+                "p90": _percentile(rejected_ratios, 0.9),
+                "p95": _percentile(rejected_ratios, 0.95),
+            },
+            "rejected_count": {
+                "count": int(len(rejected_counts)),
+                "p50": _percentile(rejected_counts, 0.5),
+                "p90": _percentile(rejected_counts, 0.9),
+            },
+            "cash_constrained_partial_fill_samples": int(cash_partial_flags),
+            "top_rejection_reason_categories": _sorted_top_counts(rejection_reason_categories_overall, limit=10),
+        },
     }
 
 
@@ -524,6 +705,13 @@ def generate_promotion_evidence_report(
         rejected_ratio_fail=float(execution_sanity_rejected_ratio_fail),
         min_total_orders_for_ratio=int(execution_sanity_min_total_orders_for_ratio),
     )
+    execution_sanity_calibration = _compute_execution_sanity_calibration(
+        reports=history_reports,
+        trader_types=list(trader_types),
+        preferred_horizon=int(preferred_horizon),
+        rejected_ratio_fail=float(execution_sanity_rejected_ratio_fail),
+        min_total_orders_for_ratio=int(execution_sanity_min_total_orders_for_ratio),
+    )
 
     recommendation: dict[str, Any] = {
         "status": "insufficient_data",
@@ -595,6 +783,7 @@ def generate_promotion_evidence_report(
         },
         "profitability_gate": profitability_gate,
         "execution_sanity": execution_sanity,
+        "execution_sanity_calibration": execution_sanity_calibration,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
             "traders_with_governed": int(len(valid)),

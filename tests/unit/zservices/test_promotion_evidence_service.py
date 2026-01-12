@@ -45,7 +45,7 @@ def _mk_execution_diag(*, total: int, rejected: int, cash_partial: int = 0) -> d
             "total": int(total),
             "rejected": int(rejected),
             "cash_constrained_partial_fill": int(cash_partial),
-            "rejection_reasons": {"dummy_reject": int(rejected)} if int(rejected) else {},
+            "rejection_reasons": {"Insufficient cash": int(rejected)} if int(rejected) else {},
         },
         "cost": {"turnover": 0.5, "fees_total": 1.23, "slippage_cost_abs": 0.45},
     }
@@ -175,6 +175,7 @@ def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monke
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
     assert out["profitability_gate"]["status"] == "pass"
     assert out["execution_sanity"]["status"] == "fail"
+    assert out["execution_sanity_calibration"]["facts_only"] is True
     rec = out["recommendation"]
     assert rec["decision"] == "propose_pause_and_investigate"
     assert rec["reason"] == "execution_sanity_failed"

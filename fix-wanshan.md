@@ -169,6 +169,8 @@
       - promotion_evidence 会基于上述 execution_diagnostics 派生 execution_sanity（人类可读摘要）。
       - 当 execution_sanity=FAIL 时，recommendation 会被保守降级为 propose_pause_and_investigate（仅建议，不自动切换）。
       - 字段位置：runtime_data/promotion_evidence_last.json 的 execution_sanity + recommendation.execution_sanity_status。
+      - promotion_evidence 也会派生 execution_sanity_calibration（基于已有离线评估 history 的分布摘要，用于校准阈值是否过严/过松）。
+      - 对 rejection_reasons 会做粗分类（cash/t_plus_1/lot_size/price_limit/position/invalid_order/other），但原始 reason 仍保留为 SSOT。
 
   - D2-3：Trader 输出契约硬化（证据更全，避免“隐形主线”）
     - 目标：每个 Trader 的输出除 signals 外，必须同步输出 facts-only 的 `trader_evidence`（输入快照路径/版本/关键理由码/候选池统计/过滤原因统计）。
