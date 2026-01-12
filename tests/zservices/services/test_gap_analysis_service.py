@@ -888,7 +888,7 @@ def test_ensure_dependency_health_baseline_failure(monkeypatch):
 
 def test_get_trading_days_fallback_detection(monkeypatch):
     import zservices.services.gap_analysis_service as gap_module
-    from zservices.calendar_service import CalendarSource
+    from zservices.trading.calendar_service import CalendarSource
 
     service = GapAnalysisService.__new__(GapAnalysisService)
     service.logger = Mock()

@@ -100,7 +100,10 @@
     - 验收：任何新窗口仅凭本文即可准确定位执行语义与口径来源，不再出现“旧路径/旧引擎”指引。
   - D0-2：把“赚钱”的验收门槛写成可执行规则（防止只在单周/单窗口自嗨）
     - 建议：连续 N 周（建议 N>=4），至少 2 个 horizon（建议 20/60）上，净成本后 candidate 不显著劣于 equal_weight；否则暂停扩展改动先排查数据/成本/执行语义。
-    - 验收：门槛以离线评估 SSOT 报告字段为准，可回放、可复核。
+    - 实现：晋升证据派生时计算 profitability_gate（facts-only），并在 gate FAIL 时把 recommendation 降级为 propose_pause_and_investigate（仅建议，不自动切换）。
+    - 字段位置：`runtime_data/promotion_evidence_last.json` 的 `profitability_gate` + `recommendation.profitability_gate_status`。
+    - 触发：先生成离线评估（`runtime_data/trading_plan_offline_eval_last.json` + history），再运行 `tools/trading/promotion_evidence.py`。
+    - 验收：门槛以离线评估 SSOT 报告字段为准（通过 gate 派生汇总，可回放、可复核）；测试：`pytest -q tests/unit/zservices/test_promotion_evidence_service.py`。
   - D0-3：废弃脚本/迁移 shim 审查（避免生产链路暗依赖脚本）
     - 调研范围：`scripts/*`、`zservices/*` 中标注 migration shim/legacy 的模块（例如 `scripts/ai/generate_trading_plan_from_trader.py`、`zservices/*` shim）。
     - 输出：列出“仍被生产链路引用”的 shim 清单、替代 canonical、移除窗口、验证命令。
@@ -114,10 +117,11 @@
         - zservices/jobs/data_update_scheduler/scheduler_core_mixin.py：引用 zservices/training/training_schedule_status_service.py（migration shim）。
         - zservices/autogen/run_autogen.py：引用 zservices/backtest/backtest_engine.py（migration shim -> backtest.engine.backtest_engine.BacktestEngine）。
         - strategies/capital/canary_manager.py、news/ab_testing/news_policy_ab_tester.py 等：引用 zservices/governance/canary_policy.py（thin re-export shim，避免契约漂移）。
-      - 测试/patch surface 相关 shim（仅为兼容旧 patch；优先保证薄、可移除）
-        - tests/core/test_data_service_coordinator.py：引用 zservices/data_service_coordinator.py、zservices/data_service.py、zservices/cache_service.py、zservices/validation_service.py。
-        - tests/zservices/services/test_gap_analysis_service.py：引用 zservices/calendar_service.py（shim -> zservices/trading/calendar_service）。
-        - tests/unit/zservices/test_random_utils_shim.py：约束 zservices/utils/random_utils.py 只能作为 shim 重导出。
+      - 测试/patch surface 相关 shim（已清理/迁移；避免僵尸 shim）
+        - 已删除：`tests/core/test_data_service_coordinator.py`（纯 mock 测试，不覆盖生产语义）。
+        - 已删除：`zservices/data_service_coordinator.py`、`zservices/data_service.py`、`zservices/cache_service.py`、`zservices/validation_service.py`（仅供上述测试 patch surface）。
+        - 已迁移：`tests/zservices/services/test_gap_analysis_service.py` 改为引用 `zservices/trading/calendar_service.py`；并删除 `zservices/calendar_service.py` shim。
+        - 仍保留：`tests/unit/zservices/test_random_utils_shim.py`（约束 `zservices/utils/random_utils.py` 只能作为 shim 重导出）。
       - 当前未发现仓库内引用点（优先直接移除；避免“僵尸 shim”无限期存在）
         - zservices/validation/validation/validation_service_factory.py：已移除（旧路径薄委托）。验证：宿主机 `rg -n "zservices/validation/validation/validation_service_factory.py" -S .` + 运行“质量闸门（全绿）”。
 
@@ -146,6 +150,8 @@
   - D3-1：晋升门槛与发布级切换 Runbook
     - 输入：promotion_evidence + 人工 ack（仅记录）
     - 输出：发布级决定是否把默认消费者 prefer governed（而非 UI 开关）。
+    - 机制落实：TRADER_PLAN_EXPORT 默认 `prefer_governed_output=False`，仅当任务 metadata 显式指定为 True 才会把 governed 产物写成 canonical（避免隐式切换）。
+      - 代码位置：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`（默认行为）+ `zservices/jobs/data_update_scheduler/scheduler_core_mixin.py`（daily_workflow 默认）。
     - 验收：每次切换可复盘（workflow_id/窗口/指标/阈值/审核人），回滚默认 `git revert`。
   - D3-2：清理与去债（在证据与引用闭环后再动手）
     - 动作：对 D0-3 输出的 shim/legacy 清单逐个去引用、加测试、再删除/标记废弃。
@@ -162,5 +168,7 @@
     - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
     - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
-  - 触发一次周度证据链路（离线评估→晋升证据）
-    - 通过调度器跑 DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL（见 zservices/jobs/data_update_scheduler/scheduler_training_mixin.py）
+  - 触发一次证据链路（离线评估→门禁对照→晋升证据；均为 facts-only）
+    - `docker compose exec -T app sh -lc "cd /app && python tools/trading/offline_eval.py --horizons 5 20 60"`
+    - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-mode trading_days --window-days 20"`
+    - `docker compose exec -T app sh -lc "cd /app && python tools/trading/promotion_evidence.py"`

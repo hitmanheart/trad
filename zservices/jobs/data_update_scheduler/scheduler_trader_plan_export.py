@@ -14,6 +14,15 @@ if TYPE_CHECKING:
     pass
 
 
+def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
+    return str(metadata.get("gate_version_id") or "gate_v1_preview")
+
+
+def _resolve_prefer_governed_output(metadata: dict[str, Any]) -> bool:
+    raw = metadata.get("prefer_governed_output")
+    return False if raw is None else bool(raw)
+
+
 def _plan_path_for(plan_dir: str, trader_type: str | None) -> str:
     name = f"trading_plan_{trader_type}.json" if trader_type else "trading_plan_default.json"
     return os.path.join(plan_dir, name)
@@ -608,9 +617,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         generation_cfg: dict[str, Any] = task.metadata.get("plan_generation") or {}
         mode = generation_cfg.get("mode", "generate_if_missing")
 
-        gate_version_id = str(
-            task.metadata.get("gate_version_id") or "gate_v1_governed_artifacts"
-        )
+        gate_version_id = _resolve_gate_version_id(task.metadata)
         task.metadata["gate_version_id"] = gate_version_id
 
         # NOTE:
@@ -618,11 +625,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         # - `prefer_governed_output` controls which plan artifact becomes canonical
         #   when governance cap is present (position sizing governance), and must
         #   not be implicitly coupled to gate evolution.
-        raw_prefer_governed_output = task.metadata.get("prefer_governed_output")
-        if raw_prefer_governed_output is None:
-            prefer_governed_output = bool(gate_version_id == "gate_v1_governed_artifacts")
-        else:
-            prefer_governed_output = bool(raw_prefer_governed_output)
+        prefer_governed_output = _resolve_prefer_governed_output(task.metadata)
         task.metadata["prefer_governed_output"] = prefer_governed_output
 
         # 尝试基于同一工作流中的智能选股结果构造统一候选池（仅作为 TP-2 的只读约束输入）。

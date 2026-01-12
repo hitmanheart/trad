@@ -20,6 +20,7 @@ from typing import Any
 
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
+OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 
 OUT_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "promotion_evidence_history"
@@ -102,11 +103,146 @@ def _extract_eq_metrics(item: dict[str, Any]) -> dict[str, Any] | None:
     return m if isinstance(m, dict) else None
 
 
+def _iter_offline_eval_history_reports(
+    *, hist_dir: Path = OFFLINE_EVAL_HIST_DIR
+) -> list[dict[str, Any]]:
+    """Load offline-eval history reports (best-effort, facts-only)."""
+    out: list[dict[str, Any]] = []
+    try:
+        if not hist_dir.exists() or not hist_dir.is_dir():
+            return []
+        for p in sorted(hist_dir.glob("*.json")):
+            obj = _try_read_json_dict(p)
+            if isinstance(obj, dict) and isinstance(obj.get("results"), dict):
+                r = dict(obj)
+                r["_path"] = str(p).replace("\\", "/")
+                out.append(r)
+    except Exception:
+        return out
+    return out
+
+
+def _compute_profitability_gate(
+    *,
+    reports: list[dict[str, Any]],
+    trader_types: list[str],
+    horizons: list[int],
+    min_weeks: int,
+    epsilon_ret: float,
+) -> dict[str, Any]:
+    """Compute a conservative profitability gate using offline-eval history.
+
+    Gate rule (conservative default):
+    - For each required horizon, for the most recent N reports ("weeks"), the
+      average(cand_total_return - equal_weight_total_return) across trader_types
+      must be >= -epsilon_ret.
+    - Missing data yields "insufficient_data".
+    """
+    horizons_i = [int(h) for h in horizons if int(h) > 0]
+    if not horizons_i:
+        return {"facts_only": True, "status": "insufficient_data", "reason": "no_horizons"}
+    if min_weeks <= 0:
+        return {"facts_only": True, "status": "insufficient_data", "reason": "invalid_min_weeks"}
+
+    def _sort_key(r: dict[str, Any]) -> tuple[str, str]:
+        return (str(r.get("window_end") or ""), str(r.get("_path") or ""))
+
+    ordered = sorted([r for r in reports if isinstance(r, dict)], key=_sort_key)
+
+    by_horizon: dict[int, dict[str, Any]] = {}
+    for h in horizons_i:
+        weeks: list[dict[str, Any]] = []
+        for rep in ordered:
+            results = rep.get("results")
+            if not isinstance(results, dict):
+                continue
+            window_end = str(rep.get("window_end") or "").strip() or None
+            diffs: list[float] = []
+            missing_traders: list[str] = []
+            for tt in trader_types:
+                key = f"{tt}__{int(h)}"
+                item = results.get(key)
+                if not isinstance(item, dict):
+                    missing_traders.append(tt)
+                    continue
+                cand_m = _extract_metrics(item, block_key="candidate")
+                eq_m = _extract_eq_metrics(item)
+                if not (isinstance(cand_m, dict) and bool(cand_m.get("success"))):
+                    missing_traders.append(tt)
+                    continue
+                if not (isinstance(eq_m, dict) and bool(eq_m.get("success"))):
+                    missing_traders.append(tt)
+                    continue
+                cand_ret = _safe_float(cand_m.get("total_return"))
+                eq_ret = _safe_float(eq_m.get("total_return"))
+                if cand_ret is None or eq_ret is None:
+                    missing_traders.append(tt)
+                    continue
+                diffs.append(float(cand_ret - eq_ret))
+
+            mean_diff = (sum(diffs) / float(len(diffs))) if diffs else None
+            weeks.append(
+                {
+                    "window_end": window_end,
+                    "mean_cand_minus_eq_ret": mean_diff,
+                    "traders_used": int(len(diffs)),
+                    "traders_missing": missing_traders,
+                }
+            )
+        by_horizon[int(h)] = {"weeks": weeks}
+
+    missing_horizons: list[int] = []
+    failed_horizons: list[int] = []
+    for h, payload in by_horizon.items():
+        weeks = payload.get("weeks")
+        if not isinstance(weeks, list) or not weeks:
+            missing_horizons.append(int(h))
+            continue
+        valid = [w for w in weeks if isinstance(w, dict) and w.get("mean_cand_minus_eq_ret") is not None]
+        if len(valid) < int(min_weeks):
+            missing_horizons.append(int(h))
+            continue
+        tail = valid[-int(min_weeks) :]
+        if any(float(w["mean_cand_minus_eq_ret"]) < -float(epsilon_ret) for w in tail):  # type: ignore[arg-type]
+            failed_horizons.append(int(h))
+
+    if missing_horizons:
+        status = "insufficient_data"
+        reason = f"missing_required_weeks_or_data: horizons={missing_horizons}"
+    elif failed_horizons:
+        status = "fail"
+        reason = f"candidate_worse_than_equal_weight: horizons={failed_horizons}"
+    else:
+        status = "pass"
+        reason = "ok"
+
+    return {
+        "facts_only": True,
+        "status": status,
+        "reason": reason,
+        "config": {
+            "min_weeks": int(min_weeks),
+            "horizons": horizons_i,
+            "epsilon_ret": float(epsilon_ret),
+            "trader_types": list(trader_types),
+        },
+        "by_horizon": by_horizon,
+        "history_reports_used": [
+            {"window_end": str(r.get("window_end") or ""), "path": str(r.get("_path") or "")}
+            for r in ordered[-max(0, min(50, len(ordered))) :]
+        ],
+    }
+
+
 def generate_promotion_evidence_report(
     *,
     offline_eval_last_path: str | Path = OFFLINE_EVAL_LAST,
+    offline_eval_history_dir: str | Path = OFFLINE_EVAL_HIST_DIR,
     preferred_horizon: int = 60,
     min_traders_with_governed: int = 2,
+    profit_gate_min_weeks: int = 4,
+    profit_gate_horizons: list[int] | None = None,
+    profit_gate_epsilon_ret: float = 0.0,
     write: bool = True,
 ) -> dict[str, Any]:
     """生成“是否考虑把 governed artifacts 纳入下一阶段 enforce 评估”的证据快照。
@@ -203,6 +339,23 @@ def generate_promotion_evidence_report(
         else None
     )
 
+    # Profitability gate (facts-only): prevent "promote governed" when the whole
+    # candidate pipeline underperforms equal_weight for multiple weeks/horizons.
+    hist_dir = Path(str(offline_eval_history_dir))
+    history_reports = _iter_offline_eval_history_reports(hist_dir=hist_dir)
+    last_rep = dict(report)
+    last_rep["_path"] = str(src_path).replace("\\", "/")
+    if not any(str(r.get("_path") or "") == str(last_rep.get("_path") or "") for r in history_reports):
+        history_reports.append(last_rep)
+    gate_horizons = profit_gate_horizons if profit_gate_horizons is not None else [20, 60]
+    profitability_gate = _compute_profitability_gate(
+        reports=history_reports,
+        trader_types=list(trader_types),
+        horizons=list(gate_horizons),
+        min_weeks=int(profit_gate_min_weeks),
+        epsilon_ret=float(profit_gate_epsilon_ret),
+    )
+
     recommendation: dict[str, Any] = {
         "status": "insufficient_data",
         "decision": "no_action",
@@ -223,15 +376,31 @@ def generate_promotion_evidence_report(
             recommendation["reason"] = "governed_not_better_than_default_on_average"
         recommendation["avg_gov_minus_cand_ret"] = avg_gov_minus_cand
 
+    # Apply profitability gate override (conservative): if gate FAILs, pause.
+    if isinstance(profitability_gate, dict) and profitability_gate.get("status") == "fail":
+        recommendation["status"] = "pending_review"
+        recommendation["decision"] = "propose_pause_and_investigate"
+        recommendation["reason"] = "profitability_gate_failed"
+    recommendation["profitability_gate_status"] = str(
+        profitability_gate.get("status") if isinstance(profitability_gate, dict) else "unknown"
+    )
+
     out: dict[str, Any] = {
         "run_id": f"promotion_evidence_{run_id or 'last'}",
         "generated_at": _utc_now_iso(),
         "inputs": {
             "offline_eval_last_path": str(src_path).replace("\\", "/"),
+            "offline_eval_history_dir": str(hist_dir).replace("\\", "/"),
             "offline_eval_run_id": run_id,
             "offline_eval_window_end": window_end,
             "preferred_horizon": int(preferred_horizon),
+            "profitability_gate": {
+                "min_weeks": int(profit_gate_min_weeks),
+                "horizons": list(gate_horizons),
+                "epsilon_ret": float(profit_gate_epsilon_ret),
+            },
         },
+        "profitability_gate": profitability_gate,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
             "traders_with_governed": int(len(valid)),
