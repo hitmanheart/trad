@@ -380,6 +380,12 @@ class PaperTradingVenue:
                     return order.order_id
 
                 executed_qty = float(min(max_qty, int(requested_qty)))
+                if executed_qty < float(requested_qty) - 1e-9:
+                    order.tags["cash_constrained_partial_fill"] = True
+                    order.tags["cash_constrained_requested_qty"] = float(requested_qty)
+                    order.tags["cash_constrained_executed_qty"] = float(executed_qty)
+                    order.tags["cash_constrained_max_qty"] = int(max_qty)
+
                 tmp_trade = PaperTradingTrade(
                     order=order,
                     executed_quantity=executed_qty,

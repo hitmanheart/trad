@@ -252,6 +252,77 @@ def _extract_execution_diagnostics(
     trade_history = result.get("trade_history")
     trade_count = int(len(trade_history)) if isinstance(trade_history, list) else 0
 
+    # Orders (attempts + rejections) are crucial for "tradeability" evidence.
+    order_history = result.get("order_history")
+    orders_total = int(len(order_history)) if isinstance(order_history, list) else 0
+    orders_filled = 0
+    orders_partial = 0
+    orders_rejected = 0
+    cash_constrained_partial = 0
+    rejection_reason_counts: dict[str, int] = {}
+    rejected_sample: list[dict[str, Any]] = []
+
+    if isinstance(order_history, list):
+        for row in order_history:
+            if not isinstance(row, dict):
+                continue
+            status = str(row.get("status") or "").upper()
+            if status == "REJECTED":
+                orders_rejected += 1
+                tags = row.get("tags") if isinstance(row.get("tags"), dict) else {}
+                reason = str(tags.get("rejection_reason") or "unknown").strip() or "unknown"
+                rejection_reason_counts[reason] = int(rejection_reason_counts.get(reason, 0)) + 1
+                if len(rejected_sample) < 5:
+                    rejected_sample.append(
+                        {
+                            "asset_id": row.get("asset_id"),
+                            "side": row.get("side"),
+                            "quantity": row.get("quantity"),
+                            "limit_price": row.get("limit_price"),
+                            "reason": reason,
+                        }
+                    )
+            elif status == "PARTIALLY_FILLED":
+                orders_partial += 1
+            elif status == "FILLED":
+                orders_filled += 1
+
+            tags = row.get("tags") if isinstance(row.get("tags"), dict) else {}
+            if bool(tags.get("cash_constrained_partial_fill")):
+                cash_constrained_partial += 1
+
+    # Trade cost/turnover evidence (computed from executed trades).
+    buy_trades = 0
+    sell_trades = 0
+    turnover = 0.0
+    fee_total = 0.0
+    slippage_cost_abs = 0.0
+    if isinstance(trade_history, list):
+        for row in trade_history:
+            if not isinstance(row, dict):
+                continue
+            side = str(row.get("action") or row.get("side") or "").lower()
+            if side == "buy":
+                buy_trades += 1
+            elif side == "sell":
+                sell_trades += 1
+            try:
+                qty = float(row.get("executed_quantity") or 0.0)
+                px = float(row.get("executed_price") or 0.0)
+                turnover += abs(qty * px)
+            except Exception:
+                pass
+            try:
+                fee_total += float(row.get("fees") or 0.0)
+            except Exception:
+                pass
+            try:
+                slip = float(row.get("slippage") or 0.0)
+                qty = float(row.get("executed_quantity") or 0.0)
+                slippage_cost_abs += abs(slip) * abs(qty)
+            except Exception:
+                pass
+
     trade_days: set[str] = set()
     if isinstance(trade_history, list):
         for row in trade_history:
@@ -274,6 +345,22 @@ def _extract_execution_diagnostics(
         "trade_count": trade_count,
         "trade_days": trade_days_count,
         "idle_days": idle_days,
+        "orders": {
+            "total": int(orders_total),
+            "filled": int(orders_filled),
+            "partially_filled": int(orders_partial),
+            "rejected": int(orders_rejected),
+            "cash_constrained_partial_fill": int(cash_constrained_partial),
+            "rejection_reasons": dict(sorted(rejection_reason_counts.items(), key=lambda kv: kv[1], reverse=True)),
+            "rejected_sample": list(rejected_sample),
+        },
+        "cost": {
+            "turnover": float(turnover),
+            "fees_total": float(fee_total),
+            "slippage_cost_abs": float(slippage_cost_abs),
+            "buy_trades": int(buy_trades),
+            "sell_trades": int(sell_trades),
+        },
         "signals_last_day": _signals_summary_for_day(list(last_day_signals) if isinstance(last_day_signals, list) else []),
         "facts_only": True,
     }

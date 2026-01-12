@@ -160,6 +160,10 @@
   - D2-2：把“可执行性约束”纳入评估摘要（facts-only）
     - 目标：在离线评估报告中记录“可执行性观测字段”（facts-only），避免收益来自不可执行行为（先观测不 enforce）。
     - 字段位置：`results.*.candidate.execution_diagnostics`（trade_count/idle_days/signals_last_day.top3_weight_sum 等）。
+    - 增补字段（已落地，facts-only）：
+      - orders.rejected / orders.rejection_reasons（成交失败原因统计）
+      - orders.cash_constrained_partial_fill（资金不足导致的部分成交）
+      - cost.turnover / cost.fees_total / cost.slippage_cost_abs（成本/换手证据）
     - 验收：新增字段为诊断/证据，不改变默认交易行为。
 
   - D2-3：Trader 输出契约硬化（证据更全，避免“隐形主线”）

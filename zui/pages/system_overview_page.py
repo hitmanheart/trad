@@ -388,39 +388,63 @@ class SystemOverviewPage(ZBasePage):
                         gov_ret = None
                         delta_gov_ret = None
 
-                cand_sharpe = None
-                cand_max_dd = None
-                cand_trade_count = None
-                if picked_h is not None:
-                    try:
-                        cand_sharpe = float(picked_cand.get("sharpe_ratio"))
-                    except Exception:
                         cand_sharpe = None
-                    try:
-                        cand_max_dd = float(picked_cand.get("max_drawdown"))
-                    except Exception:
                         cand_max_dd = None
-                    try:
-                        cand_trade_count = int(picked_cand.get("trade_count"))
-                    except Exception:
                         cand_trade_count = None
+                        cand_orders_rejected = None
+                        cand_cash_partial = None
+                        cand_turnover = None
+                        if picked_h is not None:
+                            try:
+                                cand_sharpe = float(picked_cand.get("sharpe_ratio"))
+                            except Exception:
+                                cand_sharpe = None
+                            try:
+                                cand_max_dd = float(picked_cand.get("max_drawdown"))
+                            except Exception:
+                                cand_max_dd = None
+                            try:
+                                cand_trade_count = int(picked_cand.get("trade_count"))
+                            except Exception:
+                                cand_trade_count = None
+                            try:
+                                cand_blk = picked_item.get("candidate") if isinstance(picked_item, dict) else {}
+                                cand_exec = (
+                                    cand_blk.get("execution_diagnostics")
+                                    if isinstance(cand_blk, dict) and isinstance(cand_blk.get("execution_diagnostics"), dict)
+                                    else {}
+                                )
+                                orders = cand_exec.get("orders") if isinstance(cand_exec.get("orders"), dict) else {}
+                                cost = cand_exec.get("cost") if isinstance(cand_exec.get("cost"), dict) else {}
+                                if "rejected" in orders:
+                                    cand_orders_rejected = int(orders.get("rejected") or 0)
+                                if "cash_constrained_partial_fill" in orders:
+                                    cand_cash_partial = int(orders.get("cash_constrained_partial_fill") or 0)
+                                if "turnover" in cost:
+                                    cand_turnover = float(cost.get("turnover") or 0.0)
+                            except Exception:
+                                cand_orders_rejected = None
+                                cand_cash_partial = None
+                                cand_turnover = None
 
-                rows2.append(
-                    {
-                        "trader_type": tt2,
-                        "horizon_used": picked_h,
-                        "cand_ret": cand_ret,
-                        "gov_ret": gov_ret,
-                        "eq_ret": eq_ret,
-                        "delta_ret": delta_ret,
-                        "delta_gov_ret": delta_gov_ret,
-                        "cand_sharpe": cand_sharpe,
-                        "cand_max_dd": cand_max_dd,
-                        "cand_trade_count": cand_trade_count,
-                        "universe_size": int((picked_item or {}).get("universe_size") or 0) if picked_h is not None else None,
-                    }
-                )
-
+                        rows2.append(
+                            {
+                                "trader_type": tt2,
+                                "horizon_used": picked_h,
+                                "cand_ret": cand_ret,
+                                "gov_ret": gov_ret,
+                                "eq_ret": eq_ret,
+                                "delta_ret": delta_ret,
+                                "delta_gov_ret": delta_gov_ret,
+                                "cand_sharpe": cand_sharpe,
+                                "cand_max_dd": cand_max_dd,
+                                "cand_trade_count": cand_trade_count,
+                                "cand_orders_rejected": cand_orders_rejected,
+                                "cand_cash_partial": cand_cash_partial,
+                                "cand_turnover": cand_turnover,
+                                "universe_size": int((picked_item or {}).get("universe_size") or 0) if picked_h is not None else None,
+                            }
+                        )
             if rows2:
                 st.dataframe(pd.DataFrame(rows2), use_container_width=True)
 
