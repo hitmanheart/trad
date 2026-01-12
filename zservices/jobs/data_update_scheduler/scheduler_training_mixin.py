@@ -590,7 +590,12 @@ class DataUpdateSchedulerTrainingMixin:
             from zservices.trading.trading_plan_offline_evaluation_service import (
                 OUT_LAST,
                 generate_trading_plan_offline_evaluation_report,
+                should_generate_new_offline_eval,
             )
+
+            force_rerun = bool(task.metadata.get("force_rerun"))
+            precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
+            task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
 
             # 强约束：离线评估必须至少包含 5/20/60 三档窗口，避免“只跑 5 日”
             # 导致 team pipeline 的权重证据（默认优先 horizon=60）永远缺失。
@@ -606,6 +611,25 @@ class DataUpdateSchedulerTrainingMixin:
                         horizons_set.add(xx)
             horizons = sorted(horizons_set)
             trader_types = task.metadata.get("trader_types")
+
+            if not bool(precheck.get("should_generate")):
+                # Weekly evidence discipline: do not re-generate the same window_end by default.
+                task.metadata["trading_plan_offline_eval"] = {
+                    "generated": False,
+                    "skipped": True,
+                    "reason": str(precheck.get("reason") or ""),
+                    "latest_plan_window_end": precheck.get("latest_plan_window_end"),
+                    "last_offline_eval_window_end": precheck.get("last_offline_eval_window_end"),
+                    "force_rerun": force_rerun,
+                }
+                logger.info(
+                    "[%s] TradingPlan 离线评估证据跳过（无新 window_end）: latest=%s last=%s",
+                    trace_id,
+                    precheck.get("latest_plan_window_end"),
+                    precheck.get("last_offline_eval_window_end"),
+                )
+                return True
+
             report = generate_trading_plan_offline_evaluation_report(
                 horizons=[int(x) for x in horizons],
                 trader_types=[str(x) for x in trader_types] if isinstance(trader_types, list) else None,

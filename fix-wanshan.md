@@ -113,6 +113,7 @@
     - 实现：晋升证据派生时计算 profitability_gate（facts-only），并在 gate FAIL 时把 recommendation 降级为 propose_pause_and_investigate（仅建议，不自动切换）。
     - 字段位置：`runtime_data/promotion_evidence_last.json` 的 `profitability_gate` + `recommendation.profitability_gate_status`。
     - 触发：先生成离线评估（`runtime_data/trading_plan_offline_eval_last.json` + history），再由调度器周度证据任务派生 promotion evidence（Web 只读展示 + ack）。
+    - 纪律：同一 window_end 默认跳过；调试可设 force_rerun=true（重跑不计入周度证据）。
     - 验收：门槛以离线评估 SSOT 报告字段为准（通过 gate 派生汇总，可回放、可复核）；测试：`pytest -q tests/unit/zservices/test_promotion_evidence_service.py`。
   - D0-3：废弃脚本/迁移 shim 审查（避免生产链路暗依赖脚本）
     - 调研范围：`scripts/*`、`zservices/*` 中标注 migration shim/legacy 的模块（例如 `scripts/ai/generate_trading_plan_from_trader.py`、`zservices/*` shim）。

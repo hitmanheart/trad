@@ -71,6 +71,94 @@ def _list_plan_days(plan_root: Path) -> list[date]:
     return sorted(days)
 
 
+def get_latest_plan_window_end(*, plan_root: str = "reports/trader_plans") -> str | None:
+    """Return latest available plan day (window_end) based on plan_root directories.
+
+    Facts-only helper used by weekly scheduling / runbook: it does not run backtests.
+    """
+    try:
+        plan_root_path = Path(plan_root)
+        days = _list_plan_days(plan_root_path)
+        if not days:
+            return None
+        return days[-1].isoformat()
+    except Exception:
+        return None
+
+
+def should_generate_new_offline_eval(
+    *,
+    plan_root: str = "reports/trader_plans",
+    offline_eval_last_path: Path | None = None,
+    force_rerun: bool = False,
+) -> dict[str, Any]:
+    """Precheck for weekly offline-eval generation.
+
+    Goal: enforce "weekly evidence" semantics:
+    - A "week" is a unique window_end.
+    - Re-running the same window_end should be explicit (force) and must not be
+      confused as accumulating evidence.
+    """
+    last_path = offline_eval_last_path if offline_eval_last_path is not None else OUT_LAST
+    latest = get_latest_plan_window_end(plan_root=plan_root)
+
+    last_window_end: str | None = None
+    last_payload = _try_read_json_dict(last_path)
+    if isinstance(last_payload, dict):
+        we = str(last_payload.get("window_end") or "").strip()
+        if we:
+            last_window_end = we
+
+    if bool(force_rerun):
+        return {
+            "facts_only": True,
+            "should_generate": True,
+            "reason": "force_rerun",
+            "plan_root": str(plan_root),
+            "latest_plan_window_end": latest,
+            "last_offline_eval_window_end": last_window_end,
+        }
+
+    if latest is None:
+        return {
+            "facts_only": True,
+            "should_generate": False,
+            "reason": "no_plan_days",
+            "plan_root": str(plan_root),
+            "latest_plan_window_end": None,
+            "last_offline_eval_window_end": last_window_end,
+        }
+
+    if last_window_end is None:
+        return {
+            "facts_only": True,
+            "should_generate": True,
+            "reason": "offline_eval_last_missing_or_invalid",
+            "plan_root": str(plan_root),
+            "latest_plan_window_end": latest,
+            "last_offline_eval_window_end": None,
+        }
+
+    if str(latest) != str(last_window_end):
+        return {
+            "facts_only": True,
+            "should_generate": True,
+            "reason": "new_window_end_available",
+            "plan_root": str(plan_root),
+            "latest_plan_window_end": latest,
+            "last_offline_eval_window_end": last_window_end,
+        }
+
+    return {
+        "facts_only": True,
+        "should_generate": False,
+        "reason": "window_end_already_evaluated",
+        "plan_root": str(plan_root),
+        "latest_plan_window_end": latest,
+        "last_offline_eval_window_end": last_window_end,
+    }
+
+
 def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
@@ -803,5 +891,7 @@ def generate_trading_plan_offline_evaluation_report(
 
 __all__ = [
     "EqualWeightConfig",
+    "get_latest_plan_window_end",
     "generate_trading_plan_offline_evaluation_report",
+    "should_generate_new_offline_eval",
 ]
