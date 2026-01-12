@@ -32,6 +32,64 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _fmt_float(x: Any) -> str:
+    try:
+        if x is None:
+            return "N/A"
+        return f"{float(x):.4f}"
+    except Exception:
+        return "N/A"
+
+
+def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
+    ex = payload.get("execution_sanity") if isinstance(payload.get("execution_sanity"), dict) else {}
+    if not ex:
+        return
+
+    st.subheader("执行可交易性/成本（只读摘要）")
+    status = str(ex.get("status") or "N/A")
+    summ = ex.get("summary") if isinstance(ex.get("summary"), dict) else {}
+    orders_total = summ.get("orders_total")
+    orders_rejected = summ.get("orders_rejected")
+    cash_partial = summ.get("cash_constrained_partial_fill")
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.metric("execution_sanity", status)
+    with c2:
+        st.metric("orders_total", str(orders_total) if orders_total is not None else "N/A")
+    with c3:
+        st.metric("rejected / cash_partial", f"{orders_rejected or 0} / {cash_partial or 0}")
+
+    if status == "fail":
+        st.warning("建议：先排查拒单原因/可交易性口径/成本模型，再考虑晋升（本页不自动切换）。")
+    elif status == "warn":
+        st.info("提示：存在少量拒单，请重点关注拒单原因是否来自口径/数据/市场状态。")
+
+    by_trader = ex.get("by_trader") if isinstance(ex.get("by_trader"), dict) else {}
+    if by_trader:
+        st.caption("分 Trader 摘要（只读）")
+        for tt in sorted(by_trader.keys()):
+            info = by_trader.get(tt) if isinstance(by_trader.get(tt), dict) else {}
+            s = str(info.get("status") or "N/A")
+            reason = str(info.get("reason") or "")
+            orders = info.get("orders") if isinstance(info.get("orders"), dict) else {}
+            cost = info.get("cost") if isinstance(info.get("cost"), dict) else {}
+            top_reasons = orders.get("top_rejection_reasons") if isinstance(orders.get("top_rejection_reasons"), list) else []
+            top_txt = ", ".join(
+                f"{str((it or {}).get('reason') or '')}:{int((it or {}).get('count') or 0)}"
+                for it in top_reasons
+                if isinstance(it, dict)
+            )
+            st.write(
+                f"- `{tt}`: status=`{s}`"
+                + (f", reason=`{reason}`" if reason else "")
+                + f"; total={orders.get('total')}, rejected={orders.get('rejected')}, cash_partial={orders.get('cash_constrained_partial_fill')}"
+                + (f"; top_reasons=({top_txt})" if top_txt else "")
+                + f"; turnover={_fmt_float(cost.get('turnover'))}, fees={_fmt_float(cost.get('fees_total'))}, slippage_abs={_fmt_float(cost.get('slippage_cost_abs'))}"
+            )
+
+
 class PromotionReviewPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="promotion_review", title="晋升证据审核详情")
@@ -92,6 +150,8 @@ class PromotionReviewPage(ZBasePage):
                 "trader_evidence（只读完整性）: "
                 f"complete={inputs.get('trader_evidence_complete')}, missing={missing}"
             )
+
+        _render_execution_sanity_summary(payload)
 
         st.subheader("证据正文(只读)")
         st.json(payload)

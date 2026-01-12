@@ -165,6 +165,10 @@
       - orders.cash_constrained_partial_fill（资金不足导致的部分成交）
       - cost.turnover / cost.fees_total / cost.slippage_cost_abs（成本/换手证据）
     - 验收：新增字段为诊断/证据，不改变默认交易行为。
+    - 晋升证据使用方式（已落地，facts-only）：
+      - promotion_evidence 会基于上述 execution_diagnostics 派生 execution_sanity（人类可读摘要）。
+      - 当 execution_sanity=FAIL 时，recommendation 会被保守降级为 propose_pause_and_investigate（仅建议，不自动切换）。
+      - 字段位置：runtime_data/promotion_evidence_last.json 的 execution_sanity + recommendation.execution_sanity_status。
 
   - D2-3：Trader 输出契约硬化（证据更全，避免“隐形主线”）
     - 目标：每个 Trader 的输出除 signals 外，必须同步输出 facts-only 的 `trader_evidence`（输入快照路径/版本/关键理由码/候选池统计/过滤原因统计）。

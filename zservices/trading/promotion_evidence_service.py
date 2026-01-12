@@ -57,6 +57,15 @@ def _safe_float(x: Any) -> float | None:
         return None
 
 
+def _safe_int(x: Any) -> int | None:
+    try:
+        if x is None:
+            return None
+        return int(x)
+    except Exception:
+        return None
+
+
 @dataclass(frozen=True)
 class TraderCompareRow:
     trader_type: str
@@ -101,6 +110,139 @@ def _extract_eq_metrics(item: dict[str, Any]) -> dict[str, Any] | None:
         return None
     m = eq.get("metrics")
     return m if isinstance(m, dict) else None
+
+
+def _extract_candidate_execution_diagnostics(item: dict[str, Any]) -> dict[str, Any] | None:
+    cand = item.get("candidate")
+    if not isinstance(cand, dict):
+        return None
+    diag = cand.get("execution_diagnostics")
+    return diag if isinstance(diag, dict) else None
+
+
+def _compute_execution_sanity(
+    *,
+    results: dict[str, Any],
+    trader_types: list[str],
+    preferred_horizon: int,
+    rejected_ratio_fail: float = 0.2,
+    min_total_orders_for_ratio: int = 10,
+) -> dict[str, Any]:
+    """Summarize execution tradability/cost diagnostics from offline-eval SSOT (facts-only).
+
+    Design goal: human-reviewable "pause vs continue" hint without inventing trading rules.
+    """
+
+    by_trader: dict[str, Any] = {}
+    total_orders = 0
+    total_rejected = 0
+    total_cash_partial = 0
+    any_warn = False
+    any_fail = False
+
+    for tt in trader_types:
+        h_used, item = _pick_metrics(results=results, trader_type=tt, preferred_horizon=int(preferred_horizon))
+        if not isinstance(item, dict):
+            by_trader[tt] = {"status": "insufficient_data", "reason": "missing_result_item", "horizon_used": h_used}
+            continue
+
+        diag = _extract_candidate_execution_diagnostics(item)
+        if not isinstance(diag, dict):
+            by_trader[tt] = {
+                "status": "insufficient_data",
+                "reason": "missing_candidate_execution_diagnostics",
+                "horizon_used": h_used,
+            }
+            continue
+
+        orders = diag.get("orders") if isinstance(diag.get("orders"), dict) else {}
+        cost = diag.get("cost") if isinstance(diag.get("cost"), dict) else {}
+
+        o_total = _safe_int(orders.get("total"))
+        o_rejected = _safe_int(orders.get("rejected")) or 0
+        o_cash_partial = _safe_int(orders.get("cash_constrained_partial_fill")) or 0
+
+        rejected_ratio: float | None = None
+        if isinstance(o_total, int) and o_total > 0:
+            rejected_ratio = float(o_rejected) / float(o_total)
+
+        rejection_reasons = orders.get("rejection_reasons") if isinstance(orders.get("rejection_reasons"), dict) else {}
+        top_reasons: list[dict[str, Any]] = []
+        if isinstance(rejection_reasons, dict):
+            pairs: list[tuple[str, int]] = []
+            for k, v in rejection_reasons.items():
+                kk = str(k)
+                vv = _safe_int(v) or 0
+                if vv > 0 and kk.strip():
+                    pairs.append((kk, vv))
+            pairs.sort(key=lambda x: x[1], reverse=True)
+            top_reasons = [{"reason": k, "count": int(v)} for (k, v) in pairs[:5]]
+
+        status = "pass"
+        reason = "ok"
+        if o_total is None:
+            status = "insufficient_data"
+            reason = "missing_orders_total"
+        elif o_cash_partial > 0:
+            status = "fail"
+            reason = "cash_constrained_partial_fill_detected"
+        elif rejected_ratio is not None and o_total >= int(min_total_orders_for_ratio) and rejected_ratio >= float(
+            rejected_ratio_fail
+        ):
+            status = "fail"
+            reason = "rejected_ratio_too_high"
+        elif o_rejected > 0:
+            status = "warn"
+            reason = "rejected_orders_present"
+
+        by_trader[tt] = {
+            "status": status,
+            "reason": reason,
+            "horizon_used": h_used,
+            "orders": {
+                "total": o_total,
+                "rejected": int(o_rejected),
+                "cash_constrained_partial_fill": int(o_cash_partial),
+                "rejected_ratio": rejected_ratio,
+                "top_rejection_reasons": top_reasons,
+            },
+            "cost": {
+                "turnover": _safe_float(cost.get("turnover")),
+                "fees_total": _safe_float(cost.get("fees_total")),
+                "slippage_cost_abs": _safe_float(cost.get("slippage_cost_abs")),
+            },
+        }
+
+        if isinstance(o_total, int):
+            total_orders += int(o_total)
+        total_rejected += int(o_rejected)
+        total_cash_partial += int(o_cash_partial)
+        any_warn = any_warn or (status == "warn")
+        any_fail = any_fail or (status == "fail")
+
+    if any_fail:
+        overall_status = "fail"
+    elif any_warn:
+        overall_status = "warn"
+    else:
+        overall_status = "pass" if any(by_trader.get(tt, {}).get("status") == "pass" for tt in trader_types) else "insufficient_data"
+
+    return {
+        "facts_only": True,
+        "status": overall_status,
+        "config": {
+            "preferred_horizon": int(preferred_horizon),
+            "rejected_ratio_fail": float(rejected_ratio_fail),
+            "min_total_orders_for_ratio": int(min_total_orders_for_ratio),
+            "trader_types": list(trader_types),
+        },
+        "summary": {
+            "orders_total": int(total_orders),
+            "orders_rejected": int(total_rejected),
+            "cash_constrained_partial_fill": int(total_cash_partial),
+        },
+        "by_trader": by_trader,
+    }
 
 
 def _iter_offline_eval_history_reports(
@@ -243,6 +385,8 @@ def generate_promotion_evidence_report(
     profit_gate_min_weeks: int = 4,
     profit_gate_horizons: list[int] | None = None,
     profit_gate_epsilon_ret: float = 0.0,
+    execution_sanity_rejected_ratio_fail: float = 0.2,
+    execution_sanity_min_total_orders_for_ratio: int = 10,
     write: bool = True,
 ) -> dict[str, Any]:
     """生成“是否考虑把 governed artifacts 纳入下一阶段 enforce 评估”的证据快照。
@@ -373,6 +517,14 @@ def generate_promotion_evidence_report(
         epsilon_ret=float(profit_gate_epsilon_ret),
     )
 
+    execution_sanity = _compute_execution_sanity(
+        results=results,
+        trader_types=list(trader_types),
+        preferred_horizon=int(preferred_horizon),
+        rejected_ratio_fail=float(execution_sanity_rejected_ratio_fail),
+        min_total_orders_for_ratio=int(execution_sanity_min_total_orders_for_ratio),
+    )
+
     recommendation: dict[str, Any] = {
         "status": "insufficient_data",
         "decision": "no_action",
@@ -393,21 +545,33 @@ def generate_promotion_evidence_report(
             recommendation["reason"] = "governed_not_better_than_default_on_average"
         recommendation["avg_gov_minus_cand_ret"] = avg_gov_minus_cand
 
-    # Apply profitability gate override (conservative): if gate FAILs, pause.
-    if isinstance(profitability_gate, dict) and profitability_gate.get("status") == "fail":
-        recommendation["status"] = "pending_review"
-        recommendation["decision"] = "propose_pause_and_investigate"
-        recommendation["reason"] = "profitability_gate_failed"
+    blockers: list[str] = []
 
-    # Apply trader evidence completeness override (more conservative): missing evidence means
+    # Apply trader evidence completeness override (most conservative): missing evidence means
     # offline metrics are not auditable/replayable.
     if trader_evidence_complete is False:
+        blockers.append("missing_trader_evidence")
+        recommendation["missing_trader_evidence"] = list(trader_evidence_missing)
+
+    # Apply profitability gate override (conservative): if gate FAILs, pause.
+    if isinstance(profitability_gate, dict) and profitability_gate.get("status") == "fail":
+        blockers.append("profitability_gate_failed")
+
+    # Apply execution sanity override: reject/partial-fill signals indicate tradability/cost issues.
+    if isinstance(execution_sanity, dict) and execution_sanity.get("status") == "fail":
+        blockers.append("execution_sanity_failed")
+
+    if blockers:
         recommendation["status"] = "pending_review"
         recommendation["decision"] = "propose_pause_and_investigate"
-        recommendation["reason"] = "missing_trader_evidence"
-        recommendation["missing_trader_evidence"] = list(trader_evidence_missing)
+        recommendation["reason"] = blockers[0]
+        recommendation["blockers"] = list(blockers)
+
     recommendation["profitability_gate_status"] = str(
         profitability_gate.get("status") if isinstance(profitability_gate, dict) else "unknown"
+    )
+    recommendation["execution_sanity_status"] = str(
+        execution_sanity.get("status") if isinstance(execution_sanity, dict) else "unknown"
     )
 
     out: dict[str, Any] = {
@@ -424,8 +588,13 @@ def generate_promotion_evidence_report(
                 "horizons": list(gate_horizons),
                 "epsilon_ret": float(profit_gate_epsilon_ret),
             },
+            "execution_sanity": {
+                "rejected_ratio_fail": float(execution_sanity_rejected_ratio_fail),
+                "min_total_orders_for_ratio": int(execution_sanity_min_total_orders_for_ratio),
+            },
         },
         "profitability_gate": profitability_gate,
+        "execution_sanity": execution_sanity,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
             "traders_with_governed": int(len(valid)),

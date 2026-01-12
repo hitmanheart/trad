@@ -567,6 +567,14 @@ class SystemOverviewPage(ZBasePage):
                     f"complete={inputs2.get('trader_evidence_complete')}, missing={inputs2.get('trader_evidence_missing_traders')}"
                 )
 
+            ex2 = pe.get("execution_sanity") if isinstance(pe.get("execution_sanity"), dict) else {}
+            if ex2:
+                summ_ex2 = ex2.get("summary") if isinstance(ex2.get("summary"), dict) else {}
+                st.caption(
+                    "execution_sanity（只读，可交易性/成本摘要）: "
+                    f"status={ex2.get('status')}, rejected={summ_ex2.get('orders_rejected')}, cash_partial={summ_ex2.get('cash_constrained_partial_fill')}"
+                )
+
             if st.button("打开晋升证据审核页", use_container_width=True):
                 st.session_state.current_page = "promotion_review"
                 st.rerun()

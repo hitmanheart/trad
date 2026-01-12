@@ -38,6 +38,19 @@ def _mk_offline_eval_report(*, window_end: str, cand: float, eq: float, gov: flo
     return out
 
 
+def _mk_execution_diag(*, total: int, rejected: int, cash_partial: int = 0) -> dict:
+    return {
+        "facts_only": True,
+        "orders": {
+            "total": int(total),
+            "rejected": int(rejected),
+            "cash_constrained_partial_fill": int(cash_partial),
+            "rejection_reasons": {"dummy_reject": int(rejected)} if int(rejected) else {},
+        },
+        "cost": {"turnover": 0.5, "fees_total": 1.23, "slippage_cost_abs": 0.45},
+    }
+
+
 def test_generate_promotion_evidence_smoke(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.promotion_evidence_service import (
         OUT_LAST,
@@ -137,3 +150,32 @@ def test_profitability_gate_failure_overrides_recommendation(tmp_path: Path, mon
     rec = out["recommendation"]
     assert rec["decision"] == "propose_pause_and_investigate"
     assert rec["reason"] == "profitability_gate_failed"
+
+
+def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    rep = _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15)
+    # Inject execution diagnostics into candidate blocks to trigger execution sanity FAIL.
+    stable_60 = rep["results"]["stable__60"]
+    stable_60["candidate"]["execution_diagnostics"] = _mk_execution_diag(total=10, rejected=10, cash_partial=0)
+    trend_60 = rep["results"]["trend__60"]
+    trend_60["candidate"]["execution_diagnostics"] = _mk_execution_diag(total=10, rejected=10, cash_partial=0)
+    _write_json(offline_eval_last, rep)
+
+    # Provide offline-eval history to satisfy profitability gate (PASS), so the pause is attributable to execution_sanity.
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    assert out["profitability_gate"]["status"] == "pass"
+    assert out["execution_sanity"]["status"] == "fail"
+    rec = out["recommendation"]
+    assert rec["decision"] == "propose_pause_and_investigate"
+    assert rec["reason"] == "execution_sanity_failed"
+    assert rec.get("execution_sanity_status") == "fail"
