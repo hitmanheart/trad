@@ -638,6 +638,29 @@ class SystemOverviewPage(ZBasePage):
                 st.metric("total_findings", str(total) if total is not None else "N/A")
             st.caption(f"SSOT: `{scan_path.as_posix()}`")
 
+        st.subheader("🧹 Legacy shim / scripts 依赖审计（只读事实）")
+        st.caption(
+            "说明：只读扫描生产链路代码中的 scripts 依赖与 migration shims 依赖；"
+            "用于去债与反脑裂治理，不改变交易行为。"
+        )
+        audit_path = Path("runtime_data") / "legacy_shim_audit_last.json"
+        audit = _try_read_json_dict(audit_path) or {}
+        if not audit:
+            st.info(f"暂无审计报告：{audit_path.as_posix()}")
+        else:
+            summ_a = audit.get("summary") if isinstance(audit.get("summary"), dict) else {}
+            status_a = str(audit.get("status") or "N/A")
+            scripts_cnt = summ_a.get("scripts_import_findings")
+            shim_cnt = summ_a.get("shim_import_findings")
+            a1, a2, a3 = st.columns(3)
+            with a1:
+                st.metric("status", status_a)
+            with a2:
+                st.metric("scripts_import", str(scripts_cnt) if scripts_cnt is not None else "N/A")
+            with a3:
+                st.metric("shim_import", str(shim_cnt) if shim_cnt is not None else "N/A")
+            st.caption(f"SSOT: `{audit_path.as_posix()}`")
+
         st.subheader("🔧 后台服务汇总")
         st.write(f"运行中：{running}｜停止：{stopped}｜异常：{error}｜总数：{len(services)}")
 

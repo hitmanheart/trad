@@ -6,7 +6,7 @@ from typing import Any
 
 import pandas as pd
 
-from zservices.governance.canary_policy import BayesianABPolicy
+from zcore.rules.governance.canary_policy import BayesianABPolicy
 
 
 class NewsPolicyABTester(BayesianABPolicy):

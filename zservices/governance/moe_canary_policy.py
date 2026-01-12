@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from zinfra.logging.log_config import get_logger
-from zservices.governance.canary_policy import BaseCanaryPolicy
+from zcore.rules.governance.canary_policy import BaseCanaryPolicy
 
 logger = get_logger(__name__)
 

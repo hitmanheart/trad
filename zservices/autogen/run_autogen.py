@@ -7,7 +7,7 @@ import json
 import logging
 from pathlib import Path
 
-from zservices.backtest.backtest_engine import BacktestEngine
+from backtest.engine.backtest_engine import BacktestEngine
 from zservices.autogen.evaluator import StrategyEvaluator
 from zservices.autogen.generator import StrategyGenerator
 

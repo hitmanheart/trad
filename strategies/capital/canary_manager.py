@@ -33,7 +33,7 @@ class MockMarketEnvJudge:
 
 # Conditional import for actual implementation
 try:
-    from zservices.governance.canary_policy import BaseCanaryPolicy
+    from zcore.rules.governance.canary_policy import BaseCanaryPolicy
 except ImportError:
     logging.warning("Could not import actual policy or market judge. Using mock objects.")
     BaseCanaryPolicy = MockBaseCanaryPolicy

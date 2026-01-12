@@ -118,6 +118,10 @@
     - 输出：列出“仍被生产链路引用”的 shim 清单、替代 canonical、移除窗口、验证命令。
     - 验收：生产链路只依赖 canonical 入口（`zservices/trading/*`、scheduler），脚本只作为 CLI/shim 且可被逐步移除。
 
+    - 产物 SSOT（facts-only）：runtime_data/legacy_shim_audit_last.json（+ history）。
+    - 生成位置：由调度器 TRADING_PLAN_OFFLINE_EVAL 任务在生成离线评估后派生（不阻塞生产链路）。
+    - Web 展示：系统总览页展示 scripts_import/shim_import 计数摘要。
+
   - D0-4：本地数据覆盖率/缺失率预检（facts-only，防止“回测结果来自数据缺口”）
     - 目标：在每次周度离线评估窗口上，预检本地 `stock_daily` 覆盖情况（文件存在/关键列存在/日期范围覆盖）。
     - 产物 SSOT：`runtime_data/local_data_coverage_last.json`（+ history）。
@@ -132,7 +136,7 @@
         - zservices/jobs/data_update_scheduler/scheduler_training_mixin.py：引用 zservices/ai/rl_training_scheduler.py（migration shim）。
         - zservices/jobs/data_update_scheduler/scheduler_core_mixin.py：引用 zservices/training/training_schedule_status_service.py（migration shim）。
         - zservices/autogen/run_autogen.py：引用 zservices/backtest/backtest_engine.py（migration shim -> backtest.engine.backtest_engine.BacktestEngine）。
-        - strategies/capital/canary_manager.py、news/ab_testing/news_policy_ab_tester.py 等：引用 zservices/governance/canary_policy.py（thin re-export shim，避免契约漂移）。
+        - strategies/capital/canary_manager.py、news/ab_testing/news_policy_ab_tester.py 等：已改为直接引用 zcore.rules.governance.canary_policy（去除 shim，避免契约漂移）。
       - 测试/patch surface 相关 shim（已清理/迁移；避免僵尸 shim）
         - 已删除：`tests/core/test_data_service_coordinator.py`（纯 mock 测试，不覆盖生产语义）。
         - 已删除：`zservices/data_service_coordinator.py`、`zservices/data_service.py`、`zservices/cache_service.py`、`zservices/validation_service.py`（仅供上述测试 patch surface）。

@@ -657,6 +657,29 @@ class DataUpdateSchedulerTrainingMixin:
                     "error": str(exc),
                 }
 
+            # legacy shim / scripts 依赖审计（facts-only）：避免生产链路暗依赖 scripts 或 shim。
+            # 不阻塞生产链路。
+            try:
+                from zservices.preflight.legacy_shim_audit_service import (
+                    OUT_LAST as LEGACY_SHIM_AUDIT_LAST,
+                    generate_legacy_shim_audit_report,
+                )
+
+                audit = generate_legacy_shim_audit_report(write=True)
+                summ_a = audit.get("summary") if isinstance(audit.get("summary"), dict) else {}
+                task.metadata["legacy_shim_audit"] = {
+                    "generated": True,
+                    "output_path": str(LEGACY_SHIM_AUDIT_LAST).replace("\\", "/"),
+                    "status": str(audit.get("status") or ""),
+                    "scripts_import_findings": int(summ_a.get("scripts_import_findings", 0) or 0),
+                    "shim_import_findings": int(summ_a.get("shim_import_findings", 0) or 0),
+                }
+            except Exception as exc:  # pragma: no cover - 证据增强兜底
+                task.metadata["legacy_shim_audit"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
+
             evo_diag = self._try_record_offline_eval_to_evolution_monitor(
                 trace_id=trace_id,
                 offline_eval_last_path=OUT_LAST,
