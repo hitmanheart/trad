@@ -73,10 +73,10 @@ class DataUpdateSchedulerTrainingMixin:
         """执行 Trader 级 RL 训练任务。
 
         当前版本:
-        - 通过 zservices.ai.rl_training_scheduler.run_scheduled_training_task
-          触发 TrainingService.start_training;
-        - 训练执行历史由 TrainingService 统一写入 runtime_data/training_history.json,
-          供 TrainingScheduleStatusService / System Overview 消费。
+        - 通过 zservices.training.rl_training_runtime.run_scheduled_trader_rl_training_job
+          触发训练（facts-only，不改变生产交易行为）；
+        - 训练执行历史由 rl_training_runtime 统一写入 runtime_data/training_runs/，
+          供后续治理/展示消费。
 
         元数据约定 (task.metadata):
         - trader_type: Trader 类型字符串, 如 \"StableTrader\" (必填, 无则默认 StableTrader);
@@ -85,9 +85,10 @@ class DataUpdateSchedulerTrainingMixin:
         - 其他字段: 透传到 TrainingRequest.metadata 中, 如 workflow_id / trace_id 等。
         """
         try:
-            from zservices.ai.rl_training_scheduler import run_scheduled_training_task
-            from zservices.training.training_schedule_status_service import (
-                load_training_schedule,
+            from pathlib import Path
+
+            from zservices.training.rl_training_runtime import (
+                run_scheduled_trader_rl_training_job,
             )
 
             trader_type = task.metadata.get("trader_type") or "StableTrader"
@@ -96,8 +97,14 @@ class DataUpdateSchedulerTrainingMixin:
             # 若未显式指定 window_days, 尝试从 training_schedule.json 中读取
             if window_days is None:
                 try:
-                    schedule_cfg = load_training_schedule()
-                    cfg = schedule_cfg.get(trader_type, {})
+                    schedule_cfg: dict[str, Any] = {}
+                    schedule_path = Path("config") / "training_schedule.json"
+                    if schedule_path.exists():
+                        raw = schedule_path.read_text(encoding="utf-8").strip()
+                        if raw:
+                            obj = json.loads(raw)
+                            schedule_cfg = obj if isinstance(obj, dict) else {}
+                    cfg = schedule_cfg.get(trader_type, {}) if schedule_cfg else {}
                     if isinstance(cfg, dict) and "window_days" in cfg:
                         window_days = cfg.get("window_days")
                 except Exception:  # pragma: no cover - 防御性兜底
@@ -109,12 +116,13 @@ class DataUpdateSchedulerTrainingMixin:
             extra_meta.setdefault("workflow_id", task.metadata.get("workflow_id"))
             extra_meta.setdefault("data_update_task_id", task.task_id)
 
-            ok = run_scheduled_training_task(
+            res = run_scheduled_trader_rl_training_job(
                 trader_type=trader_type,
                 window_days=window_days,
                 trigger_source="data_update_scheduler.rl_training_task",
                 extra_metadata=extra_meta,
             )
+            ok = bool(res.get("success")) if isinstance(res, dict) else False
             if not ok:
                 msg = f"RL 训练任务触发失败 [trader_type={trader_type}]"
                 logger.error(f"[{trace_id}] {msg}")

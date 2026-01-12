@@ -152,6 +152,35 @@ def test_profitability_gate_failure_overrides_recommendation(tmp_path: Path, mon
     assert rec["reason"] == "profitability_gate_failed"
 
 
+def test_profitability_gate_dedup_window_end(tmp_path: Path, monkeypatch) -> None:
+    """回归保护：同一 window_end 的重复离线评估不应“伪造周数”，从而错误触发 gate。"""
+
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15),
+    )
+
+    # Only 2 unique weeks total: 2026-01-10 + 2026-01-06
+    # But create multiple reruns of the same week in history.
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for i in range(4):
+        cand = 0.08 if i == 0 else 0.12
+        _write_json(
+            hist_dir / f"2026-01-06_dup{i}.json",
+            _mk_offline_eval_report(window_end="2026-01-06", cand=cand, eq=0.10, gov=0.15),
+        )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    assert out["profitability_gate"]["status"] == "insufficient_data"
+    assert "missing_required_weeks_or_data" in str(out["profitability_gate"]["reason"])
+
+
 def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 

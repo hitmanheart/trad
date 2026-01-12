@@ -721,11 +721,13 @@ class DataUpdateSchedulerCoreMixin:
         - 对 frequency/dow 采用保守匹配, 避免误触发未定义频率。
         """
         try:
-            from zservices.training.training_schedule_status_service import (
-                load_training_schedule,
-            )
-
-            schedule_cfg = load_training_schedule()
+            schedule_cfg: dict[str, Any] = {}
+            schedule_path = Path("config") / "training_schedule.json"
+            if schedule_path.exists():
+                raw = schedule_path.read_text(encoding="utf-8").strip()
+                if raw:
+                    obj = json.loads(raw)
+                    schedule_cfg = obj if isinstance(obj, dict) else {}
             if not schedule_cfg:
                 logger.info("训练计划为空, 本次不创建 RL_TRAINING 任务。")
                 return

@@ -470,7 +470,45 @@ def _compute_profitability_gate(
     def _sort_key(r: dict[str, Any]) -> tuple[str, str]:
         return (str(r.get("window_end") or ""), str(r.get("_path") or ""))
 
-    ordered = sorted([r for r in reports if isinstance(r, dict)], key=_sort_key)
+    raw_ordered = sorted([r for r in reports if isinstance(r, dict)], key=_sort_key)
+
+    def _try_parse_generated_at(r: dict[str, Any]) -> datetime | None:
+        try:
+            s = str(r.get("generated_at") or "").strip()
+            if not s:
+                return None
+            # Be tolerant: allow both "Z" and "+00:00"
+            s2 = s.replace("Z", "+00:00")
+            return datetime.fromisoformat(s2)
+        except Exception:
+            return None
+
+    # IMPORTANT: offline-eval history can contain multiple reports for the same
+    # window_end (reruns). For profitability gates, we treat a "week" as a unique
+    # window_end; duplicates must not inflate min_weeks.
+    by_window_end: dict[str, dict[str, Any]] = {}
+    for rep in raw_ordered:
+        we = str(rep.get("window_end") or "").strip()
+        if not we:
+            continue
+        prev = by_window_end.get(we)
+        if prev is None:
+            by_window_end[we] = rep
+            continue
+        t_new = _try_parse_generated_at(rep)
+        t_old = _try_parse_generated_at(prev)
+        if t_new is not None and t_old is not None:
+            if t_new > t_old:
+                by_window_end[we] = rep
+            continue
+        if t_new is not None and t_old is None:
+            by_window_end[we] = rep
+            continue
+        if t_new is None and t_old is None:
+            if str(rep.get("_path") or "") > str(prev.get("_path") or ""):
+                by_window_end[we] = rep
+
+    ordered = sorted(by_window_end.values(), key=_sort_key)
 
     by_horizon: dict[int, dict[str, Any]] = {}
     for h in horizons_i:
@@ -548,6 +586,11 @@ def _compute_profitability_gate(
             "horizons": horizons_i,
             "epsilon_ret": float(epsilon_ret),
             "trader_types": list(trader_types),
+        },
+        "inputs": {
+            "history_reports_total": int(len(raw_ordered)),
+            "history_reports_unique_window_ends": int(len(ordered)),
+            "dedupe_strategy": "max(generated_at) per window_end; fallback=_path",
         },
         "by_horizon": by_horizon,
         "history_reports_used": [

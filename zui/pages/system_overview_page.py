@@ -561,6 +561,17 @@ class SystemOverviewPage(ZBasePage):
                     "profitability_gate（只读阈值快照）: "
                     f"min_weeks={pg2.get('min_weeks')}, horizons={pg2.get('horizons')}, epsilon_ret={pg2.get('epsilon_ret')}"
                 )
+
+            # profitability_gate 结果（只读）：展示为何 fail/insufficient_data，避免误解阈值含义。
+            pg_obj = pe.get("profitability_gate") if isinstance(pe.get("profitability_gate"), dict) else {}
+            if pg_obj:
+                pg_inputs = pg_obj.get("inputs") if isinstance(pg_obj.get("inputs"), dict) else {}
+                st.caption(
+                    "profitability_gate（只读结果）: "
+                    f"status={pg_obj.get('status')}, reason={pg_obj.get('reason')}, "
+                    f"history_total={pg_inputs.get('history_reports_total')}, "
+                    f"unique_window_ends={pg_inputs.get('history_reports_unique_window_ends')}"
+                )
             if "trader_evidence_complete" in inputs2:
                 st.caption(
                     "trader_evidence（只读完整性）: "

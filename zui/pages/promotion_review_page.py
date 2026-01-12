@@ -188,6 +188,15 @@ class PromotionReviewPage(ZBasePage):
                 "profitability_gate（只读阈值快照）: "
                 f"min_weeks={pg.get('min_weeks')}, horizons={pg.get('horizons')}, epsilon_ret={pg.get('epsilon_ret')}"
             )
+        pg_obj = payload.get("profitability_gate") if isinstance(payload.get("profitability_gate"), dict) else {}
+        if pg_obj:
+            pg_inputs = pg_obj.get("inputs") if isinstance(pg_obj.get("inputs"), dict) else {}
+            st.caption(
+                "profitability_gate（只读结果）: "
+                f"status={pg_obj.get('status')}, reason={pg_obj.get('reason')}, "
+                f"history_total={pg_inputs.get('history_reports_total')}, "
+                f"unique_window_ends={pg_inputs.get('history_reports_unique_window_ends')}"
+            )
         if "trader_evidence_complete" in inputs:
             missing = inputs.get("trader_evidence_missing_traders")
             st.caption(

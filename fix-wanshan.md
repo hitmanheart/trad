@@ -106,6 +106,7 @@
   - D0-2：把“赚钱”的验收门槛写成可执行规则（防止只在单周/单窗口自嗨）
     - 建议：连续 N 周（建议 N>=4），至少 2 个 horizon（建议 20/60）上，净成本后 candidate 不显著劣于 equal_weight；否则暂停扩展改动先排查数据/成本/执行语义。
     - 参数解释（与代码/证据一致）：
+      - 口径补充：min_weeks 实际按“unique window_end”计数；同一 window_end 的重复重跑会被去重（避免误把重跑当成多周证据）。
       - min_weeks：最近多少个周度离线评估历史报告作为窗口（越大越稳健，越小越敏感）。
       - horizons：对照的评估窗口长度（交易日数；例如 20/60），避免只在短窗有效。
       - epsilon_ret：容忍带；允许 candidate 相对 equal_weight 的轻微劣化仍视为可接受（用于对抗噪声/成本估计误差）。
@@ -132,10 +133,12 @@
     - 已调研命中（as-of 2026-01-12）
       - 允许的迁移 shim（文档/兼容面；生产主链路不得依赖 scripts）
         - scripts/ai/generate_trading_plan_from_trader.py：migration shim（DESIGN.md 允许）；仓库内未发现生产代码引用点（仅文档/可能外部 CLI）。
-      - 生产链路/运行代码中的 shim（需要保留，避免导入面断裂）
-        - zservices/jobs/data_update_scheduler/scheduler_training_mixin.py：引用 zservices/ai/rl_training_scheduler.py（migration shim）。
-        - zservices/jobs/data_update_scheduler/scheduler_core_mixin.py：引用 zservices/training/training_schedule_status_service.py（migration shim）。
-        - zservices/autogen/run_autogen.py：引用 zservices/backtest/backtest_engine.py（migration shim -> backtest.engine.backtest_engine.BacktestEngine）。
+      - 生产链路/运行代码中的 shim 引用（as-of 2026-01-12）
+        - 结论：`scripts_import_findings=0` 且 `shim_import_findings=0`（以 `runtime_data/legacy_shim_audit_last.json` 为准）。
+        - 已移除的 shim 引用点（防止回归）：
+          - zservices/jobs/data_update_scheduler/scheduler_training_mixin.py：已改为直接调用 `zservices/training/rl_training_runtime.py`（不再依赖 `zservices/ai/rl_training_scheduler.py`）。
+          - zservices/jobs/data_update_scheduler/scheduler_core_mixin.py：已改为直接读取 `config/training_schedule.json`（不再依赖 `zservices/training/training_schedule_status_service.py`）。
+          - zservices/autogen/run_autogen.py：已改为直接引用 `backtest.engine.backtest_engine.BacktestEngine`（不再依赖 shim import surface）。
         - strategies/capital/canary_manager.py、news/ab_testing/news_policy_ab_tester.py 等：已改为直接引用 zcore.rules.governance.canary_policy（去除 shim，避免契约漂移）。
       - 测试/patch surface 相关 shim（已清理/迁移；避免僵尸 shim）
         - 已删除：`tests/core/test_data_service_coordinator.py`（纯 mock 测试，不覆盖生产语义）。
@@ -143,7 +146,7 @@
         - 已迁移：`tests/zservices/services/test_gap_analysis_service.py` 改为引用 `zservices/trading/calendar_service.py`；并删除 `zservices/calendar_service.py` shim。
         - 仍保留：`tests/unit/zservices/test_random_utils_shim.py`（约束 `zservices/utils/random_utils.py` 只能作为 shim 重导出）。
       - 当前未发现仓库内引用点（优先直接移除；避免“僵尸 shim”无限期存在）
-        - zservices/validation/validation/validation_service_factory.py：已移除（旧路径薄委托）。验证：宿主机 `rg -n "zservices/validation/validation/validation_service_factory.py" -S .` + 运行“质量闸门（全绿）”。
+        - zservices/validation/validation/validation_service_factory.py：已移除（旧路径薄委托）。验证：容器内 grep -R "zservices/validation/validation/validation_service_factory.py" -n . + 运行“质量闸门（全绿）”。
 
 - D1（把执行语义固化为“可测试的真实规则”，减少假收益）
   - D1-1：为 `PaperTradingVenue` 补齐关键规则单测（把规则变成不可回归的契约）
@@ -203,13 +206,14 @@
   - 连续多周 candidate 明显劣于 equal_weight 且原因无法解释：先排查数据/成本口径/执行语义是否脑裂。
   - 发现无输入却造单、随机兜底、触网取数迹象：立即回滚。
 
-- 最小可执行 Runbook（容器内命令；新 AI 按此复现现状）
-  - 启动（要求先启动 app）
-    - `docker compose up -d app`
-  - 质量闸门（全绿）
-    - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
-    - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
-    - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
+  - 最小可执行 Runbook（容器内命令；新 AI 按此复现现状）
+    - 启动（要求先启动 app）
+      - `docker compose up -d app`
+    - 质量闸门（全绿）
+      - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
+      - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_scripts_imports_gate.py"`
+      - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
+      - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
   - 证据链路（Web-only；SSOT 自动落盘，UI 只读展示 + ack）
     - 默认方式：由调度器按周度/治理任务生成 `runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/trade_gate_offline_compare_last.json`、`runtime_data/promotion_evidence_last.json`。
     - Web 查看：打开人工审核中心/系统总览页，查看 promotion evidence / profitability_gate / trader_evidence 完整性 / 预检摘要。
