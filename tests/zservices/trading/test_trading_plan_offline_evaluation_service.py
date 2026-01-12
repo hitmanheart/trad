@@ -47,8 +47,12 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
         plan_root / "2026-01-02" / "trading_plan_governed_stable.json",
         {"signals": [{"symbol": "000001.SZ", "target_position": 0.4}]},
     )
-    # Create a later day directory without plan file (missing day is tolerated and recorded).
-    (plan_root / "2026-01-03").mkdir(parents=True, exist_ok=True)
+    # Create a later day directory without trader plan file (missing day is tolerated and recorded),
+    # but with a default plan carrying cost_model metadata (SSOT) to verify cost model reuse.
+    _write_json(
+        plan_root / "2026-01-03" / "trading_plan_default.json",
+        {"plan_metadata": {"cost_model": {"commission": 0.001, "slippage": 0.002}}},
+    )
 
     report = svc.generate_trading_plan_offline_evaluation_report(
         plan_root=str(plan_root),
@@ -59,6 +63,13 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     )
 
     assert report["window_end"] == "2026-01-03"
+    assert report["config"]["commission"] == pytest.approx(0.001)
+    assert report["config"]["slippage"] == pytest.approx(0.002)
+    assert report["config"]["cost_model_source"] == "plan_metadata.cost_model"
+    assert report["config"]["execution_snapshot"]["engine"] == "real_daily_backtest"
+    assert report["config"]["execution_snapshot"]["venue"]["config"]["fee"]["params"]["fee_rate"] == pytest.approx(
+        0.001
+    )
     key = "stable__2"
     assert key in report["results"]
     row = report["results"][key]
@@ -67,6 +78,10 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     cand = row["candidate"]["metrics"]
     assert cand["success"] is True
     assert cand["total_return"] == pytest.approx(0.2)
+    diag = row["candidate"]["execution_diagnostics"]
+    assert diag["facts_only"] is True
+    assert diag["trade_count"] == 0
+    assert diag["signals_last_day"]["nonzero_count"] == 0
 
     gov = row["candidate_governed"]["metrics"]
     assert gov["success"] is True

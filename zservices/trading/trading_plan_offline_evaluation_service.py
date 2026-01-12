@@ -185,6 +185,100 @@ def _resolve_cost_model_for_report(
     )
 
 
+def _build_execution_snapshot(*, commission: float, slippage: float) -> dict[str, Any]:
+    """Build a facts-only snapshot of execution semantics for replayability.
+
+    Notes:
+    - This is NOT a trading rule engine; it records the execution semantics used by the offline evaluator.
+    - The canonical execution loop is RealDailyBacktestEngine (T+1 open) which internally uses PaperTradingVenue.
+    """
+    return {
+        "engine": "real_daily_backtest",
+        "engine_class": "RealDailyBacktestEngine",
+        "execution_policy": {
+            "signal_time": "T_close",
+            "execution_time": "T+1_open",
+            "note": "Signals use data up to day T close; orders execute at day T+1 open (anti-lookahead).",
+        },
+        "venue": {
+            "name_prefix": "real_daily_backtest:",
+            "config": {
+                "fee": {"model": "ConstantFeeModel", "params": {"fee_rate": float(commission)}},
+                "slippage": {
+                    "model": "ConstantSlippageModel",
+                    "params": {"slippage_bps": float(slippage) * 10000.0},
+                },
+            },
+            "rules": {
+                "long_only": True,
+                "t_plus_1_sell": True,
+                "lot_size_buy_multiple_of_100": True,
+                "price_limit_check_by_prev_close": True,
+                "cash_constraint_no_silent_leverage": True,
+            },
+        },
+        "facts_only": True,
+    }
+
+
+def _signals_summary_for_day(signals: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize signal concentration for a single day (facts-only)."""
+    weights: list[float] = []
+    for row in signals or []:
+        try:
+            w = float(row.get("target_position") or 0.0)
+        except Exception:
+            w = 0.0
+        if w > 0.0:
+            weights.append(w)
+    weights.sort(reverse=True)
+    return {
+        "nonzero_count": int(len(weights)),
+        "max_weight": float(weights[0]) if weights else 0.0,
+        "top3_weight_sum": float(sum(weights[:3])) if weights else 0.0,
+    }
+
+
+def _extract_execution_diagnostics(
+    *,
+    result: dict[str, Any],
+    signals_by_date: dict[str, list[dict[str, Any]]],
+    window_end: str,
+) -> dict[str, Any]:
+    """Extract execution diagnostics from engine output + input signals (facts-only)."""
+    portfolio_history = result.get("portfolio_history")
+    portfolio_days = int(len(portfolio_history)) if isinstance(portfolio_history, list) else 0
+
+    trade_history = result.get("trade_history")
+    trade_count = int(len(trade_history)) if isinstance(trade_history, list) else 0
+
+    trade_days: set[str] = set()
+    if isinstance(trade_history, list):
+        for row in trade_history:
+            if not isinstance(row, dict):
+                continue
+            ts = row.get("execution_time") or row.get("timestamp") or row.get("ts")
+            if ts is None:
+                continue
+            # best-effort: ISO string -> YYYY-MM-DD
+            day = str(ts)[:10]
+            if len(day) == 10:
+                trade_days.add(day)
+
+    trade_days_count = int(len(trade_days))
+    idle_days = int(max(0, portfolio_days - trade_days_count))
+
+    last_day_signals = signals_by_date.get(str(window_end), [])
+    return {
+        "portfolio_days": portfolio_days,
+        "trade_count": trade_count,
+        "trade_days": trade_days_count,
+        "idle_days": idle_days,
+        "signals_last_day": _signals_summary_for_day(list(last_day_signals) if isinstance(last_day_signals, list) else []),
+        "facts_only": True,
+    }
+
+
 def _extract_signals_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
     raw = plan_payload.get("signals")
     if isinstance(raw, list):
@@ -362,6 +456,10 @@ def generate_trading_plan_offline_evaluation_report(
             "commission": float(cost.commission),
             "slippage": float(cost.slippage),
             "cost_model_source": str(cost.source),
+            "execution_snapshot": _build_execution_snapshot(
+                commission=float(cost.commission),
+                slippage=float(cost.slippage),
+            ),
             "equal_weight": {
                 "target_gross_exposure": float(ew_cfg.target_gross_exposure),
                 "max_position_size": float(ew_cfg.max_position_size),
@@ -505,9 +603,21 @@ def generate_trading_plan_offline_evaluation_report(
                             name=name,
                         ),
                     )
-                    return {"raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]}, "metrics": compute_basic_metrics(res)}
+                    return {
+                        "raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]},
+                        "metrics": compute_basic_metrics(res),
+                        "execution_diagnostics": _extract_execution_diagnostics(
+                            result=res if isinstance(res, dict) else {},
+                            signals_by_date=sbd,
+                            window_end=window_end2,
+                        ),
+                    }
                 except Exception as exc:  # pragma: no cover
-                    return {"raw": {}, "metrics": {"success": False, "reason": str(exc)}}
+                    return {
+                        "raw": {},
+                        "metrics": {"success": False, "reason": str(exc)},
+                        "execution_diagnostics": {"success": False, "reason": str(exc), "facts_only": True},
+                    }
 
             per["baselines"]["cash"] = _run_safe("CashBaseline", cash_by_date)
             per["baselines"]["equal_weight"] = _run_safe("EqualWeightBaseline", eq_by_date)
