@@ -22,10 +22,6 @@
 
 import logging
 
-_logger = logging.getLogger(__name__)
-
-
-
 # 导入新的统一配置系统
 from . import unified_config_v2 as unified_config_v2  # noqa: F401
 from .unified_config_v2 import (
@@ -55,6 +51,8 @@ from .unified_config_v2 import (
     get_tushare_config,
     get_unified_config,
 )
+
+_logger = logging.getLogger(__name__)
 
 # 保持向后兼容的导入
 try:

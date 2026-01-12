@@ -22,8 +22,8 @@ from pathlib import Path
 sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).parent.parent))
 
 
-from zinfra.logging import get_logger
 from config.path_manager import get_path_manager
+from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -224,30 +224,6 @@ class MultiTypeDataDownloader:
         print("share_capital: SKIPPED (derived from daily_basic snapshot)")
         self.results["share_capital"] = {"success": 0, "total": len(symbols), "skipped": True}
         return
-
-        success_count = 0
-        for symbol in symbols:
-            try:
-                # share_capital is derived from the daily_basic snapshot (SSOT); do not call share_float.
-                raise RuntimeError("share_capital is derived; do not call share_float")
-
-                if df is not None and not df.empty:
-                    file_path = output_dir / f"{symbol}_share_capital.csv"
-                    df.to_csv(file_path, index=False, encoding="utf-8")
-                    print(f"  ✅ {symbol}: {len(df)}行 → {file_path.name}")
-                    success_count += 1
-                else:
-                    print(f"  ⚠️  {symbol}: 无数据")
-
-                import time
-
-                time.sleep(0.6)
-
-            except Exception as e:
-                print(f"  ❌ {symbol}: {e}")
-
-        self.results["share_capital"] = {"success": success_count, "total": len(symbols)}
-        print(f"\n✅ 完成: {success_count}/{len(symbols)}")
 
     # ========== 模式B: 日期合并 ==========
 

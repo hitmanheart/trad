@@ -293,7 +293,11 @@ class SystemOverviewPage(ZBasePage):
             "Trader RL 训练：只读展示最近一次 per-trader 的训练事实（runtime_data/training_history.json），不在 UI 内发明训练/晋升规则。"
         )
         r1, r2, r3, r4 = st.columns(4)
-        for col, tt in zip((r1, r2, r3, r4), ("stable", "trend", "opportunistic", "explorer")):
+        for col, tt in zip(
+            (r1, r2, r3, r4),
+            ("stable", "trend", "opportunistic", "explorer"),
+            strict=False,
+        ):
             with col:
                 item = rl_latest.get(tt) or {}
                 st.metric(f"{tt} RL", str(item.get("status") or "N/A"))

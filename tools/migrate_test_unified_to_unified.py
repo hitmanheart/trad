@@ -10,9 +10,9 @@ from __future__ import annotations
 import argparse
 import logging
 import shutil
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 from share.types import DataType
 from zservices.data.core.unified_download_core import UnifiedDataDownloadCore

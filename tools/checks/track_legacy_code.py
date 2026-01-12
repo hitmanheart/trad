@@ -16,10 +16,9 @@ import datetime as _dt
 import json
 import re
 import subprocess
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Any, Iterable, Literal, Sequence, TypedDict
-
+from typing import Any, Literal, TypedDict
 
 LegacyFindingType = Literal["adapter", "deprecated", "flag", "method", "other"]
 

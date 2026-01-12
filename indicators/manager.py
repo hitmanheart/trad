@@ -1,15 +1,14 @@
 import importlib
 import inspect
-import pkgutil
 import logging
+import pkgutil
 from typing import Any
 
 import pandas as pd
 
-logger = logging.getLogger(__name__)
-
-
 from .base import BaseIndicator
+
+logger = logging.getLogger(__name__)
 
 
 class IndicatorManager:
