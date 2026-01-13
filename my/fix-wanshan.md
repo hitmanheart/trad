@@ -5,7 +5,17 @@
   - 下一阶段的核心方法：证据驱动（可回放 SSOT）→ 离线对照/回测 → 发布级晋升；禁止 UI/运行时开关自动切换或 enforce。
   - 现有系统已具备‘本地数据→计划落盘→离线评估→晋升证据→Web 只读展示’的骨架；下一步重点是把‘赚钱’定义成稳定口径，并建立可重复的离线评估/回测/晋升节奏。
 
-- 工作背景（as-of 2026-01-12）
+- 本次收尾状态（as-of 2026-01-13）
+  - 已落地（代码+git，可回放）
+    - 周度证据按 unique `window_end` 计数（防止重跑刷周数）；同一 `window_end` 默认跳过（支持 force_rerun 调试但不计入证据）。
+    - profitability_gate / execution_sanity / trader_evidence 完整性：均以 SSOT 派生为准，Web 只读展示 + ack 仅记录。
+    - 周度证据进度（facts-only SSOT + Web 展示）：实现已合入；是否落盘取决于调度器是否运行到派生步骤。
+    - Web-only 纪律：移除“生成/刷新报告”类 UI 写入口（避免隐形主线）。
+  - 仍待完成（不是“缺代码”，而是缺证据/运行）
+    - 周度证据数量不足：离线评估 history 的 unique `window_end` 仅 2 个；距离建议门槛 `min_weeks=4` 还差 2 周。
+    - `runtime_data/weekly_evidence_progress_last.json` 尚未出现：需要调度器跑到对应派生步骤（或手工触发一次派生以验证链路）。
+
+- 工作背景（as-of 2026-01-13）
   - my/fix-liucheng.md：上一窗口完成的‘主链路收敛 + 证据闭环 + 纪律固化’归档文档。
   - 当前项目定位：A 股 long-only；只生成次日交易计划，不自动下单；目标是通过可回放证据不断提高胜率与收益风险比。
 
