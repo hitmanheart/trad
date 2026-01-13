@@ -88,6 +88,32 @@
 
 ## 后续扩展范围流程（强制，避免无底洞/脑裂）
 
+
+### 关键字候选集扫描（facts-only/SSOT）
+
+- 目的：用“文件名/注释/脚本名中的关键词”生成候选集，作为调研输入；**不得仅凭关键词判定技术债**。
+- 产物（不入库）：`runtime_data/legacy_keyword_scan_last.json`
+  - 说明：该文件位于 `runtime_data/`（已被 `.gitignore` 忽略），每次扫描覆盖写，不会在 Git 里累积；需要清理时可手动删除。
+- 生成命令（可复制即用）：
+  - `docker compose exec -T app sh -lc "python tools/checks/track_legacy_code.py --write-keyword-scan-json runtime_data/legacy_keyword_scan_last.json"`
+  - 默认只输出高信号分桶（会丢弃 `bucket_hint=unknown`）；如需全量候选集，追加 `--keyword-scan-include-unknown`。
+- 候选关键词（可按需扩展，但必须写入本节）：
+  - `legacy/compatibility/Backward-compatible/deprecate/deprecated`
+  - `向后兼容/迁移期/旧版/旧入口/旧接口/薄层/shim/wrapper/alias/re-export`
+  - 注意：`旧` 过于宽泛，默认扫描器不包含；如需可临时手工检索并在本节记录。
+  - `fallback/skip/静默/吞错/双入口/patch/canonical/SSOT`
+- 分桶规则（仅用于“提示优先级”，不是判决）：
+  - `dual_entry`：双入口/SSOT/patch 点漂移风险
+  - `silent_fallback`：吞错/跳过/返回空（但不中断）
+  - `compat_shim`：迁移期薄层（alias/wrapper/shim/deprecate）
+  - `arch_adapter`：架构适配器命名（默认非债，除非同时出现兼容语义）
+  - `docs_only`：仅文档描述/治理说明
+- 从候选集到工作项（必须闭环写入本文件）：
+  - 先调研：找到真实调用链/引用点/契约（禁止拍脑袋）。
+  - 再写死范围：新增 as-of 日期 + 目标/非目标 + 验收标准。
+  - 再实施：优先“薄层委托 + deprecation + 可观测（warning+计数+证据）”，不改业务语义。
+  - 最后验收：跑必跑验证清单 + 相关领域子集测试。
+
 - 规则：任何新增治理项，必须按“先证据→再范围→再实施”的顺序推进；否则一律视为未评估、不得擅自推进。
 - 流程（每次扩展都要完整走一遍）：
   - 重新调研：多关键字检索（git/rg）+ 找到真实引用点与调用链（禁止拍脑袋）

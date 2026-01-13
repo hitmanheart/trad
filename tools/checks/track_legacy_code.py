@@ -22,6 +22,15 @@ from typing import Any, Literal, TypedDict
 
 LegacyFindingType = Literal["adapter", "deprecated", "flag", "method", "other"]
 
+KeywordScanBucket = Literal[
+    "compat_shim",
+    "silent_fallback",
+    "dual_entry",
+    "arch_adapter",
+    "docs_only",
+    "unknown",
+]
+
 
 class LegacyFinding(TypedDict):
     path: str
@@ -37,6 +46,20 @@ class LegacyReport(TypedDict):
     findings: list[LegacyFinding]
 
 
+class KeywordScanFinding(TypedDict):
+    path: str
+    lineno: int
+    bucket_hint: KeywordScanBucket
+    keyword: str
+    line: str
+
+
+class KeywordScanReport(TypedDict):
+    metadata: dict[str, Any]
+    summary: dict[str, Any]
+    findings: list[KeywordScanFinding]
+
+
 _PATTERNS: list[tuple[LegacyFindingType, re.Pattern[str]]] = [
     ("deprecated", re.compile(r"\bdeprecated\b", re.IGNORECASE)),
     ("flag", re.compile(r"\blegacy_(mode|enabled)\b|\benable_legacy\b", re.IGNORECASE)),
@@ -45,8 +68,69 @@ _PATTERNS: list[tuple[LegacyFindingType, re.Pattern[str]]] = [
         "adapter",
         re.compile(r"(compatibility|legacy).*adapter|adapter.*(compatibility|legacy)", re.IGNORECASE),
     ),
-    ("other", re.compile(r"\blegacy\b|向后兼容|兼容旧|旧版|薄层", re.IGNORECASE)),
+    (
+        "other",
+        re.compile(
+            r"\blegacy\b|向后兼容|兼容旧|旧版|薄层|shim|wrapper|alias|re-export",
+            re.IGNORECASE,
+        ),
+    ),
 ]
+
+
+_DEFAULT_KEYWORD_SCAN_KEYWORDS: tuple[str, ...] = (
+    # English
+    "legacy",
+    "compatibility",
+    "deprecated",
+    "deprecate",
+    "Backward-compatible",
+    "shim",
+    "thin",
+    "wrapper",
+    "alias",
+    "re-export",
+    "fallback",
+    "skip",
+    "patch",
+    "canonical",
+    "ssot",
+    # Chinese
+    "向后兼容",
+    "迁移期",
+    # NOTE: "旧" is extremely noisy; prefer more specific phrases.
+    "旧版",
+    "旧入口",
+    "旧接口",
+    "薄层",
+    "静默",
+    "吞错",
+    "双入口",
+)
+
+_DEFAULT_KEYWORD_SCAN_EXTS: tuple[str, ...] = (
+    ".py",
+    ".md",
+    ".sh",
+    ".bat",
+    ".yml",
+    ".yaml",
+    ".toml",
+    ".ini",
+)
+
+_RE_COMPAT_SHIM = re.compile(
+    r"\bDeprecationWarning\b|warnings\.warn\(|\bdeprecated\b|\bdeprecat(e|ed|ion)\b|Backward-compatible|shim|wrapper|alias|re-export|向后兼容|迁移期|薄层",
+    re.IGNORECASE,
+)
+_RE_SILENT_FALLBACK = re.compile(
+    r"\bfallback\b|\bskip\b|静默|吞错|return\s+(None|\[\]|\{\})\s*$|except\s*:\s*$",
+    re.IGNORECASE,
+)
+_RE_DUAL_ENTRY = re.compile(
+    r"\bSSOT\b|canonical|single\s+source|dual\s+entry|双入口|patch\s+point",
+    re.IGNORECASE,
+)
 
 
 def _utc_now_iso() -> str:
@@ -57,6 +141,26 @@ def _git_ls_files(repo_root: Path) -> list[Path]:
     try:
         out = subprocess.check_output(
             ["git", "ls-files", "*.py"],
+            cwd=str(repo_root),
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    except Exception as exc:  # pragma: no cover
+        raise RuntimeError(f"git ls-files failed: {exc}") from exc
+
+    paths: list[Path] = []
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        paths.append(repo_root / line)
+    return paths
+
+
+def _git_ls_files_all(repo_root: Path) -> list[Path]:
+    try:
+        out = subprocess.check_output(
+            ["git", "ls-files"],
             cwd=str(repo_root),
             stderr=subprocess.STDOUT,
             text=True,
@@ -137,6 +241,139 @@ def build_legacy_report(repo_root: Path) -> LegacyReport:
         "findings": findings,
     }
     return report
+
+
+def _keyword_scan_bucket_hint(*, keyword: str, line: str, path: str) -> KeywordScanBucket:
+    k = (keyword or "").strip().lower()
+    if _RE_DUAL_ENTRY.search(line) is not None:
+        return "dual_entry"
+    if _RE_SILENT_FALLBACK.search(line) is not None:
+        return "silent_fallback"
+    if _RE_COMPAT_SHIM.search(line) is not None:
+        return "compat_shim"
+
+    # Docs-only hint: markdown hits are often governance notes.
+    if Path(path).suffix.lower() == ".md":
+        return "docs_only"
+
+    # If we only hit "adapter", treat it as architectural naming, not debt by default.
+    if k == "adapter" or "adapter" in k:
+        return "arch_adapter"
+
+    return "unknown"
+
+
+def _iter_keyword_scan_findings_for_file(
+    repo_root: Path,
+    path: Path,
+    *,
+    keywords: Sequence[str],
+    max_file_bytes: int,
+) -> Iterable[KeywordScanFinding]:
+    rel = str(path.relative_to(repo_root))
+    try:
+        try:
+            if path.stat().st_size > max_file_bytes:
+                return
+        except Exception:
+            return
+        text = path.read_text(encoding="utf-8")
+    except Exception:
+        return
+
+    escaped = [re.escape(str(k)) for k in keywords if str(k).strip()]
+    if not escaped:
+        return
+    pat = re.compile("|".join(escaped), re.IGNORECASE)
+
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        m = pat.search(line)
+        if m is None:
+            continue
+        keyword = m.group(0)
+        yield {
+            "path": rel,
+            "lineno": lineno,
+            "bucket_hint": _keyword_scan_bucket_hint(keyword=keyword, line=line, path=rel),
+            "keyword": keyword,
+            "line": line.strip(),
+        }
+
+
+def build_keyword_scan_report(
+    repo_root: Path,
+    *,
+    keywords: Sequence[str] | None = None,
+    exts: Sequence[str] | None = None,
+    max_findings: int = 5000,
+    max_file_bytes: int = 2_000_000,
+    include_unknown: bool = False,
+) -> KeywordScanReport:
+    """Facts-only keyword scan report for governance and tech-debt triage."""
+
+    kw = list(keywords) if keywords is not None else list(_DEFAULT_KEYWORD_SCAN_KEYWORDS)
+    allow_exts = {str(x).lower() for x in (exts or _DEFAULT_KEYWORD_SCAN_EXTS)}
+
+    findings: list[KeywordScanFinding] = []
+    truncated = False
+    unknown_dropped = 0
+
+    for p in _git_ls_files_all(repo_root):
+        if allow_exts and p.suffix.lower() not in allow_exts:
+            continue
+        for f in _iter_keyword_scan_findings_for_file(
+            repo_root,
+            p,
+            keywords=kw,
+            max_file_bytes=max_file_bytes,
+        ):
+            if (not include_unknown) and f["bucket_hint"] == "unknown":
+                unknown_dropped += 1
+                continue
+            findings.append(f)
+            if len(findings) >= max_findings:
+                truncated = True
+                break
+        if truncated:
+            break
+
+    by_bucket: dict[str, int] = {}
+    files_affected: set[str] = set()
+    for f in findings:
+        by_bucket[f["bucket_hint"]] = by_bucket.get(f["bucket_hint"], 0) + 1
+        files_affected.add(f["path"])
+
+    report: KeywordScanReport = {
+        "metadata": {
+            "generated_at": _utc_now_iso(),
+            "report_version": "1.0",
+            "scope": "git_ls_files:extensions",
+            "keywords": list(kw),
+            "extensions": sorted(allow_exts),
+            "max_findings": int(max_findings),
+            "max_file_bytes": int(max_file_bytes),
+            "include_unknown": bool(include_unknown),
+        },
+        "summary": {
+            "scan_date": _utc_now_iso(),
+            "total_findings": len(findings),
+            "files_affected": len(files_affected),
+            "by_bucket_hint": by_bucket,
+            "truncated": bool(truncated),
+            "unknown_dropped": int(unknown_dropped),
+        },
+        "findings": findings,
+    }
+    return report
+
+
+def write_keyword_scan_json(repo_root: Path, output_path: Path, *, include_unknown: bool) -> None:
+    report = build_keyword_scan_report(repo_root, include_unknown=include_unknown)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 def analyze_legacy_config(config: dict[str, Any]) -> list[str]:
@@ -226,11 +463,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="",
         help="输出 docs/legacy_code_progress.json（或任意路径）",
     )
+    parser.add_argument(
+        "--write-keyword-scan-json",
+        dest="write_keyword_scan_json",
+        default="",
+        help="输出 runtime_data/legacy_keyword_scan_last.json（或任意路径）",
+    )
+    parser.add_argument(
+        "--keyword-scan-include-unknown",
+        dest="keyword_scan_include_unknown",
+        action="store_true",
+        help="keyword scan 默认会丢弃 bucket_hint=unknown 的低信号命中；若需全量候选集可打开此开关",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     repo_root = Path(".").resolve()
     if args.write_progress_json:
         write_legacy_progress_json(repo_root, Path(args.write_progress_json))
+        return 0
+    if args.write_keyword_scan_json:
+        write_keyword_scan_json(
+            repo_root,
+            Path(args.write_keyword_scan_json),
+            include_unknown=bool(args.keyword_scan_include_unknown),
+        )
         return 0
 
     report = build_legacy_report(repo_root)

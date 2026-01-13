@@ -63,3 +63,44 @@ def test_write_legacy_progress_json_writes_expected_schema(tmp_path: Path, monke
     data = out.read_text(encoding="utf-8")
     assert "\"summary\"" in data
     assert "\"progress\"" in data
+
+
+def test_keyword_scan_report_classifies_bucket_hints(tmp_path: Path, monkeypatch):
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    mod = _load_track_legacy_module(Path(".").resolve())
+
+    sample_py = repo_root / "sample.py"
+    sample_py.write_text(
+        "\n".join(
+            [
+                "# 向后兼容 shim: keep thin",
+                "def f():",
+                "    # fallback on error",
+                "    try:",
+                "        return 1",
+                "    except Exception:",
+                "        return None",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    sample_md = repo_root / "note.md"
+    sample_md.write_text("- adapter is used for architecture, not debt\n", encoding="utf-8")
+
+    monkeypatch.setattr(mod, "_git_ls_files_all", lambda _root: [sample_py, sample_md])
+
+    report = mod.build_keyword_scan_report(
+        repo_root,
+        keywords=("adapter", "shim", "fallback", "向后兼容", "旧"),
+        exts=(".py", ".md"),
+        max_findings=200,
+    )
+
+    assert report["summary"]["total_findings"] >= 2
+    buckets = {f["bucket_hint"] for f in report["findings"]}
+    assert "compat_shim" in buckets
+    assert "silent_fallback" in buckets
+    assert "docs_only" in buckets
