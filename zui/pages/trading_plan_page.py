@@ -402,42 +402,40 @@ class TradingPlanPage(ZBasePage):
         """
         st.subheader("📌 大盘状态（市场环境官）")
 
-        # 尝试补齐 market_env_judge（如果 ServiceLocator 未注入）
+        st.caption(
+            "说明：本区基于本地落盘指数数据（SSOT）推导市场环境标签/趋势/波动；"
+            "不展示非事实性的“建议/置信度”。"
+        )
+
+        # 若未注入 market_env_judge，则使用轻量规则版 judge（不引入模型/训练依赖）。
         if self._market_env_judge is None:
             try:
-                from zinfra.di.service_factory import get_market_env_judge
+                from zcore.domain.market_env_judge import MarketEnvJudge
 
-                self._market_env_judge = get_market_env_judge(config=None)
+                self._market_env_judge = MarketEnvJudge()
             except Exception:
                 self._market_env_judge = None
 
-        env = self._get_market_environment() if self._market_env_judge else {}
-        if not env:
+        envs = self._get_market_environment_multi()
+        if not envs:
             st.info("当前未接入可用的大盘状态数据源（MarketEnvJudge 不可用或指数数据不可得）。")
             st.caption("如需展示板块/热点/主升板块等，需要先接入可回放的板块识别数据源（本页不会生成模拟数据）。")
             return
 
-        col1, col2, col3, col4 = st.columns(4)
-        with col1:
-            st.metric("环境类型", str(env.get("environment", "未知")))
-        with col2:
-            st.metric("波动率", str(env.get("volatility", "未知")))
-        with col3:
-            st.metric("趋势", str(env.get("trend", "未知")))
-        with col4:
-            conf = env.get("confidence")
-            try:
-                st.metric("置信度", f"{float(conf):.1%}")
-            except Exception:
-                st.metric("置信度", "未知")
+        for title, env in envs:
+            st.markdown(f"#### {title}")
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("环境类型", str(env.get("environment", "未知")))
+            with col2:
+                st.metric("波动率", str(env.get("volatility", "未知")))
+            with col3:
+                st.metric("趋势", str(env.get("trend", "未知")))
 
-        if env.get("suggested_action"):
-            st.info(f"💡 建议：{env['suggested_action']}")
-
-        features = env.get("features")
-        if isinstance(features, dict) and features:
-            with st.expander("查看环境特征（原始）", expanded=False):
-                st.json(features)
+            features = env.get("features")
+            if isinstance(features, dict) and features:
+                with st.expander("查看环境特征（原始）", expanded=False):
+                    st.json(features)
 
         # 板块/热点信息：仅在真实字段存在时展示
         sector_keys = [
@@ -587,100 +585,70 @@ class TradingPlanPage(ZBasePage):
             return False
         return True
 
-    def _get_market_environment(self) -> dict[str, Any]:
-        """获取市场环境判断
+    def _get_market_environment_for_symbol(self, symbol: str) -> dict[str, Any]:
+        """基于本地指数数据（SSOT）推导市场环境（facts-only）。"""
+        if self._market_env_judge is None:
+            return {}
 
-        Returns:
-            市场环境信息字典
-        """
-        if self._market_env_judge:
-            try:
-                # 获取指数数据用于市场环境判断
-                from zinfra.persistence.market_data_provider import MarketDataProvider
+        try:
+            from zinfra.persistence.unified_data_manager import get_unified_data_manager
+        except Exception:
+            return {}
 
-                market_provider = MarketDataProvider()
-                # 获取上证指数最近30天数据
-                index_data = market_provider.get_market_data(
-                    symbol="000001.SH",  # 上证指数
-                    start_date=(datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d"),
-                    end_date=datetime.now().strftime("%Y-%m-%d"),
-                )
+        try:
+            udm = get_unified_data_manager()
+            end = datetime.now().strftime("%Y-%m-%d")
+            start = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d")
+            index_data = udm.load_index_data(symbol=symbol, start_date=start, end_date=end)
+        except Exception:
+            index_data = None
 
-                if index_data is not None and not index_data.empty:
-                    # 调用MarketEnvJudge识别市场环境
-                    from zcore.domain.market_env_judge import MarketEnvironment
+        if index_data is None or getattr(index_data, "empty", False):
+            return {}
 
-                    market_env = self._market_env_judge.identify_market_environment(
-                        index_data, window=20
-                    )
+        try:
+            from zcore.domain.market_env_judge import MarketEnvironment
 
-                    # 提取环境特征
-                    features = self._market_env_judge.get_environment_features(index_data)
+            market_env = self._market_env_judge.identify_market_environment(index_data, window=20)
+            features = self._market_env_judge.get_environment_features(index_data, window=20)
 
-                    # 环境类型映射
-                    env_map = {
-                        MarketEnvironment.BULL_MARKET: ("牛市", "持续上涨"),
-                        MarketEnvironment.BEAR_MARKET: ("熊市", "持续下跌"),
-                        MarketEnvironment.SIDEWAYS_MARKET: ("震荡市", "横盘整理"),
-                        MarketEnvironment.HIGH_VOLATILITY: ("高波动", "价格剧烈波动"),
-                        MarketEnvironment.LOW_VOLATILITY: ("低波动", "价格相对稳定"),
-                    }
+            env_map = {
+                MarketEnvironment.BULL_MARKET: ("牛市", "持续上涨"),
+                MarketEnvironment.BEAR_MARKET: ("熊市", "持续下跌"),
+                MarketEnvironment.SIDEWAYS_MARKET: ("震荡市", "横盘整理"),
+                MarketEnvironment.HIGH_VOLATILITY: ("高波动", "价格剧烈波动"),
+                MarketEnvironment.LOW_VOLATILITY: ("低波动", "价格相对稳定"),
+            }
+            env_label, trend = env_map.get(market_env, ("未知", "无法判断"))
 
-                    env_label, trend = env_map.get(market_env, ("未知", "无法判断"))
+            volatility = float((features or {}).get("volatility") or 0.0)
+            if volatility > 0.02:
+                vol_label = "高"
+            elif volatility > 0.01:
+                vol_label = "中等"
+            else:
+                vol_label = "低"
 
-                    # 判断波动率水平
-                    volatility = features.get("volatility", 0)
-                    if volatility > 0.02:
-                        vol_label = "高"
-                    elif volatility > 0.01:
-                        vol_label = "中等"
-                    else:
-                        vol_label = "低"
+            return {
+                "environment": env_label,
+                "volatility": vol_label,
+                "trend": trend,
+                "features": features,
+                "facts_only": True,
+                "inputs": {"symbol": symbol, "window_days": 60, "judge_window": 20},
+            }
+        except Exception:
+            return {}
 
-                    # 给出建议
-                    suggested_action = self._get_suggested_action(market_env)
-
-                    logger.info(
-                        f"市场环境识别成功: {env_label}, 波动率: {vol_label}, "
-                        f"趋势收益率: {features.get('trend_return', 0):.2%}"
-                    )
-
-                    return {
-                        "environment": env_label,
-                        "volatility": vol_label,
-                        "trend": trend,
-                        "suggested_action": suggested_action,
-                        "confidence": 0.80,  # 真实数据置信度较高
-                        "features": features,
-                    }
-                else:
-                    logger.warning("无法获取指数数据，使用降级方案")
-
-            except Exception as e:
-                logger.warning(f"MarketEnvJudge调用失败: {e}", exc_info=True)
-        logger.warning("无法获取真实市场环境数据，返回空环境信息")
-        return {}
-
-    def _get_suggested_action(self, market_env) -> str:
-        """根据市场环境给出操作建议
-
-        Args:
-            market_env: MarketEnvironment枚举
-
-        Returns:
-            操作建议文本
-        """
-        from zcore.domain.market_env_judge import MarketEnvironment
-
-        action_map = {
-            MarketEnvironment.BULL_MARKET: "积极配置，适当增仓优质标的",
-            MarketEnvironment.BEAR_MARKET: "控制仓位，降低风险敞口",
-            MarketEnvironment.SIDEWAYS_MARKET: "谨慎操作，等待方向明确",
-            MarketEnvironment.HIGH_VOLATILITY: "控制仓位，避免追涨杀跌",
-            MarketEnvironment.LOW_VOLATILITY: "适度配置，关注突破信号",
-        }
-
-        return action_map.get(market_env, "谨慎观望")
+    def _get_market_environment_multi(self) -> list[tuple[str, dict[str, Any]]]:
+        envs: list[tuple[str, dict[str, Any]]] = []
+        e1 = self._get_market_environment_for_symbol("000001.SH")
+        if e1:
+            envs.append(("上证综指（000001.SH）", e1))
+        e2 = self._get_market_environment_for_symbol("000300.SH")
+        if e2:
+            envs.append(("沪深300（000300.SH）", e2))
+        return envs
 
     def _render_plan(self, full_plan: dict[str, Any]):
         """渲染完整的交易计划
@@ -701,19 +669,15 @@ class TradingPlanPage(ZBasePage):
         st.markdown("### 🌍 市场环境")
         market_env = full_plan.get("market_env", {})
 
-        col1, col2, col3, col4 = st.columns(4)
+        col1, col2, col3 = st.columns(3)
         with col1:
             st.metric("环境类型", market_env.get("environment", "未知"))
         with col2:
             st.metric("波动率", market_env.get("volatility", "未知"))
         with col3:
             st.metric("趋势", market_env.get("trend", "未知"))
-        with col4:
-            confidence = market_env.get("confidence", 0)
-            st.metric("置信度", f"{confidence:.1%}")
 
-        if "suggested_action" in market_env:
-            st.info(f"💡 **建议**: {market_env['suggested_action']}")
+        st.caption("说明：交易计划页不展示“建议/置信度”；如未接入 market_env SSOT，则显示为未知。")
 
         st.markdown("---")
 

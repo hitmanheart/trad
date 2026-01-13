@@ -16,6 +16,63 @@ def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
     assert not hasattr(page, "_generate_trading_plan")
 
 
+def _make_price_frame(*, start: float, returns: list[float]) -> object:
+    import pandas as pd
+
+    close = [float(start)]
+    for r in returns:
+        close.append(close[-1] * (1.0 + float(r)))
+    close = close[1:]
+    high = [c * 1.01 for c in close]
+    low = [c * 0.99 for c in close]
+    vol = [1_000_000.0 for _ in close]
+    return pd.DataFrame({"close": close, "high": high, "low": low, "volume": vol})
+
+
+def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
+    from zcore.domain.market_env_judge import MarketEnvJudge
+
+    bull_df = _make_price_frame(
+        start=100.0,
+        returns=[0.012, -0.004] * 20,
+    )
+    sideways_df = _make_price_frame(
+        start=100.0,
+        returns=[0.008, -0.008] * 20,
+    )
+
+    class _StubUDM:
+        def load_index_data(self, *, symbol: str, start_date: str, end_date: str):  # noqa: ANN001
+            _ = start_date
+            _ = end_date
+            if symbol == "000001.SH":
+                return bull_df
+            if symbol == "000300.SH":
+                return sideways_df
+            return None
+
+    page = TradingPlanPage()
+    page._market_env_judge = MarketEnvJudge()
+
+    with patch("zinfra.persistence.unified_data_manager.get_unified_data_manager", return_value=_StubUDM()):
+        envs = page._get_market_environment_multi()
+
+    assert [t for (t, _) in envs] == ["上证综指（000001.SH）", "沪深300（000300.SH）"]
+
+    e1 = envs[0][1]
+    e2 = envs[1][1]
+    assert e1.get("environment") in {"牛市", "熊市", "震荡市", "高波动", "低波动"}
+    assert e2.get("environment") in {"牛市", "熊市", "震荡市", "高波动", "低波动"}
+    assert e1.get("volatility") in {"高", "中等", "低"}
+    assert e2.get("volatility") in {"高", "中等", "低"}
+    assert "confidence" not in e1
+    assert "confidence" not in e2
+    assert "suggested_action" not in e1
+    assert "suggested_action" not in e2
+    assert isinstance(e1.get("features"), dict)
+    assert isinstance(e2.get("features"), dict)
+
+
 def test_trading_plan_page_generate_uses_generation_service(tmp_path: Path) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
