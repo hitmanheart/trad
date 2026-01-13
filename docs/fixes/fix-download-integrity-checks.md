@@ -4,10 +4,10 @@
 > 具体支持的数据类型与实现细节，请以 `DataDownloadWebService`、各 MetadataManager
 > 与 gap 检测相关代码为准。如本文描述与代码有冲突，以代码为准。
 >
-> **重要更新（2025-12-10）：**
-> - 文中提到的 `DataDownloadWebService.check_missing_data()` / `fill_missing_data(...)` 接口已在当前版本中退役；
-> - 统一缺口视图与补齐能力由 `check_recent_gaps(max_days=...)` / `fill_recent_gaps(max_days=...)` 承担；
-> - 若需检查“最近 N 个交易日缺口并补齐”，请优先使用上述新接口，本文相关示例仅作为历史背景参考。
+> **重要更新（2026-01-13）：**
+> - `DataDownloadWebService.check_missing_data()` / `fill_missing_data(...)` 仍存在且可用：适合做“整体缺失日期”检查与小范围补齐（当前实现对缺失天数有上限保护）。
+> - 仓库内不存在 `zservices.data.storage_paths_provider`；本文后续示例改为使用 `UnifiedDataDownloadCore` 的快照路径映射来做文件覆盖检查。
+> - 如本文描述与代码有冲突，以代码为准；尤其以 `zservices/data/data_download_web_service.py` 与 `zservices/data/core/unified_download_core.py` 的实现为准。
 
 > 本说明用于指导后续 AI / 开发在 **不重新发起大规模下载任务** 的前提下，快速判断当前数据下载是否完整、哪些日期或数据类型存在缺失。
 > 所有检查都基于现有的服务与工具，不引入新的业务逻辑。
@@ -16,10 +16,10 @@
 
 ## 一、适用场景与目标
 
-- 适用于当前下载体系下的 11 个核心数据类型：
-  - 日级：`stock`、`stock_fundamental`、`fund_data`、`index_daily`、`dragon_tiger_list`、`institutional_flow`
-  - 月/季级：`stock_basic`、`macro`、`share_capital`
-  - 特殊：`trading_calendar`（依赖）、`HSGT_FLOW`（已停服，按跳过处理）
+- 适用于当前统一下载链路的主要数据类型（以 `share.types.DataType` 为准）：
+  - 日级快照（date snapshot）：`stock`、`stock_fundamental`、`share_capital`、`index_daily`、`fund_data`、`enhanced_money_flow`、`dragon_tiger_list`、`institutional_flow`
+  - 全局版本（global versioned）：`stock_basic`、`macro`
+  - 说明：历史 `HSGT_FLOW/hsgt_flow` 已停服且在当前 `DataType` 中不存在；如遇残留引用，应按“已下线（fail-fast）”处理，避免“跳过继续”造成静默脑裂。
 - 典型问题：
   - 某天某些 daily 类型从未成功下载（整日缺失）；
   - 某个 data_type 在一段时间内“中间缺一两天”；
@@ -81,7 +81,7 @@ print(svc.check_missing_data())
 
 ## 三、按数据类型的日期版本文件检查（推荐）
 
-对于需要更精细控制的场景（例如确保某个 data_type 在某个日期区间内完全有日期版本文件），推荐使用 **`TradingCalendarService + storage_paths_provider`** 做 per-type 检查。
+对于需要更精细控制的场景（例如确保某个 data_type 在某个日期区间内完全有日期快照文件），推荐使用 **`TradingCalendarService + UnifiedDataDownloadCore` 的快照路径映射** 做 per-type 检查。
 
 ### 3.1 检查某个 data_type 在日期区间内的文件覆盖情况
 
@@ -90,11 +90,7 @@ print(svc.check_missing_data())
 ```python
 from datetime import datetime
 from zservices.trading.calendar_service import get_calendar_service
-from zservices.data.storage_paths_provider import (
-    RAW_DIR,
-    get_subdir_and_base,
-    build_raw_date_version_path,
-)
+from zservices.data.unified_download_service import UnifiedDataDownloadService
 from share.types import DataType
 
 def check_date_coverage_for_type(data_type: DataType, start: str, end: str) -> dict:
@@ -107,11 +103,20 @@ def check_date_coverage_for_type(data_type: DataType, start: str, end: str) -> d
     if not trading_days:
         return {"status": "error", "error": "no_trading_days", "missing_dates": []}
 
-    # provider 使用 YYYYMMDD 作为 version_date
+    # 复用当前下载核心的“快照路径映射”，避免文档自建路径规则造成脑裂。
+    # 注意：core._get_snapshot_rel_path 属于内部方法，但其映射与落盘口径强绑定，适合作为 runbook 的单点依据。
+    service = UnifiedDataDownloadService()
+    core = service.core
+
     missing = []
     for day in trading_days:
         yyyymmdd = day.replace("-", "")
-        path = build_raw_date_version_path(data_type.value, yyyymmdd)
+        try:
+            rel = core._get_snapshot_rel_path(data_type=data_type, trade_date=yyyymmdd)
+        except Exception as e:
+            return {"status": "error", "error": f"unsupported_data_type: {data_type} ({e})", "missing_dates": []}
+
+        path = core.data_root / rel
         if not path.exists():
             missing.append(day)
 
@@ -141,13 +146,14 @@ if __name__ == "__main__":
 - 适用于：
   - `stock` → `stock/stock_daily/daily/<YYYYMMDD>_stock_daily.csv`
   - `index_daily` → `index/daily/<YYYYMMDD>_index_daily.csv`
-  - `stock_fundamental` → `<YYYYMMDD>_fundamental.csv`
-  - `institutional_flow` → `<YYYYMMDD>_institutional_flow.csv`
-  - `share_capital` → `<YYYYMMDD>_share_capital.csv`
-  - `fund_data` → `fund/moneyflow/<YYYYMMDD>_moneyflow.csv`
+  - `stock_fundamental` → `stock/fundamental/daily/<YYYYMMDD>_fundamental.csv`
+  - `share_capital` → `stock/share_capital/daily/<YYYYMMDD>_share_capital.csv`
+  - `fund_data` → `fund/flow/fund_flow_<YYYYMMDD>.csv`
+  - `enhanced_money_flow` → `fund/moneyflow/<YYYYMMDD>_moneyflow.csv`
   - `dragon_tiger_list` → `dragon_tiger/<YYYYMMDD>_dragon_tiger.csv`
+  - `institutional_flow` → `fund/institutional_flow/daily/<YYYYMMDD>_institutional_flow.csv`
 
-> 注意：请始终通过 `build_raw_date_version_path(dt_key, yyyymmdd)` 构建路径，不要硬编码目录/后缀，避免与未来命名规范演进产生偏差。
+> 注意：请始终通过 `UnifiedDataDownloadService().core._get_snapshot_rel_path(...)` 获取快照相对路径，不要在文档中复制/硬编码路径映射，避免与未来命名规范演进产生偏差。
 
 ---
 
@@ -204,8 +210,8 @@ for rec in failed:
 
 2. **对关键 data_type 使用“按日期版本文件检查”**
    - 对核心 5 类日线：`stock`、`index_daily`、`stock_fundamental`、`institutional_flow`、`share_capital`；
-   - 对补充类型：`fund_data`、`dragon_tiger_list`；
-   - 使用 `TradingCalendarService + build_raw_date_version_path()` 检查指定区间内的每天文件是否存在。
+   - 对补充类型：`fund_data`、`enhanced_money_flow`、`dragon_tiger_list`；
+   - 使用 `TradingCalendarService + UnifiedDataDownloadService().core._get_snapshot_rel_path()` 检查指定区间内的每天文件是否存在。
 
 3. **使用下载历史扫描失败记录**
    - 通过 `DownloadStatusManager.get_download_history(days=N)` 查出近 N 天所有 `status='failed'` 的记录；
