@@ -578,6 +578,94 @@ class DataUpdateSchedulerTrainingMixin:
             )
             return True
 
+    def _execute_stock_selection_moe_weekly_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """选股 MoE shadow 周对照证据任务（facts-only, offline；不改变生产交易行为）。
+
+        目标：
+        - 自动补齐 `runtime_data/stock_selection_history/*`（以及可选的 moe_shadow_history）；
+        - 生成周对照报告 SSOT：`runtime_data/stock_selection_moe_weekly_compare_last.json`（+ history/）。
+
+        策略：
+        - 该任务属于“证据生成”，默认不阻塞生产链路；
+        - 若证据不足（缺交易日历/缺本地数据），记录原因并返回 True，避免重试风暴。
+        """
+        try:
+            from zservices.trading.stock_selection_moe_weekly_compare_service import (
+                OUT_LAST,
+                generate_stock_selection_moe_weekly_compare_report,
+                replay_stock_selection_history,
+            )
+
+            window_calendar_days = int(task.metadata.get("window_calendar_days", 90) or 90)
+            overwrite = bool(task.metadata.get("overwrite", False))
+            include_moe_shadow = bool(task.metadata.get("include_moe_shadow", True))
+            recompute = bool(task.metadata.get("recompute", False))
+
+            replay = replay_stock_selection_history(
+                window_calendar_days=window_calendar_days,
+                overwrite=overwrite,
+                include_moe_shadow=include_moe_shadow,
+                trace_id=trace_id,
+            )
+
+            if not (isinstance(replay, dict) and bool(replay.get("success", False))):
+                task.metadata["stock_selection_moe_weekly_compare"] = {
+                    "generated": False,
+                    "reason": "replay_failed",
+                    "replay": replay if isinstance(replay, dict) else {"success": False, "error": "invalid_replay"},
+                }
+                logger.warning(
+                    "[%s] 选股 MoE shadow 周对照证据不足（replay_failed，跳过重试）：%s",
+                    trace_id,
+                    str(replay.get("error") if isinstance(replay, dict) else "invalid_replay"),
+                )
+                return True
+
+            report = generate_stock_selection_moe_weekly_compare_report(
+                write=True,
+                recompute=recompute,
+                trace_id=trace_id,
+            )
+            summary = report.get("summary") if isinstance(report, dict) else {}
+            summary_d: dict[str, Any] = summary if isinstance(summary, dict) else {}
+
+            written = replay.get("written") if isinstance(replay, dict) else {}
+            written_d: dict[str, Any] = written if isinstance(written, dict) else {}
+
+            task.metadata["stock_selection_moe_weekly_compare"] = {
+                "generated": True,
+                "output_path": str(OUT_LAST).replace("\\", "/"),
+                "window_calendar_days": int(window_calendar_days),
+                "include_moe_shadow": bool(include_moe_shadow),
+                "overwrite": bool(overwrite),
+                "recompute": bool(recompute),
+                "replay_written_sl": int(written_d.get("sl", 0) or 0),
+                "replay_written_moe_shadow": int(written_d.get("moe_shadow", 0) or 0),
+                "summary": summary_d,
+                "recommendation": report.get("recommendation") if isinstance(report, dict) else None,
+                "generated_at": report.get("generated_at") if isinstance(report, dict) else None,
+            }
+            logger.info(
+                "[%s] 选股 MoE shadow 周对照证据生成完成: output=%s window_calendar_days=%s",
+                trace_id,
+                str(OUT_LAST).replace("\\", "/"),
+                window_calendar_days,
+            )
+            return True
+
+        except Exception as exc:  # pragma: no cover - 证据任务兜底
+            task.metadata["stock_selection_moe_weekly_compare"] = {
+                "generated": False,
+                "error": str(exc),
+            }
+            logger.error(
+                "[%s] 选股 MoE shadow 周对照证据任务失败: %s",
+                trace_id,
+                exc,
+                exc_info=True,
+            )
+            return True
+
     def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool:
         """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。
 

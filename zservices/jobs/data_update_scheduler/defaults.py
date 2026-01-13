@@ -61,4 +61,6 @@ DEFAULT_SCHEDULE_CONFIG = {
     # TradingPlan 离线评估证据：每周日 04:10 生成 A/B 基线对照报告（不改变交易行为）
     "trading_plan_offline_eval": "10 4 * * 0",
     "trade_gate_offline_compare": "30 4 * * 6",
+    # 选股 MoE shadow 周对照证据：每周日 05:00 生成（不改变交易行为；只写 runtime_data SSOT）
+    "stock_selection_moe_weekly_compare": "0 5 * * 0",
 }

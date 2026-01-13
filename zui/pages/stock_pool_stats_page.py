@@ -260,11 +260,9 @@ class StockPoolStatsPage(BasePage):
         meta_count = int(meta.get("stock_count") or 0) if isinstance(meta, dict) else 0
         meta_ts = meta.get("generated_at") if isinstance(meta, dict) else None
 
-        refresh = st.button("🔄 构建/刷新 Universe（写入缓存与运行态元数据）", use_container_width=True)
-        if refresh:
-            with st.spinner("正在构建/刷新 Universe..."):
-                st.session_state["sp_df"] = self._build_or_update_stock_pool_df()
-                st.session_state["sp_meta"] = self._try_load_stock_pool_last_meta() or meta
+        st.caption(
+            "本页只读：不提供“构建/刷新 Universe”按钮；Universe 由 DataUpdateScheduler 的 daily_workflow 自动生成，并写入 runtime_data/stock_pool_last.json。"
+        )
 
         if "sp_df" not in st.session_state:
             st.session_state["sp_df"] = self._try_get_cached_stock_pool_df()
@@ -341,7 +339,7 @@ class StockPoolStatsPage(BasePage):
 
         st.markdown("### 股票池预览")
         if df is None or df.empty:
-            st.warning("股票池缓存为空：点击上方“构建/刷新 Universe”后再查看。")
+            st.warning("股票池缓存为空：尚未生成（请等待调度器生成后再查看）。")
         else:
             preferred_cols = [c for c in ["ts_code", "symbol", "name", "exchange", "market", "list_status", "delist_date", "is_hs"] if c in df.columns]
             st.dataframe((df[preferred_cols] if preferred_cols else df).head(200), use_container_width=True)

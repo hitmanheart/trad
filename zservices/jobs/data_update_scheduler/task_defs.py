@@ -111,6 +111,12 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "TradeGate 离线对照证据生成（A/B 历史事实回放）",
     },
+    # 选股 MoE shadow 周对照证据任务：补齐历史事实并生成周对照报告（facts-only, offline）
+    DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "选股 MoE shadow 周对照证据生成（facts-only, offline）",
+    },
 }
 
 __all__ = [

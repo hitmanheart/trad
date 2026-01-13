@@ -409,6 +409,7 @@ class DataUpdateTaskType(Enum):
     MOE_TRAINING = "moe_training"  # 触发 MoE 训练任务
     MOE_CANARY_GOVERNANCE = "moe_canary_governance"  # MoE Canary 治理评估
     CANDIDATE_GENERATION_GOVERNANCE = "candidate_generation_governance"  # 候选集治理评估/晋升
+    STOCK_SELECTION_MOE_WEEKLY_COMPARE = "stock_selection_moe_weekly_compare"  # 选股 MoE shadow 周对照证据生成
     TRADE_GATE_OFFLINE_COMPARE = "trade_gate_offline_compare"  # TradeGate 离线对照证据生成
     TRADING_PLAN_OFFLINE_EVAL = "trading_plan_offline_eval"  # TradingPlan 离线评估证据生成
 

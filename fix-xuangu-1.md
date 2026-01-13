@@ -9,10 +9,34 @@
 ## 结论小结（先看这里）
 
 - 生产链路已收敛为**单一 Universe**，因此“股票池规模/生成时间/过滤摘要”应以运行态事实（`runtime_data/stock_pool_last.json`）为准。
-- “选股官能否赚钱”的关键不是数量，而是**可回放证据**：仓库已具备“周度对照报告 + 深度回测引擎”的 SSOT 落盘与 Web 展示入口；本轮将把展示做得更清晰（不搞过度设计）。
-- 监督学习 baseline（MoE 训练任务的一部分）已经有 canonical 训练入口：`zservices/training/moe_training_runtime.py`；但是否能产出模型取决于本地是否已有足够的 `runtime_data/stock_selection_history/*` 事实。
-- RL 训练调度链路当前存在“导入断链”（缺模块）。本轮按 `DESIGN.md` 的 Exception 规则用 **migration shim** 恢复 legacy import surface，并在此文档记录移除窗口与验证命令。
+- “选股官能否赚钱”的关键不是数量，而是**可回放证据**：仓库已具备“周度对照报告 + 深度回测”的 SSOT 落盘与 Web 展示；页面已提供“人类可读摘要 + 原始事实”两层视图（避免过度设计）。
+- 监督学习 baseline（MoE 训练任务的一部分）已有 canonical 训练入口：`zservices/training/moe_training_runtime.py`；是否能产出模型取决于本地是否已有足够的 `runtime_data/stock_selection_history/*` 事实。
+- RL 训练调度链路的 legacy import surface 已通过 **migration shim** 恢复（符合 `DESIGN.md` Exception 规则）；最小导入验证已通过（as-of 2026-01-13，见“最小验证清单”）。
 - 明确边界：本轮不引入 NEWS/POLICY 到选股闭环；任何需要网络数据的路径要么显式禁用，要么在离线模式 fail-fast，不做静默兜底。
+
+## 当前状态（as-of 2026-01-13）
+
+- A（展示层）：✅ 已具备 Universe 元数据展示（含过滤摘要）与 MoE 周对照“人类可读摘要 + 原始事实”展示。
+- B（训练/策略消费）：✅ 已具备训练入口 + 产物落盘（manifest/model/history）与 Web 侧训练状态展示（只读，不提供“提交训练任务”按钮）。
+- C（调度断链修复）：✅ migration shim 已落地为模块，且最小导入闭环验证通过。
+
+## 已完成（本轮）
+
+- P0（高价值/高必要性）：✅ 调度器自动产证据（离线回放补齐 + 周对照报告落盘）
+  - 调度器任务：`stock_selection_moe_weekly_compare` → `DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE`
+  - 行为：离线回放补齐 `runtime_data/stock_selection_history/*`（可选写 moe_shadow_history），然后生成
+    `runtime_data/stock_selection_moe_weekly_compare_last.json`（+ history/）
+  - 风险控制：facts-only + offline；不改变生产交易行为；证据不足时记录原因并跳过重试，避免重试风暴。
+
+- P1（中价值/中必要性）：✅ 选择方案 B（Web 只读）并完成落地
+  - 移除：Universe 页“构建/刷新”按钮；周对照页“提交训练任务”按钮。
+  - 约束：Web 不再兜底启动调度器；写入型动作收敛到 DataUpdateScheduler（定时/运维触发）。
+
+## 剩余未完成（以赚钱为目标的必要性评估）
+
+- P2（低必要性，建议后置）：RL 训练本体与收益闭环
+  - 现状：已修复 legacy import surface（shim）；RL 是否增益仍缺证据。
+  - 建议：先把 supervised + 周对照/深度回测证据跑稳定，再决定是否投 RL。
 
 ## 业务目标（为什么要做）
 
@@ -23,14 +47,13 @@
 
 ## 范围（A-C）
 
-- A（低风险，展示层）：Web 展示“最后一次 full 模式股票池规模/时间”、以及“MoE shadow 周对照报告”的**人类可读摘要**。
-- B（中风险，训练/策略消费）：确保 supervised baseline 的**产出路径/命名/消费路径一致**；提供最小可用的“手动触发 + 状态展示”入口。
-- C（高风险，调度断链修复）：补齐缺失模块为 migration shim，保证调度器导入面与最小验证闭环可用；并记录移除窗口。
+- A（低风险，展示层 | ✅ 已落地）：Web 展示“最后一次 full 模式股票池规模/时间/过滤摘要”、以及“MoE shadow 周对照报告”的**人类可读摘要 + 原始事实**。
+- B（中风险，训练/策略消费 | ✅ 已落地）：确保 supervised baseline 的**产出路径/命名/消费路径一致**；Web 侧仅做训练状态展示（只读），写入型触发动作仅允许由调度器/运维执行。
+- C（高风险，调度断链修复 | ✅ 已落地）：migration shim 已落地为模块，保证调度器导入面与最小验证闭环可用；并记录移除窗口。
 
 ## 关键落盘事实（SSOT / runtime）
 
 - Universe / 股票池元数据（运行态事实）：
-  - `runtime_data/stock_pool_last.json`
   - `runtime_data/stock_pool_last.json`
 - 候选预收敛（运行态事实）：
   - `runtime_data/candidate_symbols_by_trader.json`（+ `runtime_data/candidate_history/*`）
@@ -40,6 +63,8 @@
   - `runtime_data/stock_selection_moe_weekly_compare_last.json`（+ `runtime_data/stock_selection_moe_weekly_compare_history/*`）
 - 监督学习 baseline manifest（运行态事实）：
   - `runtime_data/stock_selection_supervised/*_supervised_manifest__*.json`
+- MoE/监督学习训练历史（运行态事实）：
+  - `runtime_data/moe_training_history.json`
 - 监督学习 baseline 模型文件（模型工件）：
   - `models/stock_selection_supervised/{trader_type}__{job_id}.pkl`
 
@@ -92,11 +117,11 @@
   - `zservices/data/unified_symbol_service.py`：full/lightweight universe 获取与回退策略。
   - `trad_data/stock_pool_manager.py`：写 `runtime_data/stock_pool_{mode}_last.json` 元数据（Web 只读展示用）。
   - `zservices/trading/stock_selection_moe_weekly_compare_service.py`：周对照报告 SSOT 生成与落盘。
-  - `zui/pages/stock_selection_moe_weekly_compare_page.py`：周对照报告 Web 展示入口（本轮将做易读性改造）。
+  - `zui/pages/stock_selection_moe_weekly_compare_page.py`：周对照报告 Web 展示入口（只读：人类可读摘要 + 原始事实）。
   - `zservices/training/moe_training_runtime.py`：MoE 训练任务入口，同时产出 supervised baseline 模型。
   - `strategies/stock_selector_moe.py`：监督学习模型加载与降级逻辑（无模型则回退规则）。
-  - `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py`：引用缺失 `zservices.ai.rl_training_scheduler`（需 shim）。
-  - `zservices/jobs/data_update_scheduler/scheduler_core_mixin.py`：引用缺失 `zservices.training.training_schedule_status_service`（需 shim）。
+  - `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py`：依赖 `zservices.ai.rl_training_scheduler`（migration shim 已落地，用于恢复 legacy import surface）。
+  - `zservices/jobs/data_update_scheduler/scheduler_core_mixin.py`：依赖 `zservices.training.training_schedule_status_service`（migration shim 已落地，用于恢复 legacy import surface）。
 
 ## Migration Shim 清单（必须记录）
 
@@ -114,13 +139,13 @@
 - 语法（无产物）：
   - 按 Agents.md 的“无产物语法检查”命令执行。
 - 导入闭环（验证断链修复）：
-  - `python -c "from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin; print('import ok')"`
-  - `python -c "from zservices.training.training_schedule_status_service import load_training_schedule; print(load_training_schedule())"`
+  - `docker compose exec -T app sh -lc "python -c 'from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin; print(\"import ok\")'"`
+  - `docker compose exec -T app sh -lc "python -c 'from zservices.training.training_schedule_status_service import load_training_schedule; print(load_training_schedule())'"`
 - A（展示）人工验证：
   - Web：`基础股票池（Universe）` 页面顶部能展示 `stock_pool_last.json` 的数量/时间（缺失则显示空态，不猜测）。
   - Web：`选股 MoE shadow 周对照` 页面展示摘要（缺失则空态），原始 JSON 放在折叠面板。
 - B（训练）人工验证（有历史事实时）：
-  - Web：手动触发一次 `run_scheduled_moe_training_job` 后，`models/stock_selection_supervised/` 出现 `*.pkl`。
+  - 调度器/运维：触发一次 `MOE_TRAINING` 后，`models/stock_selection_supervised/` 出现 `*.pkl`。
   - 选股：`strategies/stock_selector_moe.py` 在 supervised_enabled=true 且模型存在时走 supervised 路径；无模型则回退规则并有日志说明。
 
 - 选项1（最快出证据）：离线回放补齐近 90 天历史事实（不等实盘）
@@ -128,7 +153,12 @@
   - SSOT 输出：
     - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
     - `runtime_data/stock_selection_history_replay_last.json`（回放统计 last）
-  - 推荐命令（回放 + 训练 + 周对照，一次完成）：
-    - `python scripts/ai/replay_stock_selection_history.py --window-calendar-days 90 --overwrite --run-moe-training --run-weekly-compare`
+  - 推荐方式（更符合“单入口 + SSOT + Web 只读”）：提交一次调度器证据任务
+    - 容器内执行：
+
+      ```sh
+      docker compose exec -T app sh -lc "python -c \"from zservices.jobs.data_update_scheduler import ensure_data_update_scheduler_started; from share.types.business.data_types import DataUpdateTaskType; s=ensure_data_update_scheduler_started(wait_seconds=2.0); print(s.create_task(DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE, metadata={\"window_calendar_days\": 90, \"include_moe_shadow\": True, \"overwrite\": False, \"recompute\": False, \"trigger_source\": \"ops\"}))\""
+      ```
   - 说明：
-    - 默认只回放 SL（生产基线）快照；周对照会 `recompute=True` 离线补齐缺失的 MoE shadow（仅周起始日），避免全量回放过慢。
+    - 回放阶段默认不触发网络下载；本地数据缺失会体现在 replay/report 的统计里（fail-fast，不静默兜底）。
+    - 训练（MOE_TRAINING）仍由 `training_schedule_runner`（或运维）触发，本页不提供按钮触发。

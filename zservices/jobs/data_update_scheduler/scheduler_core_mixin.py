@@ -120,6 +120,7 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_stock_selection_moe_weekly_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
     def _init_executor(self, max_workers: int):
         from concurrent.futures import ThreadPoolExecutor
@@ -213,6 +214,10 @@ class DataUpdateSchedulerCoreMixin:
         # TradeGate 离线对照证据任务: 生成上一个自然月的多线路对照报告（不改变交易行为）
         handlers[DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE] = _make_business_handler(
             self._execute_trade_gate_offline_compare
+        )
+        # 选股 MoE shadow 周对照证据任务（facts-only, offline；不改变交易行为）
+        handlers[DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE] = _make_business_handler(
+            self._execute_stock_selection_moe_weekly_compare
         )
 
         return handlers
@@ -323,6 +328,7 @@ class DataUpdateSchedulerCoreMixin:
             "moe_canary_governance": DataUpdateTaskType.MOE_CANARY_GOVERNANCE,
             "trading_plan_offline_eval": DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
             "trade_gate_offline_compare": DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
+            "stock_selection_moe_weekly_compare": DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE,
         }
         task_type = job_mapping.get(job_id)
         if task_type:
@@ -351,6 +357,18 @@ class DataUpdateSchedulerCoreMixin:
                             "000852.SH",
                         ],
                         "sampling_strategy": "index_only",
+                    },
+                    **params,
+                )
+            elif job_id == "stock_selection_moe_weekly_compare":
+                # 选股 MoE shadow 周对照证据：补齐历史事实（facts-only）并生成周对照报告（offline）
+                self.create_task(
+                    task_type,
+                    metadata={
+                        "window_calendar_days": 90,
+                        "include_moe_shadow": True,
+                        "overwrite": False,
+                        "recompute": False,
                     },
                     **params,
                 )

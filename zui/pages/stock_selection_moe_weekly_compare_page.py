@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import json
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -246,18 +245,7 @@ def _render_supervised_status() -> None:
         st.markdown("#### 训练任务状态（后台，不阻塞页面）")
         _render_moe_training_task_status()
 
-        if st.button(
-            "提交一次训练任务（后台执行）",
-            help="提交 DataUpdateScheduler 的 MOE_TRAINING 任务；页面切换/刷新不会中断后台执行。",
-            use_container_width=True,
-        ):
-            try:
-                task_id = _enqueue_moe_training_task(window_days=90)
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"提交失败：{exc!s}")
-            else:
-                st.success(f"已提交后台训练任务：{task_id}")
-                st.info("提示：训练进行中时可点击“刷新状态”，或前往“系统概览→系统状态→任务历史”查看。")
+        st.caption("本页只读：不提供“提交训练任务”按钮；训练任务由调度器按 schedule 自动触发。")
 
 
 def render_stock_selection_moe_weekly_compare_page() -> None:
@@ -266,23 +254,6 @@ def render_stock_selection_moe_weekly_compare_page() -> None:
 
 
 __all__ = ["StockSelectionMoEWeeklyComparePage", "render_stock_selection_moe_weekly_compare_page"]
-
-
-def _enqueue_moe_training_task(*, window_days: int = 90) -> str:
-    """提交后台 MOE_TRAINING 任务，避免在 Streamlit 回调内同步训练卡死页面。"""
-    from zservices.jobs.data_update_scheduler import ensure_data_update_scheduler_started
-    from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
-
-    scheduler = ensure_data_update_scheduler_started(wait_seconds=2.0)
-    return scheduler.create_task(
-        DataUpdateTaskType.MOE_TRAINING,
-        priority=TaskPriority.NORMAL,
-        metadata={
-            "window_days": int(window_days),
-            "as_of_date": date.today().isoformat(),
-            "trigger_source": "web_ui",
-        },
-    )
 
 
 def _render_moe_training_task_status() -> None:
@@ -295,11 +266,14 @@ def _render_moe_training_task_status() -> None:
     # 1) 进程内即时状态（排队/运行/已完成，重启会丢失）
     tasks: list[dict[str, Any]] = []
     try:
-        from zservices.jobs.data_update_scheduler import ensure_data_update_scheduler_started
+        from zservices.jobs.data_update_scheduler import get_data_update_scheduler
         from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
-        scheduler = ensure_data_update_scheduler_started(wait_seconds=0.5)
-        tasks = scheduler.list_tasks(task_type=DataUpdateTaskType.MOE_TRAINING, limit=10)
+        scheduler = get_data_update_scheduler(required=False)
+        if scheduler is None:
+            tasks = []
+        else:
+            tasks = scheduler.list_tasks(task_type=DataUpdateTaskType.MOE_TRAINING, limit=10)
     except Exception:
         tasks = []
 
