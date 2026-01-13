@@ -4,10 +4,13 @@
 实现与 indicators 系统的无缝集成。
 """
 
+import json
 import logging
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -22,9 +25,71 @@ logger = logging.getLogger(__name__)
 _CALCULATION_FALLBACKS: Counter[str] = Counter()
 
 
+def _legacy_fallback_counters_path() -> Path:
+    """本地证据落盘路径（best-effort，不作为生产逻辑依赖）。"""
+    try:
+        from config.path_manager import get_path_manager
+
+        return get_path_manager().get_runtime_dir() / "legacy_fallback_counters.json"
+    except Exception:
+        return Path("runtime_data") / "legacy_fallback_counters.json"
+
+
+def _update_legacy_fallback_evidence(*, module_key: str, counters: dict[str, int]) -> None:
+    """把 fallback 计数落盘到 runtime_data（原子写入；失败不影响主流程）。"""
+    try:
+        path = _legacy_fallback_counters_path()
+        existing: dict[str, Any] = {}
+        if path.exists():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    existing = raw
+            except Exception:
+                existing = {}
+
+        raw_modules = existing.get("modules")
+        modules = dict(raw_modules) if isinstance(raw_modules, dict) else {}
+        modules[module_key] = {str(k): int(v) for k, v in dict(counters).items()}
+
+        payload: dict[str, Any] = {
+            "generated_at": datetime.now().isoformat(),
+            "schema_version": 1,
+            "modules": modules,
+        }
+
+        from zinfra.utils.atomic_file_writer import AtomicFileWriter
+
+        AtomicFileWriter(backup=False).write_json_atomic(
+            str(path),
+            payload,
+            indent=2,
+            backup=False,
+        )
+    except Exception:
+        # 证据写入失败不应影响训练/选股语义
+        return
+
+
+def get_calculation_fallback_counts() -> dict[str, int]:
+    """用于治理/证据：返回当前进程内累计的降级计数。"""
+    return {str(k): int(v) for k, v in dict(_CALCULATION_FALLBACKS).items()}
+
+
+def reset_calculation_fallback_counts() -> None:
+    """用于测试/隔离：清空当前进程内累计的降级计数。"""
+    _CALCULATION_FALLBACKS.clear()
+
+
 def _record_calculation_fallback(func_name: str, exc: Exception) -> None:
     _CALCULATION_FALLBACKS[func_name] += 1
     count = _CALCULATION_FALLBACKS[func_name]
+    # 证据化：把“静默降级/跳过”的计数落盘，供后续治理闭环消费（best-effort）。
+    if count == 1 or (count % 10 == 0):
+        _update_legacy_fallback_evidence(
+            module_key="indicators.training_adapter.calculation_fallbacks",
+            counters=get_calculation_fallback_counts(),
+        )
     if count == 1:
         logger.warning(
             'TechnicalIndicators.%s 计算失败，已降级为空结果（首次告警）：%s',
@@ -80,7 +145,7 @@ class TechnicalIndicators:
             return pd.Series([prices])
 
     @staticmethod
-    def calculate_rsi(prices: pd.Series, period: int = 14) -> pd.Series:
+    def calculate_rsi(prices: pd.Series, period: int = 14, *, strict: bool = False) -> pd.Series:
         """计算RSI指标"""
         try:
             series = TechnicalIndicators._to_series(prices)
@@ -91,6 +156,8 @@ class TechnicalIndicators:
             key = f"rsi_{period}"
             return result.get(key, result.get("rsi", pd.Series(dtype=float, index=prices.index)))
         except Exception as e:
+            if strict:
+                raise
             _record_calculation_fallback("calculate_rsi", e)
             return pd.Series(dtype=float, index=getattr(prices, "index", None))
 
@@ -100,6 +167,8 @@ class TechnicalIndicators:
         fast: int = 12,
         slow: int = 26,
         signal: int = 9,
+        *,
+        strict: bool = False,
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """计算MACD指标"""
         try:
@@ -120,6 +189,8 @@ class TechnicalIndicators:
 
             return macd_line, signal_line, histogram
         except Exception as e:
+            if strict:
+                raise
             _record_calculation_fallback("calculate_macd", e)
             empty_series = pd.Series(dtype=float, index=getattr(prices, "index", None))
             return empty_series, empty_series, empty_series
@@ -132,6 +203,7 @@ class TechnicalIndicators:
         *,
         window: int | None = None,
         num_std: float | None = None,
+        strict: bool = False,
     ) -> tuple[pd.Series, pd.Series, pd.Series]:
         """计算布林带指标"""
         try:
@@ -157,6 +229,8 @@ class TechnicalIndicators:
                 result.get(lower_key, empty_series),
             )
         except Exception as e:
+            if strict:
+                raise
             _record_calculation_fallback("calculate_bollinger_bands", e)
             empty_series = pd.Series(dtype=float, index=getattr(prices, "index", None))
             return empty_series, empty_series, empty_series

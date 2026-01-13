@@ -11,12 +11,31 @@
 
 from __future__ import annotations
 
+import warnings
+
 from fastapi import HTTPException
 
 from zapi.endpoints.evolution import (
     EvolutionDatabaseAdapter as MongoPersistenceAdapter,
-    get_db_adapter,
 )
+
+
+_DEPRECATION_WARNED = False
+
+
+def get_db_adapter() -> MongoPersistenceAdapter:
+    """迁移期兼容 patch 点（动态委托到 canonical 入口）。"""
+    global _DEPRECATION_WARNED
+    if not _DEPRECATION_WARNED:
+        _DEPRECATION_WARNED = True
+        warnings.warn(
+            "api.endpoints.get_db_adapter 为迁移期兼容入口；请改用 zapi.endpoints.evolution.get_db_adapter",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+    from zapi.endpoints.evolution import get_db_adapter as _get_db_adapter
+
+    return _get_db_adapter()
 
 
 def get_db() -> MongoPersistenceAdapter:

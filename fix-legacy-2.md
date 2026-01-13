@@ -1,6 +1,6 @@
 # fix-legacy-2.md
 
-- 生成日期：2026-01-01
+- 生成日期：2026-01-13
 - 目标：通过关键字扫描（兼容/旧/legacy/adapter/薄层/向后）定位迁移痕迹，
   - 前提：不影响业务能力（语义正确优先）。
   - 方向：统一设计 + 单一入口（SSOT/canonical）+ 最终零 legacy。
@@ -18,7 +18,22 @@
 - 发现至少一处“兼容层不够薄”的实现风险：`trad_data/data_mapper_legacy.py` 曾以 raw string 保留整段旧源码（即使不执行，也造成文件规模与维护噪音）；已在确认无引用后删除（走 Git 闭环）。
 - `tools/checks/track_legacy_code.py` 已补齐为最小可用扫描器，并可再生生成 `docs/legacy_code_progress.json`（避免“findings 与 progress 不一致”的假治理）。
 
-## 当前清债状态（2026-01-02，口径：以“零 legacy”为终局）
+## 本轮范围（写死，as-of 2026-01-13）
+
+- P0-1（口径漂移/双入口）：仅处理 `api/*` vs `zapi/*` 的 DB adapter patch 点漂移风险
+  - 目标：`api.endpoints.get_db_adapter` **动态委托**到 `zapi.endpoints.evolution.get_db_adapter`，避免“patch 了 zapi 但 api 仍指向旧函数对象”的漂移。
+  - 治理：`api.endpoints.get_db_adapter` 首次调用发出 `DeprecationWarning`（不在 import 时告警；不改变运行语义）。
+  - 验收：新增/更新测试覆盖“patch zapi → api 生效”。
+
+- P0-2（静默降级/跳过）：仅治理训练/指标适配器内的“吞错/跳过”
+  - 范围：`indicators/training_adapter.py`、`indicators/training_utils_adapter.py`
+  - 目标：在保持现有兼容语义的前提下，做到 **warning + 计数 + 计数可落盘证据**（best-effort）。
+  - 证据落盘：原子写入 `runtime_data/legacy_fallback_counters.json`（SSOT：运行态证据；不提交 Git）。
+  - 可选 strict：提供 `strict=True` 的 fail-fast（由调用方显式选择）。
+
+- 非目标（本轮不做）：`autogen/*` 兼容别名清零、`config/config_manager.py` 迁移、以及任何“生成代码”重写。
+
+## 当前清债状态（2026-01-13，口径：以“零 legacy”为终局）
 
 - 说明：本文件的“处理”分两层口径：
   - “已治理”：已把兼容点收敛为薄层（re-export/委托）+ 可观测（warning+计数）+ 契约测试/最小验证。
@@ -50,18 +65,21 @@
 ## 必跑验证清单（目标：不影响业务能力）
 
 - 基础闸门（每次 Checkpoint 必跑）：
-  - 无产物语法检查（ast.parse 全仓 *.py）。
-- 领域闸门（按改动域至少选 1 个子集）：
-  - API/导入面：lint-imports + 相关 pytest 子集。
-  - autogen/persistence：pytest -q tests/autogen/persistence/*。
-  - indicators/training：pytest -q tests/unit/test_training_utils.py。
-  - scripts：关键脚本 --help 或最小 dry-run（不触网/不写生产）。
+  - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+- 全量质量闸门（Quality Checkpoint 必跑）：
+  - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
+  - `docker compose exec -T app sh -lc "mypy --strict ."`
+- 领域子集（按改动域至少选 1 个）：
+  - API/导入面：`docker compose exec -T app sh -lc "pytest -q tests/api/test_endpoints.py"`
+  - indicators/training：`docker compose exec -T app sh -lc "pytest -q tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py"`
+  - legacy 扫描器：`docker compose exec -T app sh -lc "python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json"`
 
 ## 扫描方法（可复现）
 
-- 扫描入口（容器内执行）：
-  - `git ls-files | grep -E '(兼容|旧|legacy|adapter|薄层|向后)'`（文件名命中）
-  - `git ls-files '*.py' | xargs grep -nH -E '(兼容|旧|legacy|adapter|薄层|向后|Backward)'`（代码注释/字符串命中）
+- 扫描入口（容器内执行，可复制即用）：
+  - `docker compose exec -T app sh -lc "git ls-files | grep -E '(兼容|旧|legacy|adapter|薄层|向后)'"`（文件名命中）
+  - `docker compose exec -T app sh -lc "git ls-files '*.py' | xargs grep -nH -E '(兼容|旧|legacy|adapter|薄层|向后|Backward)'"`（代码注释/字符串命中）
+
 - 现实约束（必须说明）：
   - 由于 “adapter” 广泛用于架构分层/边界适配命名，导致命中数量极大；本文件采用 **“先判定是否为兼容语义，再判定是否为技术债”** 的筛选原则：
     - **优先分析**：文件名包含 `legacy`/`compatibility`/`_legacy`，或注释/文档串明确写明 `迁移期` / `Backward-compatible` / `向后兼容` / `旧版` / `薄层` 的条目；
@@ -88,9 +106,10 @@
   - 统一、干净方向：
     - 让所有测试/调用方只 patch `zapi.endpoints.evolution.get_db_adapter`
     - `api.endpoints.get_db_adapter` 退化为简单委托：`return zapi...get_db_adapter()`
-  - 处理进度（本轮已对齐实施）：
-    - ✅ 迁移期薄层：只做委托
-    - ✅ patch 点统一到 zapi.endpoints.evolution
+  - 处理进度（as-of 2026-01-13）：
+    - ✅ `api.endpoints.get_db_adapter` 改为动态委托（避免 import-time 绑定导致 patch 漂移）
+    - ✅ 首次调用发出 DeprecationWarning（不在 import 时告警；不改变运行语义）
+    - ✅ 新增测试覆盖：patch `zapi.endpoints.evolution.get_db_adapter` → `api.endpoints.get_db_adapter` 生效
 
 - `zapi/endpoints/__init__.py`
   - 证据：仅 re-export evolution/get_db_adapter
@@ -279,7 +298,7 @@
     - ✅ build_legacy_report/collect_legacy_files 可用
     - ✅ 测试：tests/tools/test_track_legacy_code.py
 - `docs/legacy_code_progress.json`
-  - 证据：已再生生成并对齐 schema（total_findings=950）
+  - 证据：已再生生成并对齐 schema（total_findings 以该 JSON 为准）
   - 技术债判定：是（治理度量不可用/不一致）
 
 ## “统一、干净”的优化设计建议（不写代码版）
