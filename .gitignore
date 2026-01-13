@@ -84,6 +84,9 @@ evaluation_results/
 # Local caches
 .syntax_check_cache.json
 
+# Local-only docs (must not be committed)
+my/fix-xuangu-1.md
+
 # ---------------------------
 # Data & Temporary Files
 # ---------------------------
