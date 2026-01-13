@@ -52,6 +52,40 @@
     - `tests/unit/test_training_utils.py`
     - `tests/indicators/test_trend_consistency.py`
 
+## 下一轮范围（写死，as-of 2026-01-13）
+
+- P1-HV-1（高价值子集：输入口径错误证据化）：autogen Mongo 持久化的 invalid ObjectId 静默返回
+  - 范围：`autogen/persistence/mongo_adapter.py`
+  - 现状风险：上游传入非法 `generation_id` 时，会静默返回 `[]/None`，导致 UI/脚本误以为“无数据”而不是“输入口径错”，属于高概率亏钱风险（误判回测/训练/交易计划产物）。
+  - 治理目标：保持返回值不变，但做到 **warning（首次）+ 计数 + 可落盘证据**（best-effort）。
+  - 证据落盘：沿用 `runtime_data/legacy_fallback_counters.json`（不提交 Git）。
+  - 验收：新增/更新测试覆盖“invalid id 返回不变 + 证据写入函数被调用”。
+
+- P1-CLEAN-1（低风险清理：去重复/让代码更干净）：统一 legacy_fallback_counters 的证据写入实现
+  - 范围：`indicators/training_adapter.py`、`indicators/training_utils_adapter.py`、新增一个共享工具模块（用于写入 schema_version=1 的 JSON）
+  - 目标：不改业务语义，只把重复的“读取旧 JSON → 合并 modules → 原子写入”逻辑收敛为单一实现，降低未来维护噪音与不一致风险。
+  - 验收：mypy/ruff 全绿；领域子集测试仍全绿；写入 JSON schema 不变（schema_version=1 + modules 分桶）。
+
+## 下一轮完成情况（Done，as-of 2026-01-13）
+
+- ✅ P1-HV-1 已完成：autogen invalid ObjectId 静默返回证据化
+  - 实施文件：
+    - `autogen/persistence/mongo_adapter.py`：非法 `generation_id` 输入的降级路径新增 warning（首次）+ 计数 + best-effort 证据落盘
+  - 证据落盘（不提交 Git）：
+    - `runtime_data/legacy_fallback_counters.json`（module_key=`autogen.persistence.mongo_adapter.invalid_object_id_fallbacks`）
+  - 测试条目：
+    - `tests/autogen/persistence/test_mongo_adapter_compatibility.py::test_invalid_generation_id_returns_empty_and_records_evidence`
+
+- ✅ P1-CLEAN-1 已完成：legacy_fallback_counters 写入逻辑去重复
+  - 新增共享模块：
+    - `zinfra/utils/legacy_fallback_evidence.py`
+  - 收敛重复实现：
+    - `indicators/training_adapter.py`
+    - `indicators/training_utils_adapter.py`
+  - 验证清单（本轮已跑通）：
+    - 语法闸门 + `ruff` + `mypy --strict`
+    - `pytest -q tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py`
+
 ## 后续扩展范围流程（强制，避免无底洞/脑裂）
 
 - 规则：任何新增治理项，必须按“先证据→再范围→再实施”的顺序推进；否则一律视为未评估、不得擅自推进。

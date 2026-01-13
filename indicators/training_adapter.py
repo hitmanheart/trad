@@ -4,17 +4,17 @@
 实现与 indicators 系统的无缝集成。
 """
 
-import json
 import logging
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
 
 from .bb import BB
 from .roc import ROC
@@ -25,50 +25,13 @@ logger = logging.getLogger(__name__)
 _CALCULATION_FALLBACKS: Counter[str] = Counter()
 
 
-def _legacy_fallback_counters_path() -> Path:
-    """本地证据落盘路径（best-effort，不作为生产逻辑依赖）。"""
+def _runtime_dir_best_effort() -> Path | None:
     try:
         from config.path_manager import get_path_manager
 
-        return get_path_manager().get_runtime_dir() / "legacy_fallback_counters.json"
+        return get_path_manager().get_runtime_dir()
     except Exception:
-        return Path("runtime_data") / "legacy_fallback_counters.json"
-
-
-def _update_legacy_fallback_evidence(*, module_key: str, counters: dict[str, int]) -> None:
-    """把 fallback 计数落盘到 runtime_data（原子写入；失败不影响主流程）。"""
-    try:
-        path = _legacy_fallback_counters_path()
-        existing: dict[str, Any] = {}
-        if path.exists():
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    existing = raw
-            except Exception:
-                existing = {}
-
-        raw_modules = existing.get("modules")
-        modules = dict(raw_modules) if isinstance(raw_modules, dict) else {}
-        modules[module_key] = {str(k): int(v) for k, v in dict(counters).items()}
-
-        payload: dict[str, Any] = {
-            "generated_at": datetime.now().isoformat(),
-            "schema_version": 1,
-            "modules": modules,
-        }
-
-        from zinfra.utils.atomic_file_writer import AtomicFileWriter
-
-        AtomicFileWriter(backup=False).write_json_atomic(
-            str(path),
-            payload,
-            indent=2,
-            backup=False,
-        )
-    except Exception:
-        # 证据写入失败不应影响训练/选股语义
-        return
+        return None
 
 
 def get_calculation_fallback_counts() -> dict[str, int]:
@@ -86,9 +49,10 @@ def _record_calculation_fallback(func_name: str, exc: Exception) -> None:
     count = _CALCULATION_FALLBACKS[func_name]
     # 证据化：把“静默降级/跳过”的计数落盘，供后续治理闭环消费（best-effort）。
     if count == 1 or (count % 10 == 0):
-        _update_legacy_fallback_evidence(
+        write_legacy_fallback_evidence(
             module_key="indicators.training_adapter.calculation_fallbacks",
             counters=get_calculation_fallback_counts(),
+            runtime_dir=_runtime_dir_best_effort(),
         )
     if count == 1:
         logger.warning(

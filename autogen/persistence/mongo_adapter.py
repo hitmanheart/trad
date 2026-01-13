@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import warnings
+from collections import Counter
 from datetime import datetime
 from typing import Any
 
@@ -10,9 +11,45 @@ import pandas as pd
 from bson.objectid import ObjectId
 from pymongo import MongoClient
 
+from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+
 from .base_adapter import BaseAdapter, PersistenceError
 
 _logger = logging.getLogger(__name__)
+
+_INVALID_OBJECT_ID_FALLBACKS: Counter[str] = Counter()
+
+
+def _invalid_object_id_counts() -> dict[str, int]:
+    return {str(k): int(v) for k, v in dict(_INVALID_OBJECT_ID_FALLBACKS).items()}
+
+
+def _record_invalid_object_id(*, kind: str, raw_value: str, exc: Exception) -> None:
+    _INVALID_OBJECT_ID_FALLBACKS[str(kind)] += 1
+    kind_count = _INVALID_OBJECT_ID_FALLBACKS[str(kind)]
+
+    if kind_count == 1 or (kind_count % 10 == 0):
+        write_legacy_fallback_evidence(
+            module_key="autogen.persistence.mongo_adapter.invalid_object_id_fallbacks",
+            counters=_invalid_object_id_counts(),
+            runtime_dir=None,
+        )
+
+    if kind_count == 1:
+        _logger.warning(
+            "MongoPersistenceAdapter 收到非法 ObjectId 输入，已按兼容语义降级为“无数据”返回（首次告警）: kind=%s raw=%r err=%s",
+            kind,
+            raw_value,
+            exc,
+        )
+    else:
+        _logger.debug(
+            "MongoPersistenceAdapter 收到非法 ObjectId 输入，已降级为“无数据”返回: kind=%s raw=%r count=%d err=%s",
+            kind,
+            raw_value,
+            int(kind_count),
+            exc,
+        )
 
 
 class MongoPersistenceAdapter(BaseAdapter):
@@ -152,7 +189,12 @@ class MongoPersistenceAdapter(BaseAdapter):
                 # 按generation_id查询
                 try:
                     query["_id"] = ObjectId(generation_id)
-                except Exception:
+                except Exception as e:
+                    _record_invalid_object_id(
+                        kind="generation_id",
+                        raw_value=str(generation_id),
+                        exc=e,
+                    )
                     return []
             elif run_id:
                 # 按run_id查询
@@ -200,7 +242,12 @@ class MongoPersistenceAdapter(BaseAdapter):
         """根据 generation_id 获取最佳策略。"""
         try:
             object_id = ObjectId(generation_id)
-        except Exception:
+        except Exception as e:
+            _record_invalid_object_id(
+                kind="best_strategy_generation_id",
+                raw_value=str(generation_id),
+                exc=e,
+            )
             return None
         generation = self.collection.find_one({"_id": object_id})
         return generation.get("best_strategy") if generation else None
