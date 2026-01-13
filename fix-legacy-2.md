@@ -33,6 +33,34 @@
 
 - 非目标（本轮不做）：`autogen/*` 兼容别名清零、`config/config_manager.py` 迁移、以及任何“生成代码”重写。
 
+## 本轮完成情况（Done，as-of 2026-01-13）
+
+- ✅ P0-1（口径漂移/双入口）已完成
+  - 实施文件：
+    - `api/endpoints.py`：`get_db_adapter()` 动态委托到 canonical，并在首次调用发出 `DeprecationWarning`
+    - `zapi/endpoints/evolution.py`：作为 canonical/SSOT patch 点保留不变
+  - 测试条目：
+    - `tests/api/test_endpoints.py::test_api_endpoints_get_db_adapter_delegates_to_zapi`
+
+- ✅ P0-2（静默降级/跳过）已完成
+  - 实施文件：
+    - `indicators/training_adapter.py`：fallback warning + 计数 + best-effort 原子写入证据；新增 `strict=True` 可选 fail-fast
+    - `indicators/training_utils_adapter.py`：跳过/不支持路径升级为 warning + 计数，并支持 `strict=True`
+  - 运行态证据（不提交 Git）：
+    - `runtime_data/legacy_fallback_counters.json`（按模块分桶计数）
+  - 测试条目（领域子集）：
+    - `tests/unit/test_training_utils.py`
+    - `tests/indicators/test_trend_consistency.py`
+
+## 后续扩展范围流程（强制，避免无底洞/脑裂）
+
+- 规则：任何新增治理项，必须按“先证据→再范围→再实施”的顺序推进；否则一律视为未评估、不得擅自推进。
+- 流程（每次扩展都要完整走一遍）：
+  - 重新调研：多关键字检索（git/rg）+ 找到真实引用点与调用链（禁止拍脑袋）
+  - 写死范围：在本文件新增 as-of 日期 + 目标/非目标 + 验收标准（防止 scope creep）
+  - 实施闭环：deprecation/委托/告警+计数优先；必要时提供 strict 并由调用方显式选择
+  - 验证记录：跑“必跑验证清单”并再生 `docs/legacy_code_progress.json`
+
 ## 当前清债状态（2026-01-13，口径：以“零 legacy”为终局）
 
 - 说明：本文件的“处理”分两层口径：
