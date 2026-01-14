@@ -253,6 +253,14 @@
 
 - ✅ P3-AU-5: 清零 autogen/monitor 迁移期包装类（EvolutionMonitor）
 
+## 清债批次（2026-01-14 Batch-15）
+
+- ✅ P0-DOC-1: fix-legacy-2 文档口径纠偏（编号冲突/条目漂移/计数同步）
+
+## 清债批次（2026-01-14 Batch-16）
+
+- ✅ P2-AU-1: autogen/autogen_service.py 移除 print/DEBUG，统一 logger
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
