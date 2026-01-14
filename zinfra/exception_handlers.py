@@ -27,6 +27,25 @@ from .exceptions import (
     TimeoutError,
     ValidationError,
 )
+from .utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+
+_SILENT_FALLBACK_COUNTERS: dict[str, int] = {}
+
+
+def _record_silent_fallback(counter_name: str) -> None:
+    """记录 SILENT 策略的异常降级次数（best-effort 证据落盘，不改变返回值语义）。"""
+
+    count = _SILENT_FALLBACK_COUNTERS.get(counter_name, 0) + 1
+    _SILENT_FALLBACK_COUNTERS[counter_name] = count
+
+    # 降低写入频率：仅在 count 为 2 的幂时写入（1/2/4/8/...），避免异常风暴下频繁 I/O。
+    if count & (count - 1) != 0:
+        return
+
+    write_legacy_fallback_evidence(
+        module_key="zinfra.exception_handlers",
+        counters=_SILENT_FALLBACK_COUNTERS,
+    )
 
 
 class ExceptionHandlingStrategy(Enum):
@@ -670,6 +689,7 @@ def exception_handler(
                         )
                         return fallback_value
                     elif strategy == ExceptionHandlingStrategy.SILENT:
+                        _record_silent_fallback("exception_handler_silent_strategy_exception")
                         return fallback_value
                     else:
                         raise

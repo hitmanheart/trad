@@ -195,6 +195,15 @@
   - 现状风险：索引/别名文件损坏或解析失败时会回退为空（或忽略别名）且缺少可回放证据，排障成本高。
   - 治理目标：保持回退语义不变；补齐 **warning（首个）+ 计数 + best-effort 落盘证据** 到 `runtime_data/legacy_fallback_counters.json`。
   - 测试：`tests/trad_data/test_index_manager_fallback_evidence.py`
+
+## 清债批次（2026-01-14 Batch-3）
+
+- ✅ P2-ZI-2（zinfra SILENT 策略证据化）：exception_handler(SILENT) 异常降级计数落盘
+  - 范围：`zinfra/exception_handlers.py`
+  - 现状风险：SILENT 策略在异常时直接返回 fallback_value 且不记录日志，容易形成“静默吞错”。
+  - 治理目标：保持返回值语义不变、保持“无日志”语义不变；增加 **计数 + best-effort 落盘证据** 到 `runtime_data/legacy_fallback_counters.json`。
+  - 频率治理：为避免异常风暴下频繁 I/O，采用 2 的幂采样写入（1/2/4/8/... 次写一次）。
+  - 测试：`tests/zinfra/test_exception_handlers_silent_evidence.py`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
