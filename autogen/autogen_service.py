@@ -5,7 +5,7 @@ from autogen.evaluator import StrategyEvaluator as Evaluator
 from autogen.generator import StrategyGenerator
 from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
 from share.types.business_types import TraderType
-from autogen.monitor import EvolutionMonitor
+from autogen.monitor import StrategyEvolutionMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +18,7 @@ class AutogenService:
         generator: StrategyGenerator,
         evaluator: Evaluator,
         persistence: MongoPersistenceAdapter,
-        monitor: EvolutionMonitor,
+        monitor: StrategyEvolutionMonitor,
     ):
         """初始化自动策略进化服务
 

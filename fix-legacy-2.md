@@ -127,11 +127,11 @@
   - “已治理”：已把兼容点收敛为薄层（re-export/委托）+ 可观测（warning+计数）+ 契约测试/最小验证。
   - “已清零”：兼容层/旧入口/legacy 别名已满足证据闭环并删除（仓库内不再存在 legacy 内容）。
 - 本文件显式条目涉及文件数：19
-  - ✅ 已清零（证据闭环）：2（`trad_data/data_mapper_legacy.py`，`autogen/evolution_zoned.py`）
+  - ✅ 已清零（证据闭环）：3（`trad_data/data_mapper_legacy.py`，`autogen/evolution_zoned.py`，`autogen/monitor.py`）
   - 🟡 良性兼容壳（不引入 legacy 语义，建议最后处理）：1（`backtest/engine/backtest_engine.py`）
   - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：1
     - `config/config_manager.py`
-  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：15
+  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：14
 
 ## 共同目标与决策（2026-01-02）
 
@@ -249,6 +249,10 @@
 
 - ✅ P3-AU-1: 清零 autogen/evolution_zoned 迁移期别名（env_type/strategies/execute_zoned_evolution）
 
+## 清债批次（2026-01-14 Batch-14）
+
+- ✅ P3-AU-2: 清零 autogen/monitor 迁移期包装类（EvolutionMonitor）
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
@@ -329,16 +333,15 @@
 
   - 处理进度（本轮已做治理增强）：
     - ✅ EvolutionGenerator 改为按需解析：访问旧名时输出 DeprecationWarning（导入模块不告警）
-    - ✅ 契约测试覆盖：`tests/autogen/test_generator_legacy_aliases.py`
+    - ✅ 测试覆盖：`tests/autogen/test_generator_seed_reproducibility.py`（导入面/可复现性）+ `tests/autogen/test_generator.py`（功能回归）
 - `autogen/monitor.py`
-  - 证据：`Backward-compatible wrapper for legacy scripts.`
-  - 技术债判定：是（legacy wrapper）
-  - 风险点：wrapper 容易在“方便修”时悄悄承载新逻辑，违反 DESIGN.md 的迁移 shim 限制
-  - 统一、干净方向：
-    - 强制 wrapper 仅委托到 canonical 服务（zservices 或更下层），并在 wrapper 处 fail-fast（导入失败/依赖缺失不静默降级）
-  - 处理进度（本轮已做治理增强）：
-    - ✅ EvolutionMonitor 首次初始化输出 warning + 计数（避免静默继续使用 legacy wrapper）
-    - ✅ 契约测试覆盖：tests/autogen/test_monitor_compatibility.py
+  - 证据（历史）：曾存在 `Backward-compatible wrapper for legacy scripts.`（`EvolutionMonitor` 兼容包装类）。
+  - 技术债判定：是（legacy wrapper / 迁移期旧入口）
+  - 清零策略：先清零仓内引用点，再删除包装类与兼容测试（避免外部脚本误用时“静默继续跑”）。
+  - 处理进度（已清零，as-of 2026-01-14 Batch-14）：
+    - ✅ 删除 `EvolutionMonitor` 兼容包装类与 `_legacy_evolution_monitor_init_calls`
+    - ✅ 迁移内部引用：`autogen/autogen_service.py` 改用 `StrategyEvolutionMonitor`
+    - ✅ 删除兼容契约测试：`tests/autogen/test_monitor_compatibility.py`
 
 ### C. autogen 持久化兼容（技术债：是，建议收敛并去除 print）
 

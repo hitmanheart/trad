@@ -6,7 +6,6 @@ from typing import Any
 import numpy as np
 
 logger = logging.getLogger(__name__)
-_legacy_evolution_monitor_init_calls = 0
 
 
 class StrategyEvolutionMonitor:
@@ -168,20 +167,6 @@ class StrategyEvolutionMonitor:
                             )
         return recommendations
 
-
-class EvolutionMonitor(StrategyEvolutionMonitor):
-    """Backward-compatible wrapper for legacy scripts."""
-
-    def __init__(self, adapter: Any | None = None, config_path: str = "config/monitor_config.json"):
-        global _legacy_evolution_monitor_init_calls
-        _legacy_evolution_monitor_init_calls += 1
-        if _legacy_evolution_monitor_init_calls == 1:
-            logger.warning(
-                "autogen.monitor.EvolutionMonitor 为迁移期兼容包装类；请迁移为 StrategyEvolutionMonitor；calls=%s",
-                _legacy_evolution_monitor_init_calls,
-            )
-        super().__init__(config_path=config_path)
-        self.adapter = adapter
 
     # 注释：重复的_calculate_diversity方法已删除，使用第一个版本
     # 第二个版本使用了未定义的Individual类型，已移除
