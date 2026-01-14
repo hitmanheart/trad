@@ -10,9 +10,32 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from ..exceptions import ManagerError
+from ..utils.legacy_fallback_evidence import write_legacy_fallback_evidence
 from .lifecycle_hooks_mixin import LifecycleHooksMixin
 
 T = TypeVar("T")
+
+_CONFIG_MANAGER_COMPAT_COUNTERS: dict[str, int] = {}
+
+
+def _record_config_manager_compat(counter_name: str) -> None:
+    """记录 config_manager 兼容分支触发次数（best-effort，且不改变原有控制流/返回值）。
+
+    说明：
+    - 该兼容分支属于“迁移期支持旧接口签名”的技术债；
+    - 为避免异常风暴下频繁 I/O，采用 2 的幂采样写入（1/2/4/8/... 次写一次）。
+    """
+
+    count = _CONFIG_MANAGER_COMPAT_COUNTERS.get(counter_name, 0) + 1
+    _CONFIG_MANAGER_COMPAT_COUNTERS[counter_name] = count
+
+    if count & (count - 1) != 0:
+        return
+
+    write_legacy_fallback_evidence(
+        module_key="zinfra.base.unified_base_manager.config_manager_compat",
+        counters=_CONFIG_MANAGER_COMPAT_COUNTERS,
+    )
 
 
 class BaseManager(LifecycleHooksMixin, ABC):
@@ -467,8 +490,10 @@ class UnifiedManager(BaseManager):
                 return value if isinstance(value, dict) else None
             except TypeError:
                 # Old signature: get_config(key)
+                _record_config_manager_compat("get_config_type_error_old_signature")
                 pass
             except Exception:
+                _record_config_manager_compat("get_config_exception")
                 return None
 
         # Backward compatibility: attribute-based config dict

@@ -204,6 +204,15 @@
   - 治理目标：保持返回值语义不变、保持“无日志”语义不变；增加 **计数 + best-effort 落盘证据** 到 `runtime_data/legacy_fallback_counters.json`。
   - 频率治理：为避免异常风暴下频繁 I/O，采用 2 的幂采样写入（1/2/4/8/... 次写一次）。
   - 测试：`tests/zinfra/test_exception_handlers_silent_evidence.py`
+
+## 清债批次（2026-01-14 Batch-4）
+
+- ✅ P2-ZI-3（zinfra config_manager 兼容分支证据化）：UnifiedManager 旧 get_config 签名兼容路径可观测化
+  - 范围：`zinfra/base/unified_base_manager.py`
+  - 现状风险：迁移期支持 `config_manager.get_config(key)` 的旧签名，属于“隐式兼容”技术债，长期会拖慢清零与排障。
+  - 治理目标：保持构造/配置合并语义不变；补齐 **计数 + best-effort 证据落盘** 到 `runtime_data/legacy_fallback_counters.json`。
+  - 频率治理：为避免高频构造场景下写入抖动，采用 2 的幂采样写入（1/2/4/8/... 次写一次）。
+  - 测试：`tests/zinfra/test_unified_base_manager_config_compat_evidence.py`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
