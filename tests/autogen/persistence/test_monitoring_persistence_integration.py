@@ -11,10 +11,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from autogen.persistence.base_adapter import BaseAdapter
-from autogen.persistence.file_adapter import FileSystemAdapter
-from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
-from autogen.persistence.result_persistence import ResultPersistence
+from zservices.autogen.persistence.base_adapter import BaseAdapter
+from zservices.autogen.persistence.file_adapter import FileSystemAdapter
+from zservices.autogen.persistence.mongo_adapter import MongoPersistenceAdapter
+from zservices.autogen.persistence.result_persistence import ResultPersistence
 
 
 class MockEvolutionMonitor:
@@ -201,7 +201,7 @@ class TestMonitoringPersistenceIntegration:
 
         adapter.close()
 
-    @patch("autogen.persistence.mongo_adapter.MongoClient")
+    @patch("zservices.autogen.persistence.mongo_adapter.MongoClient")
     def test_mongo_adapter_integration_mock(
         self,
         mock_client,
@@ -242,7 +242,7 @@ class TestMonitoringPersistenceIntegration:
 
         adapter.close()
 
-    @patch("autogen.persistence.mongo_adapter.MongoClient")
+    @patch("zservices.autogen.persistence.mongo_adapter.MongoClient")
     def test_result_persistence_compatibility_integration(
         self,
         mock_client,

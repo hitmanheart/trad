@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 import pytest
 
-from autogen.generated_strategy import GeneratedStrategy
+from zservices.autogen.generated_strategy import GeneratedStrategy
 
 
 @dataclass

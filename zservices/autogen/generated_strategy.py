@@ -247,6 +247,27 @@ class GeneratedStrategy(BaseTrader):
         # 返回信号字典
         return {decision["symbol"]: decision["position_size"]}
 
+    def generate_signal(self, timestamp=None, market_snapshot=None, market_data=None, **kwargs):
+        """generate_signals 的兼容别名（历史接口）。"""
+        return self.generate_signals(
+            timestamp=timestamp,
+            market_snapshot=market_snapshot,
+            market_data=market_data,
+            **kwargs,
+        )
+
+    def execute(self, timestamp=None, market_data=None, **kwargs):
+        """执行策略，兼容接口。"""
+        if market_data is not None:
+            return self._core_decision_logic(market_data)
+        if timestamp is not None:
+            return self._core_decision_logic(timestamp)
+        return self._core_decision_logic({})
+
+    def apply_decision_logic(self, data=None, **kwargs):
+        """应用决策逻辑，兼容接口。"""
+        return self._core_decision_logic(data)
+
     def to_dict(self):
         """将策略转换为字典格式"""
         return {

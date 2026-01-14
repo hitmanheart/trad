@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
+from zservices.autogen.persistence.mongo_adapter import MongoPersistenceAdapter
 
 
-@patch("autogen.persistence.mongo_adapter.MongoClient")
+@patch("zservices.autogen.persistence.mongo_adapter.MongoClient")
 def test_db_name_alias_overrides_database_name(mock_client):
     # db_name(旧参数名) 的优先级高于 database_name(新参数名)。
 
@@ -28,7 +28,7 @@ def test_db_name_alias_overrides_database_name(mock_client):
     mock_client_instance.__getitem__.assert_called_with("legacy_db")
 
 
-@patch("autogen.persistence.mongo_adapter.MongoClient")
+@patch("zservices.autogen.persistence.mongo_adapter.MongoClient")
 def test_database_name_used_when_no_alias(mock_client):
     # 未提供 db_name 时使用 database_name。
 
@@ -46,7 +46,7 @@ def test_database_name_used_when_no_alias(mock_client):
     mock_client_instance.__getitem__.assert_called_with("new_db")
 
 
-@patch("autogen.persistence.mongo_adapter.MongoClient")
+@patch("zservices.autogen.persistence.mongo_adapter.MongoClient")
 def test_invalid_generation_id_returns_empty_and_records_evidence(mock_client):
     mock_collection = MagicMock()
     mock_db = MagicMock()
@@ -62,7 +62,7 @@ def test_invalid_generation_id_returns_empty_and_records_evidence(mock_client):
         collection_name="generations",
     )
 
-    with patch("autogen.persistence.mongo_adapter.write_legacy_fallback_evidence") as write_mock:
+    with patch("zservices.autogen.persistence.mongo_adapter.write_legacy_fallback_evidence") as write_mock:
         got = adapter.get_generation_results(generation_id="not-a-valid-objectid")
 
     assert got == []
@@ -70,7 +70,7 @@ def test_invalid_generation_id_returns_empty_and_records_evidence(mock_client):
 
     assert write_mock.called
     kwargs = write_mock.call_args.kwargs
-    assert kwargs.get("module_key") == "autogen.persistence.mongo_adapter.invalid_object_id_fallbacks"
+    assert kwargs.get("module_key") == "zservices.autogen.persistence.mongo_adapter.invalid_object_id_fallbacks"
     counters = kwargs.get("counters")
     assert isinstance(counters, dict)
     assert counters.get("generation_id") == 1

@@ -8,10 +8,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from autogen.persistence.base_adapter import BaseAdapter
-from autogen.persistence.file_adapter import FileSystemAdapter
-from autogen.persistence.mongo_adapter import MongoPersistenceAdapter
-from autogen.persistence.result_persistence import ResultPersistence
+from zservices.autogen.persistence.base_adapter import BaseAdapter
+from zservices.autogen.persistence.file_adapter import FileSystemAdapter
+from zservices.autogen.persistence.mongo_adapter import MongoPersistenceAdapter
+from zservices.autogen.persistence.result_persistence import ResultPersistence
 
 
 class TestBaseAdapterContract:
@@ -113,7 +113,7 @@ class TestAdapterImplementationConsistency:
             # 确保不是抽象方法
             assert not getattr(method, "__isabstractmethod__", False)
 
-    @patch("autogen.persistence.mongo_adapter.MongoClient")
+    @patch("zservices.autogen.persistence.mongo_adapter.MongoClient")
     def test_mongo_adapter_implements_base_adapter(self, mock_client):
         """验证MongoPersistenceAdapter正确实现BaseAdapter"""
         # 使用MagicMock支持字典访问
@@ -155,7 +155,7 @@ class TestAdapterImplementationConsistency:
             # 确保不是抽象方法
             assert not getattr(method, "__isabstractmethod__", False)
 
-    @patch("autogen.persistence.mongo_adapter.MongoClient")
+    @patch("zservices.autogen.persistence.mongo_adapter.MongoClient")
     def test_result_persistence_implements_base_adapter(self, mock_client):
         """验证ResultPersistence正确实现BaseAdapter"""
         # 使用MagicMock支持字典访问

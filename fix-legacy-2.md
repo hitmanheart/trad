@@ -1,6 +1,6 @@
 # fix-legacy-2.md
 
-- 生成日期：2026-01-13
+- 生成日期：2026-01-14
 - 目标：通过关键字扫描（兼容/旧/legacy/adapter/薄层/向后）定位迁移痕迹，
   - 前提：不影响业务能力（语义正确优先）。
   - 方向：统一设计 + 单一入口（SSOT/canonical）+ 最终零 legacy。
@@ -72,7 +72,7 @@
   - 实施文件：
     - `autogen/persistence/mongo_adapter.py`：非法 `generation_id` 输入的降级路径新增 warning（首次）+ 计数 + best-effort 证据落盘
   - 证据落盘（不提交 Git）：
-    - `runtime_data/legacy_fallback_counters.json`（module_key=`autogen.persistence.mongo_adapter.invalid_object_id_fallbacks`）
+    - `runtime_data/legacy_fallback_counters.json`（module_key=`zservices.autogen.persistence.mongo_adapter.invalid_object_id_fallbacks`）
   - 测试条目：
     - `tests/autogen/persistence/test_mongo_adapter_compatibility.py::test_invalid_generation_id_returns_empty_and_records_evidence`
 
@@ -273,6 +273,35 @@
 - ✅ P2-SCR-1: scripts/ai/run_autogen.py 降级为薄 façade（委托 canonical：zservices.autogen.run_autogen）
 - ✅ P2-TST-2: 新增回归测试：tests/unit/test_scripts_ai_run_autogen_facade.py
 
+## 清债批次（2026-01-14 Batch-19）
+
+- ✅ P2-AU-3：tests/autogen 全量切到 canonical（zservices.autogen）
+  - 范围：`tests/autogen/*`、`tests/autogen/persistence/*`
+  - 目标：测试口径与唯一实现（SSOT）对齐，避免再出现“两套实现对照/漂移”。
+
+- ✅ P2-AU-4：根目录 autogen 实现面清零，仅保留迁移期 shim/facade
+  - 删除：`autogen/analysis/*`、`autogen/persistence/*`、`autogen/generator.py`、`autogen/monitor.py`、`autogen/search_space.py` 等重复实现
+  - 保留（迁移期）：
+    - `autogen/__init__.py`（声明 shim-only，禁止新增业务实现）
+    - `autogen/run_autogen.py`（此前已降级为薄 façade）
+    - `autogen/generated_strategy.py`（shim → `zservices.autogen.generated_strategy.GeneratedStrategy`）
+
+- ✅ P2-ZS-2：补齐 zservices.autogen 业务能力与兼容接口（避免因清理导致能力丢失）
+  - `zservices/autogen/persistence/mongo_adapter.py`：恢复/迁移为真实实现（支持 db_name 旧参数、非法 ObjectId 输入证据化）
+  - `zservices/autogen/persistence/result_persistence.py`：恢复/迁移为真实实现（ResultPersistence 作为 BaseAdapter，支持 connection_string/database_name 等）
+  - `zservices/autogen/generated_strategy.py`：补齐 `execute()` / `apply_decision_logic()` 兼容接口
+
+- ✅ P2-TST-3：新增 shim 回归保护
+  - `tests/unit/test_autogen_generated_strategy_shim.py`：断言 autogen shim 指向 canonical（同一类对象）
+
+- 移除窗口（强制记录）
+  - shim: `autogen.generated_strategy`（原因：`zservices/autogen/generator.py` 生成的 config 仍写死 class path 为 `autogen.generated_strategy.GeneratedStrategy`，且策略加载链路会动态 import）
+  - 删除前置：先把 generator 输出 class path 迁移到 `zservices.autogen.generated_strategy.GeneratedStrategy`，并对“已落盘/历史配置”提供迁移或兼容映射；确认引用清零后再 `git rm -r autogen/`。
+  - 验证命令（本批次已跑通）：
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
+    - `docker compose exec -T app sh -lc "mypy --strict ."`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/autogen/test_generator.py tests/autogen/test_generated_strategy.py tests/autogen/test_generator_seed_reproducibility.py tests/autogen/persistence/test_persistence_adapter_contracts.py tests/autogen/persistence/test_monitoring_persistence_integration.py tests/autogen/persistence/test_mongo_adapter_compatibility.py tests/unit/test_autogen_generated_strategy_shim.py"`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：

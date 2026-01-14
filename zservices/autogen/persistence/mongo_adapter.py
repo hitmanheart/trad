@@ -1,97 +1,288 @@
-"""
-MongoDB 持久化适配器占位实现
+# 文件路径: zservices/autogen/persistence/mongo_adapter.py
+# 文件名: mongo_adapter.py
+# 功能: canonical Mongo 持久化适配器（含迁移期兼容）。
 
-说明:
-- 为了修复 API 启动时的模块导入错误，提供一个最小可运行的
-  MongoPersistenceAdapter 实现，统一接口但不依赖外部数据库。
-- 如需接入真正的 MongoDB，请在此类中补充 PyMongo 连接与读写逻辑。
-
-当前行为:
-- 所有读取方法返回空结果，写入方法返回生成的占位 ID。
-- 这样可以保证 API 服务正常启动并通过健康检查，不影响开发流程。
-"""
-
-from __future__ import annotations
-
-import uuid
+import json
+import logging
+import os
+from collections import Counter
+from datetime import datetime
 from typing import Any
 
-from zinfra.config.mongo_settings import resolve_mongo_uri
+import numpy as np
+import pandas as pd
+from bson.objectid import ObjectId
+from pymongo import MongoClient
+
+from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
 
 from .base_adapter import BaseAdapter, PersistenceError
 
+_logger = logging.getLogger(__name__)
+
+_INVALID_OBJECT_ID_FALLBACKS: Counter[str] = Counter()
+
+
+def _invalid_object_id_counts() -> dict[str, int]:
+    return {str(k): int(v) for k, v in dict(_INVALID_OBJECT_ID_FALLBACKS).items()}
+
+
+def _record_invalid_object_id(*, kind: str, raw_value: str, exc: Exception) -> None:
+    _INVALID_OBJECT_ID_FALLBACKS[str(kind)] += 1
+    kind_count = _INVALID_OBJECT_ID_FALLBACKS[str(kind)]
+
+    if kind_count == 1 or (kind_count % 10 == 0):
+        write_legacy_fallback_evidence(
+            module_key="zservices.autogen.persistence.mongo_adapter.invalid_object_id_fallbacks",
+            counters=_invalid_object_id_counts(),
+            runtime_dir=None,
+        )
+
+    if kind_count == 1:
+        _logger.warning(
+            "MongoPersistenceAdapter 收到非法 ObjectId 输入，已按兼容语义降级为“无数据”返回（首次告警）: kind=%s raw=%r err=%s",
+            kind,
+            raw_value,
+            exc,
+        )
+    else:
+        _logger.debug(
+            "MongoPersistenceAdapter 收到非法 ObjectId 输入，已降级为“无数据”返回: kind=%s raw=%r count=%d err=%s",
+            kind,
+            raw_value,
+            int(kind_count),
+            exc,
+        )
+
 
 class MongoPersistenceAdapter(BaseAdapter):
-    """MongoDB 持久化适配器的最小实现
-
-    注意: 这是一个占位实现，用于避免导入错误导致 API 无法启动。
-    如需真实的数据库读写，请将内部逻辑替换为 PyMongo 实现。
-    """
+    """用于将进化算法的结果持久化到 MongoDB 的适配器。"""
 
     def __init__(
         self,
-        connection_string: str | None = None,
-        database_name: str | None = None,
-        collection_name: str | None = None,
-    ) -> None:
-        self.connection_string = connection_string or resolve_mongo_uri(
-            default="mongodb://localhost:27017"
-        )
-        self.database_name = database_name or "evolution_data"
-        self.collection_name = collection_name or "runs"
-        # 占位存储(内存)，仅用于最小运行
-        self._monitoring_buffer: list[dict[str, Any]] = []
-        self._generation_buffer: list[dict[str, Any]] = []
+        connection_string=None,
+        database_name="autogen_results",
+        collection_name="generations",
+        db_name=None,
+    ):
+        """初始化 MongoDB 连接。
+        Args:
+            connection_string (str, optional): MongoDB连接字符串，如果提供则使用此连接
+            database_name (str): 数据库名称（新参数名）
+            collection_name (str): 集合名称
+            db_name (str, optional): 数据库名称（向后兼容的旧参数名）
+        """
+        # 向后兼容：如果提供了db_name，使用它作为database_name
+        if db_name is not None:
+            if database_name != db_name:
+                _logger.warning(
+                    "MongoPersistenceAdapter: db_name(legacy)=%r overrides database_name=%r",
+                    db_name,
+                    database_name,
+                )
+            database_name = db_name
 
-    # ---- BaseAdapter 标准接口 ----
+        if connection_string:
+            self.client = MongoClient(connection_string)
+        else:
+            mongo_host = os.getenv("MONGO_HOST", "mongo")
+            mongo_port = int(os.getenv("MONGO_PORT", 27017))
+            self.client = MongoClient(mongo_host, mongo_port)
+
+        self.db = self.client[database_name]
+        self.collection = self.db[collection_name]
+
     def save_monitoring_data(self, data: dict[str, Any]) -> str:
+        """保存监控数据到MongoDB
+
+        Args:
+            data: 监控数据字典
+
+        Returns:
+            str: 保存记录的ObjectId字符串
+
+        """
         try:
-            record_id = str(uuid.uuid4())
-            self._monitoring_buffer.append({"id": record_id, "data": data})
-            return record_id
+            # 准备保存的数据
+            save_data = {
+                "type": "monitoring",
+                "timestamp": datetime.utcnow(),
+                "data": self._prepare_for_mongo(data),
+            }
+
+            result = self.collection.insert_one(save_data)
+            return str(result.inserted_id)
+
         except Exception as e:
-            raise PersistenceError("Failed to save monitoring data", e) from e
+            raise PersistenceError(f"Failed to save monitoring data: {e}", e) from e
 
     def save_generation_results(self, generation_data: dict[str, Any]) -> str:
+        """将单代的结果保存到 MongoDB。
+        Args:
+            generation_data (dict): 包含代数、最佳策略和种群数据的字典。
+        Returns:
+            str: 插入文档的ObjectId字符串。
+        """
         try:
-            record_id = str(uuid.uuid4())
-            self._generation_buffer.append({"id": record_id, "data": generation_data})
-            return record_id
+            # 为MongoDB准备数据，确保所有数据都是可序列化的
+            data_to_insert = self._prepare_for_mongo(generation_data)
+            data_to_insert["saved_at"] = datetime.utcnow()
+            result = self.collection.insert_one(data_to_insert)
+            return str(result.inserted_id)
         except Exception as e:
-            raise PersistenceError("Failed to save generation results", e) from e
+            raise PersistenceError(f"Failed to save generation results: {e}", e) from e
 
     def get_monitoring_history(
-        self, start_time: str | None = None, end_time: str | None = None, limit: int | None = None
+        self,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        # 占位实现: 不做时间过滤
-        results = list(self._monitoring_buffer)
-        return results[: limit or len(results)]
+        """获取监控历史数据
+
+        Args:
+            start_time: 开始时间 (ISO格式字符串)
+            end_time: 结束时间 (ISO格式字符串)
+            limit: 返回记录数量限制
+
+        Returns:
+            List[Dict]: 监控数据列表
+
+        """
+        try:
+            query: dict[str, Any] = {"type": "monitoring"}
+
+            # 构建时间范围查询
+            if start_time or end_time:
+                time_query: dict[str, Any] = {}
+                if start_time:
+                    time_query["$gte"] = datetime.fromisoformat(start_time)
+                if end_time:
+                    time_query["$lte"] = datetime.fromisoformat(end_time)
+                query["timestamp"] = time_query
+
+            cursor = self.collection.find(query).sort("timestamp", 1)
+            if limit:
+                cursor = cursor.limit(limit)
+
+            return list(cursor)
+
+        except Exception as e:
+            raise PersistenceError(f"Failed to get monitoring history: {e}", e) from e
 
     def get_generation_results(
-        self, run_id: str | None = None, generation_id: str | None = None
+        self,
+        run_id: str | None = None,
+        generation_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        # 占位实现: 简单返回全部
-        results = list(self._generation_buffer)
-        if generation_id:
-            results = [r for r in results if r.get("id") == generation_id]
-        return results
+        """获取代际进化结果
 
-    def close(self) -> None:  # noqa: D401 - 简单实现无需文档字符串
-        # 占位实现: 无需清理
-        pass
+        Args:
+            run_id: 运行标识符
+            generation_id: 代际标识符
 
-    # ---- 适配器扩展方法(API 侧使用) ----
-    def get_all_runs(self) -> list[dict[str, Any]]:
-        """返回所有运行记录(占位实现)"""
-        return []
+        Returns:
+            List[Dict]: 代际结果列表
 
-    def get_generations_by_run_id(self, run_id: str) -> list[dict[str, Any]]:
-        """根据 run_id 返回世代列表(占位实现)"""
-        return []
+        """
+        try:
+            query: dict[str, Any] = {}
 
-    def get_best_strategy_by_generation_id(self, generation_id: str) -> dict[str, Any] | None:
-        """根据 generation_id 返回最佳策略(占位实现)"""
-        return None
+            if generation_id:
+                # 按generation_id查询
+                try:
+                    query["_id"] = ObjectId(generation_id)
+                except Exception as e:
+                    _record_invalid_object_id(
+                        kind="generation_id",
+                        raw_value=str(generation_id),
+                        exc=e,
+                    )
+                    return []
+            elif run_id:
+                # 按run_id查询
+                query["run_id"] = run_id
 
+            # 排除监控数据
+            query["type"] = {"$ne": "monitoring"}
 
-__all__ = ["MongoPersistenceAdapter", "PersistenceError"]
+            return list(self.collection.find(query).sort("saved_at", 1))
+
+        except Exception as e:
+            raise PersistenceError(f"Failed to get generation results: {e}", e) from e
+
+    def get_all_runs(self):
+        """获取所有进化运行的摘要列表。
+        一个"运行"由具有相同 `run_id` 的所有代组成。
+        """
+        pipeline = [
+            {"$match": {"run_id": {"$ne": None}}},
+            {"$sort": {"saved_at": 1}},  # 按时间排序，以确定首次运行时间
+            {
+                "$group": {
+                    "_id": "$run_id",
+                    "start_time": {"$first": "$saved_at"},
+                    "generation_count": {"$sum": 1},
+                }
+            },
+            {
+                "$project": {
+                    "run_id": "$_id",
+                    "start_time": "$start_time",
+                    "generation_count": "$generation_count",
+                    "_id": 0,
+                },
+            },
+        ]
+        runs = list(self.collection.aggregate(pipeline))
+        return runs
+
+    def get_generations_by_run_id(self, run_id):
+        """根据 run_id 获取所有代。"""
+        return list(self.collection.find({"run_id": run_id}))
+
+    def get_best_strategy_by_generation_id(self, generation_id):
+        """根据 generation_id 获取最佳策略。"""
+        try:
+            object_id = ObjectId(generation_id)
+        except Exception as e:
+            _record_invalid_object_id(
+                kind="best_strategy_generation_id",
+                raw_value=str(generation_id),
+                exc=e,
+            )
+            return None
+        generation = self.collection.find_one({"_id": object_id})
+        return generation.get("best_strategy") if generation else None
+
+    def _prepare_for_mongo(self, data):
+        """递归清理数据，以便安全地存入 MongoDB。
+        - 将numpy类型转换为python原生类型。
+        - 将无法直接序列化的对象转换为字符串。
+        """
+        if isinstance(data, dict):
+            return {key: self._prepare_for_mongo(value) for key, value in data.items()}
+        if isinstance(data, list):
+            return [self._prepare_for_mongo(item) for item in data]
+        if hasattr(data, "to_dict"):
+            # 如果对象有 to_dict 方法，使用它
+            return self._prepare_for_mongo(data.to_dict())
+        if isinstance(data, (np.integer, np.floating, np.bool_)):
+            return data.item()
+        if isinstance(data, (np.ndarray, pd.Series)):
+            return data.tolist()
+        if isinstance(data, (datetime, ObjectId)):
+            return data
+        # 对于其他无法处理的类型，转换为字符串
+        try:
+            json.dumps(data)
+            return data
+        except (TypeError, OverflowError):
+            return str(data)
+
+    def close(self) -> None:
+        """关闭 MongoDB 连接。"""
+        try:
+            self.client.close()
+        except Exception as e:
+            raise PersistenceError(f"Failed to close MongoDB connection: {e}", e) from e

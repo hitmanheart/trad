@@ -1,11 +1,11 @@
-"""StrategyGenerator 单元测试"""
+"""StrategyGenerator 单元测试（canonical: zservices.autogen）"""
 
 import pandas as pd
 import pytest
 
-from autogen.generated_strategy import GeneratedStrategy
-from autogen.generator import StrategyGenerator
-from autogen.search_space import IndicatorSpace, ParameterSpace, StrategySearchSpace
+from zservices.autogen.generated_strategy import GeneratedStrategy
+from zservices.autogen.generator import StrategyGenerator
+from zservices.autogen.search_space import IndicatorSpace, ParameterSpace, StrategySearchSpace
 
 
 class TestStrategyGenerator:
