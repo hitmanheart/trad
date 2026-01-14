@@ -1,4 +1,4 @@
-# 文件路径: tests/autogen/persistence/test_mongo_adapter_compatibility.py
+# 文件路径: tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py
 # 文件名: test_mongo_adapter_compatibility.py
 # 功能: MongoPersistenceAdapter 向后兼容契约测试（db_name 参数别名 + 输入口径错误证据化）
 

@@ -1,5 +1,5 @@
 """
-文件路径：tests/autogen/test_generator_seed_reproducibility.py
+文件路径：tests/zservices/autogen/test_generator_seed_reproducibility.py
 文件名：test_generator_seed_reproducibility.py
 主要功能/职责：防回归——zservices.autogen 策略生成器在提供 seed 时应可复现（同输入同输出）。
 """

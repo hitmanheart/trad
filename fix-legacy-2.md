@@ -74,7 +74,7 @@
   - 证据落盘（不提交 Git）：
     - `runtime_data/legacy_fallback_counters.json`（module_key=`zservices.autogen.persistence.mongo_adapter.invalid_object_id_fallbacks`）
   - 测试条目：
-    - `tests/autogen/persistence/test_mongo_adapter_compatibility.py::test_invalid_generation_id_returns_empty_and_records_evidence`
+    - `tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py::test_invalid_generation_id_returns_empty_and_records_evidence`
 
 - ✅ P1-CLEAN-1 已完成：legacy_fallback_counters 写入逻辑去重复
   - 新增共享模块：
@@ -170,7 +170,7 @@
   - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
   - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
   - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
-  - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/api/test_endpoints.py::test_api_endpoints_get_db_adapter_delegates_to_zapi tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py tests/autogen/persistence/test_mongo_adapter_compatibility.py tests/tools/test_track_legacy_code.py"`
+  - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/api/test_endpoints.py::test_api_endpoints_get_db_adapter_delegates_to_zapi tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py tests/tools/test_track_legacy_code.py"`
   - `docker compose exec -T app sh -lc "cd /app && python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json"`
 
 
@@ -276,7 +276,7 @@
 ## 清债批次（2026-01-14 Batch-19）
 
 - ✅ P2-AU-3：tests/autogen 全量切到 canonical（zservices.autogen）
-  - 范围：`tests/autogen/*`、`tests/autogen/persistence/*`
+  - 范围：`tests/zservices/autogen/*`、`tests/zservices/autogen/persistence/*`
   - 目标：测试口径与唯一实现（SSOT）对齐，避免再出现“两套实现对照/漂移”。
 
 - ✅ P2-AU-4：根目录 autogen 实现面清零，仅保留迁移期 shim/facade
@@ -300,7 +300,7 @@
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
     - `docker compose exec -T app sh -lc "mypy --strict ."`
-    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/autogen/test_generator.py tests/autogen/test_generated_strategy.py tests/autogen/test_generator_seed_reproducibility.py tests/autogen/persistence/test_persistence_adapter_contracts.py tests/autogen/persistence/test_monitoring_persistence_integration.py tests/autogen/persistence/test_mongo_adapter_compatibility.py tests/unit/test_autogen_generated_strategy_shim.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py tests/zservices/autogen/test_generator_seed_reproducibility.py tests/zservices/autogen/persistence/test_persistence_adapter_contracts.py tests/zservices/autogen/persistence/test_monitoring_persistence_integration.py tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py tests/unit/test_autogen_generated_strategy_shim.py"`
 ## 清债批次（2026-01-14 Batch-20）
 
 - ✅ P2-AU-5：generator 输出 class path 迁移到 canonical（zservices.*）
@@ -333,6 +333,18 @@
   - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
   - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
   - `docker compose exec -T app sh -lc "mypy --strict ."`
+## 清债批次（2026-01-14 Batch-22）
+
+- ✅ P2-AU-9：tests 目录命名收敛（去 autogen 噪音，减少脑裂误导）
+  - 背景：autogen 已收敛到 canonical `zservices.autogen`，但测试仍位于 `tests/autogen/*`，存在命名误导。
+  - 变更：将测试目录迁移为 `tests/zservices/autogen/*`（仅路径变化，测试内容与 import 语义不变）。
+  - 同步：更新本文件中的可复制验证命令与测试文件头部路径声明。
+
+- 🧪 验证命令（本批次建议复跑）：
+  - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+  - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
+  - `docker compose exec -T app sh -lc "mypy --strict ."`
+  - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py tests/zservices/autogen/test_generator_seed_reproducibility.py tests/zservices/autogen/persistence/test_persistence_adapter_contracts.py tests/zservices/autogen/persistence/test_monitoring_persistence_integration.py tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py"`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
@@ -406,14 +418,14 @@
   - 处理进度（已清零，as-of 2026-01-14 Batch-13）：
     - ✅ 删除别名：`ZonedEvolutionResult.env_type` / `ZonedEvolutionResult.strategies` / `ZonedEvolutionRunner.execute_zoned_evolution`
     - ✅ 迁移调用方：`scripts/ai/run_autogen.py` 全部使用 canonical 字段/方法
-    - ✅ 删除兼容契约测试：`tests/autogen/test_evolution_zoned_compatibility.py`
+    - ✅ 删除兼容契约测试：`tests/zservices/autogen/test_evolution_zoned_compatibility.py`
 - `autogen/generator.py`（存在 legacy alias 注释）
   - 技术债判定：是（旧 import surface）
   - 统一、干净方向：与上条一致，要求“薄层 re-export/委托 + 可检索移除窗口”
 
   - 处理进度（本轮已做治理增强）：
     - ✅ EvolutionGenerator 改为按需解析：访问旧名时输出 DeprecationWarning（导入模块不告警）
-    - ✅ 测试覆盖：`tests/autogen/test_generator_seed_reproducibility.py`（导入面/可复现性）+ `tests/autogen/test_generator.py`（功能回归）
+    - ✅ 测试覆盖：`tests/zservices/autogen/test_generator_seed_reproducibility.py`（导入面/可复现性）+ `tests/zservices/autogen/test_generator.py`（功能回归）
 - `autogen/monitor.py`
   - 证据（历史）：曾存在 `Backward-compatible wrapper for legacy scripts.`（`EvolutionMonitor` 兼容包装类）。
   - 技术债判定：是（legacy wrapper / 迁移期旧入口）
@@ -421,7 +433,7 @@
   - 处理进度（已清零，as-of 2026-01-14 Batch-14）：
     - ✅ 删除 `EvolutionMonitor` 兼容包装类与 `_legacy_evolution_monitor_init_calls`
     - ✅ 迁移内部引用：`autogen/autogen_service.py` 改用 `StrategyEvolutionMonitor`
-    - ✅ 删除兼容契约测试：`tests/autogen/test_monitor_compatibility.py`
+    - ✅ 删除兼容契约测试：`tests/zservices/autogen/test_monitor_compatibility.py`
 
 ### C. autogen 持久化兼容（技术债：是，建议收敛并去除 print）
 
@@ -438,7 +450,7 @@
     - 为兼容参数名增加契约测试（避免“映射错但不崩”）
   - 处理进度（本轮已做治理增强）：
     - ✅ `db_name` 覆盖 `database_name` 时输出 warning（不改变默认选择）
-    - ✅ 契约测试覆盖：`tests/autogen/persistence/test_mongo_adapter_compatibility.py`
+    - ✅ 契约测试覆盖：`tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py`
 
 - `autogen/persistence/result_persistence.py`
   - 证据：`save_generation_results_legacy`；且存在 `print(...)` 调试输出
@@ -447,7 +459,7 @@
     - ✅ 已将 `print` 替换为统一 logger（不改变返回值与落盘结构）
     - ✅ 修复该模块的历史缩进问题，确保测试可导入与可收集
     - ✅ `save_generation_results_legacy` 首次调用输出 warning + 计数（避免静默继续用旧口径）
-    - ✅ 集成测试断言该 warning 存在：`tests/autogen/persistence/test_monitoring_persistence_integration.py`
+    - ✅ 集成测试断言该 warning 存在：`tests/zservices/autogen/persistence/test_monitoring_persistence_integration.py`
     - ⏳ `*_legacy` 方法是否删除：暂不删除（避免影响外部脚本/测试），后续以“调用方清零”为前置条件再移除
   - 后续统一方向：
     - 将调用方逐步迁移到 canonical 方法（例如 `save_generation_results` 接收统一结构）
