@@ -302,6 +302,27 @@
     - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
     - `docker compose exec -T app sh -lc "mypy --strict ."`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/autogen/test_generator.py tests/autogen/test_generated_strategy.py tests/autogen/test_generator_seed_reproducibility.py tests/autogen/persistence/test_persistence_adapter_contracts.py tests/autogen/persistence/test_monitoring_persistence_integration.py tests/autogen/persistence/test_mongo_adapter_compatibility.py tests/unit/test_autogen_generated_strategy_shim.py"`
+## 清债批次（2026-01-14 Batch-20）
+
+- ✅ P2-AU-5：generator 输出 class path 迁移到 canonical（zservices.*）
+  - 范围：`zservices/autogen/generator.py`
+  - 目标：新生成的策略配置不再引用 `autogen.*`，从源头消除脑裂入口。
+
+- ✅ P2-AU-6：StrategyManager 增加显式迁移映射（兼容历史 class path）
+  - 范围：`strategies/strategy_manager.py`
+  - 行为：当读取到 `autogen.generated_strategy.GeneratedStrategy` 时，自动映射到 `zservices.autogen.generated_strategy.GeneratedStrategy`（并 warning 一次提示更新落盘配置）。
+
+- ✅ P2-AU-7：删除根目录 `autogen/` 目录（彻底消除脑裂入口）
+  - 说明：此前 `autogen/` 已退化为 shim-only；本批次在具备“生成端迁移 + 加载端兼容映射”后，将目录清零删除。
+
+- ✅ P2-TST-4：新增回归测试覆盖迁移映射
+  - `tests/unit/test_strategy_manager_class_path_migration.py`
+
+- 验证命令（本批次建议复跑）：
+  - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+  - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
+  - `docker compose exec -T app sh -lc "mypy --strict ."`
+  - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_strategy_manager_class_path_migration.py"`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：

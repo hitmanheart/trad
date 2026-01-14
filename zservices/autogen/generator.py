@@ -133,7 +133,7 @@ class StrategyGenerator:
             if buy_conditions and sell_conditions:
                 # 构建策略内容
                 strategy_content = {
-                    "class": "autogen.generated_strategy.GeneratedStrategy",
+                    "class": "zservices.autogen.generated_strategy.GeneratedStrategy",
                     "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
                     "params": {
                         "indicators": indicators_config,
@@ -205,7 +205,7 @@ class StrategyGenerator:
                 ).get("conditions"):
                     # 更新内容
                     strategy_content = {
-                        "class": "autogen.generated_strategy.GeneratedStrategy",
+                        "class": "zservices.autogen.generated_strategy.GeneratedStrategy",
                         "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
                         "params": params,
                     }
@@ -214,7 +214,7 @@ class StrategyGenerator:
                     return mutated_strategy
         # 变异失败,返回原始策略副本
         strategy_content = {
-            "class": "autogen.generated_strategy.GeneratedStrategy",
+            "class": "zservices.autogen.generated_strategy.GeneratedStrategy",
             "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
             "params": copy.deepcopy(strategy.parameters),
         }

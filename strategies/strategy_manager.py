@@ -23,6 +23,29 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+_LEGACY_STRATEGY_CLASS_PATH_MAP: dict[str, str] = {
+    "autogen.generated_strategy.GeneratedStrategy": "zservices.autogen.generated_strategy.GeneratedStrategy",
+}
+_WARNED_LEGACY_CLASS_PATHS: set[str] = set()
+
+
+def normalize_strategy_class_path(class_path: str | None) -> str | None:
+    # 迁移期 class path 归一化（用于清理 legacy import surface）。
+    if class_path is None:
+        return None
+    migrated = _LEGACY_STRATEGY_CLASS_PATH_MAP.get(class_path)
+    if migrated is None:
+        return class_path
+    if class_path not in _WARNED_LEGACY_CLASS_PATHS:
+        _WARNED_LEGACY_CLASS_PATHS.add(class_path)
+        logger.warning(
+            "Strategy class path 已迁移: %s -> %s (compat mapping; please update persisted configs)",
+            class_path,
+            migrated,
+        )
+    return migrated
+
+
 
 class StrategyManager(UnifiedBaseManager):
     """策略管理器，负责发现、加载、管理和融合项目中的所有交易策略。
@@ -193,6 +216,8 @@ class StrategyManager(UnifiedBaseManager):
 
         strategy_type = strategy_config.get("type", "standard")
         class_path = strategy_config.get("class")
+
+        class_path = normalize_strategy_class_path(class_path)
 
         try:
             if strategy_type == "rl":
