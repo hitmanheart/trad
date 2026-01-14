@@ -161,6 +161,16 @@
   - API/导入面：`docker compose exec -T app sh -lc "pytest -q tests/api/test_endpoints.py"`
   - indicators/training：`docker compose exec -T app sh -lc "pytest -q tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py"`
   - legacy 扫描器：`docker compose exec -T app sh -lc "python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json"`
+## 复核记录（2026-01-14）
+
+- 目的：电脑重启后对齐“文档声明 vs 代码状态 vs 验证结果”，避免口径漂移。
+- 复核结果：语法闸门/ruff/mypy/领域子集测试全绿；并已再生生成 `docs/legacy_code_progress.json` 对齐扫描器输出。
+- 命令（可复现）：
+  - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
+  - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
+  - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
+  - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/api/test_endpoints.py::test_api_endpoints_get_db_adapter_delegates_to_zapi tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py tests/autogen/persistence/test_mongo_adapter_compatibility.py tests/tools/test_track_legacy_code.py"`
+  - `docker compose exec -T app sh -lc "cd /app && python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json"`
 
 ## 扫描方法（可复现）
 
@@ -386,7 +396,8 @@
     - ✅ build_legacy_report/collect_legacy_files 可用
     - ✅ 测试：tests/tools/test_track_legacy_code.py
 - `docs/legacy_code_progress.json`
-  - 证据：已再生生成并对齐 schema（total_findings 以该 JSON 为准）
+  - 证据：2026-01-14 已再生生成并对齐 schema（total_findings 以该 JSON 为准）
+  - 约束：每次 `tools/checks/track_legacy_code.py` 规则更新后，必须重新再生生成该 JSON（避免进度口径漂移）
   - 技术债判定：是（治理度量不可用/不一致）
 
 ## “统一、干净”的优化设计建议（不写代码版）

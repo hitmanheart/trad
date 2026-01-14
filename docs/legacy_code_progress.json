@@ -1,35 +1,35 @@
 {
   "metadata": {
-    "generated_at": "2026-01-13T15:06:33.046855+00:00",
+    "generated_at": "2026-01-14T03:41:04.267459+00:00",
     "report_version": "2.0",
     "scope": "git_ls_files:*.py"
   },
   "summary": {
-    "scan_date": "2026-01-13T15:06:33.046882+00:00",
-    "total_findings": 1016,
+    "scan_date": "2026-01-14T03:41:04.267483+00:00",
+    "total_findings": 1292,
     "by_phase": {
-      "phase_0": 1016
+      "phase_0": 1292
     },
     "by_type": {
-      "other": 592,
-      "adapter": 79,
-      "method": 317,
-      "deprecated": 18,
+      "other": 859,
+      "method": 324,
+      "adapter": 80,
+      "deprecated": 19,
       "flag": 10
     },
     "by_status": {
-      "active": 1016
+      "active": 1292
     },
-    "files_affected": 295
+    "files_affected": 343
   },
   "progress": {
     "phases": [
       {
         "phase": 1,
         "description": "Safe deletions",
-        "total_items": 1016,
+        "total_items": 1292,
         "removed_items": 0,
-        "remaining_items": 1016,
+        "remaining_items": 1292,
         "progress_percentage": 0,
         "target_files": 4,
         "target_loc": 400,
@@ -38,9 +38,9 @@
       {
         "phase": 2,
         "description": "Config migration",
-        "total_items": 1016,
+        "total_items": 1292,
         "removed_items": 0,
-        "remaining_items": 1016,
+        "remaining_items": 1292,
         "progress_percentage": 0,
         "target_files": 23,
         "target_loc": 350,
@@ -49,9 +49,9 @@
       {
         "phase": 3,
         "description": "Orchestrator refactoring",
-        "total_items": 1016,
+        "total_items": 1292,
         "removed_items": 0,
-        "remaining_items": 1016,
+        "remaining_items": 1292,
         "progress_percentage": 0,
         "target_files": 8,
         "target_loc": 1550,
@@ -60,9 +60,9 @@
       {
         "phase": 4,
         "description": "Keep for compatibility",
-        "total_items": 1016,
+        "total_items": 1292,
         "removed_items": 0,
-        "remaining_items": 1016,
+        "remaining_items": 1292,
         "progress_percentage": 0,
         "target_files": 3,
         "target_loc": 300,
@@ -70,9 +70,9 @@
       }
     ],
     "overall": {
-      "total_items": 1016,
+      "total_items": 1292,
       "removed_items": 0,
-      "remaining_items": 1016,
+      "remaining_items": 1292,
       "progress_percentage": 0,
       "completed_phases": 0
     }
