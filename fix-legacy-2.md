@@ -295,8 +295,7 @@
   - `tests/unit/test_autogen_generated_strategy_shim.py`：断言 autogen shim 指向 canonical（同一类对象）
 
 - 移除窗口（强制记录）
-  - shim: `autogen.generated_strategy`（原因：`zservices/autogen/generator.py` 生成的 config 仍写死 class path 为 `autogen.generated_strategy.GeneratedStrategy`，且策略加载链路会动态 import）
-  - 删除前置：先把 generator 输出 class path 迁移到 `zservices.autogen.generated_strategy.GeneratedStrategy`，并对“已落盘/历史配置”提供迁移或兼容映射；确认引用清零后再 `git rm -r autogen/`。
+  - 说明：旧 class path `autogen.generated_strategy.GeneratedStrategy` 已在 Batch-20 完成迁移与兼容处理（生成端改为 zservices.* + 加载端兼容映射）。
   - 验证命令（本批次已跑通）：
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
@@ -323,6 +322,17 @@
   - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
   - `docker compose exec -T app sh -lc "mypy --strict ."`
   - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_strategy_manager_class_path_migration.py"`
+## 清债批次（2026-01-14 Batch-21）
+
+- ✅ P2-AU-8：移除 StrategyManager 的 class path 兼容映射（清零向后兼容语义）
+  - 前置证据：已扫描 `config/` + `runtime_data/` + 常见产物目录未发现 `autogen.generated_strategy.GeneratedStrategy` 仍被引用。
+  - 范围：`strategies/strategy_manager.py`
+  - 说明：若未来发现外部/历史落盘文件仍引用旧 class path，应先迁移落盘内容，再恢复兼容（不建议长期保留）。
+
+- 🧪 验证命令（本批次建议复跑）：
+  - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+  - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
+  - `docker compose exec -T app sh -lc "mypy --strict ."`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
