@@ -56,7 +56,7 @@ _logger = logging.getLogger(__name__)
 
 # 保持向后兼容的导入
 try:
-    from .config_manager import ConfigManager
+    from .unified_config_v2 import UnifiedConfigFacade as ConfigManager
 except ImportError as e:
     _logger.warning(
         "config.ConfigManager 导入失败，回退为 UnifiedConfigManagerV2（迁移期兼容）：%s",

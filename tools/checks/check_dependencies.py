@@ -240,7 +240,6 @@ def main() -> int:
     ]
     project_modules = [
         "config.unified_config_v2",
-        "config.config_manager",
         "trad_data.loader.data_loader",
         "strategies.base_trader",
         "zinfra.logging",

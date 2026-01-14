@@ -381,6 +381,12 @@
     - `docker compose exec -T app sh -lc "mypy --strict ."`
     - `docker compose exec -T app sh -lc "pytest -q tests/unit/test_moe_role_config.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/contracts/test_moe_enhancement_contracts.py -k configuration_validation"`
+
+## Debt Batch (2026-01-14 Batch-26)
+
+- P0-CONFIG-2: remove legacy `config/config_manager.py` (repo-internal import surface cleared)
+  - Status: deleted tracked file via `git rm` after clearing all in-repo imports
+  - Note: `config/__init__.py` now imports `UnifiedConfigFacade as ConfigManager` to avoid migration warning noise
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
