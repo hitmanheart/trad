@@ -23,10 +23,6 @@ def test_audit_detects_scripts_imports_and_shims(tmp_path: Path) -> None:
         tmp_path / "zservices" / "trading" / "foo.py",
         "from __future__ import annotations\n\nimport scripts.ai.some_tool\n",
     )
-    _write(
-        tmp_path / "zservices" / "jobs" / "bar.py",
-        "from zservices.ai.rl_training_scheduler import run_scheduled_training_task\n",
-    )
     _write(tmp_path / "scripts" / "__init__.py", "")
     _write(tmp_path / "scripts" / "ai" / "some_tool.py", "x = 1\n")
 
@@ -35,7 +31,7 @@ def test_audit_detects_scripts_imports_and_shims(tmp_path: Path) -> None:
     assert out["status"] == "suspicious"
     summ = out["summary"]
     assert int(summ["scripts_import_findings"]) >= 1
-    assert int(summ["shim_import_findings"]) >= 1
+    assert int(summ["shim_import_findings"]) == 0
 
 
 def test_audit_ok_when_no_suspicious_imports(tmp_path: Path) -> None:

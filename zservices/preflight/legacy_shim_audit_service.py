@@ -20,13 +20,8 @@ OUT_LAST = RUNTIME_DIR / "legacy_shim_audit_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "legacy_shim_audit_history"
 
 
-# A minimal, explicit shim allowlist. The goal is not to "ban shims forever",
-# but to keep them visible, measurable and removable when references are gone.
-KNOWN_SHIM_MODULES: dict[str, str] = {
-    # shim -> canonical target
-    "zservices.ai.rl_training_scheduler": "zservices.training.rl_training_runtime",
-    "zservices.training.training_schedule_status_service": "config/training_schedule.json",
-}
+# A minimal, explicit shim allowlist. Keep this list small and removable.
+KNOWN_SHIM_MODULES: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
