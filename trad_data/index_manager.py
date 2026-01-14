@@ -6,6 +6,20 @@ from pathlib import Path
 from typing import Any
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+
+_FALLBACK_COUNTERS: dict[str, int] = {}
+
+
+def _record_fallback(counter_name: str) -> int:
+    """记录一次兼容/降级路径计数，并 best-effort 落盘证据。"""
+
+    _FALLBACK_COUNTERS[counter_name] = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
+    write_legacy_fallback_evidence(
+        module_key="trad_data.index_manager",
+        counters=_FALLBACK_COUNTERS,
+    )
+    return _FALLBACK_COUNTERS[counter_name]
 
 
 class IndexManager(UnifiedBaseManager):
@@ -66,7 +80,21 @@ class IndexManager(UnifiedBaseManager):
                     f"from {self.alias_file_path}",
                 )
         except Exception as e:
-            self.logger.warning(f"Could not load symbol aliases from {self.alias_file_path}: {e}")
+            count = _record_fallback("load_symbol_aliases_error")
+            if count == 1:
+                self.logger.warning(
+                    "Could not load symbol aliases from %s (count=%d): %s",
+                    self.alias_file_path,
+                    count,
+                    e,
+                )
+            else:
+                self.logger.debug(
+                    "Could not load symbol aliases from %s (count=%d): %s",
+                    self.alias_file_path,
+                    count,
+                    e,
+                )
 
     def load_index(self):
         """Loads the index from the file into the memory cache."""
@@ -81,13 +109,24 @@ class IndexManager(UnifiedBaseManager):
                             f"Successfully loaded index with {len(self.index_cache)} entries.",
                         )
                 else:
-                    self.logger.warning(
-                        f"Index file not found at {self.index_file_path}. "
-                        f"Starting with an empty index.",
-                    )
+                    count = _record_fallback("index_file_missing")
+                    if count == 1:
+                        self.logger.warning(
+                            "Index file not found at %s. Starting with an empty index. count=%d",
+                            self.index_file_path,
+                            count,
+                        )
+                    else:
+                        self.logger.debug(
+                            "Index file not found at %s. Starting with an empty index. count=%d",
+                            self.index_file_path,
+                            count,
+                        )
                     self.index_cache = {}
             except (OSError, json.JSONDecodeError) as e:
+                count = _record_fallback("load_index_error")
                 self.logger.error(f"Failed to load index file: {e}", exc_info=True)
+                self.logger.error("Index load failed; falling back to empty index. count=%d", count)
                 self.index_cache = {}
 
     def save_index(self):

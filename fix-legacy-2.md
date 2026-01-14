@@ -180,12 +180,22 @@
   - 现状风险：配置读取异常时直接降级返回默认值，仅日志可见，缺少可回放证据；容易长期漂移且难以量化。
   - 治理目标：保持返回值不变；补齐 **计数 + best-effort 落盘证据** 到 `runtime_data/legacy_fallback_counters.json`。
   - 实施：新增 `_record_fallback()` 计数并调用 `zinfra.utils.legacy_fallback_evidence.write_legacy_fallback_evidence`。
-  - 测试：`tests/zinfra/test_data_source_helper_fallback_evidence.py`\n
+  - 测试：`tests/zinfra/test_data_source_helper_fallback_evidence.py`
 - ✅ P2-ZS-1（zservices 断点续跑降级证据化）：BreakpointResumeManager in-memory fallback 证据化
   - 范围：`zservices/data/breakpoint_resume_manager.py`
   - 现状风险：Mongo 不可用时大量方法直接返回默认值（True/[]/None/0）且缺少可回放证据；容易长期漂移且排障成本高。
   - 治理目标：保持返回值不变；补齐 **warning（首个）+ 计数 + best-effort 落盘证据** 到 `runtime_data/legacy_fallback_counters.json`。
-  - 测试：`tests/zservices/data/test_breakpoint_resume_manager_fallback_evidence.py`\n## 扫描方法（可复现）
+  - 测试：`tests/zservices/data/test_breakpoint_resume_manager_fallback_evidence.py`
+
+
+## 清债批次（2026-01-14 Batch-2）
+
+- ✅ P2-TD-1（trad_data 索引管理降级证据化）：IndexManager 索引/别名 JSON 读取失败证据化
+  - 范围：`trad_data/index_manager.py`
+  - 现状风险：索引/别名文件损坏或解析失败时会回退为空（或忽略别名）且缺少可回放证据，排障成本高。
+  - 治理目标：保持回退语义不变；补齐 **warning（首个）+ 计数 + best-effort 落盘证据** 到 `runtime_data/legacy_fallback_counters.json`。
+  - 测试：`tests/trad_data/test_index_manager_fallback_evidence.py`
+## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
   - `docker compose exec -T app sh -lc "git ls-files | grep -E '(兼容|旧|legacy|adapter|薄层|向后)'"`（文件名命中）
