@@ -241,6 +241,10 @@
 
 - ✅ P3-ZI-6: 移除 zinfra.config DataTypeCompatibility 向后兼容别名导出
 
+## 清债批次（2026-01-14 Batch-12）
+
+- ✅ P3-ZI-7: 移除 zinfra.base UnifiedBaseManager 向后兼容别名导出
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：

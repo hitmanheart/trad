@@ -45,8 +45,6 @@ from .lifecycle_hooks_mixin import LifecycleHooksMixin
 # 统一基础管理器
 from .unified_base_manager import BaseManager, UnifiedManager
 
-# 向后兼容别名：历史代码使用 UnifiedBaseManager
-UnifiedBaseManager = UnifiedManager
 
 __all__ = [
     # 审计相关
@@ -71,7 +69,6 @@ __all__ = [
     "FactoryRegistry",
     "BaseManager",
     "UnifiedManager",
-    "UnifiedBaseManager",
     # 生命周期钩子
     "LifecycleHooksMixin",
     # 测试基础设施
