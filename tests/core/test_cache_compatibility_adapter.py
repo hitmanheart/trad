@@ -6,7 +6,7 @@ Test cache compatibility adapter
 Test cache compatibility adapter functionality for backward compatibility
 """
 
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -32,7 +32,7 @@ class TestCacheCompatibilityAdapter:
 
         # Test setting
         self.adapter["test_key"] = "test_value"
-        self.mock_cache_manager.set.assert_called_once_with("test_key", "test_value")
+        self.mock_cache_manager.set.assert_called_once_with("test_key", "test_value", ttl=None)
 
         # Test getting
         result = self.adapter["test_key"]
@@ -54,10 +54,10 @@ class TestCacheCompatibilityAdapter:
 
     def test_len(self):
         """Test length operation"""
-        self.mock_cache_manager.size.return_value = 5
+        self.mock_cache_manager.get_size.return_value = 5
 
         result = len(self.adapter)
-        self.mock_cache_manager.size.assert_called_once()
+        self.mock_cache_manager.get_size.assert_called_once()
         assert result == 5
 
     def test_clear(self):
@@ -68,10 +68,10 @@ class TestCacheCompatibilityAdapter:
     def test_keys(self):
         """Test keys operation"""
         expected_keys = ["key1", "key2", "key3"]
-        self.mock_cache_manager.keys.return_value = expected_keys
+        self.mock_cache_manager.get_keys.return_value = expected_keys
 
         result = self.adapter.keys()
-        self.mock_cache_manager.keys.assert_called_once()
+        self.mock_cache_manager.get_keys.assert_called_once()
         assert result == expected_keys
 
     def test_values(self):
@@ -124,14 +124,13 @@ class TestCacheCompatibilityAdapter:
         self.adapter.update(update_dict)
 
         # Verify all items were set
-        expected_calls = [
-            (("key1", "value1"),),
-            (("key2", "value2"),)
-        ]
-        actual_calls = self.mock_cache_manager.set.call_args_list
-        assert len(actual_calls) == 2
-        for call in actual_calls:
-            assert call in expected_calls
+        self.mock_cache_manager.set.assert_has_calls(
+            [
+                call("key1", "value1", ttl=None),
+                call("key2", "value2", ttl=None),
+            ],
+            any_order=False,
+        )
 
     def test_setdefault(self):
         """Test setdefault operation"""
@@ -141,7 +140,7 @@ class TestCacheCompatibilityAdapter:
         result = self.adapter.setdefault("new_key", "default_value")
 
         self.mock_cache_manager.exists.assert_called_once_with("new_key")
-        self.mock_cache_manager.set.assert_called_once_with("new_key", "default_value")
+        self.mock_cache_manager.set.assert_called_once_with("new_key", "default_value", ttl=None)
         assert result == "default_value"
 
     def test_setdefault_existing_key(self):
@@ -161,10 +160,10 @@ class TestCacheCompatibilityAdapter:
     def test_iter(self):
         """Test iterator operation"""
         expected_keys = ["key1", "key2", "key3"]
-        self.mock_cache_manager.keys.return_value = expected_keys
+        self.mock_cache_manager.get_keys.return_value = expected_keys
 
         result = list(iter(self.adapter))
-        self.mock_cache_manager.keys.assert_called_once()
+        self.mock_cache_manager.get_keys.assert_called_once()
         assert result == expected_keys
 
     def test_repr(self):
@@ -190,7 +189,7 @@ class TestCacheCompatibilityAdapter:
 
         # Setting None should work
         self.adapter["test_key"] = None
-        self.mock_cache_manager.set.assert_called_once_with("test_key", None)
+        self.mock_cache_manager.set.assert_called_once_with("test_key", None, ttl=None)
 
         # Getting None should work
         result = self.adapter["test_key"]
@@ -207,7 +206,7 @@ class TestCacheCompatibilityAdapter:
         self.mock_cache_manager.get.return_value = complex_data
 
         self.adapter["complex_key"] = complex_data
-        self.mock_cache_manager.set.assert_called_once_with("complex_key", complex_data)
+        self.mock_cache_manager.set.assert_called_once_with("complex_key", complex_data, ttl=None)
 
         result = self.adapter["complex_key"]
         assert result == complex_data
@@ -224,27 +223,23 @@ class TestCacheCompatibilityAdapter:
         adapter["key"] = "value"
         result = adapter["key"]
 
-        minimal_cache.set.assert_called_once_with("key", "value")
+        minimal_cache.set.assert_called_once_with("key", "value", ttl=None)
         minimal_cache.get.assert_called_once_with("key")
         assert result == "value"
 
-    def test_set_signature_fallback_is_counted(self):
-        """当底层仅支持 set(key,value,ttl) 时，应走 fallback 且可观测计数。"""
-
-        class UnifiedOnlyCache:
+    def test_set_passes_ttl_keyword(self):
+        class CanonicalCache:
             def __init__(self):
                 self.calls = []
 
-            def set(self, key, value, ttl):  # noqa: ANN001
+            def set(self, key, value, ttl=None):  # noqa: ANN001
                 self.calls.append((key, value, ttl))
                 return True
 
-        cache = UnifiedOnlyCache()
+        cache = CanonicalCache()
         adapter = CacheCompatibilityAdapter(cache)
 
-        assert adapter._compat_stats["legacy_set_signature_fallback"] == 0
         assert adapter.set("k", "v") is True
-        assert adapter._compat_stats["legacy_set_signature_fallback"] == 1
         assert cache.calls == [("k", "v", None)]
 
 

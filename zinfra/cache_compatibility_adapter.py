@@ -47,23 +47,8 @@ class CacheCompatibilityAdapter:
             self._cache_manager = cache_type_or_manager
             self._cache_type = "unified"
 
-        # 兼容性映射
-        self._compatibility_map = {
-            "get": "get",
-            "set": "set",
-            "delete": "delete",
-            "exists": "exists",
-            "clear": "clear",
-            "size": "get_size",
-            "keys": "get_keys",
-            "ttl": "get_ttl",
-            "expire": "set_ttl",
-        }
-
         # 线程安全
         self._lock = threading.RLock()
-        # 兼容分支使用统计（治理用，不影响业务语义）
-        self._compat_stats: dict[str, int] = {"legacy_set_signature_fallback": 0}
 
     def _create_cache_manager(self) -> UnifiedCacheManager | UnifiedCacheEngine:
         """创建缓存管理器
@@ -128,22 +113,7 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                # Prefer legacy cache manager signature: set(key, value)
-                if ttl is None:
-                    try:
-                        return self._cache_manager.set(key, value)
-                    except TypeError:
-                        self._compat_stats["legacy_set_signature_fallback"] += 1
-                        logger.debug(
-                            "CacheCompatibilityAdapter.set: fallback to unified signature; "
-                            "key=%s count=%s",
-                            key,
-                            self._compat_stats["legacy_set_signature_fallback"],
-                        )
-                        # Fall back to unified signature: set(key, value, ttl)
-                        return self._cache_manager.set(key, value, ttl)
-
-                return self._cache_manager.set(key, value, ttl)
+                return self._cache_manager.set(key, value, ttl=ttl)
 
         except Exception as e:
             raise CacheError(f"设置缓存失败: {e}") from e
@@ -201,14 +171,9 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                # Prefer legacy cache manager interface used by unit tests.
-                if hasattr(self._cache_manager, "size") and callable(self._cache_manager.size):
-                    return self._cache_manager.size()
-                if hasattr(self._cache_manager, "get_size") and callable(
-                    self._cache_manager.get_size
-                ):
-                    return self._cache_manager.get_size()
-                return 0
+                if hasattr(self._cache_manager, "get_size") and callable(self._cache_manager.get_size):
+                    return int(self._cache_manager.get_size())
+                raise CacheError("底层 cache_manager 不支持 get_size()（请统一为 ICacheManager 口径）")
 
         except Exception as e:
             raise CacheError(f"获取缓存大小失败: {e}") from e
@@ -221,14 +186,9 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                # Prefer legacy cache manager interface used by unit tests.
-                if hasattr(self._cache_manager, "keys") and callable(self._cache_manager.keys):
-                    return self._cache_manager.keys()
-                if hasattr(self._cache_manager, "get_keys") and callable(
-                    self._cache_manager.get_keys
-                ):
-                    return self._cache_manager.get_keys()
-                return []
+                if hasattr(self._cache_manager, "get_keys") and callable(self._cache_manager.get_keys):
+                    return list(self._cache_manager.get_keys())
+                raise CacheError("底层 cache_manager 不支持 get_keys()（请统一为 ICacheManager 口径）")
 
         except Exception as e:
             raise CacheError(f"获取缓存键失败: {e}") from e
@@ -244,11 +204,9 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                if hasattr(self._cache_manager, "get_ttl"):
+                if hasattr(self._cache_manager, "get_ttl") and callable(self._cache_manager.get_ttl):
                     return self._cache_manager.get_ttl(key)
-                else:
-                    # 对于不支持TTL查询的缓存，返回None
-                    return None
+                raise CacheError("底层 cache_manager 不支持 get_ttl()（请统一为 ICacheManager 口径）")
 
         except Exception as e:
             raise CacheError(f"获取缓存TTL失败: {e}") from e
@@ -265,14 +223,9 @@ class CacheCompatibilityAdapter:
         """
         try:
             with self._lock:
-                if hasattr(self._cache_manager, "set_ttl"):
+                if hasattr(self._cache_manager, "set_ttl") and callable(self._cache_manager.set_ttl):
                     return self._cache_manager.set_ttl(key, ttl)
-                else:
-                    # 对于不支持设置TTL的缓存，尝试重新设置值
-                    value = self.get(key)
-                    if value is not None:
-                        return self.set(key, value, ttl)
-                    return False
+                raise CacheError("底层 cache_manager 不支持 set_ttl()（请统一为 ICacheManager 口径）")
 
         except Exception as e:
             raise CacheError(f"设置缓存TTL失败: {e}") from e
@@ -385,40 +338,6 @@ class CacheCompatibilityAdapter:
 
         except Exception as e:
             raise CacheError(f"重新配置缓存失败: {e}") from e
-
-    def add_compatibility_mapping(self, legacy_method: str, new_method: str) -> None:
-        """添加兼容性映射
-
-        Args:
-            legacy_method: 遗留方法名
-            new_method: 新方法名
-        """
-        with self._lock:
-            self._compatibility_map[legacy_method] = new_method
-
-    def get_compatibility_mapping(self) -> dict[str, str]:
-        """获取兼容性映射
-
-        Returns:
-            Dict[str, str]: 兼容性映射字典
-        """
-        return self._compatibility_map.copy()
-
-    def __getattr__(self, name: str) -> Any:
-        """动态处理兼容性方法调用
-
-        Args:
-            name: 方法名
-
-        Returns:
-            Any: 方法调用结果
-        """
-        if name in self._compatibility_map:
-            new_method = self._compatibility_map[name]
-            if hasattr(self, new_method):
-                return getattr(self, new_method)
-
-        raise AttributeError(f"'{self.__class__.__name__}' object has no attribute '{name}'")
 
     def __str__(self) -> str:
         """字符串表示
