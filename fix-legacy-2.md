@@ -270,7 +270,7 @@
 
 ## 清债批次（2026-01-14 Batch-18）
 
-- ✅ P2-SCR-1: scripts/ai/run_autogen.py 降级为薄 façade（委托 canonical：zservices.autogen.run_autogen）
+- ✅ P2-SCR-1: scripts/ai/run_autogen.py 降级为薄 façade（委托 canonical：zservices.autogen.run_autogen）（已在 Batch-23 删除）
 - ✅ P2-TST-2: 新增回归测试：tests/unit/test_scripts_ai_run_autogen_facade.py
 
 ## 清债批次（2026-01-14 Batch-19）
@@ -345,6 +345,18 @@
   - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
   - `docker compose exec -T app sh -lc "mypy --strict ."`
   - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py tests/zservices/autogen/test_generator_seed_reproducibility.py tests/zservices/autogen/persistence/test_persistence_adapter_contracts.py tests/zservices/autogen/persistence/test_monitoring_persistence_integration.py tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py"`
+## 清债批次（2026-01-14 Batch-23）
+
+- ✅ P2-SCR-2：删除 scripts/ai/run_autogen.py 迁移期 façade（清零 shim/双入口）
+  - 前置证据：仓内无生产/测试代码引用该模块（仅 fix 文档与回归测试曾引用）。
+  - canonical 入口：`python -m zservices.autogen.run_autogen`
+  - 同步：删除 `tests/unit/test_scripts_ai_run_autogen_facade.py`（该测试仅用于保护 façade 存在）。
+
+- 🧪 验证命令（本批次建议复跑）：
+  - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+  - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
+  - `docker compose exec -T app sh -lc "mypy --strict ."`
+  - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py"`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
@@ -417,7 +429,7 @@
   - 清零策略：先清零仓内调用点（scripts/tests），再删除别名入口与计数器（避免“删入口但调用方仍在用”导致崩溃）。
   - 处理进度（已清零，as-of 2026-01-14 Batch-13）：
     - ✅ 删除别名：`ZonedEvolutionResult.env_type` / `ZonedEvolutionResult.strategies` / `ZonedEvolutionRunner.execute_zoned_evolution`
-    - ✅ 迁移调用方：`scripts/ai/run_autogen.py` 全部使用 canonical 字段/方法
+    - ✅ 迁移调用方：`scripts/ai/run_autogen.py`（已删除，入口收敛到 canonical）
     - ✅ 删除兼容契约测试：`tests/zservices/autogen/test_evolution_zoned_compatibility.py`
 - `autogen/generator.py`（存在 legacy alias 注释）
   - 技术债判定：是（旧 import surface）
