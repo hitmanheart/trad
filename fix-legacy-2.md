@@ -37,7 +37,7 @@
 
 - ✅ P0-1（口径漂移/双入口）已完成
   - 实施文件：
-    - `api/endpoints.py`：`get_db_adapter()` 动态委托到 canonical，并在首次调用发出 `DeprecationWarning`
+    - `(已删除) api/endpoints.py`：`get_db_adapter()` 动态委托到 canonical，并在首次调用发出 `DeprecationWarning`
     - `zapi/endpoints/evolution.py`：作为 canonical/SSOT patch 点保留不变
   - 测试条目：
     - `tests/api/test_endpoints.py::test_api_endpoints_get_db_adapter_delegates_to_zapi`
@@ -127,7 +127,7 @@
   - “已治理”：已把兼容点收敛为薄层（re-export/委托）+ 可观测（warning+计数）+ 契约测试/最小验证。
   - “已清零”：兼容层/旧入口/legacy 别名已满足证据闭环并删除（仓库内不再存在 legacy 内容）。
 - 本文件显式条目涉及文件数：19
-  - ✅ 已清零（证据闭环）：4（`trad_data/data_mapper_legacy.py`，`autogen/evolution_zoned.py`，`autogen/monitor.py`，`autogen/persistence/__init__.py`）
+  - ✅ 已清零（证据闭环）：5（`trad_data/data_mapper_legacy.py`，`autogen/evolution_zoned.py`，`autogen/monitor.py`，`autogen/persistence/__init__.py`，`api/*`）
   - 🟡 良性兼容壳（不引入 legacy 语义，建议最后处理）：1（`backtest/engine/backtest_engine.py`）
   - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：1
     - `config/config_manager.py`
@@ -357,6 +357,17 @@
   - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
   - `docker compose exec -T app sh -lc "mypy --strict ."`
   - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py"`
+## 清债批次（2026-01-14 Batch-24）
+
+- ✅ P0-API-REMOVE：完成 `api/*` 迁移期兼容包移除里程碑（清零双入口）
+  - 删除：`api/__init__.py`、`(已删除) api/endpoints.py`
+  - 说明：仓内已无 `import api` / `from api ...` 引用；迁移期测试已移除（不再维持旧 import surface）。
+  - canonical：`zapi.endpoints.evolution.get_db_adapter`
+  - 验证命令（本批次已跑通）：
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
+    - `docker compose exec -T app sh -lc "mypy --strict ."`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/api/test_endpoints.py tests/zapi/test_endpoints.py"`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
@@ -382,7 +393,7 @@
   - 验证命令：
     - `git grep -nE 'from api\\b|import api\\b' -- '*.py'`
 
-- `api/endpoints.py`
+- `(已删除) api/endpoints.py`
   - 证据：`api.endpoints.get_db_adapter` 被设计为旧 patch 路径
   - 技术债判定：是（迁移 shim）
   - 风险点：patch 入口越多，越难保证“唯一事实源/唯一依赖入口”
@@ -416,6 +427,7 @@
 
 - 移除窗口（已确认）
   - 里程碑：2026-02-01 前完成迁移并移除 `api/*` 兼容包（到期前需完成测试迁移与验证闭环）
+  - ✅ 已完成：2026-01-14 已删除 `api/*` 兼容包（仓内引用清零 + 必跑验证全绿）
   - 当前进度：已将 `tests/api/test_endpoints.py` 的 patch 点迁移到 `zapi.endpoints.evolution.get_db_adapter`
   - 最小验证：
     - `git grep -nE 'api\\.endpoints' -- '*.py'`

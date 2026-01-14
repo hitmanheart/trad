@@ -188,25 +188,6 @@ class TestAPIIntegration:
         assert schema["info"]["title"] == "Trading System API"
 
 
-def test_api_endpoints_get_db_adapter_delegates_to_zapi():
-    """迁移期兼容入口不应成为独立 patch 点：应动态委托到 zapi.endpoints.evolution.get_db_adapter。"""
-    import warnings
-    from unittest.mock import Mock, patch
-
-    from api import endpoints as api_endpoints
-
-    api_endpoints._DEPRECATION_WARNED = False  # type: ignore[attr-defined]
-    sentinel = Mock(name="db_adapter")
-
-    with patch("zapi.endpoints.evolution.get_db_adapter", return_value=sentinel):
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always", DeprecationWarning)
-            got = api_endpoints.get_db_adapter()
-
-        assert got is sentinel
-        assert any(issubclass(x.category, DeprecationWarning) for x in w)
-
-
 if __name__ == "__main__":
     import unittest
 
