@@ -225,6 +225,10 @@
 
 - ✅ P3-ZS-1：移除 zservices 的 migration shim 模块（rl_training_scheduler / training_schedule_status_service）
 
+## 清债批次（2026-01-14 Batch-8）
+
+- ✅ P3-AU-3：移除 autogen.persistence 的 MongoAdapter 迁移期别名（只保留 MongoPersistenceAdapter）
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：

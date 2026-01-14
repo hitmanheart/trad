@@ -9,7 +9,7 @@ from share.types.business_types import TraderType
 from zservices.autogen.evaluator import StrategyEvaluator as Evaluator
 from zservices.autogen.generator import StrategyGenerator
 from zservices.autogen.monitor import StrategyEvolutionMonitor
-from zservices.autogen.persistence.mongo_adapter import MongoPersistenceAdapter as MongoAdapter
+from zservices.autogen.persistence.mongo_adapter import MongoPersistenceAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +21,7 @@ class AutogenService:
         self,
         generator: StrategyGenerator,
         evaluator: Evaluator,
-        persistence: MongoAdapter,
+        persistence: MongoPersistenceAdapter,
         monitor: StrategyEvolutionMonitor,
     ):
         """
