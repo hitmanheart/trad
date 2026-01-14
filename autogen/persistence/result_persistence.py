@@ -12,8 +12,6 @@ from .mongo_adapter import MongoPersistenceAdapter
 
 logger = logging.getLogger(__name__)
 
-_legacy_save_generation_results_calls = 0
-
 
 class ResultPersistence(BaseAdapter):
     """管理进化结果的持久化，支持多种后端（当前为MongoDB）。"""
@@ -111,32 +109,6 @@ class ResultPersistence(BaseAdapter):
             self.adapter.close()
         except Exception as e:
             raise PersistenceError(f"Failed to close persistence connection: {e}", e) from e
-
-    # 保留原有的便利方法用于向后兼容
-    def save_generation_results_legacy(self, generation, best_strategies, population_by_trader):
-        """使用适配器保存一代的结果（向后兼容方法）。
-
-        约束：
-        - 本方法仅用于迁移期兼容旧脚本/旧测试；请优先使用 `save_generation_results`。
-        - 禁止使用 print；统一走 logger，避免污染生产日志与测试输出。
-        """
-        global _legacy_save_generation_results_calls
-        _legacy_save_generation_results_calls += 1
-        if _legacy_save_generation_results_calls == 1:
-            logger.warning(
-                "ResultPersistence.save_generation_results_legacy 为迁移期兼容方法，"
-                "请迁移为 save_generation_results；calls=%s",
-                _legacy_save_generation_results_calls,
-            )
-
-        generation_data = {
-            "generation": generation,
-            "best_strategies_by_trader": self._prepare_data(best_strategies),
-            "population_by_trader": self._prepare_data(population_by_trader),
-        }
-        result_id = self.save_generation_results(generation_data)
-        logger.info("第 %s 代的结果已通过适配器保存，ID: %s", generation, result_id)
-        return result_id
 
     def _prepare_data(self, data):
         """准备要保存的数据，递归地将对象转换为与MongoDB兼容的字典和基本类型。
