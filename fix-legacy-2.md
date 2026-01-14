@@ -172,7 +172,15 @@
   - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/api/test_endpoints.py::test_api_endpoints_get_db_adapter_delegates_to_zapi tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py tests/autogen/persistence/test_mongo_adapter_compatibility.py tests/tools/test_track_legacy_code.py"`
   - `docker compose exec -T app sh -lc "cd /app && python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json"`
 
-## 扫描方法（可复现）
+
+## 清债批次（2026-01-14 Batch-1）
+
+- ✅ P2-ZI-1（zinfra 配置降级证据化）：DataSourceHelper 配置读取失败落盘证据
+  - 范围：`zinfra/config/data_source_helper.py`
+  - 现状风险：配置读取异常时直接降级返回默认值，仅日志可见，缺少可回放证据；容易长期漂移且难以量化。
+  - 治理目标：保持返回值不变；补齐 **计数 + best-effort 落盘证据** 到 `runtime_data/legacy_fallback_counters.json`。
+  - 实施：新增 `_record_fallback()` 计数并调用 `zinfra.utils.legacy_fallback_evidence.write_legacy_fallback_evidence`。
+  - 测试：`tests/zinfra/test_data_source_helper_fallback_evidence.py`\n## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
   - `docker compose exec -T app sh -lc "git ls-files | grep -E '(兼容|旧|legacy|adapter|薄层|向后)'"`（文件名命中）

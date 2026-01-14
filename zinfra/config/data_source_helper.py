@@ -7,8 +7,22 @@
 import logging
 
 from config.unified_config_v2 import get_data_source_config
+from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
 
 logger = logging.getLogger(__name__)
+
+_FALLBACK_COUNTERS: dict[str, int] = {}
+
+
+def _record_fallback(counter_name: str) -> int:
+    """记录一次降级/异常路径使用次数，并 best-effort 落盘证据。"""
+
+    _FALLBACK_COUNTERS[counter_name] = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
+    write_legacy_fallback_evidence(
+        module_key="zinfra.config.data_source_helper",
+        counters=_FALLBACK_COUNTERS,
+    )
+    return _FALLBACK_COUNTERS[counter_name]
 
 
 class DataSourceHelper:
@@ -41,7 +55,8 @@ class DataSourceHelper:
             return preferred_source
 
         except Exception as e:
-            logger.warning(f"从配置获取数据源失败，使用降级数据源 {fallback}: {e}")
+            count = _record_fallback("get_preferred_data_source_exception")
+            logger.warning("从配置获取数据源失败，使用降级数据源 %s（count=%d）: %s", fallback, count, e)
             return fallback
 
     @staticmethod
@@ -59,7 +74,8 @@ class DataSourceHelper:
             default_sources = ["tushare", "akshare", "baostock"]
             return data_source_config.source_priority.get(data_type, default_sources)
         except Exception as e:
-            logger.warning(f"获取数据源优先级失败: {e}")
+            count = _record_fallback("get_data_source_priority_exception")
+            logger.warning("获取数据源优先级失败（count=%d）: %s", count, e)
             return ["tushare", "akshare", "baostock"]
 
     @staticmethod
@@ -90,7 +106,8 @@ class DataSourceHelper:
             return True
 
         except Exception as e:
-            logger.error(f"数据配置验证失败: {e}")
+            count = _record_fallback("validate_data_source_config_exception")
+            logger.error("数据配置验证失败（count=%d）: %s", count, e)
             return False
 
     @staticmethod
@@ -104,7 +121,8 @@ class DataSourceHelper:
             data_source_config = get_data_source_config()
             return list(data_source_config.source_priority.keys())
         except Exception as e:
-            logger.warning(f"获取数据类型列表失败: {e}")
+            count = _record_fallback("get_all_data_types_exception")
+            logger.warning("获取数据类型列表失败（count=%d）: %s", count, e)
             return ["stock_basic", "daily_price", "index_data", "financial_data"]
 
     @staticmethod
@@ -123,7 +141,8 @@ class DataSourceHelper:
             sources = data_source_config.source_priority.get(data_type, [])
             return data_source in sources
         except Exception as e:
-            logger.warning(f"检查数据源可用性失败: {e}")
+            count = _record_fallback("is_data_source_available_exception")
+            logger.warning("检查数据源可用性失败（count=%d）: %s", count, e)
             return False
 
     @staticmethod
@@ -147,7 +166,8 @@ class DataSourceHelper:
             else:
                 return None
         except Exception as e:
-            logger.warning(f"获取降级数据源失败: {e}")
+            count = _record_fallback("get_fallback_data_source_exception")
+            logger.warning("获取降级数据源失败（count=%d）: %s", count, e)
             return None
 
 
