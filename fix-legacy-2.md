@@ -127,11 +127,11 @@
   - “已治理”：已把兼容点收敛为薄层（re-export/委托）+ 可观测（warning+计数）+ 契约测试/最小验证。
   - “已清零”：兼容层/旧入口/legacy 别名已满足证据闭环并删除（仓库内不再存在 legacy 内容）。
 - 本文件显式条目涉及文件数：19
-  - ✅ 已清零（已删除闭环）：1（`trad_data/data_mapper_legacy.py`）
+  - ✅ 已清零（证据闭环）：2（`trad_data/data_mapper_legacy.py`，`autogen/evolution_zoned.py`）
   - 🟡 良性兼容壳（不引入 legacy 语义，建议最后处理）：1（`backtest/engine/backtest_engine.py`）
   - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：1
     - `config/config_manager.py`
-  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：16
+  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：15
 
 ## 共同目标与决策（2026-01-02）
 
@@ -245,6 +245,10 @@
 
 - ✅ P3-ZI-7: 移除 zinfra.base UnifiedBaseManager 向后兼容别名导出
 
+## 清债批次（2026-01-14 Batch-13）
+
+- ✅ P3-AU-1: 清零 autogen/evolution_zoned 迁移期别名（env_type/strategies/execute_zoned_evolution）
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
@@ -312,16 +316,13 @@
 ### B. legacy scripts / backward-compatible 别名（技术债：是，建议集中治理）
 
 - `autogen/evolution_zoned.py`
-  - 证据：`Backward-compatible alias for legacy scripts.`（`env_type` / `strategies` 属性别名）
-  - 技术债判定：是（面向旧脚本的别名）
-  - 统一、干净方向：
-    - 将“旧脚本兼容字段/别名”统一约束为：只允许 **只读别名**（property re-export），禁止在别名里加新业务规则
-    - 在 `autogen` 的 README 或 fix 文档中列出：哪些旧脚本仍在依赖这些字段（否则无法设定移除窗口）
-
-  - 处理进度（本轮已做治理增强）：
-    - ✅ env_type/strategies 首次访问输出 warning + 计数（避免静默继续用旧字段名）
-    - ✅ execute_zoned_evolution 首次调用输出 warning + 计数（避免静默继续用旧方法名）
-    - ✅ 契约测试覆盖：`tests/autogen/test_evolution_zoned_compatibility.py`
+  - 证据（历史）：曾存在 `Backward-compatible` 迁移期别名（`env_type` / `strategies` / `execute_zoned_evolution`），用于旧脚本/旧调用口径。
+  - 技术债判定：是（迁移期别名/旧入口）
+  - 清零策略：先清零仓内调用点（scripts/tests），再删除别名入口与计数器（避免“删入口但调用方仍在用”导致崩溃）。
+  - 处理进度（已清零，as-of 2026-01-14 Batch-13）：
+    - ✅ 删除别名：`ZonedEvolutionResult.env_type` / `ZonedEvolutionResult.strategies` / `ZonedEvolutionRunner.execute_zoned_evolution`
+    - ✅ 迁移调用方：`scripts/ai/run_autogen.py` 全部使用 canonical 字段/方法
+    - ✅ 删除兼容契约测试：`tests/autogen/test_evolution_zoned_compatibility.py`
 - `autogen/generator.py`（存在 legacy alias 注释）
   - 技术债判定：是（旧 import surface）
   - 统一、干净方向：与上条一致，要求“薄层 re-export/委托 + 可检索移除窗口”

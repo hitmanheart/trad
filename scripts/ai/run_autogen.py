@@ -83,7 +83,7 @@ async def main() -> None:
 
         # 4. 运行区域进化
         logger.info("🌱 正在运行区域进化...")
-        zoned_results = zoned_evolution_runner.execute_zoned_evolution(
+        zoned_results = zoned_evolution_runner.run_zoned_evolution(
             data=market_data,
             symbol="000001.SZ",
             max_generations=10,
@@ -92,8 +92,9 @@ async def main() -> None:
 
         logger.info("\n🌱 区域进化完成:")
         for result in zoned_results:
-            logger.info(f"  环境: {result.env_type}")
-            logger.info(f"  策略数量: {len(result.strategies)}")
+            logger.info(f"  环境: {result.environment}")
+            logger.info(f"  策略ID: {result.strategy_id}")
+            logger.info(f"  策略数量: {1 if result.success else 0}")
 
         logger.info(f"\n✅ 总结: 完成{len(zoned_results)}个环境的策略进化")
 
