@@ -8,11 +8,25 @@ including task management, status tracking, and MongoDB persistence.
 
 import logging
 from datetime import datetime, timedelta
+from enum import Enum
 from typing import Any, Optional
 
+from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
 from zservices.data.data_download_service_impl import DownloadTask
 from zservices.data.news_data_downloader import TaskStatus
-from enum import Enum
+
+_FALLBACK_COUNTERS: dict[str, int] = {}
+
+
+def _record_fallback(counter_name: str) -> int:
+    """记录一次兼容/降级路径计数，并 best-effort 落盘证据。"""
+
+    _FALLBACK_COUNTERS[counter_name] = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
+    write_legacy_fallback_evidence(
+        module_key="zservices.data.breakpoint_resume_manager",
+        counters=_FALLBACK_COUNTERS,
+    )
+    return _FALLBACK_COUNTERS[counter_name]
 
 class TaskType(Enum):
     """任务类型枚举"""
@@ -65,7 +79,11 @@ class BreakpointResumeManager:
                 self._collection = db[self.collection_name]
                 self.logger.info("MongoDB connection established")
             except ImportError:
-                self.logger.error("pymongo not available, using in-memory storage")
+                count = _record_fallback("pymongo_import_error")
+                if count == 1:
+                    self.logger.error("pymongo not available, using in-memory storage. count=%d", count)
+                else:
+                    self.logger.debug("pymongo not available, using in-memory storage. count=%d", count)
                 # Fallback to in-memory storage
                 self._collection = None
         return self._collection
@@ -83,7 +101,11 @@ class BreakpointResumeManager:
             collection = self._get_collection()
             if collection is None:
                 # In-memory fallback
-                self.logger.warning("Using in-memory storage (MongoDB not available)")
+                count = _record_fallback("create_task_no_collection")
+                if count == 1:
+                    self.logger.warning("Using in-memory storage (MongoDB not available). count=%d", count)
+                else:
+                    self.logger.debug("Using in-memory storage (MongoDB not available). count=%d", count)
                 return True
 
             # Check if task already exists
@@ -127,6 +149,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("update_task_progress_no_collection")
+                if count == 1:
+                    self.logger.warning("update_task_progress: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("update_task_progress: MongoDB not available, falling back. count=%d", count)
                 return True  # In-memory fallback
 
             update_data = {
@@ -164,6 +191,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("complete_task_no_collection")
+                if count == 1:
+                    self.logger.warning("complete_task: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("complete_task: MongoDB not available, falling back. count=%d", count)
                 return True  # In-memory fallback
 
             update_data = {
@@ -205,6 +237,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("fail_task_no_collection")
+                if count == 1:
+                    self.logger.warning("fail_task: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("fail_task: MongoDB not available, falling back. count=%d", count)
                 return True  # In-memory fallback
 
             result = collection.update_one(
@@ -243,6 +280,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("get_task_no_collection")
+                if count == 1:
+                    self.logger.warning("get_task: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("get_task: MongoDB not available, falling back. count=%d", count)
                 return None  # In-memory fallback
 
             task_data = collection.find_one({"task_id": task_id})
@@ -264,6 +306,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("get_running_tasks_no_collection")
+                if count == 1:
+                    self.logger.warning("get_running_tasks: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("get_running_tasks: MongoDB not available, falling back. count=%d", count)
                 return []  # In-memory fallback
 
             cursor = collection.find({
@@ -292,6 +339,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("pause_task_no_collection")
+                if count == 1:
+                    self.logger.warning("pause_task: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("pause_task: MongoDB not available, falling back. count=%d", count)
                 return True  # In-memory fallback
 
             result = collection.update_one(
@@ -326,6 +378,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("resume_task_no_collection")
+                if count == 1:
+                    self.logger.warning("resume_task: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("resume_task: MongoDB not available, falling back. count=%d", count)
                 return True  # In-memory fallback
 
             result = collection.update_one(
@@ -360,6 +417,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("cancel_task_no_collection")
+                if count == 1:
+                    self.logger.warning("cancel_task: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("cancel_task: MongoDB not available, falling back. count=%d", count)
                 return True  # In-memory fallback
 
             result = collection.update_one(
@@ -398,6 +460,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("get_task_history_no_collection")
+                if count == 1:
+                    self.logger.warning("get_task_history: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("get_task_history: MongoDB not available, falling back. count=%d", count)
                 return []  # In-memory fallback
 
             # Build query
@@ -430,6 +497,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("cleanup_old_tasks_no_collection")
+                if count == 1:
+                    self.logger.warning("cleanup_old_tasks: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("cleanup_old_tasks: MongoDB not available, falling back. count=%d", count)
                 return 0  # In-memory fallback
 
             # Use specified retention days or default
@@ -467,6 +539,11 @@ class BreakpointResumeManager:
         try:
             collection = self._get_collection()
             if collection is None:
+                count = _record_fallback("get_task_statistics_no_collection")
+                if count == 1:
+                    self.logger.warning("get_task_statistics: MongoDB not available, falling back. count=%d", count)
+                else:
+                    self.logger.debug("get_task_statistics: MongoDB not available, falling back. count=%d", count)
                 return {
                     "total_tasks": 0,
                     "by_status": {},
