@@ -217,6 +217,10 @@
 
 - ✅ P3-AU-1：移除 autogen ResultPersistence.save_generation_results_legacy（仓库内已清零引用）
 
+## 清债批次（2026-01-14 Batch-6）
+
+- ✅ P3-AU-2：移除 autogen.generator.EvolutionGenerator 兼容别名（只保留 StrategyGenerator）
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：

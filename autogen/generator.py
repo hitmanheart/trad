@@ -1,7 +1,6 @@
 import copy
 import logging
 import random
-import warnings
 from datetime import datetime
 from typing import Any
 
@@ -476,20 +475,3 @@ class StrategyGenerator:
                 f"变异操作失败，个体 {individual.strategy_id}，错误: {e}",
             )
             return individual
-
-
-# Backward-compatible alias (legacy scripts import EvolutionGenerator).
-def __getattr__(name: str):  # pragma: no cover
-    if name != "EvolutionGenerator":
-        raise AttributeError(name)
-
-    warnings.warn(
-        "autogen.generator.EvolutionGenerator 是迁移期兼容别名；请迁移为 StrategyGenerator。",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return StrategyGenerator
-
-
-def __dir__() -> list[str]:  # pragma: no cover
-    return sorted(set(globals().keys()) | {"EvolutionGenerator"})
