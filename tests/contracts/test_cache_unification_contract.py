@@ -62,10 +62,6 @@ class TestCacheUnificationContract:
         container = Container()
         locator = ServiceLocator(container)
 
-        # 验证缓存管理器已正确初始化
-        assert hasattr(locator, "_cache_manager")
-        assert locator._cache_manager is not None
-
         # 测试缓存功能（模拟服务）
         class TestService:
             pass

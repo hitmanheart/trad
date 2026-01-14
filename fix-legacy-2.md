@@ -233,6 +233,10 @@
 
 - ✅ P3-ZI-4: CacheCompatibilityAdapter 收敛兼容面（ttl keyword + 移除动态映射）
 
+## 清债批次（2026-01-14 Batch-10）
+
+- ✅ P3-ZI-5: ServiceLocator 移除未使用 cache shim（去掉动态导入与 _cache_manager）
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
