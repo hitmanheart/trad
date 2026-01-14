@@ -30,7 +30,7 @@ def load_config(config_path: str = "config/autogen_config.json") -> dict:
 
 def main():
     """自动策略生成和评估的主流程序"""
-    print("DEBUG: main函数开始执行")
+    logging.debug("main函数开始执行")
     logging.info("开始自动生成和评估流程...")
     # 0. 初始化配置和核心组件
     from config.unified_config_v2 import _unified_config_manager
@@ -46,7 +46,7 @@ def main():
     # 初始化市场数据提供器(虽然使用,但保留代码完整性)
     MarketDataProvider(data_loader)
     # 1. 获取股票池数据
-    print("DEBUG: 开始获取基础数据")
+    logging.debug("开始获取基础数据")
     logging.info("正在获取股票池数据.")
     try:
         stock_pool_df = stock_pool_manager.get_stock_pool()
@@ -92,7 +92,7 @@ def main():
         },
     }
     # 初始化组
-    print(f"DEBUG: run_autogen.py fitness_weights keys: {list(fitness_weights.keys())}")
+    logging.debug("fitness_weights keys=%s", list(fitness_weights.keys()))
     generator = StrategyGenerator(search_space)
     evaluator = StrategyEvaluator(backtesting_engine, fitness_weights)
     from zservices.autogen.persistence import MongoPersistenceAdapter

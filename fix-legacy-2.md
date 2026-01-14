@@ -144,6 +144,7 @@
   - 必跑验证清单全绿（见下节）。
 - 时间目标：无硬截止，尽早；但以证据闭环为前置，不为清零牺牲业务。
 - 工作准则：兼容层不得新增业务规则；不确定先补证据与契约测试。
+- canonical 选择（as-of 2026-01-14）：`zservices.autogen` 为唯一业务实现（SSOT）；`autogen` 仅保留迁移期薄 façade/re-export（不得新增业务规则），在引用清零与必跑验证全绿后删除。
 
 ## 风险与规避（强制）
 
@@ -260,6 +261,12 @@
 ## 清债批次（2026-01-14 Batch-16）
 
 - ✅ P2-AU-1: autogen/autogen_service.py 移除 print/DEBUG，统一 logger
+
+## 清债批次（2026-01-14 Batch-17）
+
+- ✅ P2-ZS-1: zservices/autogen/run_autogen.py 移除 print，统一 logging.debug
+- ✅ P2-AU-2: autogen/run_autogen.py 降级为薄 façade（委托 canonical：zservices.autogen.run_autogen）
+- ✅ P2-TST-1: 新增回归测试：tests/unit/test_autogen_run_autogen_facade.py
 
 ## 扫描方法（可复现）
 
