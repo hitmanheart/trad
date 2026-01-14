@@ -268,6 +268,11 @@
 - ✅ P2-AU-2: autogen/run_autogen.py 降级为薄 façade（委托 canonical：zservices.autogen.run_autogen）
 - ✅ P2-TST-1: 新增回归测试：tests/unit/test_autogen_run_autogen_facade.py
 
+## 清债批次（2026-01-14 Batch-18）
+
+- ✅ P2-SCR-1: scripts/ai/run_autogen.py 降级为薄 façade（委托 canonical：zservices.autogen.run_autogen）
+- ✅ P2-TST-2: 新增回归测试：tests/unit/test_scripts_ai_run_autogen_facade.py
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
