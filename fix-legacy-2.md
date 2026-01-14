@@ -127,11 +127,11 @@
   - “已治理”：已把兼容点收敛为薄层（re-export/委托）+ 可观测（warning+计数）+ 契约测试/最小验证。
   - “已清零”：兼容层/旧入口/legacy 别名已满足证据闭环并删除（仓库内不再存在 legacy 内容）。
 - 本文件显式条目涉及文件数：19
-  - ✅ 已清零（证据闭环）：3（`trad_data/data_mapper_legacy.py`，`autogen/evolution_zoned.py`，`autogen/monitor.py`）
+  - ✅ 已清零（证据闭环）：4（`trad_data/data_mapper_legacy.py`，`autogen/evolution_zoned.py`，`autogen/monitor.py`，`autogen/persistence/__init__.py`）
   - 🟡 良性兼容壳（不引入 legacy 语义，建议最后处理）：1（`backtest/engine/backtest_engine.py`）
   - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：1
     - `config/config_manager.py`
-  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：14
+  - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：13
 
 ## 共同目标与决策（2026-01-02）
 
@@ -247,11 +247,11 @@
 
 ## 清债批次（2026-01-14 Batch-13）
 
-- ✅ P3-AU-1: 清零 autogen/evolution_zoned 迁移期别名（env_type/strategies/execute_zoned_evolution）
+- ✅ P3-AU-4: 清零 autogen/evolution_zoned 迁移期别名（env_type/strategies/execute_zoned_evolution）
 
 ## 清债批次（2026-01-14 Batch-14）
 
-- ✅ P3-AU-2: 清零 autogen/monitor 迁移期包装类（EvolutionMonitor）
+- ✅ P3-AU-5: 清零 autogen/monitor 迁移期包装类（EvolutionMonitor）
 
 ## 扫描方法（可复现）
 
@@ -346,25 +346,19 @@
 ### C. autogen 持久化兼容（技术债：是，建议收敛并去除 print）
 
 - `autogen/persistence/__init__.py`
-  - 证据：`# 向后兼容的别名` + `MongoAdapter`
-  - 技术债判定：是（历史别名）
-  - 统一、干净方向：保留“别名 re-export”，但要求：
-    - 不新增行为差异
-    - 给出移除窗口（当 legacy scripts 不再 import `MongoAdapter`）
-  - 处理进度（本轮已做治理增强）：
-    - ✅ 将 legacy alias 升级为按需解析：仅访问 `MongoAdapter` 时输出 DeprecationWarning（导入模块不告警）
-    - ✅ 契约测试覆盖：`tests/autogen/persistence/test_mongo_adapter_compatibility.py`（导入不告警/访问告警/别名一致性）
+  - 证据（现状）：仅导出 `MongoPersistenceAdapter` / `FileSystemAdapter` / `ResultPersistence` 等 canonical 符号；不再导出 `MongoAdapter`。
+  - 技术债判定：否（历史 `MongoAdapter` 迁移期别名已清零）
+  - 处理进度（已清零，as-of 2026-01-14 Batch-8 / P3-AU-3）：✅ 已移除 `MongoAdapter` 兼容别名
 
 - `autogen/persistence/mongo_adapter.py`
-  - 证据：对 `db_name` 的向后兼容参数名映射；存在 `MongoAdapter` legacy alias 注释
-  - 技术债判定：是（参数口径兼容）
+  - 证据：对 `db_name`（legacy）参数名做兼容映射；对非法 ObjectId 输入按兼容语义降级为“无数据”。
+  - 技术债判定：是（参数/输入口径兼容）
   - 统一、干净方向：
     - 将兼容参数名映射收敛到“最靠近入口”的位置（建议只在 `__init__` / factory 做一次），避免散落到多处
     - 为兼容参数名增加契约测试（避免“映射错但不崩”）
   - 处理进度（本轮已做治理增强）：
     - ✅ `db_name` 覆盖 `database_name` 时输出 warning（不改变默认选择）
-    - ✅ 新增契约测试：`tests/autogen/persistence/test_mongo_adapter_compatibility.py`
-    - ✅ 将 `autogen.persistence.mongo_adapter.MongoAdapter` 升级为按需解析：访问旧名时输出 DeprecationWarning（导入模块不告警）
+    - ✅ 契约测试覆盖：`tests/autogen/persistence/test_mongo_adapter_compatibility.py`
 
 - `autogen/persistence/result_persistence.py`
   - 证据：`save_generation_results_legacy`；且存在 `print(...)` 调试输出
