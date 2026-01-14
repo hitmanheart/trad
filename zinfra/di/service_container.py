@@ -215,9 +215,9 @@ def create_service_container(container: Container) -> ServiceContainer:
 def register_core_services(service_container: ServiceContainer) -> None:
     """Register core services to the service container."""
     # 注册配置管理器
-    from config.unified_config_v2 import _unified_config_manager
+    from config.unified_config_v2 import config_manager
 
-    service_container.register_instance("IConfigManager", _unified_config_manager)
+    service_container.register_instance("IConfigManager", config_manager)
 
     # 注册缓存管理器（如果存在）
     try:

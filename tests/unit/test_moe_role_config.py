@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from config.config_manager import ConfigManager
+from config.unified_config_v2 import config_manager as unified_config_manager
+from config.unified_config_v2 import reload_config
 from config.unified_config_v2 import EnhancedMoEConfig, MoEConfig
 from strategies.ai_traders.role_training_engines import RoleSpecificConfig, RoleType
 
@@ -138,9 +139,10 @@ class TestConfigManagerMoEIntegration:
 
     def setup_method(self):
         """Test setup."""
-        # Create temporary config file
+        # Create temporary config dir and main config.json
         self.temp_dir = tempfile.mkdtemp()
-        self.config_file = Path(self.temp_dir) / "test_config.json"
+        self.config_dir = Path(self.temp_dir)
+        self.config_file = self.config_dir / "config.json"
 
         # Initial config
         self.initial_config = {"moe": {"use_moe_v2": True, "role_configs": {}}}
@@ -150,10 +152,18 @@ class TestConfigManagerMoEIntegration:
 
             json.dump(self.initial_config, f)
 
+        # Point unified config manager to the temp directory for this test.
+        self._mp = pytest.MonkeyPatch()
+        self._mp.setenv("TRAD_CONFIG_DIR", str(self.config_dir))
+        reload_config()
+
+    def teardown_method(self):
+        if getattr(self, "_mp", None) is not None:
+            self._mp.undo()
+
     def test_get_moe_config(self):
         """Test get MoE config."""
-        config_manager = ConfigManager(self.config_file)
-        moe_config = config_manager.get_moe_config()
+        moe_config = unified_config_manager.get_config("moe", {})
 
         assert moe_config is not None
         assert moe_config["use_moe_v2"] is True
@@ -161,16 +171,14 @@ class TestConfigManagerMoEIntegration:
 
     def test_update_moe_role_config_new_role(self):
         """Test update new role config."""
-        config_manager = ConfigManager(self.config_file)
-
         config_updates = {"risk_tolerance": 0.4, "holding_period_preference": "medium"}
 
-        result = config_manager.update_moe_role_config("stable", config_updates)
+        result = unified_config_manager.update_moe_role_config("stable", config_updates)
 
         assert result is True
 
         # Verify config updated
-        moe_config = config_manager.get_moe_config()
+        moe_config = unified_config_manager.get_config("moe", {})
         assert "stable" in moe_config["role_configs"]
 
         stable_config = moe_config["role_configs"]["stable"]
@@ -179,22 +187,20 @@ class TestConfigManagerMoEIntegration:
 
     def test_update_moe_role_config_existing_role(self):
         """Test update existing role config."""
-        config_manager = ConfigManager(self.config_file)
-
         # First create a role config
-        config_manager.update_moe_role_config(
+        unified_config_manager.update_moe_role_config(
             "trend", {"risk_tolerance": 0.6, "holding_period_preference": "short"}
         )
 
         # Update the role config
         config_updates = {"risk_tolerance": 0.8, "holding_period_preference": "medium"}
 
-        result = config_manager.update_moe_role_config("trend", config_updates)
+        result = unified_config_manager.update_moe_role_config("trend", config_updates)
 
         assert result is True
 
         # Verify config updated
-        moe_config = config_manager.get_moe_config()
+        moe_config = unified_config_manager.get_config("moe", {})
         assert "trend" in moe_config["role_configs"]
 
         trend_config = moe_config["role_configs"]["trend"]

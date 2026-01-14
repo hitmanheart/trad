@@ -8,8 +8,10 @@
 - 向后兼容性保证
 """
 
+import copy
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -248,6 +250,8 @@ class UnifiedConfigManagerV2:
     _instance: Optional["UnifiedConfigManagerV2"] = None
     _config: UnifiedConfig | None = None
     _config_data: dict[str, Any] | None = None
+    _main_config_data: dict[str, Any] | None = None
+    _main_config_path: Path | None = None
 
     def __new__(cls) -> "UnifiedConfigManagerV2":
         if cls._instance is None:
@@ -258,27 +262,56 @@ class UnifiedConfigManagerV2:
         if self._config is None:
             self._load_config()
 
+    @staticmethod
+    def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+        """以原子方式写入 JSON（避免部分写入导致文件损坏）。"""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                delete=False,
+                dir=str(path.parent),
+                prefix=f".{path.name}.tmp.",
+            ) as tmp:
+                tmp_path = tmp.name
+                json.dump(data, tmp, indent=2, ensure_ascii=False)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_path, path)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
     def _load_config(self) -> None:
         """加载配置"""
         # 1. 加载环境变量
         load_dotenv()
 
         # 2. 获取配置目录
-        config_dir = Path(__file__).parent
+        env_config_dir = os.getenv("TRAD_CONFIG_DIR", "").strip()
+        config_dir = Path(env_config_dir) if env_config_dir else Path(__file__).parent
         main_config_path = config_dir / "config.json"
 
         # 3. 加载主配置文件
-        config_data = self._load_json_config(main_config_path)
+        main_config_data = self._load_json_config(main_config_path)
+        effective_config_data = copy.deepcopy(main_config_data)
 
         # 4. 加载其他配置文件
-        self._merge_additional_configs(config_data, config_dir)
+        self._merge_additional_configs(effective_config_data, config_dir)
 
         # 5. 应用环境变量覆盖
-        self._apply_env_overrides(config_data)
+        self._apply_env_overrides(effective_config_data)
 
         # 6. 创建配置对象
-        self._config_data = config_data
-        self._config = self._create_config_object(config_data)
+        self._main_config_path = main_config_path
+        self._main_config_data = main_config_data
+        self._config_data = effective_config_data
+        self._config = self._create_config_object(effective_config_data)
 
     def _load_json_config(self, config_path: Path) -> dict[str, Any]:
         """加载JSON配置文件"""
@@ -727,12 +760,17 @@ class UnifiedConfigManagerV2:
 
     def get_value(self, key_path: str, default: Any = None) -> Any:
         """通过点分隔路径获取配置值"""
-        config_dict = self._config_to_dict()
+        if self._config_data is None:
+            self._load_config()
+        assert self._config_data is not None
+        config_dict = self._config_data
         keys = key_path.split(".")
         current = config_dict
 
         try:
             for key in keys:
+                if not isinstance(current, dict):
+                    return default
                 current = current[key]
             return current
         except (KeyError, TypeError):
@@ -789,6 +827,17 @@ class UnifiedConfigManagerV2:
                 "parameter_conversion": self._config.training.parameter_conversion,
                 "environment": self._config.training.environment,
             },
+            "moe": {
+                "use_moe_v2": self._config.moe.use_moe_v2,
+                "moe_rollout_percentage": self._config.moe.moe_rollout_percentage,
+                "role_configs": self._config.moe.role_configs,
+                "gating_network_params": self._config.moe.gating_network_params,
+                "expert_weights": self._config.moe.expert_weights,
+                "feature_cache_enabled": self._config.moe.feature_cache_enabled,
+                "trace_audit_enabled": self._config.moe.trace_audit_enabled,
+            },
+            "moe_detailed": (self._config_data or {}).get("moe_detailed", {}),
+            "_consolidation_info": (self._config_data or {}).get("_consolidation_info", {}),
             "backtest": {
                 "default_duration": self._config.backtest.default_duration,
                 "max_workers": self._config.backtest.max_workers,
@@ -819,11 +868,221 @@ class UnifiedConfigManagerV2:
     def reload_config(self) -> None:
         """重新加载配置"""
         self._config = None
+        self._config_data = None
+        self._main_config_data = None
+        self._main_config_path = None
         self._load_config()
+
+    @staticmethod
+    def _set_path_value(target: dict[str, Any], key_path: str, value: Any) -> None:
+        keys = key_path.split(".")
+        current: dict[str, Any] = target
+        for key in keys[:-1]:
+            child = current.get(key)
+            if not isinstance(child, dict):
+                child = {}
+                current[key] = child
+            current = child
+        current[keys[-1]] = value
+
+    def set_value(self, key_path: str, value: Any) -> None:
+        """Set a value on the effective config (in-memory only, no persistence)."""
+        if self._config_data is None or self._config is None:
+            self._load_config()
+        assert self._config_data is not None
+        self._set_path_value(self._config_data, key_path, value)
+        self._config = self._create_config_object(self._config_data)
+
+    def save_main_config(self) -> None:
+        """Persist the main config.json only (avoid writing merged overlays)."""
+        if self._main_config_data is None or self._main_config_path is None:
+            self._load_config()
+        assert self._main_config_data is not None
+        assert self._main_config_path is not None
+        self._write_json_atomic(self._main_config_path, self._main_config_data)
+
+    @staticmethod
+    def _validate_weights(weights: dict[str, Any], *, tolerance: float = 0.01) -> bool:
+        total = 0.0
+        for v in weights.values():
+            if not isinstance(v, (int, float)):
+                return False
+            if v < 0:
+                return False
+            total += float(v)
+        return abs(total - 1.0) <= tolerance
+
+    def update_moe_role_config(
+        self,
+        role_type: str,
+        config_updates: dict[str, Any],
+        *,
+        persist: bool = True,
+    ) -> bool:
+        """Update MoE role config.
+
+        SSOT (when persist=True): config/config.json -> moe.role_configs
+        """
+        allowed_roles = {"stable", "trend", "opportunistic"}
+        if role_type not in allowed_roles:
+            return False
+
+        if self._config_data is None or self._main_config_data is None:
+            self._load_config()
+        assert self._config_data is not None
+        assert self._main_config_data is not None
+
+        moe_effective = self._config_data.setdefault("moe", {})
+        moe_main = self._main_config_data.setdefault("moe", {})
+        if not isinstance(moe_effective, dict) or not isinstance(moe_main, dict):
+            return False
+
+        role_configs_effective = moe_effective.setdefault("role_configs", {})
+        role_configs_main = moe_main.setdefault("role_configs", {})
+        if not isinstance(role_configs_effective, dict) or not isinstance(role_configs_main, dict):
+            return False
+
+        default_role_config: dict[str, Any] = {
+            "role_type": role_type,
+            "risk_tolerance": 0.5,
+            "holding_period_preference": "30",
+            "feature_importance_weights": {},
+            "evaluation_metrics_weights": {},
+            "model_complexity_preference": "medium",
+        }
+
+        role_cfg = role_configs_effective.get(role_type)
+        if not isinstance(role_cfg, dict):
+            role_cfg = copy.deepcopy(default_role_config)
+            role_configs_effective[role_type] = role_cfg
+
+        for key, value in config_updates.items():
+            if key not in default_role_config and key != "role_type":
+                continue
+            if key == "holding_period_preference":
+                role_cfg[key] = str(value)
+            elif key == "role_type":
+                role_cfg[key] = role_type
+            else:
+                role_cfg[key] = value
+
+        if role_cfg.get("role_type") != role_type:
+            role_cfg["role_type"] = role_type
+
+        risk = role_cfg.get("risk_tolerance")
+        if not isinstance(risk, (int, float)) or not (0.0 <= float(risk) <= 1.0):
+            return False
+
+        fiw = role_cfg.get("feature_importance_weights")
+        if isinstance(fiw, dict) and fiw and not self._validate_weights(fiw):
+            return False
+
+        emw = role_cfg.get("evaluation_metrics_weights")
+        if isinstance(emw, dict) and emw and not self._validate_weights(emw):
+            return False
+
+        role_configs_main[role_type] = copy.deepcopy(role_cfg)
+
+        self._config = self._create_config_object(self._config_data)
+        if persist:
+            try:
+                self.save_main_config()
+            except Exception:
+                return False
+        return True
 
 
 # 全局配置管理器实例
 _unified_config_manager = UnifiedConfigManagerV2()
+
+
+class UnifiedConfigFacade:
+    """A config-manager-like facade for migration.
+
+    Many call sites expect a `get_config(key, default)` style API. The SSOT remains
+    `UnifiedConfigManagerV2`, this facade only normalizes the surface.
+    """
+
+    def __init__(self, manager: UnifiedConfigManagerV2 | None = None) -> None:
+        self._manager = manager or _unified_config_manager
+
+    def get_config(self, key: str | None = None, default: Any = None) -> Any:
+        if key is None:
+            if self._manager._config_data is None:
+                self._manager._load_config()
+            assert self._manager._config_data is not None
+            return copy.deepcopy(self._manager._config_data)
+        return self._manager.get_value(key, default)
+
+    def set_config(self, key: str, value: Any) -> None:
+        self._manager.set_value(key, value)
+
+    def save_config(self) -> None:
+        self._manager.save_main_config()
+
+    def reload_config(self) -> None:
+        self._manager.reload_config()
+
+    def has_config(self, key: str) -> bool:
+        sentinel = object()
+        return self._manager.get_value(key, sentinel) is not sentinel
+
+    def delete_config(self, key: str) -> bool:
+        if self._manager._config_data is None:
+            self._manager._load_config()
+        assert self._manager._config_data is not None
+        keys = key.split(".")
+        current: Any = self._manager._config_data
+        for part in keys[:-1]:
+            if not isinstance(current, dict) or part not in current:
+                return False
+            current = current[part]
+        if not isinstance(current, dict) or keys[-1] not in current:
+            return False
+        del current[keys[-1]]
+        self._manager._config = self._manager._create_config_object(self._manager._config_data)
+        return True
+
+    def get_all_configs(self) -> dict[str, Any]:
+        return self.get_config()
+
+    def validate_config(self, config: dict[str, Any] | None = None) -> bool:
+        _ = config
+        return True
+
+    # Compat aliases
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.get_config(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self.set_config(key, value)
+
+    def save(self) -> None:
+        self.save_config()
+
+    def reload(self) -> None:
+        self.reload_config()
+
+    def update_moe_role_config(
+        self,
+        role_type: str,
+        config_updates: dict[str, Any],
+        *,
+        persist: bool = True,
+    ) -> bool:
+        return self._manager.update_moe_role_config(role_type, config_updates, persist=persist)
+
+    def get_moe_config(self) -> dict[str, Any]:
+        moe = self.get_config("moe", {})
+        return moe if isinstance(moe, dict) else {}
+
+    def get_moe_detailed_config(self) -> dict[str, Any]:
+        detailed = self.get_config("moe_detailed", {})
+        return detailed if isinstance(detailed, dict) else {}
+
+
+# Preferred injection target (string-key DI: "IConfigManager")
+config_manager = UnifiedConfigFacade()
 
 
 # 便捷访问函数

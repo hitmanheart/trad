@@ -10,6 +10,7 @@ MoE增强功能集成测试
 5. 性能指标验证
 """
 
+import json
 import time
 import uuid
 from datetime import datetime
@@ -19,7 +20,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from config.config_manager import ConfigManager
+from config.unified_config_v2 import config_manager as unified_config_manager
+from config.unified_config_v2 import reload_config
 from config.unified_config_v2 import EnhancedMoEConfig
 from strategies.moe.expert_models import BaseExpert, ExpertPrediction
 from strategies.moe.gating_network import GatingDecision, GatingNetwork
@@ -234,11 +236,12 @@ class TestMoEEndToEndWithEnhancements:
         return coordinator
 
     @pytest.fixture
-    def config_manager(self, enhanced_moe_config):
+    def config_manager(self, enhanced_moe_config, monkeypatch, tmp_path):
         """创建配置管理器"""
-        manager = ConfigManager()
+        config_dir = tmp_path
+        config_path = config_dir / "config.json"
 
-        # 设置MoE配置
+        # Seed minimal config.json with MoE payload (SSOT for role_configs)
         moe_config_dict = {
             "use_moe_v2": enhanced_moe_config.use_moe_v2,
             "moe_rollout_percentage": enhanced_moe_config.moe_rollout_percentage,
@@ -248,9 +251,20 @@ class TestMoEEndToEndWithEnhancements:
             "feature_cache_enabled": enhanced_moe_config.feature_cache_enabled,
             "trace_audit_enabled": enhanced_moe_config.trace_audit_enabled,
         }
+        config_path.write_text(
+            json.dumps({"moe": moe_config_dict}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
-        manager.set("moe", moe_config_dict)
-        return manager
+        monkeypatch.setenv("TRAD_CONFIG_DIR", str(config_dir))
+        reload_config()
+
+        # Ensure the in-process manager sees the same config dict.
+        unified_config_manager.set("moe", moe_config_dict)
+        yield unified_config_manager
+
+        monkeypatch.delenv("TRAD_CONFIG_DIR", raising=False)
+        reload_config()
 
     def test_moe_end_to_end_with_enhancements(
         self, moe_coordinator, sample_market_data, config_manager, mock_gating_network, mock_experts

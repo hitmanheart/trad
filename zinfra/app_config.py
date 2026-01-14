@@ -4,8 +4,8 @@
 
 import logging
 
-# 配置管理实现
-from config.config_manager import ConfigManager
+# 配置管理实现（SSOT: config.unified_config_v2）
+from config.unified_config_v2 import config_manager as unified_config_manager
 
 # 接口类型定义 - 通过字符串引用避免直接导入
 # 这些接口将通过DI容器动态解析，避免分层架构违规
@@ -103,7 +103,11 @@ class AppConfig:
 
     def _register_config_manager(self, config: dict) -> None:
         """注册配置管理器"""
-        self._container.register_instance("IConfigManager", ConfigManager(), allow_override=True)
+        self._container.register_instance(
+            "IConfigManager",
+            unified_config_manager,
+            allow_override=True,
+        )
         logger.debug("已注册配置管理器，支持覆盖模式")
 
     def _register_cache_managers(self, config: dict) -> None:

@@ -8,7 +8,7 @@ from typing import Any, TypeVar
 
 from zinfra.di.registry import ServiceRegistry, create_service_registry
 
-from config.unified_config_v2 import UnifiedConfigManagerV2
+from config.unified_config_v2 import config_manager as unified_config_manager
 from zcore.domain.kernel.exceptions import KernelConfigurationError
 from zcore.interfaces import (
     ICacheManager,
@@ -28,7 +28,7 @@ class AppBootstrap:
 
     def __init__(self):
         self._service_registry: ServiceRegistry | None = None
-        self._config_manager = UnifiedConfigManagerV2()
+        self._config_manager = unified_config_manager
         self._initialized = False
 
     def _get_service_registry(self) -> ServiceRegistry:

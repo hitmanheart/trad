@@ -368,6 +368,19 @@
     - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
     - `docker compose exec -T app sh -lc "mypy --strict ."`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/api/test_endpoints.py tests/zapi/test_endpoints.py"`
+
+## Debt Batch (2026-01-14 Batch-25)
+
+- P0-CONFIG-1: MoE role config SSOT + unified_config_v2 write-back (no strategies.* reverse import)
+  - SSOT: `config/config.json` -> `moe.role_configs`
+  - DI: inject `config.unified_config_v2.config_manager` as `"IConfigManager"` (thin facade)
+  - API: `get_config/set_config/get_moe_config/update_moe_role_config(persist=...)`
+  - Verified:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
+    - `docker compose exec -T app sh -lc "mypy --strict ."`
+    - `docker compose exec -T app sh -lc "pytest -q tests/unit/test_moe_role_config.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/contracts/test_moe_enhancement_contracts.py -k configuration_validation"`
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：

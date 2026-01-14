@@ -9,10 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from config.path_manager import get_path_manager
+from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zinfra.logging.log_config import get_logger
-
-from .config_manager import ConfigManager
 
 logger = get_logger(__name__)
 
@@ -104,11 +103,11 @@ class DataConfigManager:
         self._config = None
         self._config_manager = None
 
-    def _get_config_manager(self) -> ConfigManager:
+    def _get_config_manager(self):
         """获取配置管理器实例"""
         if self._config_manager is None:
             try:
-                self._config_manager = ConfigManager()
+                self._config_manager = unified_config_manager
             except Exception:
                 # 如果无法获取ConfigManager，使用默认配置
                 self._config_manager = None

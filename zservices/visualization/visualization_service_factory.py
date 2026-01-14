@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 def get_config_manager():
     """兼容性入口：获取全局配置管理器（供单测 patch）。"""
-    from config.config_manager import get_config_manager as _get_config_manager
+    from config.unified_config_v2 import config_manager as _config_manager
 
-    return _get_config_manager()
+    return _config_manager
 
 
 class _HybridGetInstance:
