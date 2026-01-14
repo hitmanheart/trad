@@ -8,7 +8,6 @@ from .application_config import ApplicationConfig
 from .config_manager import ConfigManager
 from .config_validator import ConfigValidator
 from .data_source_helper import DataSourceHelper
-from .data_type_compatibility import DataTypeCompatibility
 from .data_type_config_manager import DataTypeConfigManager
 from .market_env_config import MarketEnvConfig
 from .unified_data_type_manager import UnifiedDataTypeManager
@@ -19,7 +18,6 @@ __all__ = [
     "ConfigManager",
     "ConfigValidator",
     "DataSourceHelper",
-    "DataTypeCompatibility",
     "DataTypeConfigManager",
     "MarketEnvConfig",
     "UnifiedDataTypeManager",

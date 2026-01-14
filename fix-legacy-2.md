@@ -237,6 +237,10 @@
 
 - ✅ P3-ZI-5: ServiceLocator 移除未使用 cache shim（去掉动态导入与 _cache_manager）
 
+## 清债批次（2026-01-14 Batch-11）
+
+- ✅ P3-ZI-6: 移除 zinfra.config DataTypeCompatibility 向后兼容别名导出
+
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：

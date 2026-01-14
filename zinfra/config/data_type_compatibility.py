@@ -255,7 +255,3 @@ def remove_key_mapping(old_key: str):
         new_key = manager.KEY_MAPPING[old_key]
         del manager.KEY_MAPPING[old_key]
         del manager.REVERSE_KEY_MAPPING[new_key]
-
-
-# 向后兼容别名
-DataTypeCompatibility = DataTypeCompatibilityManager
