@@ -661,7 +661,7 @@ class DataMetaManager(UnifiedBaseManager):
         metadata = self.get_metadata()
 
         try:
-            from zcore.utils.atomic_file_writer import AtomicFileWriter
+            from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
             content = json.dumps(metadata, indent=2, ensure_ascii=False)
             AtomicFileWriter.write_text(output_path, content, encoding="utf-8", backup=True)
