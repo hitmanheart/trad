@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from share.types import DataType
 from zservices.data.gap_analysis_service import GateDecision
-from zservices.services.data_type_specific_handler import (
+from zservices.data.data_type_specific_handler import (
     DataTypeCategory,
     DataTypeConfig,
     DataTypeSpecificHandler,

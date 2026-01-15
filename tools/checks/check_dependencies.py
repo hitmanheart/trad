@@ -154,7 +154,7 @@ def check_problematic_imports() -> dict[str, bool]:
     problematic_imports = [
         "zinfra.base.unified_base_manager",
         "zinfra.web_performance.smart_refresh_engine.unified_refresh_manager",
-        "zservices.services.data_type_specific_handler",
+        "zservices.data.data_type_specific_handler",
     ]
 
     results = {}

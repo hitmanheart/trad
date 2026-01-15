@@ -72,7 +72,7 @@ try:
         UnifiedDataMetaManager as _UnifiedDataMetaManager,
     )
     from zservices.error_status_handler import ErrorStatusHandler as _ErrorStatusHandler
-    from zservices.services.data_type_specific_handler import (
+    from zservices.data.data_type_specific_handler import (
         DataTypeSpecificHandler as _DataTypeSpecificHandler,
     )
 
