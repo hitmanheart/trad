@@ -10,8 +10,6 @@ HANDLER_FILES = [
     "zservices/data/handlers/index_data_handler.py",
     "zservices/data/handlers/dragon_tiger_handler.py",
     "zservices/data/handlers/institutional_flow_handler.py",
-    "zservices/data/handlers/migrated_stock_data_handler.py",
-    "zservices/data/handlers/migrated_fund_data_handler.py",
     "zservices/handlers/index_data_handler.py",
 ]
 
