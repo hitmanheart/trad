@@ -235,7 +235,7 @@ class TestDataManagerMigrationContract:
 class TestDataManagerImplementationContract:
     """Data Manager Implementation Contract Tests"""
 
-    @patch("zinfra.data.unified_data_manager.UnifiedDataManager")
+    @patch("zinfra.persistence.unified_data_manager.UnifiedDataManager")
     def test_unified_data_manager_contract(self, mock_unified_manager):
         """Test UnifiedDataManager contract implementation"""
         # Create mock instance
