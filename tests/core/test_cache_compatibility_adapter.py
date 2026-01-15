@@ -249,7 +249,7 @@ class TestCacheCompatibilityAdapterIntegration:
     def test_with_unified_cache_manager(self):
         """Test integration with unified cache manager"""
         try:
-            from zinfra.interfaces.i_cache_manager import CacheStrategy
+            from share.interfaces.i_cache_manager import CacheStrategy
             from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
             strategy_manager = CacheStrategyManager()
@@ -270,7 +270,7 @@ class TestCacheCompatibilityAdapterIntegration:
     def test_with_redis_unified_cache(self):
         """Test integration with Redis unified cache"""
         try:
-            from zinfra.interfaces.i_cache_manager import CacheStrategy
+            from share.interfaces.i_cache_manager import CacheStrategy
             from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
             strategy_manager = CacheStrategyManager()

@@ -17,7 +17,6 @@ from unittest.mock import Mock, patch
 import pytest
 
 from share.interfaces import ICacheManager
-from zinfra.interfaces import ICacheManager as InfraICacheManager
 
 
 class TestCacheManagerMigrationContract:
@@ -55,8 +54,7 @@ class TestCacheManagerMigrationContract:
                 f"ICacheManager missing method: {method_name}"
             )
 
-        # Infra layer should be a thin re-export (single SSOT)
-        assert ICacheManager is InfraICacheManager
+        # SSOT: share.interfaces.i_cache_manager.ICacheManager
 
     def test_basic_cache_operations_contract(self):
         """Test basic cache operation contracts"""

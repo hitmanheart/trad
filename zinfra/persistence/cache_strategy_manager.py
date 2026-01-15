@@ -13,7 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from zinfra.interfaces.i_cache_manager import CacheStats, ICacheManager
+from share.interfaces.i_cache_manager import CacheStats, ICacheManager
 
 
 # 兼容策略名称：支持 Enum 或字符串输入

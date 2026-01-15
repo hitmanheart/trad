@@ -14,7 +14,7 @@ except ImportError:
 from trad_data.loader.data_loader import DataLoader
 
 try:
-    from zinfra.interfaces.i_cache_manager import ICacheManager
+    from share.interfaces.i_cache_manager import ICacheManager
 except ImportError:
     ICacheManager = None
 from zinfra.interfaces.i_data_manager import IDataManager

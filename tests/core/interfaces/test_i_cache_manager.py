@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import pytest
 
-from zinfra.interfaces.i_cache_manager import CacheStats, ICacheManager
+from share.interfaces.i_cache_manager import CacheStats, ICacheManager
 
 
 class TestICacheManagerInterface:

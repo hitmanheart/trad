@@ -14,7 +14,7 @@ from zinfra.di.dependency_injection_container import Container
 from zinfra.external.implementations.config.json_config_manager import (
     JsonConfigManager as ConfigManager,
 )
-from zinfra.interfaces.i_cache_manager import ICacheManager
+from share.interfaces.i_cache_manager import ICacheManager
 
 # 通过字符串引用接口，避免直接导入zcore.interfaces
 from zinfra.interfaces.i_config_manager import IConfigManager

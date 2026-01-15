@@ -12,7 +12,7 @@ from typing import Any
 import pandas as pd
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.interfaces.i_cache_manager import ICacheManager
+from share.interfaces.i_cache_manager import ICacheManager
 from zinfra.interfaces.i_data_manager import IDataManager
 from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
