@@ -24,8 +24,8 @@ from typing import Any
 import pandas as pd
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
-from cache.baseline.baseline_result_cache import BaselineResultCache
-from cache.stock.stock_pool_cache import StockPoolCache
+from zinfra.persistence.baseline_result_cache import BaselineResultCache
+from zinfra.persistence.stock_pool_cache import StockPoolCache
 from share.types import DataType
 from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_manager import StockPoolManager

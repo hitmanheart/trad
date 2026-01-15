@@ -1,5 +1,10 @@
 """
-股票池缓存
+文件路径: zinfra/persistence/stock_pool_cache.py
+文件名: stock_pool_cache.py
+主要功能/职责: 为 DataBaselineService 提供轻量“股票池缓存”（进程内内存）。
+说明:
+- 目前只缓存 DataFrame 快照，不做落盘（避免引入运行期产物）
+- 仅用于减少重复拉取/重复解析成本，不引入业务规则
 """
 
 import logging
@@ -25,15 +30,15 @@ class StockPoolCache:
         """设置股票池"""
         self._cache[pool_name] = stocks
 
-    # ---- compatibility shim (used by zservices.data.data_baseline_service) ----
+    # --- API used by zservices.data.data_baseline_service ---
 
     def get_cached_stock_pool(self) -> pd.DataFrame | None:
-        """兼容接口：获取缓存的全量股票池 DataFrame。"""
+        """接口：获取缓存的全量股票池 DataFrame。"""
         value = self._cache.get("_stock_pool_df")
         return value if isinstance(value, pd.DataFrame) else None
 
     def save_stock_pool_to_cache(self, stocks_df: pd.DataFrame) -> bool:
-        """兼容接口：保存全量股票池 DataFrame。"""
+        """接口：保存全量股票池 DataFrame。"""
         self._cache["_stock_pool_df"] = stocks_df
         return True
 
@@ -47,12 +52,12 @@ class StockPoolCache:
         }
 
     def clear_cache(self) -> bool:
-        """清空缓存（兼容接口）。"""
+        """清空缓存（接口）。"""
         self.clear()
         return True
 
     def is_cache_valid(self) -> bool:
-        """检查缓存是否有效（兼容接口）。"""
+        """检查缓存是否有效（接口）。"""
         df = self.get_cached_stock_pool()
         return df is not None and not df.empty
 

@@ -8,8 +8,8 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 # 任务8：并行优化组件（已整合到DataLoader）
-from cache.safe_parallel_feature_calculator import SafeParallelFeatureCalculator
-from cache.training_data_cache import TrainingDataCache
+from .safe_parallel_feature_calculator import SafeParallelFeatureCalculator
+from .training_data_cache import TrainingDataCache
 from indicators import (
     DataPreprocessing,
     FeatureEngineering,

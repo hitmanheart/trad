@@ -1,5 +1,10 @@
 """安全的并行特征计算器（稳健版）
 
+文件路径: strategies/ai_traders/safe_parallel_feature_calculator.py
+文件名: safe_parallel_feature_calculator.py
+主要功能/职责: 为 strategies.ai_traders 内部特征工程提供稳健的并行计算工具（可降级为顺序执行）。
+约束: 不导入 zinfra/zcore/zservices/config 等上层包（满足 import-linter Training Layer Boundaries）。
+
 特点：
 - 2进程并行计算，降低资源压力
 - 使用loky后端（比multiprocessing更稳定）
@@ -53,7 +58,7 @@ class SafeParallelFeatureCalculator:
     ```
     """
 
-    def __init__(self, config_path: str = None):
+    def __init__(self, config_path: str | None = None):
         """初始化并行特征计算器
 
         Args:
@@ -61,9 +66,9 @@ class SafeParallelFeatureCalculator:
         """
         # 加载配置
         if config_path is None:
-            config_path = (
-                Path(__file__).parent.parent / "config" / "training_performance_config.json"
-            )
+            # strategies.ai_traders 禁止 import config；这里用工作目录相对路径读取配置文件。
+            # 容器内默认工作目录为 /app（仓库根目录），因此该路径稳定。
+            config_path = str(Path("config") / "training_performance_config.json")
 
         self.config = self._load_config(config_path)
 

@@ -1,5 +1,10 @@
 """训练数据缓存管理器（轻量版）
 
+文件路径: strategies/ai_traders/training_data_cache.py
+文件名: training_data_cache.py
+主要功能/职责: 为 strategies.ai_traders 内部训练流程提供数据级缓存（进程内内存 + TTL/LRU）。
+约束: 不导入 zinfra/zcore/zservices/config 等上层包（满足 import-linter Training Layer Boundaries）。
+
 特点：
 - LRU缓存策略，自动淘汰最少使用的数据
 - 最大2GB内存限制，自动大小控制
@@ -55,7 +60,7 @@ class TrainingDataCache:
     ```
     """
 
-    def __init__(self, config_path: str = None):
+    def __init__(self, config_path: str | None = None):
         """初始化缓存管理器
 
         Args:
@@ -63,9 +68,9 @@ class TrainingDataCache:
         """
         # 加载配置
         if config_path is None:
-            config_path = (
-                Path(__file__).parent.parent / "config" / "training_performance_config.json"
-            )
+            # strategies.ai_traders 禁止 import config；这里用工作目录相对路径读取配置文件。
+            # 容器内默认工作目录为 /app（仓库根目录），因此该路径稳定。
+            config_path = str(Path("config") / "training_performance_config.json")
 
         self.config = self._load_config(config_path)
 
