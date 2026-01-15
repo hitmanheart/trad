@@ -1,0 +1,599 @@
+from __future__ import annotations
+
+"""Real daily backtest engine (T+1 Open execution).
+
+This module provides a deterministic, production-usable backtest loop:
+Data (OHLCV) -> Signals (target positions) -> Orders -> Execution -> Portfolio -> Metrics inputs.
+
+Core policy (no ambiguity):
+- Signals are generated using data available up to day T close.
+- Orders are executed at day T+1 open (prevents lookahead / "偷看未来").
+- Long-only by default: negative target_position is treated as 0.0.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, time
+from typing import Any, Iterable
+
+import pandas as pd
+
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
+from zcore.signal_to_order import SignalConverter
+from zinfra.persistence.structures import OrderRequest, OrderSide, Signal
+from zinfra.persistence.unified_data_manager import get_unified_data_manager
+from zservices.preflight.data_readiness_service import (
+    DataReadinessIssue,
+    DataReadinessError,
+    ensure_trading_calendar_ready,
+    ensure_market_data_ready_for_range,
+    ensure_universe_ready,
+)
+
+
+@dataclass(frozen=True)
+class BacktestRunPolicy:
+    execution_time: time = time(9, 30)
+    valuation_time: time = time(15, 0)
+
+
+class RealDailyBacktestEngine:
+    """Daily OHLCV backtest engine with T+1 Open execution."""
+
+    def __init__(
+        self,
+        *,
+        signal_converter: SignalConverter | None = None,
+        policy: BacktestRunPolicy | None = None,
+    ) -> None:
+        self._signal_converter = signal_converter or SignalConverter(
+            price_field="close",
+            min_trade_value=200.0,
+        )
+        self._policy = policy or BacktestRunPolicy()
+
+    def run_backtest(
+        self,
+        request_or_config: EvaluationRequest | EvaluationConfig,
+        *,
+        strategy_instance: Any | None = None,
+        market_data: pd.DataFrame | dict[str, pd.DataFrame] | None = None,
+    ) -> dict[str, Any]:
+        request: EvaluationRequest | None = None
+        if isinstance(request_or_config, EvaluationRequest):
+            request = request_or_config
+            config = request_or_config.config
+            strategy_instance = strategy_instance or request_or_config.strategy_instance
+            market_data = market_data if market_data is not None else request_or_config.market_data
+        else:
+            config = request_or_config
+
+        universe = self._resolve_universe(config)
+        default_symbol = str(getattr(config, "symbol", "") or "").strip()
+        if not default_symbol and universe:
+            default_symbol = universe[0]
+        if not default_symbol:
+            raise ValueError("Backtest requires EvaluationConfig.symbol or a non-empty universe")
+
+        # --- Preflight gate: universe/calendar/market data readiness ---
+        start_date = str(getattr(config, "start_date", "") or "").strip()
+        end_date = str(getattr(config, "end_date", "") or "").strip()
+        if len(universe) > 1:
+            # 多标的组合回测：必须通过统一交易日历对齐交易日（缺失即失败）
+            try:
+                data_by_symbol = ensure_market_data_ready_for_range(
+                    universe=universe,
+                    start_date=start_date,
+                    end_date=end_date,
+                    require_calendar_alignment=True,
+                    min_bars=3,
+                    context={"engine": "RealDailyBacktestEngine", "universe_size": len(universe)},
+                )
+            except DataReadinessError:
+                raise
+        else:
+            # 单标的回测：允许使用 request.market_data 直接注入；仍做基本结构校验
+            if market_data is not None and isinstance(market_data, pd.DataFrame):
+                data = market_data
+            else:
+                data = self._load_market_data(config)
+            df = self._normalise_market_data(data, symbol=default_symbol)
+            df = self._apply_date_window(df, config=config)
+            if df.empty or len(df) < 2:
+                raise ValueError("Backtest requires at least 2 bars of market data")
+            # 单标的也做交易日历对齐检查：缺交易日数据即显式失败（避免“空洞回测”）。
+            start_date = str(getattr(config, "start_date", "") or "").strip()
+            end_date = str(getattr(config, "end_date", "") or "").strip()
+            if start_date and end_date:
+                dates = ensure_trading_calendar_ready(
+                    start_date=start_date,
+                    end_date=end_date,
+                    context={"engine": "RealDailyBacktestEngine", "universe_size": 1},
+                )
+                available = {d.strftime("%Y-%m-%d") for d in df.index.normalize()}
+                missing = [d for d in dates if d not in available]
+                if missing:
+                    raise DataReadinessError(
+                        DataReadinessIssue(
+                            code="market_data_missing_trading_days",
+                            message="Single-asset market data does not cover all trading days in date range.",
+                            details={
+                                "symbol": default_symbol,
+                                "missing_count": int(len(missing)),
+                                "missing_sample": missing[:5],
+                                "start_date": start_date,
+                                "end_date": end_date,
+                            },
+                        )
+                    )
+            data_by_symbol = {default_symbol: df}
+
+        # Ensure determinism in universe ordering for portfolio history.
+        universe = ensure_universe_ready(sorted(data_by_symbol.keys()))
+
+        trading_dates = self._resolve_trading_dates(
+            data_by_symbol=data_by_symbol,
+            config=config,
+            require_calendar_alignment=(len(universe) > 1),
+        )
+
+        venue = PaperTradingVenue(
+            name=f"real_daily_backtest:{default_symbol}",
+            config=self._build_venue_config(config),
+        )
+
+        portfolio_history: list[dict[str, Any]] = []
+        trade_history: list[dict[str, Any]] = []
+        order_history: list[dict[str, Any]] = []
+        seen_order_ids: set[str] = set()
+        daily_returns: list[float] = []
+
+        pending_orders: list[OrderRequest] = []
+        prev_value: float | None = None
+
+        for idx, dt in enumerate(trading_dates):
+            # --- 1) Execute pending orders at today's open (T+1 open from previous signal) ---
+            exec_dt = datetime.combine(dt.date(), self._policy.execution_time)
+            venue.set_time(exec_dt)
+
+            if idx > 0:
+                prev_dt = trading_dates[idx - 1]
+                prev_close_map: dict[str, float] = {}
+                for sym in universe:
+                    prev_bar = data_by_symbol[sym].loc[prev_dt]
+                    prev_close_map[sym] = float(prev_bar["close"])
+                venue.set_previous_close_prices(prev_close_map)
+
+            # Execute pending orders (per-asset market data context for High/Low check).
+            for req in pending_orders:
+                asset_id = str(getattr(req, "asset_id", "") or "").strip()
+                if not asset_id:
+                    raise ValueError("OrderRequest missing asset_id")
+                if asset_id not in data_by_symbol:
+                    raise ValueError(f"OrderRequest references asset outside universe: {asset_id}")
+
+                bar = data_by_symbol[asset_id].loc[dt]
+                venue.update_market_data(
+                    {
+                        "symbol": asset_id,
+                        "open": float(bar["open"]),
+                        "high": float(bar["high"]),
+                        "low": float(bar["low"]),
+                        "close": float(bar["close"]),
+                        "volume": float(bar.get("volume", 0.0) or 0.0),
+                    }
+                )
+                order = self._make_order_from_request(
+                    req,
+                    symbol=asset_id,
+                    open_price=float(bar["open"]),
+                    ts=exec_dt,
+                )
+                oid = venue.send_order(order)
+                try:
+                    if oid not in seen_order_ids:
+                        o = venue.orders.get(str(oid))
+                        if o is not None:
+                            seen_order_ids.add(str(oid))
+                            od = o.to_dict()
+                            od.setdefault("engine_trading_date", dt.date().isoformat())
+                            order_history.append(od)
+                except Exception:
+                    # facts-only best effort: do not affect trading semantics
+                    pass
+
+            # Collect any new trades created today.
+            if venue.trades:
+                new_trades = venue.trades[len(trade_history) :]
+                for t in new_trades:
+                    td = t.to_dict()
+                    td.setdefault("timestamp", td.get("execution_time"))
+                    td.setdefault("action", str(getattr(t.order, "side", "") or ""))
+                    trade_history.append(td)
+
+            # --- 2) End-of-day valuation at close ---
+            close_prices = {sym: float(data_by_symbol[sym].loc[dt]["close"]) for sym in universe}
+            value_dt = self._compute_portfolio_value_multi(venue=venue, close_prices=close_prices)
+            if prev_value is not None and prev_value > 0.0:
+                daily_returns.append((value_dt / prev_value) - 1.0)
+            prev_value = value_dt
+
+            portfolio_history.append(
+                {
+                    "date": dt.date().isoformat(),
+                    "timestamp": datetime.combine(dt.date(), self._policy.valuation_time).isoformat(),
+                    "portfolio_value": value_dt,
+                    "cash": venue.portfolio.get_cash(),
+                    "positions": {sym: venue.portfolio.get_total_position(sym) for sym in universe},
+                }
+            )
+
+            # --- 3) Generate signals at today's close; prepare pending orders for next open ---
+            if idx >= len(trading_dates) - 1:
+                pending_orders = []
+                continue
+
+            snapshot = {
+                sym: {
+                    "open": float(data_by_symbol[sym].loc[dt]["open"]),
+                    "high": float(data_by_symbol[sym].loc[dt]["high"]),
+                    "low": float(data_by_symbol[sym].loc[dt]["low"]),
+                    "close": float(data_by_symbol[sym].loc[dt]["close"]),
+                    "last_price": float(data_by_symbol[sym].loc[dt]["close"]),
+                }
+                for sym in universe
+            }
+            # market_data 形态：单标的保持 DataFrame，多标的提供 dict[symbol, DataFrame]
+            market_data_slice: Any
+            if len(universe) == 1:
+                only = universe[0]
+                market_data_slice = data_by_symbol[only].loc[:dt]
+            else:
+                market_data_slice = {sym: data_by_symbol[sym].loc[:dt] for sym in universe}
+
+            target_positions = self._generate_target_positions(
+                config=config,
+                symbol=default_symbol,
+                strategy_instance=strategy_instance,
+                as_of=dt,
+                market_data=market_data_slice,
+                market_snapshot=snapshot,
+            )
+            self._ensure_targets_within_universe(target_positions, universe=universe)
+            signals = self._to_signals(default_symbol, target_positions)
+
+            latest_market_data = {
+                sym: {
+                    "close": float(snapshot[sym]["close"]),
+                    "last_price": float(snapshot[sym]["close"]),
+                    "open": float(snapshot[sym]["open"]),
+                }
+                for sym in universe
+            }
+            pending_orders = self._signal_converter.convert(
+                signals,
+                portfolio=venue.portfolio,
+                latest_market_data=latest_market_data,
+            )
+
+        return {
+            "engine": "real_daily_backtest",
+            "record_type": "real_backtest",
+            "is_stub": False,
+            "config_snapshot": {
+                "commission": float(getattr(config, "commission", 0.0) or 0.0),
+                "slippage": float(getattr(config, "slippage", 0.0) or 0.0),
+                "signal_converter": {
+                    "price_field": str(getattr(self._signal_converter, "price_field", "") or ""),
+                    "min_trade_value": float(
+                        getattr(self._signal_converter, "min_trade_value", 0.0) or 0.0
+                    ),
+                },
+                "policy": {
+                    "execution_time": getattr(self._policy, "execution_time", None).isoformat()
+                    if getattr(self._policy, "execution_time", None) is not None
+                    else None,
+                    "valuation_time": getattr(self._policy, "valuation_time", None).isoformat()
+                    if getattr(self._policy, "valuation_time", None) is not None
+                    else None,
+                },
+            },
+            "symbol": default_symbol,
+            "universe": universe,
+            "start_date": str(getattr(config, "start_date", "") or ""),
+            "end_date": str(getattr(config, "end_date", "") or ""),
+            "initial_capital": float(getattr(config, "initial_capital", 0.0) or 0.0),
+            "daily_returns": daily_returns,
+            "portfolio_history": portfolio_history,
+            "trade_history": trade_history,
+            "order_history": order_history,
+            "risk_free_rate": float(getattr(config, "risk_free_rate", 0.0) or 0.0),
+            "strategy_name": self._strategy_name(strategy_instance),
+        }
+
+    # --- Market data loading / normalisation ---
+
+    def _load_market_data(self, config: EvaluationConfig) -> pd.DataFrame:
+        mgr = get_unified_data_manager()
+        df = mgr.get_stock_data(
+            symbol=str(getattr(config, "symbol", "") or ""),
+            start_date=str(getattr(config, "start_date", "") or "") or None,
+            end_date=str(getattr(config, "end_date", "") or "") or None,
+        )
+        if df is None:
+            raise ValueError("Failed to load market data via UnifiedDataManager")
+        return df
+
+    def _normalise_market_data(self, df: pd.DataFrame, *, symbol: str) -> pd.DataFrame:
+        if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+            return pd.DataFrame()
+
+        data = df.copy()
+
+        if "symbol" in data.columns:
+            try:
+                data = data[data["symbol"].astype(str) == str(symbol)]
+            except Exception:
+                # If filtering fails, keep original data and let downstream validation raise.
+                pass
+
+        # Determine date column / index.
+        if "date" in data.columns:
+            data["date"] = pd.to_datetime(data["date"], errors="coerce")
+            data = data.dropna(subset=["date"]).set_index("date")
+        elif "trade_date" in data.columns:
+            data["trade_date"] = pd.to_datetime(data["trade_date"], errors="coerce")
+            data = data.dropna(subset=["trade_date"]).set_index("trade_date")
+        elif "timestamp" in data.columns:
+            data["timestamp"] = pd.to_datetime(data["timestamp"], errors="coerce")
+            data = data.dropna(subset=["timestamp"]).set_index("timestamp")
+        else:
+            if not isinstance(data.index, pd.DatetimeIndex):
+                raise ValueError("Market data requires a date column or DatetimeIndex")
+
+        required = {"open", "high", "low", "close"}
+        if not required.issubset(set(data.columns)):
+            missing = sorted(required - set(data.columns))
+            raise ValueError(f"Market data missing required columns: {missing}")
+
+        for col in ["open", "high", "low", "close", "volume"]:
+            if col not in data.columns:
+                if col == "volume":
+                    data["volume"] = 0.0
+                    continue
+            data[col] = pd.to_numeric(data[col], errors="coerce")
+
+        data = data.dropna(subset=["open", "high", "low", "close"])
+        data = data.sort_index()
+        try:
+            data.index = pd.to_datetime(data.index, errors="coerce").normalize()
+            data = data[~data.index.isna()]
+        except Exception:
+            pass
+
+        return data
+
+    def _apply_date_window(self, df: pd.DataFrame, *, config: EvaluationConfig) -> pd.DataFrame:
+        if df is None or df.empty:
+            return pd.DataFrame()
+
+        start_date = str(getattr(config, "start_date", "") or "").strip()
+        end_date = str(getattr(config, "end_date", "") or "").strip()
+
+        out = df
+        try:
+            if start_date:
+                start_ts = pd.to_datetime(start_date, errors="coerce")
+                if pd.notna(start_ts):
+                    out = out[out.index >= start_ts]
+            if end_date:
+                end_ts = pd.to_datetime(end_date, errors="coerce")
+                if pd.notna(end_ts):
+                    out = out[out.index <= end_ts]
+        except Exception:
+            # Defensive: keep original if windowing fails
+            return df
+
+        return out
+
+    # --- Signal generation / adaptation ---
+
+    def _generate_target_positions(
+        self,
+        *,
+        config: EvaluationConfig,
+        symbol: str,
+        strategy_instance: Any | None,
+        as_of: pd.Timestamp,
+        market_data: pd.DataFrame,
+        market_snapshot: dict[str, dict[str, Any]],
+    ) -> dict[str, float]:
+        if strategy_instance is None:
+            target = float((config.strategy_config or {}).get("target_position", 1.0) or 1.0)
+            return {symbol: self._clamp_long_only(target)}
+
+        # Preferred interface: BaseStrategy.generate_signals(timestamp, market_snapshot, market_data)
+        if hasattr(strategy_instance, "generate_signals"):
+            try:
+                out = strategy_instance.generate_signals(as_of.to_pydatetime(), market_snapshot, market_data)
+            except TypeError:
+                # Fallback: generate_signals(market_data)
+                out = strategy_instance.generate_signals(market_data)
+        elif hasattr(strategy_instance, "generate_trading_signals"):
+            out = strategy_instance.generate_trading_signals(market_data)
+        else:
+            raise ValueError("strategy_instance does not provide a supported signal method")
+
+        return self._coerce_target_positions(out, symbol=symbol)
+
+    def _coerce_target_positions(self, obj: Any, *, symbol: str) -> dict[str, float]:
+        # dict[str, float]
+        if isinstance(obj, dict):
+            # Single-asset style: {"position": 0.1} / {"target_position": 0.1}
+            if "target_position" in obj or "position" in obj:
+                val = obj.get("target_position", obj.get("position", 0.0))
+                try:
+                    return {symbol: self._clamp_long_only(float(val))}
+                except Exception:
+                    return {symbol: 0.0}
+
+            out: dict[str, float] = {}
+            for k, v in obj.items():
+                # dict[str, dict] with target_position
+                if isinstance(v, dict) and "target_position" in v:
+                    try:
+                        out[str(k)] = float(v.get("target_position", 0.0) or 0.0)
+                    except Exception:
+                        out[str(k)] = 0.0
+                else:
+                    try:
+                        out[str(k)] = float(v or 0.0)
+                    except Exception:
+                        out[str(k)] = 0.0
+            return self._normalise_long_only_weights(out)
+
+        # list[Signal] or list[dict]
+        if isinstance(obj, list):
+            out: dict[str, float] = {}
+            for item in obj:
+                if isinstance(item, Signal):
+                    out[item.symbol] = float(item.target_position)
+                    continue
+                if isinstance(item, dict):
+                    sym = item.get("symbol") or item.get("asset_id") or symbol
+                    try:
+                        out[str(sym)] = float(item.get("target_position", 0.0) or 0.0)
+                    except Exception:
+                        out[str(sym)] = 0.0
+            return self._normalise_long_only_weights(out)
+
+        raise ValueError("Unsupported signal output type for backtest engine")
+
+    def _normalise_long_only_weights(self, weights: dict[str, float]) -> dict[str, float]:
+        cleaned: dict[str, float] = {str(k): self._clamp_long_only(v) for k, v in (weights or {}).items()}
+        total = sum(cleaned.values())
+        if total <= 0.0:
+            return {k: 0.0 for k in cleaned}
+        if total <= 1.0 + 1e-9:
+            return cleaned
+        scale = 1.0 / total
+        return {k: v * scale for k, v in cleaned.items()}
+
+    def _to_signals(self, default_symbol: str, target_positions: dict[str, float]) -> list[Signal]:
+        return [Signal(symbol=str(sym or default_symbol), target_position=float(w)) for sym, w in target_positions.items()]
+
+    def _clamp_long_only(self, value: float) -> float:
+        try:
+            v = float(value)
+        except Exception:
+            return 0.0
+        if v <= 0.0:
+            return 0.0
+        return min(v, 1.0)
+
+    # --- Execution helpers ---
+
+    def _build_venue_config(self, config: EvaluationConfig) -> dict[str, Any]:
+        commission = float(getattr(config, "commission", 0.0) or 0.0)
+        slippage = float(getattr(config, "slippage", 0.0) or 0.0)
+        return {
+            "initial_capital": float(getattr(config, "initial_capital", 0.0) or 0.0),
+            "fee": {"model": "ConstantFeeModel", "params": {"fee_rate": commission}},
+            "slippage": {"model": "ConstantSlippageModel", "params": {"slippage_bps": slippage * 10000.0}},
+        }
+
+    def _make_order_from_request(
+        self,
+        req: OrderRequest,
+        *,
+        symbol: str,
+        open_price: float,
+        ts: datetime,
+    ) -> PaperTradingOrder:
+        side = "buy" if req.side == OrderSide.BUY else "sell"
+        asset_id = str(getattr(req, "asset_id", "") or symbol)
+        return PaperTradingOrder(
+            asset_id=asset_id,
+            quantity=float(req.quantity),
+            limit_price=float(open_price),
+            order_type="limit",
+            side=side,
+            timestamp=ts,
+        )
+
+    def _compute_portfolio_value(self, *, venue: PaperTradingVenue, symbol: str, close_price: float) -> float:
+        cash = float(venue.portfolio.get_cash())
+        qty = float(venue.portfolio.get_total_position(symbol))
+        return cash + qty * float(close_price)
+
+    def _compute_portfolio_value_multi(self, *, venue: PaperTradingVenue, close_prices: dict[str, float]) -> float:
+        cash = float(venue.portfolio.get_cash())
+        total = cash
+        for sym, price in (close_prices or {}).items():
+            qty = float(venue.portfolio.get_total_position(sym))
+            total += qty * float(price)
+        return float(total)
+
+    def _resolve_universe(self, config: EvaluationConfig) -> list[str]:
+        for src in (
+            getattr(config, "strategy_config", None),
+            getattr(config, "evaluator_specific_config", None),
+            getattr(config, "metadata", None),
+        ):
+            if isinstance(src, dict):
+                u = src.get("universe") or src.get("universe_symbols")
+                if isinstance(u, (list, tuple)) and u:
+                    return ensure_universe_ready(u)
+        sym = str(getattr(config, "symbol", "") or "").strip()
+        if sym:
+            return [sym]
+        return []
+
+    def _resolve_trading_dates(
+        self,
+        *,
+        data_by_symbol: dict[str, pd.DataFrame],
+        config: EvaluationConfig,
+        require_calendar_alignment: bool,
+    ) -> list[pd.Timestamp]:
+        if not data_by_symbol:
+            return []
+
+        if not require_calendar_alignment:
+            # 单标的：以该标的实际数据为准（允许不依赖交易日历）
+            sym = sorted(data_by_symbol.keys())[0]
+            df = data_by_symbol[sym]
+            return [pd.Timestamp(x) for x in df.index.to_list()]
+
+        # 多标的：强制使用统一交易日历对齐，并要求每个标的覆盖每个交易日（缺失即失败）
+        start_date = str(getattr(config, "start_date", "") or "").strip()
+        end_date = str(getattr(config, "end_date", "") or "").strip()
+        dates = ensure_trading_calendar_ready(
+            start_date=start_date,
+            end_date=end_date,
+            context={"engine": "RealDailyBacktestEngine", "stage": "resolve_trading_dates"},
+        )
+        return [pd.to_datetime(d, errors="raise") for d in dates]
+
+    def _ensure_targets_within_universe(self, target_positions: dict[str, float], *, universe: list[str]) -> None:
+        allowed = set(str(s) for s in (universe or []))
+        extra = sorted([str(k) for k in (target_positions or {}).keys() if str(k) not in allowed])
+        if extra:
+            raise DataReadinessError(
+                DataReadinessIssue(
+                    code="signal_universe_mismatch",
+                    message="Strategy produced target positions outside the declared universe.",
+                    details={"extra_symbols": extra, "universe_size": len(universe)},
+                )
+            )
+
+    def _strategy_name(self, strategy_instance: Any | None) -> str:
+        if strategy_instance is None:
+            return "BuyAndHoldLongOnly"
+        name = getattr(strategy_instance, "name", None)
+        if isinstance(name, str) and name:
+            return name
+        return strategy_instance.__class__.__name__
+
+
+__all__ = ["RealDailyBacktestEngine", "BacktestRunPolicy"]
