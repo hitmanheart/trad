@@ -34,7 +34,7 @@ class TestStockBasicInfoService(unittest.TestCase):
         """Test cleanup"""
         pass
 
-    @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
+    @patch("zinfra.persistence.unified_data_manager.get_unified_data_manager")
     def test_get_stock_info_success(self, mock_get_manager):
         """Test successful stock info retrieval"""
         # Mock data manager
@@ -58,7 +58,7 @@ class TestStockBasicInfoService(unittest.TestCase):
         # Pre-set cache data
 
         with patch(
-            "zservices.services.stock_basic_info_service.get_unified_data_manager"
+            "zinfra.persistence.unified_data_manager.get_unified_data_manager"
         ) as mock_get_manager:
             mock_manager = Mock()
             mock_get_manager.return_value = mock_manager
@@ -70,7 +70,7 @@ class TestStockBasicInfoService(unittest.TestCase):
             # Verify result
             assert result is None
 
-    @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
+    @patch("zinfra.persistence.unified_data_manager.get_unified_data_manager")
     def test_get_stock_info_cache_miss(self, mock_get_manager):
         """Test stock info retrieval with cache miss"""
         # Mock data manager
@@ -94,7 +94,7 @@ class TestStockBasicInfoService(unittest.TestCase):
             assert isinstance(result, StockBasicInfo)
             assert result.symbol == "000001.SZ"
 
-    @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
+    @patch("zinfra.persistence.unified_data_manager.get_unified_data_manager")
     def test_get_all_stocks_success(self, mock_get_manager):
         """Test successful retrieval of all stocks"""
         # Mock data manager
@@ -111,7 +111,7 @@ class TestStockBasicInfoService(unittest.TestCase):
         assert isinstance(result, pd.DataFrame)
         assert "symbol" in result.columns
 
-    @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
+    @patch("zinfra.persistence.unified_data_manager.get_unified_data_manager")
     def test_get_all_stocks_cache_miss(self, mock_get_manager):
         """Test retrieval of all stocks with cache miss"""
         # Mock data manager
@@ -133,7 +133,7 @@ class TestStockBasicInfoService(unittest.TestCase):
             assert isinstance(result, pd.DataFrame)
             assert len(result) == 3
 
-    @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
+    @patch("zinfra.persistence.unified_data_manager.get_unified_data_manager")
     def test_error_handling(self, mock_get_manager):
         """Test error handling"""
         # Mock data manager to raise exception
@@ -182,7 +182,7 @@ class TestStockBasicInfoService(unittest.TestCase):
         assert hasattr(stock, "delist_date")
         assert hasattr(stock, "status")
 
-    @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
+    @patch("zinfra.persistence.unified_data_manager.get_unified_data_manager")
     def test_cache_key_generation(self, mock_get_manager):
         """Test cache key generation"""
         # Mock data manager
@@ -197,7 +197,7 @@ class TestStockBasicInfoService(unittest.TestCase):
         expected_cache_key = "all_stocks__L"
         mock_manager.get_cached_data.assert_called_with(expected_cache_key)
 
-    @patch("zservices.services.stock_basic_info_service.get_unified_data_manager")
+    @patch("zinfra.persistence.unified_data_manager.get_unified_data_manager")
     def test_empty_data_handling(self, mock_get_manager):
         """Test handling of empty data"""
         # Mock data manager

@@ -30,19 +30,6 @@ from zservices.services.i_stock_basic_info_service import (
 logger = logging.getLogger(__name__)
 
 
-def get_unified_data_manager():  # noqa: ANN001
-    """迁移期 shim：提供旧 patch 路径与轻量缓存读取入口。
-
-    说明：
-    - 单测/旧代码会 patch `zservices.services.stock_basic_info_service.get_unified_data_manager`；
-    - 真实实现仍由 `zinfra.persistence.unified_data_manager.get_unified_data_manager` 提供；
-    - 这里做“导入面恢复”，不新增业务规则。
-    """
-    import zinfra.persistence.unified_data_manager as unified_data_manager
-
-    return unified_data_manager.get_unified_data_manager()
-
-
 class DataLoader:
     """迁移期数据加载器薄封装（便于单测 patch）。"""
 
@@ -133,7 +120,9 @@ class StockBasicInfoService(IStockBasicInfoService):
             if use_cache and not force_refresh:
                 # 迁移期优先读取 UnifiedDataManager 的缓存（便于单测 patch & 统一缓存面）
                 try:
-                    manager = get_unified_data_manager()
+                    import zinfra.persistence.unified_data_manager as unified_data_manager
+
+                    manager = unified_data_manager.get_unified_data_manager()
                     if manager is not None and hasattr(manager, "get_cached_data"):
                         manager_cached = manager.get_cached_data(cache_key)
                         if isinstance(manager_cached, pd.DataFrame):
