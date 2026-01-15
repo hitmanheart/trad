@@ -307,7 +307,7 @@ def test_target_symbols_resolution_failure_raises_exception(monkeypatch) -> None
 
 
 def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
-    """Test that date range calculation failure raises exception instead of using fallback."""
+    """日期范围计算失败时，应 fail-fast 抛出异常（避免静默降级生成假结果）。"""
     service = _make_service_for_tests()
 
     # Mock _ensure_dependency_health to avoid health check issues
@@ -319,20 +319,13 @@ def test_date_range_calculation_failure_raises_exception(monkeypatch) -> None:
     # Mock _validate_input_parameters to avoid validation issues
     service._validate_input_parameters = Mock()
 
-    # Mock config time window to raise an exception
-    def mock_calculate_date_range(*args, **kwargs):
-        print(f"Mock calculate_date_range called with args={args}, kwargs={kwargs}")
-        raise RuntimeError("time window calculation failed")
+    # 直接 mock 实例方法（真实调用点）：_calculate_date_range
+    service._calculate_date_range = Mock(side_effect=RuntimeError("time window calculation failed"))
 
-    # Mock directly in gap_analysis_service module since it's imported from there
-    monkeypatch.setattr(gap_module, "calculate_date_range", mock_calculate_date_range)
+    # 日期范围计算失败属于关键输入缺失：缺口分析无法构造正确时间窗，必须 fail-fast。
+    from share.exceptions.core_exceptions import GapAnalysisException
 
-    # Based on business logic analysis, baseline data calculation failure should not block the entire gap analysis process
-    # Therefore modify test expectation: test should complete successfully instead of throwing exception
-    result = service.analyze_gaps(
-        symbols=["000001.SZ"], data_type=GapDataType.STOCK, trace_id="test-trace-id"
-    )
-
-    # Verify result is not empty, indicating analysis process continues execution
-    assert result is not None
-    assert result.data_type == "stock"  # Correct expected value to lowercase
+    with pytest.raises(GapAnalysisException, match="time window calculation failed"):
+        service.analyze_gaps(
+            symbols=["000001.SZ"], data_type=GapDataType.STOCK, trace_id="test-trace-id"
+        )

@@ -875,7 +875,7 @@ def test_ensure_dependency_health_baseline_failure(monkeypatch):
 
     calendar_mock = Mock()
     calendar_mock.check_health.return_value = None
-    monkeypatch.setattr(gap_module, "get_calendar_service", lambda: calendar_mock)
+    monkeypatch.setattr("zservices.data.gap_analysis.mixins.init_config_mixin.get_calendar_service", lambda: calendar_mock)
 
     audit_log_mock = Mock()
     monkeypatch.setattr(gap_module.audit_logger, "log", audit_log_mock)
