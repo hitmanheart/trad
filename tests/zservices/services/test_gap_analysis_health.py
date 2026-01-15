@@ -186,7 +186,7 @@ from unittest.mock import Mock
 
 import pytest
 
-import zservices.services.gap_analysis_service as gap_module
+import zservices.data.gap_analysis_service as gap_module
 from zinfra.exceptions import BusinessLogicError
 from zservices.data.gap_analysis_service import GapAnalysisService
 from zservices.trading.calendar_service import CalendarSource
