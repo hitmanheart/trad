@@ -6,8 +6,7 @@
 
 迁移期约束（重要）：
 - 配置 SSOT：优先使用 `UnifiedConfigManagerV2` 及 `zinfra.config.*_settings`。
-- `ConfigManager` 属于旧入口，仅用于迁移兼容：禁止新增业务规则；移除窗口以 `docs/legacy/fix-legacy-2.md` 记录为准。
-- 禁止静默降级：若旧入口导入失败，会输出 warning 并回退到新入口。
+- 本包不再提供旧的 `ConfigManager` 入口；统一以 `config.unified_config_v2` 为 SSOT。
 
 使用方式：
     from config import get_config, get_redis_config, get_database_config
@@ -54,17 +53,6 @@ from .unified_config_v2 import (
 
 _logger = logging.getLogger(__name__)
 
-# 保持向后兼容的导入
-try:
-    from .unified_config_v2 import UnifiedConfigFacade as ConfigManager
-except ImportError as e:
-    _logger.warning(
-        "config.ConfigManager 导入失败，回退为 UnifiedConfigManagerV2（迁移期兼容）：%s",
-        e,
-    )
-    # 如果旧的ConfigManager不存在，使用UnifiedConfigManagerV2作为替代
-    ConfigManager = UnifiedConfigManagerV2  # type: ignore[assignment]
-
 
 # 向后兼容函数
 def get_risk_config():
@@ -86,7 +74,6 @@ __all__ = [
     "RiskManagementConfig",
     # 配置管理器
     "UnifiedConfigManagerV2",
-    "ConfigManager",
     # 主要访问函数
     "get_unified_config",
     "get_data_source_config",
