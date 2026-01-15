@@ -117,7 +117,10 @@
   },
   "backtest": {
     "default_duration": "3y",
-    "max_workers": 4
+    "max_workers": 4,
+    "initial_capital": 100000.0,
+    "commission": 0.0012,
+    "slippage": 0.0002
   },
   "stock_pool": {
     "st_threshold": true,
