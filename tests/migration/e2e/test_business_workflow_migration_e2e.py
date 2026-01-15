@@ -110,7 +110,7 @@ class TestBusinessWorkflowMigrationE2E:
             "start_date": "2024-01-01",
             "end_date": "2024-12-31",
             "initial_capital": 100000,
-            "commission_rate": 0.001,
+            "commission": 0.001,
         }
 
         # 2. Prepare historical data
@@ -356,7 +356,7 @@ class TestBusinessWorkflowMigrationE2E:
 
         # Simulate backtest execution
         initial_capital = config["initial_capital"]
-        _ = config["commission_rate"]  # 修复F841: 未使用的变量commission_rate
+        _ = config["commission"]  # 修复F841: 未使用的变量commission
 
         # Simple backtest simulation
         total_return = 0.15  # 15% return

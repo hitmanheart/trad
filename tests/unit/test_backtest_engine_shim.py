@@ -24,14 +24,14 @@ def test_coerce_eval_config_uses_contract_defaults_when_missing() -> None:
     assert cfg.slippage == default_slippage
 
 
-def test_coerce_eval_config_respects_legacy_commission_rate_key() -> None:
+def test_coerce_eval_config_respects_canonical_cost_keys() -> None:
     cfg = _coerce_eval_config(
         {
             "symbol": "000001.SZ",
             "start_date": "2023-01-01",
             "end_date": "2023-01-31",
-            "commission_rate": 0.123,
-            "slippage_rate": 0.456,
+            "commission": 0.123,
+            "slippage": 0.456,
         }
     )
     assert cfg.commission == 0.123

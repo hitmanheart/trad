@@ -16,8 +16,8 @@ class RealisticFeeModel(IFeeModel):
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         cfg = config or {}
-        # 佣金率, 默认万分之三
-        self.commission_rate: float = float(cfg.get("commission_rate", 0.0003))
+        # 佣金率（canonical key: commission），默认万分之三
+        self.commission: float = float(cfg.get("commission", 0.0003))
         # 最低佣金, 默认 5 元
         self.min_commission: float = float(cfg.get("min_commission", 5.0))
         # 印花税率, 默认千分之一（仅卖出）
@@ -38,7 +38,7 @@ class RealisticFeeModel(IFeeModel):
         trade_value = float(trade.executed_quantity) * float(trade.executed_price)
 
         # 1) 佣金（双边收取）, 不低于最低佣金
-        commission_raw = trade_value * self.commission_rate
+        commission_raw = trade_value * self.commission
         commission = max(commission_raw, self.min_commission)
 
         # 2) 印花税（仅卖出）
@@ -60,7 +60,7 @@ class RealisticFeeModel(IFeeModel):
     def to_dict(self) -> dict[str, Any]:
         return {
             "model_name": "RealisticFeeModel",
-            "commission_rate": self.commission_rate,
+            "commission": self.commission,
             "min_commission": self.min_commission,
             "stamp_duty_rate": self.stamp_duty_rate,
             "transfer_fee_rate": self.transfer_fee_rate,

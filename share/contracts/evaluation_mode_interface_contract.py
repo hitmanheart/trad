@@ -227,7 +227,6 @@ EVALUATION_MODE_CONTRACTS = {
             "slippage",
             "rebalance_frequency",
             "lookback_window",
-            "commission_rate",
         ],
         expected_output_fields=[
             "total_return",

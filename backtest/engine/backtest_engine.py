@@ -47,8 +47,9 @@ def _coerce_eval_config(obj: Any) -> EvaluationConfig:
     default_slippage = float(EvaluationConfig.__dataclass_fields__["slippage"].default)  # type: ignore[attr-defined]
 
     raw_initial = pick("initial_capital", None)
-    raw_commission = pick("commission", pick("commission_rate", None))
-    raw_slippage = pick("slippage", pick("slippage_rate", None))
+    # 清零：仅支持 canonical 键（commission/slippage）。旧键已移除，避免长期向后兼容债务。
+    raw_commission = pick("commission", None)
+    raw_slippage = pick("slippage", None)
 
     try:
         initial_capital = float(raw_initial) if raw_initial is not None else default_initial

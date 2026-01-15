@@ -258,7 +258,8 @@ class TestModeSpecificContracts:
 
         # 回测模式应该有市场数据要求
         assert "market_data_source" in contract.required_config_fields
-        assert "commission_rate" in contract.optional_config_fields
+        assert "commission" in contract.optional_config_fields
+        assert "slippage" in contract.optional_config_fields
 
     def test_production_mode_has_realtime_requirements(self):
         """测试生产模式有实时要求"""

@@ -48,7 +48,7 @@ class BacktestConfigValidator:
         """
         type_rules: dict[str, tuple[type, ...]] = {
             "initial_capital": (int, float),
-            "commission_rate": (int, float),
+            "commission": (int, float),
             "slippage": (int, float),
             "max_positions": (int,),
             "rebalance_frequency": (str,),
@@ -87,7 +87,7 @@ class BacktestConfigValidator:
         """
         range_rules = {
             "initial_capital": {"min": 0},
-            "commission_rate": {"min": 0, "max": 1},
+            "commission": {"min": 0, "max": 1},
             "slippage": {"min": 0},
             "max_positions": {"min": 1},
             "risk_limit": {"min": 0, "max": 1},

@@ -1,18 +1,18 @@
 {
   "metadata": {
-    "generated_at": "2026-01-15T07:51:24.136377+00:00",
+    "generated_at": "2026-01-15T08:56:10.606980+00:00",
     "report_version": "2.0",
     "scope": "git_ls_files:*.py"
   },
   "summary": {
-    "scan_date": "2026-01-15T07:51:24.136403+00:00",
+    "scan_date": "2026-01-15T08:56:10.607004+00:00",
     "total_findings": 1205,
     "by_phase": {
       "phase_0": 1205
     },
     "by_type": {
-      "other": 804,
-      "method": 307,
+      "other": 805,
+      "method": 306,
       "deprecated": 18,
       "flag": 10,
       "adapter": 66

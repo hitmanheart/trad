@@ -1,8 +1,8 @@
 {
     "backtest": {
         "initial_capital": 1000000.0,
-        "commission_rate": 0.00015,
-        "slippage_rate": 0.0002,
+        "commission": 0.00015,
+        "slippage": 0.0002,
         "start_date": "2020-01-01",
         "end_date": "2023-01-01",
         "max_workers": 4,
