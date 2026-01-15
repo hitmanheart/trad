@@ -126,7 +126,7 @@ class TestAPIEndpoints:
     def test_db_adapter_singleton(self, mock_get_db):
         """Test database adapter singleton pattern."""
         # Multiple calls should return the same instance
-        from zapi.endpoints import get_db_adapter
+        from zapi.endpoints.evolution import get_db_adapter
 
         adapter1 = get_db_adapter()
         adapter2 = get_db_adapter()
