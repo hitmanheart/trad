@@ -56,9 +56,11 @@ class EvaluationConfig:
     risk_free_rate: float = 0.03
 
     # 回测配置
-    # 说明：默认成本口径以“近似真实”为目标（可在上层显式覆盖并落盘到 config_snapshot）。
-    # A股常见费率参考：佣金约万分之 1.5，滑点按 2bp 近似。
-    commission: float = 0.00015
+    # 说明：
+    # - 本字段默认值仅作为“契约兜底”，长期 SSOT 在 config.backtest.{commission, slippage}。
+    # - 本仓库用户已明确佣金口径：万分之 1.2 = 0.0012（请勿再用旧默认值覆盖）。
+    # - 滑点按 2bp 近似：0.0002（如需调整请改 config/config.json）。
+    commission: float = 0.0012
     slippage: float = 0.0002
 
     # 策略配置

@@ -105,7 +105,7 @@ class TestUnifiedEvaluationPipeline:
             start_date="2023-07-01",
             end_date="2023-12-31",
             initial_capital=100000.0,
-            commission=0.00015,
+            commission=0.0012,
             slippage=0.0002,
             save_portfolio_history=True,
             save_trade_history=True,
@@ -266,7 +266,7 @@ class TestUnifiedEvaluationPipeline:
             start_date=None,
             end_date=None,
             initial_capital=100000.0,
-            commission=0.00015,
+            commission=0.0012,
             slippage=0.0002,
         )
         request = EvaluationRequest(
@@ -285,7 +285,7 @@ class TestUnifiedEvaluationPipeline:
         assert meta.get("engine") == "real_daily_backtest"
         snap = meta.get("config_snapshot") or {}
         assert isinstance(snap, dict)
-        assert float(snap.get("commission", 0.0)) == 0.00015
+        assert float(snap.get("commission", 0.0)) == 0.0012
         assert float(snap.get("slippage", 0.0)) == 0.0002
 
     def test_autogen_evaluation_pipeline(self, evaluator):
