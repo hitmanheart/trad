@@ -108,9 +108,9 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
             config_key: 配置键
             expected_value: 期望值
         """
-        from zinfra.config.unified_config_manager_v2 import UnifiedConfigManagerV2
+        from config.unified_config_v2 import config_manager as unified_config_manager
 
-        config_manager = UnifiedConfigManagerV2.get_instance()
+        config_manager = unified_config_manager
 
         actual_value = config_manager.get_config(config_key)
         self.assertEqual(
@@ -138,9 +138,9 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
             test_method: 测试方法
 
         """
-        from zinfra.config.unified_config_manager_v2 import UnifiedConfigManagerV2
+        from config.unified_config_v2 import config_manager as unified_config_manager
 
-        config_manager = UnifiedConfigManagerV2.get_instance()
+        config_manager = unified_config_manager
 
         # 保存原始配置
         original_configs = {}

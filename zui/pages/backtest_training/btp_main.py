@@ -9,8 +9,8 @@ from typing import Any
 
 import streamlit as st
 
+from config.unified_config_v2 import UnifiedConfigFacade, config_manager as unified_config_manager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.config.unified_config_manager_v2 import UnifiedConfigManagerV2
 from zui.pages.backtest_training.btp_backtest_params import BacktestParamsRenderer
 from zui.pages.backtest_training.btp_metrics_calculator import MetricsCalculator
 from zui.pages.backtest_training.btp_strategy_config import StrategyConfigRenderer
@@ -27,13 +27,13 @@ class BacktestTrainingPage(UnifiedBaseManager):
     components with btp_ prefix naming convention.
     """
 
-    def __init__(self, config_manager: UnifiedConfigManagerV2 | None = None):
+    def __init__(self, config_manager: UnifiedConfigFacade | None = None):
         """Initialize backtest training page
 
         Args:
             config_manager: Configuration manager instance
         """
-        super().__init__("backtest_training_page", config_manager)
+        super().__init__("backtest_training_page", config_manager or unified_config_manager)
 
         # Initialize component renderers
         self.strategy_config_renderer = StrategyConfigRenderer(self.logger)

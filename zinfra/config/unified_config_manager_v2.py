@@ -1,81 +1,92 @@
-"""统一配置管理器V2
+#!/usr/bin/env python3
+"""
+文件路径: zinfra/config/unified_config_manager_v2.py
+文件名: unified_config_manager_v2.py
+主要功能/职责: 迁移期 thin shim（仅恢复旧导入面），统一委托到 config.unified_config_v2（配置 SSOT）。
 
-提供统一的配置管理接口，支持分层配置和动态更新。
+约束:
+- 不新增任何业务规则；只做薄转发/别名。
+- 不在 import 阶段做副作用；仅在首次调用时发出弃用提示（best-effort）。
+
+移除窗口:
+- 自 Batch-41 起保留该 shim（用于外部/历史代码兼容）；
+- 当仓内与外部引用清零后，删除本文件（最终目标等同“直接清零删除”）。
+
+验证(容器内):
+- python tools/checks/no_pyc_syntax_gate.py
+- ruff check --select E,F,B,I,UP .
+- mypy --strict .
 """
 
+from __future__ import annotations
+
+import warnings
 from typing import Any
 
-from zinfra.config.config_manager import ConfigManager
+from config.unified_config_v2 import config_manager as _config_manager
 
 
-class UnifiedConfigManagerV2(ConfigManager):
-    """统一配置管理器V2
+_WARNED = False
 
-    基于ConfigManager的扩展实现，提供更丰富的配置管理功能。
+
+def _warn_deprecated() -> None:
+    global _WARNED
+    if _WARNED:
+        return
+    _WARNED = True
+    warnings.warn(
+        "zinfra.config.unified_config_manager_v2 已降级为 thin shim，SSOT 为 config.unified_config_v2；该 shim 将在后续批次删除。",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
+class UnifiedConfigManagerV2:
+    """迁移期兼容 wrapper。
+
+    说明：
+    - 旧代码可能实例化 UnifiedConfigManagerV2 并调用 get_config/set_config；
+    - 新 SSOT 是 config.unified_config_v2.config_manager（UnifiedConfigFacade 实例）。
+
+    本类仅做薄委托，保持最小可用 API。
     """
 
-    def __init__(self, initial_config: dict[str, Any] | None = None):
-        """初始化统一配置管理器V2
+    _instance: "UnifiedConfigManagerV2 | None" = None
 
-        Args:
-            initial_config: 初始配置
-        """
-        default_config = {
-            "system": {"debug": True, "log_level": "INFO"},
-            "ui": {"theme": "light", "refresh_interval": 30},
-        }
+    def __new__(cls, *args: Any, **kwargs: Any) -> "UnifiedConfigManagerV2":
+        _ = args, kwargs
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
 
-        if initial_config:
-            default_config.update(initial_config)
-
-        super().__init__(default_config)
-
-    def get_system_config(self, key: str, default: Any = None) -> Any:
-        """获取系统配置
-
-        Args:
-            key: 配置键
-            default: 默认值
-
-        Returns:
-            Any: 配置值
-        """
-        return self.get(f"system.{key}", default)
+    @classmethod
+    def get_instance(cls) -> "UnifiedConfigManagerV2":
+        _warn_deprecated()
+        return cls()
 
     def get_config(self, key: str, default: Any = None) -> Any:
-        """Compatibility alias used by some services/tests."""
-        return self.get(key, default)
+        _warn_deprecated()
+        return _config_manager.get_config(key, default)
 
-    def get_ui_config(self, key: str, default: Any = None) -> Any:
-        """获取UI配置
+    def set_config(self, key: str, value: Any) -> None:
+        _warn_deprecated()
+        _config_manager.set_config(key, value)
 
-        Args:
-            key: 配置键
-            default: 默认值
+    def reload_config(self) -> None:
+        _warn_deprecated()
+        _config_manager.reload_config()
 
-        Returns:
-            Any: 配置值
-        """
-        return self.get(f"ui.{key}", default)
+    def save_config(self) -> None:
+        _warn_deprecated()
+        _config_manager.save_config()
 
-    def set_system_config(self, key: str, value: Any) -> None:
-        """设置系统配置
+    # Compat aliases
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.get_config(key, default)
 
-        Args:
-            key: 配置键
-            value: 配置值
-        """
-        self.set(f"system.{key}", value)
-
-    def set_ui_config(self, key: str, value: Any) -> None:
-        """设置UI配置
-
-        Args:
-            key: 配置键
-            value: 配置值
-        """
-        self.set(f"ui.{key}", value)
+    def set(self, key: str, value: Any) -> None:
+        self.set_config(key, value)
 
 
-# 创建全局实例
-unified_config_manager_v2 = UnifiedConfigManagerV2()
+# 保留历史模块级实例名
+unified_config_manager_v2 = UnifiedConfigManagerV2.get_instance()

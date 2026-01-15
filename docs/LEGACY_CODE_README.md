@@ -10,6 +10,17 @@
 - 关键词扫描（运行态/不提交）：`runtime_data/legacy_keyword_scan_last.json`
 - 历史修复归档（已收口）：`docs/legacy/fix-legacy-2.md`（生成 2026-01-14，归档 2026-01-15）
 
+## Active Shims（移除窗口清单）
+
+- `zinfra/config/unified_config_manager_v2.py`
+  - 当前状态：thin shim，仅委托到 `config.unified_config_v2`（SSOT）
+  - 移除窗口：Batch-41 起保留；外部引用清零后删除（最终目标等同“直接清零删除”）
+  - 验证命令（容器内）：
+    - `python tools/checks/no_pyc_syntax_gate.py`
+    - `ruff check --select E,F,B,I,UP .`
+    - `mypy --strict .`
+
+
 ## 快速命令（容器内执行）
 
 ```bash

@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from zinfra.config.unified_config_manager_v2 import UnifiedConfigManagerV2
+from config.unified_config_v2 import UnifiedConfigFacade
 from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework, RLEvaluationConfig
 from zservices.autogen.parameter_optimizer import (
     OptimizationConfig,
@@ -259,7 +259,7 @@ class TestParameterOptimizerContract:
     def test_config_manager_integration_contract(self):
         """验证配置管理器集成契约"""
         # 验证配置管理器类型
-        assert isinstance(self.optimizer.config_manager, UnifiedConfigManagerV2)
+        assert isinstance(self.optimizer.config_manager, UnifiedConfigFacade)
 
         # 验证配置管理器方法可用
         assert hasattr(self.optimizer.config_manager, "get_config")

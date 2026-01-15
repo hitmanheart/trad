@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from zinfra.config.unified_config_manager_v2 import UnifiedConfigManagerV2
+from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.logging import get_logger
 from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework, RLEvaluationConfig
 
@@ -244,7 +244,7 @@ class ParameterOptimizer:
         self.logger = get_logger(__name__)
 
         # 集成配置管理体系
-        self.config_manager = UnifiedConfigManagerV2()
+        self.config_manager = unified_config_manager
 
         # 可复现随机源（仅用于训练/优化链路；生产链路不得依赖随机性）
         self._rng = random.Random()
