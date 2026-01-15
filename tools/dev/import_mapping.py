@@ -52,7 +52,7 @@ ZSERVICES_MAPPINGS = {
     "from zservices.monitoring.": "from zservices.monitoring.",
     "from zservices.monitoring.performance.": "from zservices.monitoring.performance.",
     # 工具服务
-    "from zservices.utilities.decorators.": "from zservices.utils.decorators.",
+    "from zservices.utilities.decorators.": "from zinfra.utils.decorators.",
     "from zservices.utilities.mapping.": "from zservices.utils.mapping.",
     "from zservices.utilities.utils": "from zservices.utils",
     # 数据服务
