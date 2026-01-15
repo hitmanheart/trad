@@ -14,25 +14,25 @@ Compatibility
 
 Risk and Rollback
 - Risks: accidental removal of still-referenced files; hidden test dependencies.
-- Rollback: restore from backup zip and revert commit; re-run compile/lint/tests.
+- Rollback: restore from backup zip and revert commit; re-run syntax/ruff/mypy/pytest.
 
 Backup Plan
 - Create backup zip before any deletion:
   - Command (in container):
-    - docker compose exec app sh -lc "cd /app && mkdir -p backups && zip -r backups/fix8_deletion_$(date +%Y%m%d_%H%M).zip zservices/data/gap_analysis_service.py zservices/data/core zservices/data/unified_download_service.py zservices/data/unified_data_downloader_factory.py"
+    - docker compose exec -T app sh -lc "cd /app && mkdir -p backups && zip -r backups/fix8_deletion_$(date +%Y%m%d_%H%M).zip zservices/data/gap_analysis_service.py zservices/data/core zservices/data/unified_download_service.py zservices/data/unified_data_downloader_factory.py"
   - Adjust paths once the final deletion list is confirmed.
 
 Pre-Deletion Checks
-- ruff check --select E,F,B,I,UP must pass.
-- compileall for zservices/, zui/, trad_data/ must pass.
-- mypy --strict . known issues limited to tools/ module; do not expand scope as part of this RFC.
-- pytest -q --cov=. --cov-branch should remain green with coverage thresholds (>=85% lines, >=70% branches) unchanged.
+- python tools/checks/no_pyc_syntax_gate.py must pass (no *.pyc artifacts).
+- ruff check --select E,F,B,I,UP . must pass.
+- mypy --strict . must pass.
+- pytest (targeted) must remain green for the affected modules (required before deletion).
 
 Deletion Steps (to be executed only after approval)
 1) Confirm final legacy file list via Anti-Split audit and grep references.
 2) Create backup ZIP as above.
 3) Remove files/methods; keep DI exports stable.
-4) Run Lint, compile, tests; if any failure, STOP and restore from backup.
+4) Run syntax gate, ruff, mypy, pytest; if any failure, STOP and restore from backup.
 
 Post-Deletion Validation
 - Full CI must be green: ruff, mypy, pytest, contracts, E2E, mutation, import-linter.
