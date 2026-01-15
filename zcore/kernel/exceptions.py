@@ -397,28 +397,6 @@ class UIError(BaseError):
         super().__init__(message, context=context, **kwargs)
 
 
-class GapAnalysisException(DataError):
-    """缺口分析异常
-
-    数据缺口分析相关的错误.
-    """
-
-    def __init__(
-        self,
-        message: str,
-        symbol: str | None = None,
-        date_range: str | None = None,
-        **kwargs,
-    ):
-        context = kwargs.pop("context", {})
-        if symbol:
-            context["symbol"] = symbol
-        if date_range:
-            context["date_range"] = date_range
-
-        super().__init__(message, context=context, **kwargs)
-
-
 # 策略相关异常
 
 
