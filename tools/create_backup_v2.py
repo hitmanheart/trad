@@ -19,11 +19,20 @@ from typing import Any
 class ProjectBackupV2:
     """单一 code 模式备份工具"""
 
-    def __init__(self, project_root: str, mode: str = "code"):
+    def __init__(
+        self,
+        project_root: str,
+        mode: str = "code",
+        *,
+        include_dotenv: bool = False,
+    ):
         self.project_root = Path(project_root).resolve()
         self.backup_dir = self.project_root / "backups"
         self.backup_dir.mkdir(exist_ok=True)
         self.mode = "code"  # 仅保留 code 模式
+        # Optional: include untracked .env for local restore convenience.
+        # Intentionally opt-in because it may contain secrets.
+        self.include_dotenv = bool(include_dotenv)
 
     def _get_porcelain_status(self) -> dict[str, str]:
         try:
@@ -96,6 +105,16 @@ class ProjectBackupV2:
         files.sort(key=lambda p: str(p.relative_to(self.project_root)))
         return files
 
+    def _maybe_get_dotenv_file(self) -> Path | None:
+        dotenv = self.project_root / ".env"
+        if not self.include_dotenv:
+            return None
+        if not dotenv.exists():
+            return None
+        if dotenv.is_dir():
+            return None
+        return dotenv
+
     def create_backup_manifest(self, files: list[Path]) -> dict[str, Any]:
         """创建备份清单"""
         by_ext: dict[str, int] = {}
@@ -110,11 +129,16 @@ class ProjectBackupV2:
             "total_files": len(files),
             "total_size_mb": sum(f.stat().st_size for f in files) / 1024 / 1024,
             "files_by_type": by_ext,
+            "include_dotenv": bool(self.include_dotenv),
         }
 
     def create_backup(self) -> str:
         """创建备份包并返回路径"""
         files_to_backup = self._get_git_tracked_files()
+        dotenv = self._maybe_get_dotenv_file()
+        if dotenv is not None:
+            files_to_backup.append(dotenv)
+            files_to_backup.sort(key=lambda p: str(p.relative_to(self.project_root)))
         if not files_to_backup:
             print("❌ 没有文件需要备份")
             return ""
@@ -157,7 +181,8 @@ class ProjectBackupV2:
    # 手动编辑 .env 填充敏感信息
 
 4. 启动系统:
-   docker-compose up -d
+   docker compose build
+   docker compose up -d
 
 ⚠️ 数据/模型需按业务流程单独恢复或重新下载。
 """
@@ -173,6 +198,11 @@ def main() -> None:
         help="备份模式: code (仅代码/配置，按 Git 跟踪文件)",
     )
     parser.add_argument("--auto", action="store_true", help="自动模式，不询问确认")
+    parser.add_argument(
+        "--include-dotenv",
+        action="store_true",
+        help="可选：将未跟踪的 .env 一并打包（可能包含敏感信息；仅建议本地私有备份）",
+    )
     args = parser.parse_args()
 
     project_root = Path(__file__).resolve().parent.parent
@@ -184,9 +214,19 @@ def main() -> None:
     print(f"备份模式: {args.mode}")
     print()
 
-    backup_tool = ProjectBackupV2(str(project_root))
+    backup_tool = ProjectBackupV2(
+        str(project_root),
+        include_dotenv=bool(args.include_dotenv),
+    )
 
     if not args.auto:
+        if args.include_dotenv:
+            answer = input(
+                "⚠️ include-dotenv 会将 .env 打包进备份（可能包含密钥）。确认继续? [y/N]: "
+            ).strip().lower()
+            if answer != "y":
+                print("备份已取消")
+                return
         answer = input(f"确认创建 {args.mode} 模式备份? [y/N]: ").strip().lower()
         if answer != "y":
             print("备份已取消")
