@@ -3,11 +3,11 @@
 提供统一的配置访问方式，保持向后兼容性
 """
 
-import json
 import logging
 from pathlib import Path
 from typing import Any
 
+from . import unified_config_v2
 from .service_governance_validator import (
     create_default_service_governance_config,
     validate_service_governance_config,
@@ -35,14 +35,16 @@ class UnifiedConfigManager:
 
     def _load_config(self) -> dict[str, Any]:
         """加载配置文件（带缓存）"""
-        # 使用实例级别的缓存避免内存泄漏
-        if hasattr(self, "_config_cache"):
+        # 使用实例级别的缓存避免重复读取
+        if self._config_cache is not None:
             return self._config_cache
+
         try:
-            with open(self.main_config_path, encoding="utf-8") as f:
-                config = json.load(f)
-            logger.debug(f"配置已从 {self.main_config_path} 加载")
-            # 缓存配置
+            # 统一 SSOT：委托到 unified_config_v2（避免多套 loader 口径漂移）。
+            config = unified_config_v2.get_config()
+            if not isinstance(config, dict):
+                raise TypeError(f"unified_config_v2.get_config() expected dict, got {type(config)}")
+
             self._config_cache = config
             return config
         except Exception as e:
@@ -99,8 +101,12 @@ class UnifiedConfigManager:
 
     def reload_config(self) -> None:
         """重新加载配置"""
-        if hasattr(self, "_config_cache"):
-            delattr(self, "_config_cache")
+        self._config_cache = None
+        try:
+            unified_config_v2.reload_config()
+        except Exception as e:
+            logger.debug("unified_config_v2.reload_config failed (ignored): %s", e)
+
         logger.info("配置缓存已清除，将在下次访问时重新加载")
 
     def get_config(self, key_path: str | None = None, default: Any = None) -> Any:
