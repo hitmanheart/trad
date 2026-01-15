@@ -1,6 +1,10 @@
 # fix-legacy-2.md
 
 - 生成日期：2026-01-14
+- 归档日期：2026-01-15
+- 归档位置：docs/legacy/fix-legacy-2.md
+- 最终收口提交：4a4ca4d69（Batch-25）、1641c7761（Batch-26）
+- 说明：本文保留历史过程；若与当前代码冲突，以以上提交与 git log 为准。
 - 目标：通过关键字扫描（兼容/旧/legacy/adapter/薄层/向后）定位迁移痕迹，
   - 前提：不影响业务能力（语义正确优先）。
   - 方向：统一设计 + 单一入口（SSOT/canonical）+ 最终零 legacy。
@@ -14,7 +18,7 @@
   - `autogen/*` 中针对 legacy scripts 的 **Backward-compatible alias / wrapper**；
   - `autogen/persistence/result_persistence.py` 的 **legacy 便利方法 + print 调试输出**；
   - `zinfra/cache_compatibility_adapter.py` 的 **旧/新缓存签名兼容分支**（可长期保留，但应收敛调用口径与移除窗口）；
-  - `config/config_manager.py` 的 **旧版配置管理器**（体量大、依赖面重，属于高成本技术债，建议分阶段退场）。
+  - ✅ config/config_manager.py 旧版配置管理器已清零删除（提交 1641c7761）。
 - 发现至少一处“兼容层不够薄”的实现风险：`trad_data/data_mapper_legacy.py` 曾以 raw string 保留整段旧源码（即使不执行，也造成文件规模与维护噪音）；已在确认无引用后删除（走 Git 闭环）。
 - `tools/checks/track_legacy_code.py` 已补齐为最小可用扫描器，并可再生生成 `docs/legacy_code_progress.json`（避免“findings 与 progress 不一致”的假治理）。
 
@@ -31,7 +35,7 @@
   - 证据落盘：原子写入 `runtime_data/legacy_fallback_counters.json`（SSOT：运行态证据；不提交 Git）。
   - 可选 strict：提供 `strict=True` 的 fail-fast（由调用方显式选择）。
 
-- 非目标（本轮不做）：`autogen/*` 兼容别名清零、`config/config_manager.py` 迁移、以及任何“生成代码”重写。
+- 非目标（本轮不做）：autogen/* 兼容别名清零、config/config_manager.py 迁移（后续已完成并删除，见提交 1641c7761）、以及任何生成代码重写。
 
 ## 本轮完成情况（Done，as-of 2026-01-13）
 
@@ -127,10 +131,9 @@
   - “已治理”：已把兼容点收敛为薄层（re-export/委托）+ 可观测（warning+计数）+ 契约测试/最小验证。
   - “已清零”：兼容层/旧入口/legacy 别名已满足证据闭环并删除（仓库内不再存在 legacy 内容）。
 - 本文件显式条目涉及文件数：19
-  - ✅ 已清零（证据闭环）：5（`trad_data/data_mapper_legacy.py`，`autogen/evolution_zoned.py`，`autogen/monitor.py`，`autogen/persistence/__init__.py`，`api/*`）
+  - ✅ 已清零（证据闭环）：6（trad_data/data_mapper_legacy.py，autogen/evolution_zoned.py，autogen/monitor.py，autogen/persistence/__init__.py，api/*，config/config_manager.py）
   - 🟡 良性兼容壳（不引入 legacy 语义，建议最后处理）：1（`backtest/engine/backtest_engine.py`）
-  - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：1
-    - `config/config_manager.py`
+  - 🟥 未启动治理（仍保留较强“向后兼容/两形态兼容”语义，且缺少收敛证据）：0
   - 🟠 已治理但未清零（仍处迁移期：存在 shim/alias/wrapper/fallback；需“调用方清零 + 外部证据闭环 + 必跑验证”后删除）：13
 
 ## 共同目标与决策（2026-01-02）
@@ -559,12 +562,8 @@
     - ✅ 补充 SSOT/迁移期约束声明（明确薄层边界）
     - ✅ 旧入口导入失败时输出 warning 并回退到新入口（不改变默认行为）
 
-- `config/config_manager.py`
-  - 证据：文件头明确“旧版配置管理器”；且依赖 `strategies.ai_traders...`（依赖面偏重，潜在违反训练域边界/分层）
-  - 技术债判定：是（高成本维护点）
-  - 统一、干净方向：
-    - 最小入侵：冻结旧 manager（只修 bug，不加功能），并记录“仍在使用它的调用方”
-    - 长期最优：迁移所有调用方到 `UnifiedConfigManagerV2` / `zinfra.config.*`，旧 manager 只保留迁移期 shim（薄层委托）
+- ✅ config/config_manager.py（已删除，提交 1641c7761）
+  - 说明：SSOT 已收敛到 config.unified_config_v2；MoE role_configs 写回由 UnifiedConfigManagerV2.update_moe_role_config(..., persist=True) 提供。
 
 ### G. 数据映射 legacy shim（技术债：是；已删除闭环）
 

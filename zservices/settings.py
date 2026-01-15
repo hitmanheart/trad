@@ -9,7 +9,7 @@ except ImportError as e:
         "pip install 'pydantic>=1.10,<2.0'",
     ) from e
 
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.logging.log_config import get_logger
 
 
@@ -48,8 +48,7 @@ def _load_settings() -> UnifiedSettings:
     - 保持当前单一事实来源（SSOT）为 ConfigManager
     - 如果校验失败, 记录错误并回退到透传字典（尽量避免中断运行）
     """
-    config_manager = UnifiedConfigManager()
-    cfg_dict = config_manager.get_config()
+    cfg_dict = unified_config_manager.get_config()
 
     # 处理cfg_dict为None的情况
     if cfg_dict is None:
@@ -111,7 +110,7 @@ settings = get_settings()
 
 # 向后兼容辅助: 提供与旧接口类似的获取字典功能
 # 说明:
-# - 现有代码大量调用 get_config()（来自 config.config_manager）, 本模块不强行替换;
+# - 现有代码大量调用 get_config()（来自 config.unified_config_v2）, 本模块不强行替换;
 # - 新代码可直接使用 `from zservices.settings import settings` 获取强类型配置;
 # - 若确需字典形式, 可使用 `settings.as_dict()`.
 def get_config() -> dict[str, Any]:
