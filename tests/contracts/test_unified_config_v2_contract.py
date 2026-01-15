@@ -8,7 +8,6 @@ from config.unified_config_v2 import (
     BacktestConfig,
     DatabaseConfig,
     DataSourceConfig,
-    LegacyConfigAdapter,
     RedisConfig,
     RiskManagementConfig,
     StrategyConfig,
@@ -166,36 +165,3 @@ class TestUnifiedConfigManagerV2Contract:
         # Clean up environment variable
         if "TRADING_SYSTEM_LOG_LEVEL" in os.environ:
             del os.environ["TRADING_SYSTEM_LOG_LEVEL"]
-
-
-class TestLegacyConfigAdapterContract:
-    """Legacy configuration adapter contract tests"""
-
-    def test_legacy_adapter_initialization(self):
-        """Test legacy adapter initialization"""
-        adapter = LegacyConfigAdapter()
-        assert hasattr(adapter, "unified_manager")
-        assert isinstance(adapter.unified_manager, UnifiedConfigManagerV2)
-
-    def test_legacy_data_source_priority(self):
-        """Test legacy data source priority interface"""
-        adapter = LegacyConfigAdapter()
-        priority = adapter.get_data_source_priority()
-        assert isinstance(priority, dict)
-
-    def test_legacy_tushare_config(self):
-        """Test legacy Tushare configuration interface"""
-        adapter = LegacyConfigAdapter()
-        tushare_config = adapter.get_tushare_config()
-        assert isinstance(tushare_config, dict)
-
-    def test_legacy_cache_config(self):
-        """Test legacy cache configuration interface"""
-        adapter = LegacyConfigAdapter()
-        cache_config = adapter.get_cache_config()
-        assert isinstance(cache_config, dict)
-        assert "redis" in cache_config
-        assert "data_cache_path" in cache_config
-
-        redis_config = cache_config["redis"]
-        assert "host" in redis_config
