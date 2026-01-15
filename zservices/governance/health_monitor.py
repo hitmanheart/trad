@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from threading import Event, Lock, Thread
 from typing import Any, TypedDict
 
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import UnifiedConfigFacade
+from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import AuditAction, AuditLevel, audit_logger, generate_trace_id
 from zservices.governance.service_base import ServiceHealthStatus
@@ -78,7 +79,7 @@ class ServiceHealthMonitor:
         self,
         service_factory: ServiceGovernanceFactory,
         config: HealthMonitorConfig | None = None,
-        config_manager: UnifiedConfigManager | None = None,
+        config_manager: UnifiedConfigFacade | None = None,
     ):
         """初始化健康监控器
 
@@ -90,7 +91,7 @@ class ServiceHealthMonitor:
         """
         self.service_factory = service_factory
         self.config = config or HealthMonitorConfig()
-        self.config_manager = config_manager or UnifiedConfigManager()
+        self.config_manager = config_manager or unified_config_manager
         self.logger = logging.getLogger("ServiceHealthMonitor")
 
         # 监控状态

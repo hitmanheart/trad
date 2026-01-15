@@ -6,7 +6,7 @@ Used for diagnosing data loading issues
 
 import tushare as ts
 
-from config.unified_config import get_config
+from config import get_config
 
 
 def test_tushare_connection():

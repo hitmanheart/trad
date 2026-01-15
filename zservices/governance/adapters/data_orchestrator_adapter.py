@@ -15,7 +15,8 @@ from typing import Any
 
 # from zinfra.persistence.data_orchestrator import DataOrchestrator  # 模块不存在，暂时注释
 # from zinfra.persistence.data_service_registry import data_service_registry  # 模块不存在，暂时注释
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import UnifiedConfigFacade
+from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import DataType
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
@@ -33,7 +34,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
     def __init__(
         self,
-        config_manager: UnifiedConfigManager | None = None,
+        config_manager: UnifiedConfigFacade | None = None,
         service_config: dict[str, Any] | None = None,
     ):
         """初始化数据编排器适配器

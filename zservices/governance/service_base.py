@@ -19,7 +19,8 @@ from datetime import datetime
 from functools import wraps
 from typing import Any
 
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import UnifiedConfigFacade
+from config.unified_config_v2 import config_manager as unified_config_manager
 
 # 从统一类型包导入枚举
 from share.types import ServiceHealthStatus
@@ -32,14 +33,14 @@ class ServiceGovernanceBase(ABC):
     所有服务都应该继承此基类, 以获得统一的配置管理和审计功能.
     """
 
-    def __init__(self, service_name: str, config_manager: UnifiedConfigManager | None = None):
+    def __init__(self, service_name: str, config_manager: UnifiedConfigFacade | None = None):
         """初始化服务治理基类
         Args:
             service_name: 服务名称, 用于日志和审计标识
             config_manager: 配置管理器实例, 支持依赖注入
         """
         self.service_name = service_name
-        self.config_manager = config_manager or UnifiedConfigManager()
+        self.config_manager = config_manager or unified_config_manager
         self.logger = logging.getLogger(f"{service_name}")
         self._health_status = ServiceHealthStatus.UNKNOWN
         self._last_health_check = None

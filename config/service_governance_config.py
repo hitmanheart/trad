@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import UnifiedConfigFacade, config_manager as unified_config_manager
 from share.types.config_types import ServiceGovernanceEnvironment
 
 # 向后兼容导入
@@ -164,8 +164,8 @@ class ServiceGovernanceConfig:
 class ServiceGovernanceConfigManager:
     """服务治理配置管理器"""
 
-    def __init__(self, config_manager: UnifiedConfigManager = None):
-        self.config_manager = config_manager or UnifiedConfigManager()
+    def __init__(self, config_manager: UnifiedConfigFacade = None):
+        self.config_manager = config_manager or unified_config_manager
         self._config_cache: dict[str, ServiceGovernanceConfig] = {}
         self._environment = self._detect_environment()
 

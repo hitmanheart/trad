@@ -20,7 +20,8 @@ from enum import Enum
 from threading import Event, Lock, Thread
 from typing import Any, TypeAlias, TypedDict
 
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import UnifiedConfigFacade
+from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.health_monitor import HealthMonitorConfig, ServiceHealthMonitor
 from zservices.governance.interfaces import IServiceOrchestrator, ServiceState as IServiceState
@@ -52,7 +53,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         self,
         service_factory: ServiceGovernanceFactory,
         config: OrchestrationConfig | None = None,
-        config_manager: UnifiedConfigManager | None = None,
+        config_manager: UnifiedConfigFacade | None = None,
         enable_health_monitor: bool = True,
     ):
         """初始化服务编排器
@@ -66,7 +67,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         """
         self.service_factory = service_factory
         self.config = config or OrchestrationConfig()
-        self.config_manager = config_manager or UnifiedConfigManager()
+        self.config_manager = config_manager or unified_config_manager
         self.logger = logging.getLogger("ServiceOrchestrator")
 
         # 编排状态

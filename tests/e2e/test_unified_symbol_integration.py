@@ -2,7 +2,7 @@
 E2E tests for UnifiedSymbolService integration
 Verify integration with actual components using fixed dataset and random seed."""
 
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import config_manager as unified_config_manager
 from share.contracts.symbol_service_contracts import (
     SymbolResult,
     SymbolServiceConfig,
@@ -27,7 +27,7 @@ class TestUnifiedSymbolIntegration:
         np.random.seed(42)
 
         cls.service = UnifiedSymbolService()
-        cls.config_manager = UnifiedConfigManager()
+        cls.config_manager = unified_config_manager
 
     def test_e2e_stock_symbols_retrieval(self):
         """E2E test: Complete stock symbols retrieval workflow"""

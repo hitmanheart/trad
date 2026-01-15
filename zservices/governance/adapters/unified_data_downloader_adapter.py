@@ -13,7 +13,8 @@
 from datetime import datetime
 from typing import Any, TypedDict, cast
 
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import UnifiedConfigFacade
+from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import DataType
 from zinfra.base.audit import generate_trace_id
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
@@ -43,7 +44,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
     def __init__(
         self,
         service_name: str = "unified_data_downloader",
-        config_manager: UnifiedConfigManager | None = None,
+        config_manager: UnifiedConfigFacade | None = None,
     ):
         """初始化适配器
         Args:

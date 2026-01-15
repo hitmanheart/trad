@@ -13,7 +13,8 @@
 from datetime import datetime
 from typing import Any, TypedDict, cast
 
-from config.unified_config import UnifiedConfigManager
+from config.unified_config_v2 import UnifiedConfigFacade
+from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import generate_trace_id
 
 # 延迟导入避免循环依赖
@@ -44,7 +45,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
     def __init__(
         self,
         service_name: str = "data_operation_service",
-        config_manager: UnifiedConfigManager | None = None,
+        config_manager: UnifiedConfigFacade | None = None,
     ):
         """初始化适配器
         Args:
