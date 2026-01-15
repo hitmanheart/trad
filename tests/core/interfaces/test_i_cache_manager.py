@@ -39,6 +39,7 @@ class TestICacheManagerInterface:
             "get_size",
             "health_check",
             "clear_pattern",
+            "get_keys",
         ]
 
         for method_name in required_methods:
@@ -169,6 +170,9 @@ class MockCacheManager(ICacheManager):
         for key in keys_to_delete:
             self.delete(key)
         return len(keys_to_delete)
+
+    def get_keys(self):
+        return list(self._cache.keys())
 
     def clear_stats(self):
         self._stats = CacheStats()

@@ -1,5 +1,6 @@
 import logging
 import time
+from datetime import timedelta
 from typing import Any
 
 import gymnasium as gym
@@ -659,13 +660,20 @@ class _DictCacheManager(ICacheManager):
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
+        self._hits = 0
+        self._misses = 0
 
     def get(self, key: str, default: Any = None) -> Any:
-        return self._data.get(key, default)
+        if key in self._data:
+            self._hits += 1
+            return self._data[key]
+        self._misses += 1
+        return default
 
     def set(
-        self, key: str, value: Any, ttl: int | None = None, strategy: str | None = None
+        self, key: str, value: Any, ttl: int | timedelta | None = None
     ) -> bool:
+        _ = ttl  # Dict cache ignores TTL; it is for training isolation only.
         self._data[key] = value
         return True
 
@@ -676,22 +684,65 @@ class _DictCacheManager(ICacheManager):
         return key in self._data
 
     def clear(self, pattern: str | None = None) -> int:
-        count = len(self._data)
-        self._data.clear()
-        return count
+        if pattern is None:
+            count = len(self._data)
+            self._data.clear()
+            return count
+        return self.clear_pattern(pattern)
 
-    def get_stats(self):
-        raise NotImplementedError("DictCacheManager does not implement stats")
+    def get_many(self, keys: list[str]) -> dict[str, Any]:
+        return {k: self.get(k) for k in keys}
 
-    def register_strategy(self, strategy) -> bool:
-        return False
+    def set_many(self, mapping: dict[str, Any], ttl: int | timedelta | None = None) -> bool:
+        _ = ttl
+        for k, v in mapping.items():
+            self._data[k] = v
+        return True
 
-    def get_strategy(self, name: str):
-        return None
+    def delete_many(self, keys: list[str]) -> int:
+        deleted = 0
+        for k in keys:
+            if self.delete(k):
+                deleted += 1
+        return deleted
 
-    def cleanup_expired(self) -> int:
-        return 0
+    def get_ttl(self, key: str) -> int | None:
+        if key not in self._data:
+            return None
+        return -1  # never expires
 
+    def set_ttl(self, key: str, ttl: int | timedelta) -> bool:
+        _ = ttl
+        return key in self._data
+
+    def get_stats(self) -> dict[str, Any]:
+        total = self._hits + self._misses
+        hit_rate = (self._hits / total) if total > 0 else 0.0
+        return {
+            "hits": int(self._hits),
+            "misses": int(self._misses),
+            "hit_rate": float(hit_rate),
+            "total_keys": int(len(self._data)),
+            "memory_usage": 0,
+            "evictions": 0,
+        }
+
+    def get_size(self) -> int:
+        return int(len(self._data))
+
+    def health_check(self) -> dict[str, Any]:
+        return {"status": "healthy", "total_keys": int(len(self._data))}
+
+    def clear_pattern(self, pattern: str) -> int:
+        import fnmatch
+
+        keys = [k for k in self._data.keys() if fnmatch.fnmatch(k, pattern)]
+        for k in keys:
+            self._data.pop(k, None)
+        return int(len(keys))
+
+    def get_keys(self) -> list[str]:
+        return list(self._data.keys())
 
 class StableTrader(BaseEnvTrader):
     """保守型AI交易员，优先考虑风险控制和资本保值。

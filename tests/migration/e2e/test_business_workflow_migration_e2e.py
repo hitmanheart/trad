@@ -276,12 +276,12 @@ class TestBusinessWorkflowMigrationE2E:
         # 3. Execute cache invalidation workflow
         result = self._execute_cache_invalidation_workflow(["000001"])
 
-        # 4. Verify cache was invalidated and fresh data retrieved
+        # 4. Verify cache was cleared (single-key delete) and fresh data retrieved
         assert result is not None
         assert result["price"].iloc[0] == 10.0  # Fresh data
 
         # 5. Verify service interactions
-        self.services["cache_manager"].invalidate.assert_called()
+        self.services["cache_manager"].delete.assert_called()
 
     def test_concurrent_access_workflow_e2e(self):
         """Test concurrent access workflow end-to-end"""
@@ -461,7 +461,7 @@ class TestBusinessWorkflowMigrationE2E:
         _ = self.services["cache_manager"].get(cache_key)  # 修复F841: 未使用的变量cached_data
 
         # Simulate cache invalidation trigger
-        self.services["cache_manager"].invalidate(cache_key)
+        self.services["cache_manager"].delete(cache_key)
 
         # Fetch fresh data
         fresh_data = self.services["data_manager"].get_data(symbols)

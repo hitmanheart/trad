@@ -36,14 +36,17 @@ class TestCacheManagerMigrationContract:
             "set",
             "delete",
             "exists",
+            "get_many",
+            "set_many",
+            "delete_many",
             "clear",
             "get_ttl",
             "set_ttl",
             "get_size",
             "get_stats",
-            "invalidate",
-            "refresh",
             "get_keys",
+            "health_check",
+            "clear_pattern",
         ]
 
         # Check share layer interface
@@ -52,11 +55,8 @@ class TestCacheManagerMigrationContract:
                 f"ICacheManager missing method: {method_name}"
             )
 
-        # Check infra layer interface
-        for method_name in required_methods:
-            assert hasattr(InfraICacheManager, method_name), (
-                f"InfraICacheManager missing method: {method_name}"
-            )
+        # Infra layer should be a thin re-export (single SSOT)
+        assert ICacheManager is InfraICacheManager
 
     def test_basic_cache_operations_contract(self):
         """Test basic cache operation contracts"""
@@ -108,12 +108,12 @@ class TestCacheManagerMigrationContract:
 
         # Set statistics information
         expected_stats = {
-            "hit_count": 150,
-            "miss_count": 50,
+            "hits": 150,
+            "misses": 50,
             "hit_rate": 0.75,
             "total_keys": 100,
             "memory_usage": 1024000,
-            "eviction_count": 10,
+            "evictions": 10,
         }
         mock_cache_manager.get_stats.return_value = expected_stats
 
@@ -122,8 +122,8 @@ class TestCacheManagerMigrationContract:
 
         # Verify statistics structure
         assert isinstance(stats, dict)
-        assert "hit_count" in stats
-        assert "miss_count" in stats
+        assert "hits" in stats
+        assert "misses" in stats
         assert "hit_rate" in stats
         assert "total_keys" in stats
 
@@ -132,10 +132,10 @@ class TestCacheManagerMigrationContract:
         mock_cache_manager = Mock(spec=ICacheManager)
 
         # Test get cache size
-        mock_cache_manager.get_size.return_value = 1024000  # 1MB
+        mock_cache_manager.get_size.return_value = 3
         size = mock_cache_manager.get_size()
         assert isinstance(size, int)
-        assert size > 0
+        assert size >= 0
 
         # Test get keys count
         mock_cache_manager.get_keys.return_value = ["key1", "key2", "key3"]
@@ -144,36 +144,25 @@ class TestCacheManagerMigrationContract:
         assert len(keys) == 3
 
     def test_cache_invalidation_contract(self):
-        """Test cache invalidation contract"""
+        """Test cache invalidation contract (no legacy invalidate/refresh shim)"""
         mock_cache_manager = Mock(spec=ICacheManager)
 
-        # Test single key invalidation
-        mock_cache_manager.invalidate.return_value = True
-        result = mock_cache_manager.invalidate("test_key")
+        # Single key invalidation: use delete()
+        mock_cache_manager.delete.return_value = True
+        result = mock_cache_manager.delete("test_key")
         assert result is True
 
-        # Test pattern invalidation
-        mock_cache_manager.invalidate.return_value = 5  # Invalidate 5 keys
-        result = mock_cache_manager.invalidate(pattern="user:*")
+        # Pattern invalidation: use clear_pattern()
+        mock_cache_manager.clear_pattern.return_value = 5
+        result = mock_cache_manager.clear_pattern("user:*")
         assert result == 5
 
         # Test clear all
-        mock_cache_manager.clear.return_value = True
+        mock_cache_manager.clear.return_value = 7
         result = mock_cache_manager.clear()
-        assert result is True
+        assert result == 7
 
-    def test_cache_refresh_contract(self):
-        """Test cache refresh contract"""
-        mock_cache_manager = Mock(spec=ICacheManager)
-
-        # Test refresh operation
-        mock_cache_manager.refresh.return_value = "refreshed_value"
-
-        def refresh_function():
-            return "refreshed_value"
-
-        result = mock_cache_manager.refresh("test_key", refresh_function, ttl=3600)
-        assert result == "refreshed_value"
+    # NOTE: refresh() was intentionally removed from the long-term contract.
 
     def test_error_handling_contract(self):
         """Test error handling contract"""
