@@ -42,8 +42,21 @@ class ComparePolicy:
     rebalance_mode: str = "weekly"
     deep_backtest_trader_types: tuple[str, ...] = ("stable",)
     initial_capital: float = 100000.0
-    commission: float = 0.00015
-    slippage: float = 0.0002
+    commission: float | None = None
+    slippage: float | None = None
+
+
+def _resolve_cost_model_from_policy(pol: ComparePolicy) -> tuple[float, float, str]:
+    """Resolve (commission, slippage) with SSOT fallback."""
+    if pol.commission is not None and pol.slippage is not None:
+        return float(pol.commission), float(pol.slippage), "explicit(compare_policy)"
+
+    from config.unified_config_v2 import get_backtest_config
+
+    bt = get_backtest_config()
+    c = float(bt.commission) if pol.commission is None else float(pol.commission)
+    s = float(bt.slippage) if pol.slippage is None else float(pol.slippage)
+    return c, s, "ssot(config.backtest)"
 
 
 class _WeeklyRebalanceStrategy:
@@ -71,6 +84,7 @@ def generate_stock_selection_moe_weekly_compare_report(
 ) -> dict[str, Any]:
     """生成周对照报告（SSOT）。"""
     pol = policy or ComparePolicy()
+    commission, slippage, cost_model_source = _resolve_cost_model_from_policy(pol)
     run_trace = str(trace_id or f"moe_weekly_compare:{datetime.now().isoformat()}")
 
     # --- window ---
@@ -170,15 +184,15 @@ def generate_stock_selection_moe_weekly_compare_report(
                     as_of_date=week_start,
                     selected_symbols=sel_sl.get("selected_symbols") or [],
                     horizon_days=int(pol.signal_horizon_trading_days),
-                    commission=float(pol.commission),
-                    slippage=float(pol.slippage),
+                    commission=float(commission),
+                    slippage=float(slippage),
                 )
                 sig_moe = _calc_signal_quality(
                     as_of_date=week_start,
                     selected_symbols=sel_moe.get("selected_symbols") or [],
                     horizon_days=int(pol.signal_horizon_trading_days),
-                    commission=float(pol.commission),
-                    slippage=float(pol.slippage),
+                    commission=float(commission),
+                    slippage=float(slippage),
                 )
             signal_weekly[tt]["sl"].append({"week": week_key, "as_of_date": week_start, **sig_sl})
             signal_weekly[tt]["moe"].append({"week": week_key, "as_of_date": week_start, **sig_moe})
@@ -218,8 +232,8 @@ def generate_stock_selection_moe_weekly_compare_report(
                     start_date=str(week_start),
                     end_date=str(week_end),
                     initial_capital=float(cap0),
-                    commission=float(pol.commission),
-                    slippage=float(pol.slippage),
+                    commission=float(commission),
+                    slippage=float(slippage),
                     strategy_config={"universe": list(filt)},
                     metadata={"trace_id": run_trace, "week": week_key, "trader_type": tt, "mode": mode},
                 )
@@ -277,8 +291,9 @@ def generate_stock_selection_moe_weekly_compare_report(
             "signal_horizon_trading_days": int(pol.signal_horizon_trading_days),
             "deep_backtest_trader_types": list(pol.deep_backtest_trader_types),
             "initial_capital": float(pol.initial_capital),
-            "commission": float(pol.commission),
-            "slippage": float(pol.slippage),
+            "commission": float(commission),
+            "slippage": float(slippage),
+            "cost_model_source": str(cost_model_source),
             "note": "组合层为“周调仓B”的深度验证：按自然周分段运行 RealDailyBacktestEngine 并周复利；"
             "该口径用于对比选股质量趋势，不会自动纳入生产。",
         },

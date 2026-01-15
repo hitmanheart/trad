@@ -32,8 +32,17 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 
-DEFAULT_COMMISSION = 0.00015
-DEFAULT_SLIPPAGE = 0.0002
+
+def _get_ssot_default_cost_model() -> ResolvedCostModel:
+    """SSOT defaults for commission/slippage (keep consistent with plan generation/backtest)."""
+    from config.unified_config_v2 import get_backtest_config
+
+    bt = get_backtest_config()
+    return ResolvedCostModel(
+        commission=float(bt.commission),
+        slippage=float(bt.slippage),
+        source="ssot(config.backtest)",
+    )
 
 
 @dataclass(frozen=True)
@@ -230,7 +239,7 @@ def _resolve_cost_model_for_report(
     Priority:
     1) explicit args (commission/slippage)
     2) latest default trading plan metadata (window_end_day)
-    3) hardcoded defaults (kept consistent with EvaluationConfig defaults)
+    3) SSOT defaults (config.backtest)
     """
     if commission is not None and slippage is not None:
         return ResolvedCostModel(
@@ -263,14 +272,20 @@ def _resolve_cost_model_for_report(
     except Exception:
         pass
 
-    # Fallback: stable defaults
-    c = float(DEFAULT_COMMISSION if commission is None else commission)
-    s = float(DEFAULT_SLIPPAGE if slippage is None else slippage)
-    return ResolvedCostModel(
-        commission=c,
-        slippage=s,
-        source="defaults",
-    )
+    ssot = _get_ssot_default_cost_model()
+    if commission is not None and slippage is None:
+        return ResolvedCostModel(
+            commission=float(commission),
+            slippage=float(ssot.slippage),
+            source="mixed(explicit_commission + ssot(config.backtest))",
+        )
+    if commission is None and slippage is not None:
+        return ResolvedCostModel(
+            commission=float(ssot.commission),
+            slippage=float(slippage),
+            source="mixed(ssot(config.backtest) + explicit_slippage)",
+        )
+    return ssot
 
 
 def _build_execution_snapshot(*, commission: float, slippage: float) -> dict[str, Any]:

@@ -311,9 +311,17 @@ def _train_supervised_baseline_models(
     except Exception as exc:  # pragma: no cover
         return {"success": False, "error": f"sklearn_unavailable:{exc}", "models": []}
 
-    # 成本口径：以系统统一契约默认值为准（可在后续迭代中改为 SSOT 配置读取）。
-    commission = 0.00015
-    slippage = 0.0002
+    # 成本口径（长期 SSOT）：优先读取统一配置 config.backtest，避免训练/回测口径漂移。
+    try:
+        from config.unified_config_v2 import get_backtest_config
+
+        bt = get_backtest_config()
+        commission = float(bt.commission)
+        slippage = float(bt.slippage)
+    except Exception:
+        # 保持训练可运行：异常时回退为 0 成本（并在训练产物里暴露口径问题）。
+        commission = 0.0
+        slippage = 0.0
     horizon_days = 5
     lookback_days = 90
 

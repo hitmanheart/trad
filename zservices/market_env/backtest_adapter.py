@@ -45,8 +45,8 @@ class BacktestAdapterConfig:
 
     # 回测参数
     initial_cash: float = 100000.0
-    commission: float = 0.00015
-    slippage: float = 0.0002
+    commission: float | None = None
+    slippage: float | None = None
 
     # 时间窗口
     start_date: str | None = None
@@ -64,6 +64,25 @@ class BacktestAdapterConfig:
     # 输出配置
     save_results: bool = True
     results_dir: str = "data_cache/backtest_results"
+
+    def __post_init__(self) -> None:
+        # 成本口径：优先显式传入；否则回退到统一配置 SSOT（config.backtest）。
+        if self.commission is not None and self.slippage is not None:
+            return
+        try:
+            from config.unified_config_v2 import get_backtest_config
+
+            bt = get_backtest_config()
+            if self.commission is None:
+                self.commission = float(bt.commission)
+            if self.slippage is None:
+                self.slippage = float(bt.slippage)
+        except Exception:
+            # 保持可运行：异常时降级为 0 成本（避免在评估工具链中炸裂）。
+            if self.commission is None:
+                self.commission = 0.0
+            if self.slippage is None:
+                self.slippage = 0.0
 
 
 @dataclass

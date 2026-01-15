@@ -441,8 +441,8 @@ def generate_trade_gate_offline_compare_report(
     window_days: int = 20,
     window_mode: str = "calendar_month_last_full",
     initial_capital: float = 100000.0,
-    commission: float = 0.00015,
-    slippage: float = 0.0002,
+    commission: float | None = None,
+    slippage: float | None = None,
     write: bool = True,
 ) -> dict[str, Any]:
     # Collect joined history candidates. This function must be deterministic and
@@ -485,6 +485,24 @@ def generate_trade_gate_offline_compare_report(
             _safe_write_json(OUT_LAST, out)
             _safe_write_json(hist_path, out)
         return out
+
+    # 成本口径：优先显式参数，其次回退到统一配置 SSOT（config.backtest）。
+    any_explicit_cost = bool(commission is not None or slippage is not None)
+    both_explicit_cost = bool(commission is not None and slippage is not None)
+    cost_model_source = "explicit_args" if both_explicit_cost else "ssot(config.backtest)"
+    try:
+        from config.unified_config_v2 import get_backtest_config
+
+        bt = get_backtest_config()
+        commission = float(bt.commission) if commission is None else float(commission)
+        slippage = float(bt.slippage) if slippage is None else float(slippage)
+        if any_explicit_cost and not both_explicit_cost:
+            cost_model_source = "mixed(explicit + ssot(config.backtest))"
+    except Exception:
+        # 保持“尽量产出报告”的语义：异常时降级为 0 成本（并在输出中留痕）。
+        cost_model_source = "degraded:cost_model_ssot_unavailable"
+        commission = 0.0 if commission is None else float(commission)
+        slippage = 0.0 if slippage is None else float(slippage)
 
     # Filter joined candidates by signals availability (avoid empty-universe crashes).
     # If multiple candidates exist per date, prefer: exact > date_only_unique > prefix_latest,
@@ -631,6 +649,11 @@ def generate_trade_gate_offline_compare_report(
             "window_days": int(window_days),
             "universe_size": int(len(universe_list)),
             "window_mode": str(window_mode),
+            "cost_model": {
+                "commission": float(commission),
+                "slippage": float(slippage),
+                "source": str(cost_model_source),
+            },
             "evaluation_window": {
                 "start_date": str(eval_start),
                 "end_date": str(eval_end),
@@ -658,6 +681,11 @@ def generate_trade_gate_offline_compare_report(
         "inputs": {
             "post_signal_history_dir": str(A_POST_SIGNAL_HISTORY_DIR).replace("\\", "/"),
             "pre_execution_history_dir": str(B_PRE_EXEC_HISTORY_DIR).replace("\\", "/"),
+            "cost_model": {
+                "commission": float(commission),
+                "slippage": float(slippage),
+                "source": str(cost_model_source),
+            },
             "joined_days": per_day,
             "join_stats": join_stats,
         },

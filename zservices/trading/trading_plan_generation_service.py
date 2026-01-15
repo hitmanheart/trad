@@ -35,26 +35,44 @@ class TradingPlanGenerationConfig:
     offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
     offline_eval_horizon: int = 60
     # Phase C3: cost model SSOT (keep consistent with offline eval/backtest).
-    commission: float = 0.00015
-    slippage: float = 0.0002
+    commission: float | None = None
+    slippage: float | None = None
     cost_model_id: str = "cn_a_stock_v0"
 
     def transaction_cost_rate(self) -> float:
         """Planner-friendly combined cost rate (facts only; does not change semantics)."""
-        try:
-            return float(self.commission) + float(self.slippage)
-        except Exception:
-            return 0.0
+        commission, slippage, _ = _resolve_cost_model(self)
+        return float(commission) + float(slippage)
+
+
+def _resolve_cost_model(cfg: TradingPlanGenerationConfig) -> tuple[float, float, str]:
+    """
+    Resolve (commission, slippage) with SSOT fallback.
+
+    SSOT: config.unified_config_v2.get_backtest_config().{commission, slippage}
+    """
+    # Prefer explicit config.
+    if cfg.commission is not None and cfg.slippage is not None:
+        return float(cfg.commission), float(cfg.slippage), "explicit(trading_plan_generation_config)"
+
+    # Allow mixed explicit + SSOT (fill the missing side from SSOT).
+    from config.unified_config_v2 import get_backtest_config
+
+    bt = get_backtest_config()
+    c = float(bt.commission) if cfg.commission is None else float(cfg.commission)
+    s = float(bt.slippage) if cfg.slippage is None else float(cfg.slippage)
+    return c, s, "ssot(config.backtest)"
 
 
 def _build_cost_model_snapshot(cfg: TradingPlanGenerationConfig) -> dict[str, Any]:
     """Return a JSON-able snapshot for plan_metadata.cost_model."""
+    commission, slippage, source = _resolve_cost_model(cfg)
     return {
         "model_id": str(getattr(cfg, "cost_model_id", "") or "cn_a_stock_v0"),
-        "commission": float(getattr(cfg, "commission", 0.0) or 0.0),
-        "slippage": float(getattr(cfg, "slippage", 0.0) or 0.0),
+        "commission": float(commission),
+        "slippage": float(slippage),
         "transaction_cost_rate": float(cfg.transaction_cost_rate()),
-        "source": "trading_plan_generation_config",
+        "source": str(source),
     }
 
 
@@ -2558,8 +2576,8 @@ def generate_trading_plan_for_date(
                 enable_offline_eval_weights=bool(cfg.enable_offline_eval_weights),
                 offline_eval_report_path=str(cfg.offline_eval_report_path),
                 offline_eval_horizon=int(cfg.offline_eval_horizon),
-                commission=float(cfg.commission),
-                slippage=float(cfg.slippage),
+                commission=cfg.commission,
+                slippage=cfg.slippage,
                 cost_model_id=str(cfg.cost_model_id),
             )
 
