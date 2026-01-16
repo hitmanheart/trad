@@ -639,3 +639,10 @@
     - docker compose exec -T app sh -lc cd /app && python tools/checks/no_pyc_syntax_gate.py
     - docker compose exec -T app sh -lc cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_moe_enhancement_contracts.py tests/strategies/moe/test_gating_network.py
   - 备注：此批次不改变交易决策语义；只修复写了配置但不生效/读错 key类漂移风险。
+## Debt Batch (2026-01-16 Batch-28)
+
+- DONE P2-SCR-2: remove obsolete debug scripts (import/path probes)
+  - Deleted: scripts/debug_import.py, scripts/debug_data_processor_import.py
+  - Evidence: git grep -n "debug_import" -- "*.py" is empty
+  - Evidence: git grep -n "debug_data_processor_import" -- "*.py" is empty
+  - Verify: docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
