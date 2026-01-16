@@ -126,7 +126,7 @@
     - 纪律：同一 window_end 默认跳过；调试可设 force_rerun=true（重跑不计入周度证据）。
     - 验收：门槛以离线评估 SSOT 报告字段为准（通过 gate 派生汇总，可回放、可复核）；测试：`pytest -q tests/unit/zservices/test_promotion_evidence_service.py`。
   - D0-3：废弃脚本/迁移 shim 审查（避免生产链路暗依赖脚本）
-    - 调研范围：`scripts/*`、`zservices/*` 中标注 migration shim/legacy 的模块（例如 `scripts/ai/generate_trading_plan_from_trader.py`、`zservices/*` shim）。
+    - 调研范围：`scripts/*`、`zservices/*` 中标注 migration shim/legacy 的模块（例如历史 `scripts/ai/generate_trading_plan_from_trader.py`、`zservices/*` shim）。
     - 输出：列出“仍被生产链路引用”的 shim 清单、替代 canonical、移除窗口、验证命令。
     - 验收：生产链路只依赖 canonical 入口（`zservices/trading/*`、scheduler），脚本只作为 CLI/shim 且可被逐步移除。
 
@@ -143,7 +143,7 @@
 
     - 已调研命中（as-of 2026-01-12）
       - 允许的迁移 shim（文档/兼容面；生产主链路不得依赖 scripts）
-        - scripts/ai/generate_trading_plan_from_trader.py：migration shim（DESIGN.md 允许）；仓库内未发现生产代码引用点（仅文档/可能外部 CLI）。
+          - scripts/ai/generate_trading_plan_from_trader.py：历史 migration shim（已清零删除）；canonical 为 `zservices/trading/trading_plan_generation_service.py`。
       - 生产链路/运行代码中的 shim 引用（as-of 2026-01-12）
         - 结论：`scripts_import_findings=0` 且 `shim_import_findings=0`（以 `runtime_data/legacy_shim_audit_last.json` 为准）。
         - 已移除的 shim 引用点（防止回归）：
