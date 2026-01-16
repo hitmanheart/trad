@@ -11,7 +11,7 @@ from typing import Any
 
 from share.interfaces import IDataAccessFacade
 from zcore.interfaces.i_command_bus import ICommandBus
-from zservices.orchestration.commands.data_download_commands import (
+from zservices.commands.data_download_commands import (
     create_fund_gap_download_command,
     create_unified_download_command,
 )
@@ -350,7 +350,7 @@ class DataAccessFacadeImpl(IDataAccessFacade):
         """
         try:
             # 检查命令总线注册状态
-            from zservices.orchestration.commands.data_download_commands import (
+            from zservices.commands.data_download_commands import (
                 COMMAND_FUND_GAP_DOWNLOAD,
                 COMMAND_UNIFIED_DOWNLOAD,
             )
