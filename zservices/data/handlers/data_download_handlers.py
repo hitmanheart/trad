@@ -4,8 +4,6 @@
 
 import logging
 
-from zcore.interfaces.i_config_manager import IConfigManager
-
 from zcore.interfaces.i_command_bus import Command, CommandHandler
 from zcore.interfaces.i_dependency_container import IDependencyContainer
 from zservices.orchestration.commands.data_download_commands import (
