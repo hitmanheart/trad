@@ -16,8 +16,8 @@ from typing import Any, Protocol, TypedDict
 
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import audit_logger, generate_trace_id
-from zinfra.config.config_manager import ConfigManager
 from zinfra.logging import get_logger
+from config.unified_config_v2 import config_manager as unified_config_manager
 
 logger = get_logger(__name__)
 
@@ -123,7 +123,8 @@ class ServiceHealthMonitor:
         """
         self.service_factory = service_factory
         self.config = config or HealthMonitorConfig()
-        self.config_manager = config_manager or ConfigManager()
+        # 配置 SSOT：优先使用 config.unified_config_v2.config_manager（迁移期统一入口）。
+        self.config_manager = config_manager or unified_config_manager
         self.logger = logging.getLogger("ServiceHealthMonitor")
 
         # 监控状态
