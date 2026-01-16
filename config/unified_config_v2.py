@@ -160,9 +160,16 @@ class BacktestConfig:
 class RiskManagementConfig:
     """风险管理配置"""
 
-    base_max_drawdown: float = 0.1
-    base_max_position_size: float = 0.3
-    base_daily_loss_limit: float = 0.05
+    # 说明（长期口径，避免“名不副实”与隐含默认值漂移）：
+    # - max_peak_drawdown: peak-to-current 最大回撤阈值（跨窗口/跨 episode 口径）
+    # - max_daily_drawdown: 日内最大回撤阈值（需要 day_start_portfolio_value）
+    # - max_daily_loss: 日内亏损阈值（权益口径，含浮盈浮亏）
+    # - max_position_size: 单票最大目标仓位权重（0~1）
+    max_peak_drawdown: float = 0.1
+    max_daily_drawdown: float = 0.05
+    max_daily_loss: float = 0.05
+    max_position_size: float = 0.3
+    max_consecutive_losses: int = 3
 
 
 @dataclass
@@ -527,16 +534,24 @@ class UnifiedConfigManagerV2:
             slippage=config_data.get("backtest", {}).get("slippage", 0.0002),
         )
 
+        # Risk management SSOT:
+        # - Prefer canonical keys.
+        # - Keep one-way legacy fallbacks for old config.json fields (removal window).
+        rm_raw = config_data.get("risk_management", {})
+        if not isinstance(rm_raw, dict):
+            rm_raw = {}
         risk_management = RiskManagementConfig(
-            base_max_drawdown=config_data.get("risk_management", {}).get("base_max_drawdown", 0.1),
-            base_max_position_size=config_data.get("risk_management", {}).get(
-                "base_max_position_size",
-                0.3,
+            max_peak_drawdown=float(
+                rm_raw.get("max_peak_drawdown", rm_raw.get("base_max_drawdown", 0.1))
             ),
-            base_daily_loss_limit=config_data.get("risk_management", {}).get(
-                "base_daily_loss_limit",
-                0.05,
+            max_daily_drawdown=float(rm_raw.get("max_daily_drawdown", 0.05)),
+            max_daily_loss=float(
+                rm_raw.get("max_daily_loss", rm_raw.get("base_daily_loss_limit", 0.05))
             ),
+            max_position_size=float(
+                rm_raw.get("max_position_size", rm_raw.get("base_max_position_size", 0.3))
+            ),
+            max_consecutive_losses=int(rm_raw.get("max_consecutive_losses", 3)),
         )
 
         # MoE config SSOT: main config.json -> key "moe"
@@ -714,9 +729,11 @@ class UnifiedConfigManagerV2:
                 "slippage": 0.0002,
             },
             "risk_management": {
-                "base_max_drawdown": 0.1,
-                "base_max_position_size": 0.3,
-                "base_daily_loss_limit": 0.05,
+                "max_peak_drawdown": 0.1,
+                "max_daily_drawdown": 0.05,
+                "max_daily_loss": 0.05,
+                "max_position_size": 0.3,
+                "max_consecutive_losses": 3,
             },
             "moe": {
                 "use_moe_v2": False,
@@ -919,9 +936,11 @@ class UnifiedConfigManagerV2:
                 "slippage": self._config.backtest.slippage,
             },
             "risk_management": {
-                "base_max_drawdown": self._config.risk_management.base_max_drawdown,
-                "base_max_position_size": self._config.risk_management.base_max_position_size,
-                "base_daily_loss_limit": self._config.risk_management.base_daily_loss_limit,
+                "max_peak_drawdown": self._config.risk_management.max_peak_drawdown,
+                "max_daily_drawdown": self._config.risk_management.max_daily_drawdown,
+                "max_daily_loss": self._config.risk_management.max_daily_loss,
+                "max_position_size": self._config.risk_management.max_position_size,
+                "max_consecutive_losses": self._config.risk_management.max_consecutive_losses,
             },
             "model_save_path": self._config.model_save_path,
             "data_cache_path": self._config.data_cache_path,

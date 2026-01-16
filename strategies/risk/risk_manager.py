@@ -489,58 +489,163 @@ class RiskManager:
         return "hold", current_price
 
     def get_hard_risk_limits(self, market_data: dict) -> dict:
-        """获取风控硬护栏限制"""
+        """获取风控硬护栏限制（facts + fail-fast）。
+
+        约束（用户决策：Option A / fail-fast）：
+        - 缺少关键输入时，返回 status=no_data，并把有效仓位限制压到 0.0（阻止新开仓）。
+        - 避免“像真的”限制结果掩盖数据/口径问题。
+
+        输入口径（market_data 最小契约）：
+        - current_portfolio_value: 当前权益/组合价值（float）
+        - peak_portfolio_value: 近期/全程 peak 权益（float，用于 peak-to-current 回撤）
+        - day_start_portfolio_value: 当日开盘/日切权益（float，用于日内回撤/日亏损）
+        - consecutive_losses: 连续亏损计数（int，可选）
+        """
         try:
-            current_drawdown = self._calculate_current_drawdown(market_data)
-            consecutive_losses = market_data.get("consecutive_losses", 0)
-            risk_score = self._calculate_risk_score(current_drawdown, consecutive_losses)
+            peak_drawdown, daily_drawdown, daily_loss, missing = self._calc_drawdown_bundle(
+                market_data
+            )
+            if missing:
+                return {
+                    "status": "no_data",
+                    "reasons": [f"missing:{k}" for k in missing],
+                    "max_position_size": 0.0,
+                    "effective_position_limit": 0.0,
+                    "risk_score": 1.0,
+                    "evidence": {
+                        "missing_keys": list(missing),
+                        "seen_keys": sorted([str(k) for k in (market_data or {}).keys()]),
+                    },
+                }
 
-            effective_limit = self.config.get("max_position_size", 0.2) * (1 - risk_score)
+            consecutive_losses = int(market_data.get("consecutive_losses", 0) or 0)
+            cfg_max_pos = float(self.config.get("max_position_size", 0.2) or 0.2)
+            cfg_peak_dd = float(self.config.get("max_peak_drawdown", 0.1) or 0.1)
+            cfg_daily_dd = float(self.config.get("max_daily_drawdown", 0.05) or 0.05)
+            cfg_daily_loss = float(self.config.get("max_daily_loss", 0.05) or 0.05)
+            cfg_consec = int(self.config.get("max_consecutive_losses", 3) or 3)
 
-            if current_drawdown >= self.config.get("max_daily_drawdown", 0.05):
-                self.logger.warning(f"触发最大日回撤熔断: {current_drawdown:.2%}")
+            reasons: list[str] = []
+            status = "ok"
+
+            # Hard blocks: if breached, forbid new exposure (effective_limit=0).
+            if peak_drawdown >= cfg_peak_dd:
+                status = "risk_blocked"
+                reasons.append(f"peak_drawdown_breached:{peak_drawdown:.6f}>={cfg_peak_dd:.6f}")
+            if daily_drawdown >= cfg_daily_dd:
+                status = "risk_blocked"
+                reasons.append(f"daily_drawdown_breached:{daily_drawdown:.6f}>={cfg_daily_dd:.6f}")
+            if daily_loss >= cfg_daily_loss:
+                status = "risk_blocked"
+                reasons.append(f"daily_loss_breached:{daily_loss:.6f}>={cfg_daily_loss:.6f}")
+
+            risk_score = self._calculate_risk_score(
+                peak_drawdown=peak_drawdown,
+                daily_drawdown=daily_drawdown,
+                daily_loss=daily_loss,
+                consecutive_losses=consecutive_losses,
+                max_peak_drawdown=cfg_peak_dd,
+                max_daily_drawdown=cfg_daily_dd,
+                max_daily_loss=cfg_daily_loss,
+                max_consecutive_losses=cfg_consec,
+            )
+
+            effective_limit = float(max(0.0, cfg_max_pos * (1.0 - risk_score)))
+
+            # Soft clamp on consecutive losses (still allow reductions even if other signals OK).
+            if consecutive_losses >= cfg_consec and status == "ok":
+                reasons.append(f"consecutive_losses_caution:{consecutive_losses}>={cfg_consec}")
                 effective_limit *= 0.5
 
-            if consecutive_losses >= self.config.get("max_consecutive_losses", 3):
-                self.logger.warning(f"触发连续亏损熔断: {consecutive_losses}次")
-                effective_limit *= 0.5
+            if status != "ok":
+                effective_limit = 0.0
 
             return {
-                "max_position_size": effective_limit,
-                "effective_position_limit": max(0.01, effective_limit),
-                "risk_score": risk_score,
+                "status": status,
+                "reasons": reasons,
+                "max_position_size": float(effective_limit),
+                "effective_position_limit": float(max(0.01, effective_limit)) if effective_limit > 0 else 0.0,
+                "risk_score": float(risk_score),
+                "evidence": {
+                    "peak_drawdown": float(peak_drawdown),
+                    "daily_drawdown": float(daily_drawdown),
+                    "daily_loss": float(daily_loss),
+                    "consecutive_losses": int(consecutive_losses),
+                    "thresholds": {
+                        "max_peak_drawdown": float(cfg_peak_dd),
+                        "max_daily_drawdown": float(cfg_daily_dd),
+                        "max_daily_loss": float(cfg_daily_loss),
+                        "max_position_size": float(cfg_max_pos),
+                        "max_consecutive_losses": int(cfg_consec),
+                    },
+                },
             }
         except Exception as e:
             self.logger.error(f"计算风控限制失败: {e}")
             return {
-                "max_position_size": 0.05,
-                "effective_position_limit": 0.05,
-                "risk_score": 0.5,
+                "status": "error",
+                "reasons": [f"exception:{e!s}"],
+                "max_position_size": 0.0,
+                "effective_position_limit": 0.0,
+                "risk_score": 1.0,
             }
 
-    def _calculate_current_drawdown(self, market_data: dict) -> float:
-        """计算当前回撤"""
+    def _to_float_or_none(self, value: Any) -> float | None:
         try:
-            peak_value = market_data.get("peak_portfolio_value", 0)
-            current_value = market_data.get("current_portfolio_value", 0)
-            if peak_value <= 0:
-                return 0.0
-            return (peak_value - current_value) / peak_value
+            v = float(value)  # type: ignore[arg-type]
+            return v if v > 0.0 else None
         except Exception:
-            return 0.0
+            return None
 
-    def _calculate_risk_score(self, drawdown: float, consecutive_losses: int) -> float:
-        """计算风险评分"""
+    def _calc_drawdown_bundle(self, market_data: dict) -> tuple[float, float, float, list[str]]:
+        """Return (peak_dd, daily_dd, daily_loss, missing_keys)."""
+        md = market_data or {}
+        cur = self._to_float_or_none(md.get("current_portfolio_value"))
+        peak = self._to_float_or_none(md.get("peak_portfolio_value"))
+        day0 = self._to_float_or_none(md.get("day_start_portfolio_value"))
+
+        missing: list[str] = []
+        if cur is None:
+            missing.append("current_portfolio_value")
+        if peak is None:
+            missing.append("peak_portfolio_value")
+        if day0 is None:
+            missing.append("day_start_portfolio_value")
+        if missing:
+            return 0.0, 0.0, 0.0, missing
+
+        peak_dd = float((peak - cur) / peak) if peak and cur else 0.0
+        daily_dd = float((day0 - cur) / day0) if day0 and cur else 0.0
+        daily_loss = float(max(0.0, daily_dd))
+        return float(max(0.0, peak_dd)), float(max(0.0, daily_dd)), float(daily_loss), []
+
+    def _calculate_risk_score(
+        self,
+        *,
+        peak_drawdown: float,
+        daily_drawdown: float,
+        daily_loss: float,
+        consecutive_losses: int,
+        max_peak_drawdown: float,
+        max_daily_drawdown: float,
+        max_daily_loss: float,
+        max_consecutive_losses: int,
+    ) -> float:
+        """计算风险评分（0~1）。"""
         try:
-            drawdown_weight = 0.6
-            loss_weight = 0.4
+            # Keep it simple + deterministic: combine the most relevant ratios.
+            dd_peak_score = min(1.0, peak_drawdown / max(1e-9, float(max_peak_drawdown)))
+            dd_daily_score = min(1.0, daily_drawdown / max(1e-9, float(max_daily_drawdown)))
+            loss_score = min(1.0, daily_loss / max(1e-9, float(max_daily_loss)))
+            consec_score = min(
+                1.0, float(consecutive_losses) / max(1, int(max_consecutive_losses))
+            )
 
-            drawdown_score = min(1, drawdown / self.config.get("max_daily_drawdown", 0.05))
-            loss_score = min(1, consecutive_losses / self.config.get("max_consecutive_losses", 3))
-
-            return drawdown_weight * drawdown_score + loss_weight * loss_score
+            # Weighting: prioritize drawdowns, then daily loss, then streak.
+            score = 0.45 * max(dd_peak_score, dd_daily_score) + 0.35 * loss_score + 0.20 * consec_score
+            return float(max(0.0, min(1.0, score)))
         except Exception:
-            return 0.5
+            return 1.0
 
     @exception_handler(
         "set_expected_return",

@@ -131,12 +131,16 @@ class TestUnifiedConfigManagerV2Contract:
         """Test risk management configuration contract"""
         config = get_risk_management_config()
         assert isinstance(config, RiskManagementConfig)
-        assert hasattr(config, "base_max_drawdown")
-        assert hasattr(config, "base_max_position_size")
-        assert hasattr(config, "base_daily_loss_limit")
-        assert isinstance(config.base_max_drawdown, float)
-        assert isinstance(config.base_max_position_size, float)
-        assert isinstance(config.base_daily_loss_limit, float)
+        assert hasattr(config, "max_peak_drawdown")
+        assert hasattr(config, "max_daily_drawdown")
+        assert hasattr(config, "max_daily_loss")
+        assert hasattr(config, "max_position_size")
+        assert hasattr(config, "max_consecutive_losses")
+        assert isinstance(config.max_peak_drawdown, float)
+        assert isinstance(config.max_daily_drawdown, float)
+        assert isinstance(config.max_daily_loss, float)
+        assert isinstance(config.max_position_size, float)
+        assert isinstance(config.max_consecutive_losses, int)
 
     def test_config_value_access(self):
         """Test configuration access via path"""
