@@ -2352,19 +2352,29 @@ def generate_trading_plan_for_date(
             plan_diagnostics["fail_fast"] = True
 
             if not signals:
-                reason = "no_trader_signals (tp_v2_team_pipeline)"
+                # Prefer a precise, stable reason code from diagnostics when we fail-fast
+                # (C1): avoid emitting tradable-looking outputs without evidence.
+                base_reason = "no_trader_signals"
                 try:
                     if not symbols_for_orders and not str(snapshot_path or ""):
-                        reason = "no_candidates (tp_v2_team_pipeline)"
-                    if isinstance(plan_diagnostics, dict) and str(plan_diagnostics.get("fallback_reason") or "") == "no_positive_scores":
-                        reason = "no_positive_scores (tp_v2_team_pipeline)"
+                        base_reason = "no_candidates"
+
+                    diag_reason: str | None = None
+                    if isinstance(plan_diagnostics, dict):
+                        trader_diag = plan_diagnostics.get("trader")
+                        if isinstance(trader_diag, dict):
+                            diag_reason = str(trader_diag.get("reason") or "") or None
+                        if diag_reason is None:
+                            diag_reason = str(plan_diagnostics.get("reason") or "") or None
+                    if diag_reason:
+                        base_reason = diag_reason
                 except Exception:
                     pass
                 trading_plan = {
                     "orders": [],
                     "total_value": float(cfg.total_value_default),
                     "status": "no_signals",
-                    "reason": reason,
+                    "reason": f"{base_reason} (tp_v2_team_pipeline)",
                 }
                 exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
