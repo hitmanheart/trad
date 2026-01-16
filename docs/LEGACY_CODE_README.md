@@ -12,13 +12,7 @@
 
 ## Active Shims（移除窗口清单）
 
-- `zinfra/config/unified_config_manager_v2.py`
-  - 当前状态：thin shim，仅委托到 `config.unified_config_v2`（SSOT）
-  - 移除窗口：Batch-41 起保留；外部引用清零后删除（最终目标等同“直接清零删除”）
-  - 验证命令（容器内）：
-    - `python tools/checks/no_pyc_syntax_gate.py`
-    - `ruff check --select E,F,B,I,UP .`
-    - `mypy --strict .`
+- （当前为空）本仓库以“SSOT 收敛 + 删除迁移入口”为准则；thin shim 在完成引用清零后应直接删除。
 
 ## 已完成里程碑（清零删除 / SSOT 收敛）
 
@@ -29,6 +23,9 @@
   - 删除 `zservices/orchestration/events`，统一入口到 `zservices.events`：`3472eeac1`
   - 删除 `zservices/orchestration/bootstrap`，统一入口到 `zservices.bootstrap`：`5f0c8d316`
   - 删除 `zservices/orchestration/commands`，统一入口到 `zservices.commands`：`5a08cfdab`
+  - 删除 `zservices/orchestration` 包本体（残留 facade/session_manager）：`617f39cb4`
+- 清零迁移期 thin shim：
+  - 删除 `zinfra/config/unified_config_manager_v2.py`（SSOT 已收敛到 `config.unified_config_v2`）
 
 
 ## 快速命令（容器内执行）
