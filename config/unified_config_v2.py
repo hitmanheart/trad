@@ -219,7 +219,9 @@ class UnifiedConfig:
     training: TrainingConfig = field(default_factory=TrainingConfig)
     backtest: BacktestConfig = field(default_factory=BacktestConfig)
     risk_management: RiskManagementConfig = field(default_factory=RiskManagementConfig)
-    moe: MoEConfig = field(default_factory=MoEConfig)
+    # Long-term SSOT: MoE config (including role_configs) lives in main
+    # `config.json` under key `moe`. Use EnhancedMoEConfig as the typed surface.
+    moe: EnhancedMoEConfig = field(default_factory=EnhancedMoEConfig)
 
     # 路径配置
     model_save_path: str = "models"
@@ -541,6 +543,48 @@ class UnifiedConfigManagerV2:
             ),
         )
 
+        # MoE config SSOT: main config.json -> key "moe"
+        moe_raw = config_data.get("moe", {})
+        if not isinstance(moe_raw, dict):
+            moe_raw = {}
+        moe_defaults = EnhancedMoEConfig()
+        role_cfgs = moe_raw.get("role_configs", {})
+        if not isinstance(role_cfgs, dict):
+            role_cfgs = {}
+        gating_params = moe_raw.get("gating_network_params", moe_defaults.gating_network_params)
+        if not isinstance(gating_params, dict):
+            gating_params = moe_defaults.gating_network_params
+        expert_weights = moe_raw.get("expert_weights", moe_defaults.expert_weights)
+        if not isinstance(expert_weights, dict):
+            expert_weights = moe_defaults.expert_weights
+
+        moe = EnhancedMoEConfig(
+            use_moe_v2=bool(moe_raw.get("use_moe_v2", moe_defaults.use_moe_v2)),
+            moe_rollout_percentage=int(moe_raw.get("moe_rollout_percentage", moe_defaults.moe_rollout_percentage)),
+            gating_network_params=copy.deepcopy(gating_params),
+            expert_weights=copy.deepcopy(expert_weights),
+            feature_cache_enabled=bool(moe_raw.get("feature_cache_enabled", moe_defaults.feature_cache_enabled)),
+            model_update_interval=int(moe_raw.get("model_update_interval", moe_defaults.model_update_interval)),
+            trace_audit_enabled=bool(moe_raw.get("trace_audit_enabled", moe_defaults.trace_audit_enabled)),
+            role_configs=copy.deepcopy(role_cfgs),
+            enable_config_hot_reload=bool(
+                moe_raw.get("enable_config_hot_reload", moe_defaults.enable_config_hot_reload)
+            ),
+            config_update_interval=int(moe_raw.get("config_update_interval", moe_defaults.config_update_interval)),
+            feature_importance_update_frequency=str(
+                moe_raw.get(
+                    "feature_importance_update_frequency",
+                    moe_defaults.feature_importance_update_frequency,
+                )
+            ),
+            feature_importance_smoothing_factor=float(
+                moe_raw.get(
+                    "feature_importance_smoothing_factor",
+                    moe_defaults.feature_importance_smoothing_factor,
+                )
+            ),
+        )
+
         return UnifiedConfig(
             data_sources=data_sources,
             mongodb=mongodb,
@@ -550,6 +594,7 @@ class UnifiedConfigManagerV2:
             training=training,
             backtest=backtest,
             risk_management=risk_management,
+            moe=moe,
             model_save_path=config_data.get("model_save_path", "models"),
             data_cache_path=config_data.get("data_cache_path", "cache"),
             news_sources=config_data.get("news_sources", {}),
@@ -676,6 +721,25 @@ class UnifiedConfigManagerV2:
                 "base_max_drawdown": 0.1,
                 "base_max_position_size": 0.3,
                 "base_daily_loss_limit": 0.05,
+            },
+            "moe": {
+                "use_moe_v2": False,
+                "moe_rollout_percentage": 0,
+                "gating_network_params": {
+                    "hidden_layers": [64, 32],
+                    "dropout_rate": 0.2,
+                    "learning_rate": 0.001,
+                    "activation": "relu",
+                },
+                "expert_weights": {
+                    "stable": 0.33,
+                    "trend": 0.33,
+                    "opportunistic": 0.34,
+                },
+                "role_configs": {},
+                "feature_cache_enabled": True,
+                "model_update_interval": 24,
+                "trace_audit_enabled": True,
             },
             "fund_behavior": {"large_order_threshold": 0.005},
             "stock_pool_config_path": "config/stock_pool_config.json",
