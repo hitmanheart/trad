@@ -161,9 +161,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - 信号生成（Signals）
   - canonical：`zservices/trading/signal_generation_service.py`
-  - 允许的迁移 shim：`strategies/opponent_signal_generator.py`
-    - 仅允许：re-export / alias / 纯委托（不得新增业务规则、不得静默吞错）
-    - 移除窗口：必须记录在当前 active fix 文档（例如 `fix-gate.md`）并给出验证命令
+  - 历史迁移 shim：`strategies/opponent_signal_generator.py`（已清零删除：`8491e7fc9`）
   - 输出契约（最小稳定口径）：CSV/DF 至少包含 `symbol` 与 `position_size`（供治理与下游
     兼容使用），其余字段可扩展但不得破坏既有字段含义。
 
