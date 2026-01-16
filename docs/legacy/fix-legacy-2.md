@@ -652,3 +652,21 @@
   - Evidence: git grep -n "debug_import" -- "*.py" is empty
   - Evidence: git grep -n "debug_data_processor_import" -- "*.py" is empty
   - Verify: docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+
+## 清债批次（2026-01-16 Batch-29）
+
+- ✅ P3-ACC-1: 新增账户对账证据 SSOT（AccountReconciliationService）
+  - 提交：`7ef096e9e`
+  - 说明：对账报告仅用于“证据闭环/发现真实问题”，不参与交易计划生成（避免脑裂）。
+  - 验证（已跑）：
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+    - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/zservices/accounting/test_account_reconciliation_service.py"
+
+## 清债批次（2026-01-16 Batch-30）
+
+- ✅ P3-RISK-1: 风控配置去兼容别名（get_risk_config/base_*）+ RiskManager 使用 canonical SSOT
+  - 提交：`39d43fd0d`
+  - 变更点：删除 `config.get_risk_config()` 兼容入口；RiskManagementConfig 只解析 canonical `max_*`；避免长期携带 legacy alias。
+  - 验证（已跑）：
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+    - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/strategies/test_risk_manager_hard_limits.py tests/contracts/test_unified_config_v2_contract.py"

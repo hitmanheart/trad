@@ -398,8 +398,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 只允许读取本地 SSOT（最小：本地 OHLCV + 交易日历）；禁止触网取数。
       - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
       - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
-    - 调度入口（migration shim，保持导入面）：`zservices/ai/rl_training_scheduler.py`
-      - 仅允许：纯委托/别名/最小包装；不得在 shim 内新增业务规则/吞错。
+    - 调度入口（migration shim，保持导入面）：（已清零删除）
+      - 原 shim：`zservices/ai/rl_training_scheduler.py`（已清零删除：`03621023e`）
+      - 说明：如未来确需恢复旧导入面，只允许“纯委托/别名/最小包装”；不得在 shim 内新增业务规则/吞错。
     - 计划来源（唯一）：`config/training_schedule.json`
       - 训练计划必须明确频率（weekly/daily）与 day_of_week；禁止在代码中硬编码 Trader 集合。
       - 训练元数据（seed/采样上限/阶段 timesteps 等）允许通过 task.metadata 透传并写入 manifest（用于可复现）。
