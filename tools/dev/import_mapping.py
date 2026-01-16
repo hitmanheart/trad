@@ -46,7 +46,8 @@ ZSERVICES_MAPPINGS = {
     # 编排服务
     "from zservices.orchestration.bootstrap.": "from zservices.orchestration.bootstrap.",
     "from zservices.orchestration.commands.": "from zservices.orchestration.commands.",
-    "from zservices.orchestration.events": "from zservices.orchestration.events",
+    # 统一入口：events SSOT 收敛到 zservices.events；orchestration/events 已清零删除
+    "from zservices.orchestration.events": "from zservices.events",
     "from zservices.orchestration.facade.": "from zservices.orchestration.facade.",
     # 监控服务
     "from zservices.monitoring.": "from zservices.monitoring.",
