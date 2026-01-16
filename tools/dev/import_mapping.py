@@ -50,7 +50,8 @@ ZSERVICES_MAPPINGS = {
     "from zservices.orchestration.commands.": "from zservices.commands.",
     # 统一入口：events SSOT 收敛到 zservices.events；orchestration/events 已清零删除
     "from zservices.orchestration.events": "from zservices.events",
-    "from zservices.orchestration.facade.": "from zservices.orchestration.facade.",
+    # 统一入口：facade SSOT 收敛到 zservices.facade；orchestration/facade 已清零删除
+    "from zservices.orchestration.facade": "from zservices.facade",
     # 监控服务
     "from zservices.monitoring.": "from zservices.monitoring.",
     "from zservices.monitoring.performance.": "from zservices.monitoring.performance.",
