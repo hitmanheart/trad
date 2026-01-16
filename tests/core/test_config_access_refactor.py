@@ -327,18 +327,15 @@ class TestConfigAccessRefactorIntegration(unittest.TestCase):
 
     def test_real_config_manager_integration(self):
         """Test integration with real config manager"""
-        # This would test with actual config manager implementation
-        # For now, we'll use mocks to simulate the integration
+        # SSOT: config.unified_config_v2.config_manager
+        from config.unified_config_v2 import config_manager as unified_config_manager
 
-        with patch('zinfra.config.ConfigManager') as MockConfigManager:
-            mock_instance = MockConfigManager.return_value
-            mock_instance.get_config.return_value = {
-                "test_key": "test_value"
-            }
-
-            # Test that the mock integration works
-            config_manager = MockConfigManager()
-            result = config_manager.get_config()
+        with patch.object(
+            unified_config_manager,
+            "get_config",
+            return_value={"test_key": "test_value"},
+        ):
+            result = unified_config_manager.get_config()
             self.assertEqual(result["test_key"], "test_value")
 
     def test_config_access_with_file_backend(self):
