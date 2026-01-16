@@ -20,25 +20,13 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from config.unified_config_v2 import UnifiedConfigManagerV2
+from config.unified_config_v2 import config_manager as unified_config_manager
 from zcore.market_env.feature_engineering import FeatureConfig, UnifiedMarketFeatureEngineer
 from zinfra.base.audit import AuditLevel, AuditLogger, generate_trace_id
 
 # 初始化日志和审计
 logger = logging.getLogger(__name__)
 audit_logger = AuditLogger()
-
-
-def get_unified_config(key: str | None = None) -> dict[str, Any]:
-    """Compatibility shim for tests that patch config access."""
-    try:
-        manager = getattr(UnifiedConfigManagerV2, "get_instance", None)
-        config = manager().get_config() if callable(manager) else {}
-        if key is None:
-            return config or {}
-        return config.get(key, {})
-    except Exception:
-        return {}
 
 
 class GatingStrategy(Enum):
@@ -100,7 +88,7 @@ class GatingNetwork(nn.Module):
         temperature: float = 1.0,
         enable_attention: bool = True,
         enable_audit: bool = True,
-        config_manager: UnifiedConfigManagerV2 | None = None,
+        config_manager: Any | None = None,
         trace_id: str | None = None,
     ):
         """初始化门控网络
@@ -134,8 +122,8 @@ class GatingNetwork(nn.Module):
         self.enable_attention = enable_attention
         self.enable_audit = enable_audit
 
-        # 配置管理
-        self.config_manager = config_manager or UnifiedConfigManagerV2()
+        # 配置管理：优先使用 canonical facade（支持 get_config(key, default)）
+        self.config_manager = config_manager or unified_config_manager
         self.trace_id = trace_id or generate_trace_id()
 
         # 专家名称映射
@@ -210,7 +198,23 @@ class GatingNetwork(nn.Module):
         """加载MoE配置"""
         try:
             # 从配置管理器获取MoE配置
-            moe_config = self.config_manager.get_config("moe", {})
+            moe_config: dict[str, Any] = {}
+            cm = self.config_manager
+            if isinstance(cm, dict):
+                moe_config = cm.get("moe", {}) if isinstance(cm.get("moe", {}), dict) else {}
+            else:
+                get_cfg = getattr(cm, "get_config", None)
+                if callable(get_cfg):
+                    try:
+                        val = get_cfg("moe", {})
+                    except TypeError:
+                        val = get_cfg()
+                    moe_config = val if isinstance(val, dict) else {}
+                else:
+                    get_value = getattr(cm, "get_value", None)
+                    if callable(get_value):
+                        val = get_value("moe", {})
+                        moe_config = val if isinstance(val, dict) else {}
 
             if "gating_network" in moe_config:
                 gating_config = moe_config["gating_network"]
@@ -854,7 +858,7 @@ def create_gating_network(config: dict[str, Any] | None = None) -> GatingNetwork
 
     # 从配置管理器获取参数
     try:
-        config_manager = UnifiedConfigManagerV2()
+        config_manager = unified_config_manager
         moe_config = config_manager.get_config("moe", {})
 
         if "gating_network" in moe_config:

@@ -25,17 +25,6 @@ from zinfra.logging.log_config import get_logger
 logger = get_logger(__name__)
 
 
-def get_unified_config(key: str | None = None) -> dict[str, Any]:
-    """兼容旧测试/补丁：提供统一配置查询入口。"""
-    try:
-        config = get_moe_detailed_config() or {}
-        if key is None:
-            return config
-        return config.get(key, {})
-    except Exception:
-        return {}
-
-
 class FeatureType(Enum):
     """特征类型"""
 

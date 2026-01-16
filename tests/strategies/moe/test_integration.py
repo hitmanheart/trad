@@ -11,7 +11,7 @@ MoE系统集成测试
 """
 
 from datetime import datetime
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
@@ -99,21 +99,14 @@ class TestMoESystemIntegration:
             }
         }
 
-    @patch("strategies.moe.moe_coordinator.get_unified_config")
-    @patch("strategies.moe.gating_network.get_unified_config")
-    @patch("strategies.moe.feature_builder.get_unified_config")
-    def test_end_to_end_stock_selection(self, mock_fb_config, mock_gn_config, mock_coord_config):
+    def test_end_to_end_stock_selection(self):
         """测试端到端选股流程"""
         # 设置统一配置Mock
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
 
-        mock_coord_config.return_value = mock_config_manager
-        mock_gn_config.return_value = mock_config_manager
-        mock_fb_config.return_value = mock_config_manager
-
         # 创建MoE协调器
-        coordinator = create_moe_coordinator()
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
 
         # 执行选股
         result = coordinator.select_stocks(self.stock_codes, self.test_data)
@@ -220,24 +213,18 @@ class TestMoESystemIntegration:
 
     def test_configuration_management_integration(self):
         """测试配置管理集成"""
-        # 测试配置加载和传递
-        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-            mock_config_manager = Mock()
-            mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
-            mock_get_config.return_value = mock_config_manager
+        mock_config_manager = Mock()
+        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
 
-            # 创建协调器
-            coordinator = create_moe_coordinator()
+        # 创建协调器
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
 
-            # 验证配置传递到各组件
-            assert coordinator.config_manager == mock_config_manager
+        # 验证配置传递到各组件
+        assert coordinator.config_manager == mock_config_manager
 
-            # 验证配置参数生效
-            moe_config = mock_config_manager.get_config.return_value
-            assert (
-                coordinator.aggregation_strategy.value
-                == moe_config["selection"]["aggregation_strategy"]
-            )
+        # 验证配置参数生效
+        moe_config = mock_config_manager.get_config.return_value
+        assert coordinator.aggregation_strategy.value == moe_config["selection"]["aggregation_strategy"]
 
     def test_performance_and_scalability(self):
         """测试性能和可扩展性"""
@@ -263,11 +250,8 @@ class TestMoESystemIntegration:
         # 测试处理时间
         start_time = datetime.now()
 
-        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-            mock_get_config.return_value = mock_config_manager
-
-            coordinator = create_moe_coordinator()
-            result = coordinator.select_stocks(large_stock_list, large_test_data)
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+        result = coordinator.select_stocks(large_stock_list, large_test_data)
 
         processing_time = (datetime.now() - start_time).total_seconds()
 
@@ -281,52 +265,44 @@ class TestMoESystemIntegration:
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
 
-        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-            mock_get_config.return_value = mock_config_manager
+        # 测试数据缺失情况
+        incomplete_data = self.test_data.drop(["pe_ratio", "pb_ratio"], axis=1)
 
-            # 测试数据缺失情况
-            incomplete_data = self.test_data.drop(["pe_ratio", "pb_ratio"], axis=1)
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
 
-            coordinator = create_moe_coordinator()
-
-            # 应该能处理不完整数据而不崩溃
-            try:
-                result = coordinator.select_stocks(self.stock_codes[:3], incomplete_data)
-                # If successful, validate result
-                assert result is not None
-            except Exception as e:
-                # If fails, should be expected exception types
-                assert isinstance(e, (ValueError, KeyError, RuntimeError))
+        # 应该能处理不完整数据而不崩溃
+        try:
+            result = coordinator.select_stocks(self.stock_codes[:3], incomplete_data)
+            # If successful, validate result
+            assert result is not None
+        except Exception as e:
+            # If fails, should be expected exception types
+            assert isinstance(e, (ValueError, KeyError, RuntimeError))
 
     def test_memory_management(self):
         """测试内存管理"""
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
 
-        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-            mock_get_config.return_value = mock_config_manager
+        # 多次执行选股，测试内存泄漏
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
 
-            # 多次执行选股，测试内存泄漏
-            coordinator = create_moe_coordinator()
+        initial_memory = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
 
-            initial_memory = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
+        for _i in range(5):
+            result = coordinator.select_stocks(self.stock_codes, self.test_data)
+            assert result is not None
 
-            for _i in range(5):
-                result = coordinator.select_stocks(self.stock_codes, self.test_data)
-                assert result is not None
+            # 清理可能的缓存
+            if hasattr(coordinator, "feature_builder") and hasattr(coordinator.feature_builder, "cache"):
+                coordinator.feature_builder.cache.clear()
 
-                # 清理可能的缓存
-                if hasattr(coordinator, "feature_builder") and hasattr(
-                    coordinator.feature_builder, "cache"
-                ):
-                    coordinator.feature_builder.cache.clear()
+        final_memory = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
 
-            final_memory = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
-
-            # 内存使用不应显著增长
-            if torch.cuda.is_available():
-                memory_growth = final_memory - initial_memory
-                assert memory_growth < 100 * 1024 * 1024  # 不超过100MB增长
+        # 内存使用不应显著增长
+        if torch.cuda.is_available():
+            memory_growth = final_memory - initial_memory
+            assert memory_growth < 100 * 1024 * 1024  # 不超过100MB增长
 
     def test_concurrent_processing(self):
         """测试并发处理"""
@@ -341,15 +317,12 @@ class TestMoESystemIntegration:
 
         def worker_function(worker_id):
             try:
-                with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-                    mock_get_config.return_value = mock_config_manager
-
-                    coordinator = create_moe_coordinator()
-                    result = coordinator.select_stocks(
-                        self.stock_codes[:3],
-                        self.test_data[self.test_data["stock_code"].isin(self.stock_codes[:3])],
-                    )
-                    results_queue.put((worker_id, result))
+                coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+                result = coordinator.select_stocks(
+                    self.stock_codes[:3],
+                    self.test_data[self.test_data["stock_code"].isin(self.stock_codes[:3])],
+                )
+                results_queue.put((worker_id, result))
             except Exception as e:
                 errors_queue.put((worker_id, e))
 
@@ -381,41 +354,35 @@ class TestMoESystemIntegration:
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
 
-        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-            mock_get_config.return_value = mock_config_manager
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
 
-            coordinator = create_moe_coordinator()
+        # 测试相同输入的一致性输出
+        result1 = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
+        result2 = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
 
-            # 测试相同输入的一致性输出
-            result1 = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
-            result2 = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
-
-            # 由于随机性，结果可能不完全相同，但应在合理范围内
-            # 这里主要验证不会崩溃并返回有效结果
-            assert result1 is not None
-            assert result2 is not None
-            assert len(result1.selected_stocks) > 0
-            assert len(result2.selected_stocks) > 0
+        # 由于随机性，结果可能不完全相同，但应在合理范围内
+        # 这里主要验证不会崩溃并返回有效结果
+        assert result1 is not None
+        assert result2 is not None
+        assert len(result1.selected_stocks) > 0
+        assert len(result2.selected_stocks) > 0
 
     def test_audit_trail_integration(self):
         """测试审计追踪集成"""
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
 
-        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-            mock_get_config.return_value = mock_config_manager
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+        result = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
 
-            coordinator = create_moe_coordinator()
-            result = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
+        # 验证审计信息
+        assert result.trace_id is not None
+        assert len(result.trace_id) > 0
 
-            # 验证审计信息
-            assert result.trace_id is not None
-            assert len(result.trace_id) > 0
-
-            # 验证性能指标
-            assert hasattr(result, "performance_metrics")
-            if result.performance_metrics:
-                assert isinstance(result.performance_metrics, dict)
+        # 验证性能指标
+        assert hasattr(result, "performance_metrics")
+        if result.performance_metrics:
+            assert isinstance(result.performance_metrics, dict)
 
     def test_backward_compatibility(self):
         """测试向后兼容性"""
@@ -488,38 +455,35 @@ class TestMoESystemBenchmark:
             "selection": {"aggregation_strategy": "weighted_average", "max_selections": 10},
         }
 
-        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-            mock_get_config.return_value = mock_config_manager
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
 
-            coordinator = create_moe_coordinator()
+        # 测试不同规模的处理时间
+        test_sizes = [10, 25, 50, 100]
+        processing_times = []
 
-            # 测试不同规模的处理时间
-            test_sizes = [10, 25, 50, 100]
-            processing_times = []
+        for size in test_sizes:
+            test_stocks = self.benchmark_stocks[:size]
+            test_data = self.benchmark_data[self.benchmark_data["stock_code"].isin(test_stocks)]
 
-            for size in test_sizes:
-                test_stocks = self.benchmark_stocks[:size]
-                test_data = self.benchmark_data[self.benchmark_data["stock_code"].isin(test_stocks)]
+            start_time = datetime.now()
+            result = coordinator.select_stocks(test_stocks, test_data)
+            end_time = datetime.now()
 
-                start_time = datetime.now()
-                result = coordinator.select_stocks(test_stocks, test_data)
-                end_time = datetime.now()
+            processing_time = (end_time - start_time).total_seconds()
+            processing_times.append(processing_time)
 
-                processing_time = (end_time - start_time).total_seconds()
-                processing_times.append(processing_time)
+            # 验证结果有效
+            assert result is not None
+            assert len(result.selected_stocks) > 0
 
-                # 验证结果有效
-                assert result is not None
-                assert len(result.selected_stocks) > 0
+            print(f"处理{size}只股票耗时: {processing_time:.2f}秒")
 
-                print(f"处理{size}只股票耗时: {processing_time:.2f}秒")
+        # 验证性能扩展性（处理时间应该大致线性增长）
+        assert all(t > 0 for t in processing_times)
 
-            # 验证性能扩展性（处理时间应该大致线性增长）
-            assert all(t > 0 for t in processing_times)
-
-            # 计算每只股票的平均处理时间
-            avg_time_per_stock = [t / s for t, s in zip(processing_times, test_sizes, strict=False)]
-            print(f"每只股票平均处理时间: {avg_time_per_stock}")
+        # 计算每只股票的平均处理时间
+        avg_time_per_stock = [t / s for t, s in zip(processing_times, test_sizes, strict=False)]
+        print(f"每只股票平均处理时间: {avg_time_per_stock}")
 
     def test_memory_usage_benchmark(self):
         """测试内存使用基准"""
@@ -538,28 +502,23 @@ class TestMoESystemBenchmark:
             "selection": {"max_selections": 10},
         }
 
-        with patch("strategies.moe.moe_coordinator.get_unified_config") as mock_get_config:
-            mock_get_config.return_value = mock_config_manager
+        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
 
-            coordinator = create_moe_coordinator()
+        # 执行多次选股操作
+        for i in range(10):
+            test_stocks = self.benchmark_stocks[:20]
+            test_data = self.benchmark_data[self.benchmark_data["stock_code"].isin(test_stocks)]
 
-            # 执行多次选股操作
-            for i in range(10):
-                test_stocks = self.benchmark_stocks[:20]
-                test_data = self.benchmark_data[self.benchmark_data["stock_code"].isin(test_stocks)]
+            result = coordinator.select_stocks(test_stocks, test_data)
+            assert result is not None
 
-                result = coordinator.select_stocks(test_stocks, test_data)
-                assert result is not None
+            current_memory = process.memory_info().rss / 1024 / 1024
+            memory_growth = current_memory - initial_memory
 
-                current_memory = process.memory_info().rss / 1024 / 1024
-                memory_growth = current_memory - initial_memory
+            print(f"第{i + 1}次执行后内存使用: {current_memory:.1f}MB (增长: {memory_growth:.1f}MB)")
 
-                print(
-                    f"第{i + 1}次执行后内存使用: {current_memory:.1f}MB (增长: {memory_growth:.1f}MB)"
-                )
-
-                # 内存增长不应过大
-                assert memory_growth < 500  # 不超过500MB
+            # 内存增长不应过大
+            assert memory_growth < 500  # 不超过500MB
 
     def test_intelligent_mode_selection(self):
         """测试智能模式选择"""
