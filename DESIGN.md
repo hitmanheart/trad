@@ -165,10 +165,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 输出契约（最小稳定口径）：CSV/DF 至少包含 `symbol` 与 `position_size`（供治理与下游
     兼容使用），其余字段可扩展但不得破坏既有字段含义。
 
-  - 交易计划生成（Trading Plan）
-    - canonical：`zservices/trading/trading_plan_generation_service.py`
-    - 允许的迁移 shim：`scripts/ai/generate_trading_plan_from_trader.py`
-    - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）
+- 交易计划生成（Trading Plan）
+  - canonical：`zservices/trading/trading_plan_generation_service.py`
+  - 历史迁移 shim：`scripts/ai/generate_trading_plan_from_trader.py`（已清零删除：`6ee0ae6e1`）
+  - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）
   - 输出契约（最小稳定口径）：在 `output_dir` 内生成 `trading_plan_{trader_type}.json`
     或 `trading_plan_default.json`，并保证 `trading_plan.status` 取值受控（例如 `ok` /
     `no_signals` / `risk_blocked` / `error`）。
