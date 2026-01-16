@@ -393,12 +393,8 @@ class UnifiedConfigManagerV2:
             if strategy_configs:
                 config_data.setdefault("strategies", {})["configs"] = strategy_configs
 
-        # 合并MoE配置
-        moe_config_path = config_dir / "strategies" / "moe_config.json"
-        if moe_config_path.exists():
-            moe_data = self._load_json_config(moe_config_path)
-            if moe_data:
-                config_data["moe_detailed"] = moe_data
+        # NOTE (legacy cleanup): `config/strategies/moe_config.json` has been removed.
+        # MoE detailed config SSOT is now `config/config.json` -> key `moe_detailed`.
 
     def _apply_env_overrides(self, config_data: dict[str, Any]) -> None:
         """应用环境变量覆盖"""
