@@ -20,6 +20,16 @@
     - `ruff check --select E,F,B,I,UP .`
     - `mypy --strict .`
 
+## 已完成里程碑（清零删除 / SSOT 收敛）
+
+- 佣金口径 SSOT：
+  - 用户明确口径：万分之 1.2 = `0.00012`（注意不是 `0.0012`）
+  - 纠错提交：`41c1d2eb2`（同步更新 config / contract / fee model / 测试）
+- 同名/双入口清零（避免脑裂开发）：
+  - 删除 `zservices/orchestration/events`，统一入口到 `zservices.events`：`3472eeac1`
+  - 删除 `zservices/orchestration/bootstrap`，统一入口到 `zservices.bootstrap`：`5f0c8d316`
+  - 删除 `zservices/orchestration/commands`，统一入口到 `zservices.commands`：`5a08cfdab`
+
 
 ## 快速命令（容器内执行）
 
