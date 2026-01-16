@@ -1,14 +1,20 @@
 # fix-legacy-2.md
 
 - 生成日期：2026-01-14
-- 归档日期：2026-01-15
+- 归档日期：2026-01-15（本文持续补充“清债过程记录”，并不代表已完全收口）
 - 归档位置：docs/legacy/fix-legacy-2.md
-- 最终收口提交：4a4ca4d69（Batch-25）、1641c7761（Batch-26）
-- 说明：本文保留历史过程；若与当前代码冲突，以以上提交与 git log 为准。
+- 阶段性收口提交（as-of 2026-01-16）：8da95716f（风控 SSOT 收敛 + RiskManager 口径修复与 fail-fast）、00ff242f3（清理废弃脚本）、a4aa3ffd1（MoE 配置口径收敛）
+- 说明：本文保留历史过程；若与当前代码冲突，以 git log（最新提交）为准。
 - 目标：通过关键字扫描（兼容/旧/legacy/adapter/薄层/向后）定位迁移痕迹，
   - 前提：不影响业务能力（语义正确优先）。
   - 方向：统一设计 + 单一入口（SSOT/canonical）+ 最终零 legacy。
   - 方法：证据闭环（任务/线上/脚本/测试）达成后再删除。
+
+- 最新决策（as-of 2026-01-16）
+  - 时区 SSOT：`Asia/Shanghai`（用于 day_start 边界，以及 `max_daily_drawdown` / `daily_loss` 的日内口径）
+  - 账户状态来源：UI 仅输入初始资金 + 出入金 + 手工录入成交回执；仓位/可用现金/权益由成交回执回放自动计算（避免手填仓位导致脑裂）
+  - 仲裁迁移：`DoubleLayerArbitrator`（legacy）已删除；仲裁/融合角色以 `TeamDecisionCoordinator`（canonical team pipeline）为准
+
 
 ## 结论小结
 

@@ -1,8 +1,14 @@
 # 技术实现与操作指南
 
-> **📖 文档定位**: 本文档(README2.md)专注于技术实现细节、操作指南和开发规范；项目整体架构和规划请参考 [README.md](./README.md)
-> **⚠️ 重要**: 本文档包含部分历史设计/旧实现描述，可能与当前代码不一致；请以 `DESIGN.md`、`fix-liucheng.md` 与 `README.md` 的"实现状态（更新）"为准。
-> 如发现文档与代码冲突：以代码事实为准，并把差异记录到 `fix-liucheng.md`。
+> **📖 文档定位**: 本文档(README2.md)专注于技术实现细节、操作指南和开发规范；项目整体架构与“赚钱闭环”主线请以 [README.md](./README.md) 与 `DESIGN.md` 为准。
+> **⚠️ 重要**: 本文档包含部分历史设计/旧实现描述，可能与当前代码不一致；请以 `DESIGN.md` 与 `my/fix-wanshan.md`（当前阶段总入口）为准；需要追溯历史再参考 `my/fix-liucheng.md`。
+> 如发现文档与代码冲突：以代码事实为准，并把差异记录到 `my/fix-wanshan.md`（或对应阶段文档）。
+
+## 口径更新（as-of 2026-01-16）
+- **中央仲裁器**：legacy `DoubleLayerArbitrator` 已删除；请以 canonical team pipeline 为准：
+  - `zservices/trading/trading_plan_generation_service.py`（生产计划生成唯一入口）
+  - `TeamDecisionCoordinator`（团队仲裁/融合角色；“双层仲裁思想”仅作为可选思路复用，必须 contract-first + 测试保护）
+- **向后兼容（migration only）**：仅允许在明确的迁移窗口内提供“薄 façade / re-export”以维持旧导入面；不得引入新业务规则、不得静默吞错；验证通过后应尽快清零删除。
 
 ## 字段和枚举管理规范
 
@@ -43,7 +49,7 @@ share/types/
 
 2. **禁止重复定义**: 严禁在其他模块中重复定义枚举
 3. **强制约束**: 使用 import-linter 防止违规导入
-4. **向后兼容**: 过渡期保持旧导入路径可用
+4. **向后兼容（迁移窗口）**: 仅在迁移窗口内保持旧导入路径可用；清零删除是完成标准
 
 ### 开发规范
 
