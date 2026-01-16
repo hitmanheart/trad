@@ -5,7 +5,7 @@ import os
 from datetime import datetime
 from typing import Any
 
-from config import get_risk_config
+from config.unified_config_v2 import get_risk_management_config
 from share.exceptions import StrategyError as RiskException
 from strategies.risk.optimizer import RiskParameterOptimizer
 from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
@@ -23,7 +23,7 @@ class RiskManager:
         if config:
             self.config = config
         else:
-            self.config = get_risk_config()
+            self.config = get_risk_management_config().__dict__
 
         self.logger = logging.getLogger("risk_manager")
 

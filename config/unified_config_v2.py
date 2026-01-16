@@ -535,22 +535,16 @@ class UnifiedConfigManagerV2:
         )
 
         # Risk management SSOT:
-        # - Prefer canonical keys.
-        # - Keep one-way legacy fallbacks for old config.json fields (removal window).
+        # - Use canonical keys only (max_*). Any legacy alias fields should be removed
+        #   from config.json rather than carried forward as compatibility debt.
         rm_raw = config_data.get("risk_management", {})
         if not isinstance(rm_raw, dict):
             rm_raw = {}
         risk_management = RiskManagementConfig(
-            max_peak_drawdown=float(
-                rm_raw.get("max_peak_drawdown", rm_raw.get("base_max_drawdown", 0.1))
-            ),
+            max_peak_drawdown=float(rm_raw.get("max_peak_drawdown", 0.1)),
             max_daily_drawdown=float(rm_raw.get("max_daily_drawdown", 0.05)),
-            max_daily_loss=float(
-                rm_raw.get("max_daily_loss", rm_raw.get("base_daily_loss_limit", 0.05))
-            ),
-            max_position_size=float(
-                rm_raw.get("max_position_size", rm_raw.get("base_max_position_size", 0.3))
-            ),
+            max_daily_loss=float(rm_raw.get("max_daily_loss", 0.05)),
+            max_position_size=float(rm_raw.get("max_position_size", 0.3)),
             max_consecutive_losses=int(rm_raw.get("max_consecutive_losses", 3)),
         )
 

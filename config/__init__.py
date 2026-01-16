@@ -53,13 +53,6 @@ from .unified_config_v2 import (
 
 _logger = logging.getLogger(__name__)
 
-
-# 向后兼容函数
-def get_risk_config():
-    """向后兼容：获取风险管理配置"""
-    return get_risk_management_config().__dict__
-
-
 # 导出所有公共接口
 __all__ = [
     # 配置数据类
@@ -91,5 +84,4 @@ __all__ = [
     "get_tushare_config",
     "get_cache_config",
     "get_mongodb_config",
-    "get_risk_config",
 ]
