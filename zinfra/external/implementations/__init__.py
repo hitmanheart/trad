@@ -3,7 +3,7 @@
 This module provides external implementations for various services and components.
 
 Usage:
-    from zinfra.external.implementations.config import JsonConfigManager
+    from zinfra.external.implementations.config import YamlConfigManager
     # 注意：UnifiedDataAccessService和AuditServiceContainer已迁移到zinfra.di
     # ServiceFactory已迁移到zservices.governance
 """
@@ -11,12 +11,11 @@ Usage:
 from share.governance import ServiceGovernanceFactory
 from zinfra.di import AuditServiceContainer
 
-from .config import JsonConfigManager, YamlConfigManager
+from .config import YamlConfigManager
 from .data import CsvDataManager
 
 __all__ = [
     # Config implementations
-    "JsonConfigManager",
     "YamlConfigManager",
     # Data implementations
     "CsvDataManager",
