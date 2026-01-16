@@ -766,6 +766,7 @@ def _build_executable_orders_from_signals(
     portfolio: dict[str, Any],
     shares_by_symbol: dict[str, float],
     signals: dict[str, dict[str, Any]],
+    risk_hard_limits: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Build executable A-share orders (100-share lots) from replayable signals.
 
@@ -855,6 +856,29 @@ def _build_executable_orders_from_signals(
         except Exception:
             continue
 
+    per_name_cap: float | None = None
+    if isinstance(risk_hard_limits, dict):
+        # Evidence-only snapshot for debugging/offline compare.
+        try:
+            diag["risk_hard_limits"] = {
+                "status": str(risk_hard_limits.get("status") or ""),
+                "effective_position_limit": float(
+                    risk_hard_limits.get("effective_position_limit", 0.0) or 0.0
+                ),
+                "max_position_size": float(risk_hard_limits.get("max_position_size", 0.0) or 0.0),
+                "reasons": list(risk_hard_limits.get("reasons") or []),
+            }
+        except Exception:
+            diag["risk_hard_limits"] = {"status": "error", "reason": "non_jsonable"}
+
+        if str(risk_hard_limits.get("status") or "").lower() == "ok":
+            try:
+                per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
+            except Exception:
+                per_name_cap = None
+            if per_name_cap is not None and per_name_cap < 0.0:
+                per_name_cap = 0.0
+
     sig_objs: list[Signal] = []
     for sym, sig in (signals or {}).items():
         try:
@@ -864,7 +888,22 @@ def _build_executable_orders_from_signals(
         if w < 0.0:
             # A 股 long-only：不生成负权重订单。
             continue
-        sig_objs.append(Signal(symbol=str(sym), target_position=float(w), signal_source="tp_v2_team_pipeline"))
+        # Apply hard caps (risk + cfg) before converting to lot-based orders.
+        try:
+            w = min(float(w), float(cfg.max_position_size))
+        except Exception:
+            w = float(w)
+        if per_name_cap is not None:
+            w = min(float(w), float(per_name_cap))
+        if w <= 0.0:
+            continue
+        sig_objs.append(
+            Signal(
+                symbol=str(sym),
+                target_position=float(w),
+                signal_source="tp_v2_team_pipeline",
+            )
+        )
 
     if not sig_objs:
         diag["reason"] = "no_valid_signals"
@@ -2220,6 +2259,24 @@ def generate_trading_plan_for_date(
         account_config=account_config,
     )
 
+    # Risk hard limits (optional): only when upstream provides explicit risk_inputs
+    # derived from SSOT account snapshot (avoid faking risk inputs when missing).
+    risk_hard_limits: dict[str, Any] | None = None
+    if isinstance(account_config, dict):
+        ri = account_config.get("risk_inputs")
+        if isinstance(ri, dict) and ri:
+            try:
+                from strategies.risk.risk_manager import RiskManager
+
+                risk_hard_limits = RiskManager().get_hard_risk_limits(dict(ri))
+                portfolio_diag["risk_hard_limits"] = risk_hard_limits
+            except Exception as exc:
+                portfolio_diag["risk_hard_limits"] = {
+                    "status": "error",
+                    "reasons": [f"risk_manager_error:{exc}"],
+                }
+                risk_hard_limits = None
+
     # 生成计划的对象集合：若提供 trader_types，则逐一输出；否则输出 default。
     targets: list[str | None] = trader_types if trader_types else [None]
 
@@ -2292,27 +2349,42 @@ def generate_trading_plan_for_date(
                 }
                 exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                orders, exec_diag = _build_executable_orders_from_signals(
-                    as_of_date=str(as_of_date),
-                    cfg=cfg,
-                    portfolio=portfolio,
-                    shares_by_symbol=dict(shares_by_symbol),
-                    signals=dict(signals or {}),
-                )
-                if not orders:
+                if (
+                    isinstance(risk_hard_limits, dict)
+                    and str(risk_hard_limits.get("status") or "").lower() != "ok"
+                ):
+                    if isinstance(plan_diagnostics, dict):
+                        plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
                     trading_plan = {
                         "orders": [],
                         "total_value": float(cfg.total_value_default),
-                        "status": "no_signals",
-                        "reason": "no_executable_orders (tp_v2_team_pipeline)",
+                        "status": "risk_blocked",
+                        "reason": f"risk_hard_limits:{risk_hard_limits.get('status')}",
                     }
+                    exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
-                    trading_plan = {
-                        "orders": list(orders),
-                        "total_value": float(sum(float(o.get("value") or 0.0) for o in orders)),
-                        "status": "success",
-                        "source": "signal_converter",
-                    }
+                    orders, exec_diag = _build_executable_orders_from_signals(
+                        as_of_date=str(as_of_date),
+                        cfg=cfg,
+                        portfolio=portfolio,
+                        shares_by_symbol=dict(shares_by_symbol),
+                        signals=dict(signals or {}),
+                        risk_hard_limits=risk_hard_limits,
+                    )
+                    if not orders:
+                        trading_plan = {
+                            "orders": [],
+                            "total_value": float(cfg.total_value_default),
+                            "status": "no_signals",
+                            "reason": "no_executable_orders (tp_v2_team_pipeline)",
+                        }
+                    else:
+                        trading_plan = {
+                            "orders": list(orders),
+                            "total_value": float(sum(float(o.get("value") or 0.0) for o in orders)),
+                            "status": "success",
+                            "source": "signal_converter",
+                        }
         else:
             plan_diagnostics = None
             # Phase B3-2: per-trader evidence must be derivable from local SSOT snapshot paths.
@@ -2378,27 +2450,42 @@ def generate_trading_plan_for_date(
                 }
                 exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                orders, exec_diag = _build_executable_orders_from_signals(
-                    as_of_date=str(as_of_date),
-                    cfg=cfg,
-                    portfolio=portfolio,
-                    shares_by_symbol=dict(shares_by_symbol),
-                    signals=dict(signals or {}),
-                )
-                if not orders:
+                if (
+                    isinstance(risk_hard_limits, dict)
+                    and str(risk_hard_limits.get("status") or "").lower() != "ok"
+                ):
+                    if isinstance(plan_diagnostics, dict):
+                        plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
                     trading_plan = {
                         "orders": [],
                         "total_value": float(cfg.total_value_default),
-                        "status": "no_signals",
-                        "reason": "no_executable_orders (tp_v2_team_pipeline)",
+                        "status": "risk_blocked",
+                        "reason": f"risk_hard_limits:{risk_hard_limits.get('status')}",
                     }
+                    exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
-                    trading_plan = {
-                        "orders": list(orders),
-                        "total_value": float(sum(float(o.get("value") or 0.0) for o in orders)),
-                        "status": "success",
-                        "source": "signal_converter",
-                    }
+                    orders, exec_diag = _build_executable_orders_from_signals(
+                        as_of_date=str(as_of_date),
+                        cfg=cfg,
+                        portfolio=portfolio,
+                        shares_by_symbol=dict(shares_by_symbol),
+                        signals=dict(signals or {}),
+                        risk_hard_limits=risk_hard_limits,
+                    )
+                    if not orders:
+                        trading_plan = {
+                            "orders": [],
+                            "total_value": float(cfg.total_value_default),
+                            "status": "no_signals",
+                            "reason": "no_executable_orders (tp_v2_team_pipeline)",
+                        }
+                    else:
+                        trading_plan = {
+                            "orders": list(orders),
+                            "total_value": float(sum(float(o.get("value") or 0.0) for o in orders)),
+                            "status": "success",
+                            "source": "signal_converter",
+                        }
 
         # Evidence: portfolio snapshot used for planning (facts-only).
         if plan_diagnostics is None:
@@ -2616,27 +2703,40 @@ def generate_trading_plan_for_date(
                 }
                 gov_exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                gov_orders, gov_exec_diag = _build_executable_orders_from_signals(
-                    as_of_date=str(as_of_date),
-                    cfg=gov_cfg,
-                    portfolio=portfolio,
-                    shares_by_symbol=dict(shares_by_symbol),
-                    signals=dict(gov_signals or {}),
-                )
-                if not gov_orders:
+                if (
+                    isinstance(risk_hard_limits, dict)
+                    and str(risk_hard_limits.get("status") or "").lower() != "ok"
+                ):
                     gov_plan = {
                         "orders": [],
                         "total_value": float(cfg.total_value_default),
-                        "status": "no_signals",
-                        "reason": "no_executable_orders (tp_v2_team_pipeline:governed)",
+                        "status": "risk_blocked",
+                        "reason": f"risk_hard_limits:{risk_hard_limits.get('status')}",
                     }
+                    gov_exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
-                    gov_plan = {
-                        "orders": list(gov_orders),
-                        "total_value": float(sum(float(o.get("value") or 0.0) for o in gov_orders)),
-                        "status": "success",
-                        "source": "signal_converter",
-                    }
+                    gov_orders, gov_exec_diag = _build_executable_orders_from_signals(
+                        as_of_date=str(as_of_date),
+                        cfg=gov_cfg,
+                        portfolio=portfolio,
+                        shares_by_symbol=dict(shares_by_symbol),
+                        signals=dict(gov_signals or {}),
+                        risk_hard_limits=risk_hard_limits,
+                    )
+                    if not gov_orders:
+                        gov_plan = {
+                            "orders": [],
+                            "total_value": float(cfg.total_value_default),
+                            "status": "no_signals",
+                            "reason": "no_executable_orders (tp_v2_team_pipeline:governed)",
+                        }
+                    else:
+                        gov_plan = {
+                            "orders": list(gov_orders),
+                            "total_value": float(sum(float(o.get("value") or 0.0) for o in gov_orders)),
+                            "status": "success",
+                            "source": "signal_converter",
+                        }
 
             gov_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()]
             gov_plan_diagnostics: dict[str, Any] = dict(plan_diagnostics or {})

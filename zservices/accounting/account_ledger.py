@@ -1,0 +1,147 @@
+"""
+文件路径：zservices/accounting/account_ledger.py
+文件名：account_ledger.py
+主要功能/职责：账户事件账本（出入金/成交回执）SSOT：append-only JSONL。
+
+设计约束：
+- SSOT 在 runtime_data 下；允许人工录入成交回执，但禁止手填“仓位/现金/总资产”。
+- fail-fast：账本若损坏/字段缺失，应显式报错（由上层决定是否阻断计划生成）。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+
+AccountEventType = Literal["deposit", "withdraw", "fill"]
+
+
+@dataclass(frozen=True)
+class AccountLedgerPaths:
+    """SSOT paths for account ledger/snapshots."""
+
+    base_dir: Path
+
+    @staticmethod
+    def default() -> "AccountLedgerPaths":
+        return AccountLedgerPaths(base_dir=Path("runtime_data") / "accounting")
+
+    @property
+    def events_path(self) -> Path:
+        return self.base_dir / "account_events.jsonl"
+
+
+class AccountLedger:
+    def __init__(self, *, paths: AccountLedgerPaths | None = None) -> None:
+        self.paths = paths or AccountLedgerPaths.default()
+
+    def append_event(self, event: dict[str, Any]) -> None:
+        """Append one event as a JSON line (UTF-8, no BOM)."""
+        norm = self._normalize_event(event)
+        self.paths.base_dir.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(norm, ensure_ascii=False)
+        with self.paths.events_path.open("a", encoding="utf-8") as f:
+            f.write(line)
+            f.write("\n")
+
+    def load_events(self) -> list[dict[str, Any]]:
+        """Load all events (strict)."""
+        p = self.paths.events_path
+        if not p.exists():
+            return []
+        out: list[dict[str, Any]] = []
+        with p.open("r", encoding="utf-8") as f:
+            for idx, raw in enumerate(f, start=1):
+                s = raw.strip()
+                if not s:
+                    continue
+                try:
+                    obj = json.loads(s)
+                except Exception as exc:  # noqa: BLE001
+                    raise ValueError(f"invalid jsonl line: {p}:{idx}: {exc}") from exc
+                if not isinstance(obj, dict):
+                    raise ValueError(f"invalid event type: {p}:{idx}: expected dict")
+                out.append(self._normalize_event(obj))
+        return out
+
+    def _normalize_event(self, event: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(event, dict):
+            raise TypeError("event must be a dict")
+
+        event_id = str(event.get("event_id") or "").strip()
+        if not event_id:
+            raise ValueError("event_id is required")
+
+        event_time = str(event.get("event_time") or "").strip()
+        if not event_time:
+            raise ValueError("event_time is required (ISO8601)")
+        # Validate format early for fail-fast.
+        try:
+            datetime.fromisoformat(event_time.replace("Z", "+00:00"))
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"invalid event_time: {event_time}") from exc
+
+        typ = str(event.get("type") or "").strip()
+        if typ not in {"deposit", "withdraw", "fill"}:
+            raise ValueError(f"invalid type: {typ}")
+
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be a dict")
+
+        normalized: dict[str, Any] = {
+            "event_id": event_id,
+            "event_time": event_time,
+            "type": typ,
+            "payload": dict(payload),
+        }
+        if "timezone" in event and str(event.get("timezone") or "").strip():
+            normalized["timezone"] = str(event.get("timezone"))
+
+        if typ in {"deposit", "withdraw"}:
+            if "amount" not in payload:
+                raise ValueError("payload.amount is required for deposit/withdraw")
+            try:
+                normalized["payload"]["amount"] = float(payload.get("amount") or 0.0)
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError("payload.amount must be a number") from exc
+
+        if typ == "fill":
+            for k in ("symbol", "side", "quantity", "price"):
+                if k not in payload:
+                    raise ValueError(f"payload.{k} is required for fill")
+            sym = str(payload.get("symbol") or "").strip()
+            side = str(payload.get("side") or "").strip().lower()
+            if not sym:
+                raise ValueError("payload.symbol is required")
+            if side not in {"buy", "sell"}:
+                raise ValueError("payload.side must be buy/sell")
+            try:
+                qty = float(payload.get("quantity") or 0.0)
+                px = float(payload.get("price") or 0.0)
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError("payload.quantity/price must be numbers") from exc
+            if qty <= 0 or px <= 0:
+                raise ValueError("payload.quantity/price must be > 0")
+
+            normalized["payload"]["symbol"] = sym
+            normalized["payload"]["side"] = side
+            normalized["payload"]["quantity"] = float(qty)
+            normalized["payload"]["price"] = float(px)
+
+            # fees_total: strongly recommended. If missing, upper layer may choose
+            # to fail-fast (no snapshot) to avoid fake cash.
+            if "fees_total" in payload and payload.get("fees_total") is not None:
+                try:
+                    normalized["payload"]["fees_total"] = float(payload.get("fees_total") or 0.0)
+                except Exception as exc:  # noqa: BLE001
+                    raise ValueError("payload.fees_total must be a number") from exc
+
+        return normalized
+
+
+__all__ = ["AccountLedger", "AccountLedgerPaths", "AccountEventType"]

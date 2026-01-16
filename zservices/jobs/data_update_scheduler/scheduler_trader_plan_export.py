@@ -721,6 +721,35 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     exc_info=True,
                 )
 
+        # Account snapshot (SSOT) -> account_config (optional).
+        # If UI/operator did not provide account_config in task metadata, try to
+        # derive it from the local ledger (manual fill receipts + deposits/withdraws).
+        account_config = task.metadata.get("account_config")
+        if not isinstance(account_config, dict):
+            account_config = None
+        if account_config is None:
+            try:
+                from zservices.accounting.account_snapshot_service import (
+                    AccountSnapshotService,
+                )
+
+                svc = AccountSnapshotService()
+                account_config = svc.try_build_account_config(as_of_date=str(as_of_date))
+                if isinstance(account_config, dict):
+                    task.metadata["account_config"] = account_config
+                    logger.info(
+                        "[%s] 已从本地 SSOT 账户快照派生 account_config, source=%s",
+                        trace_id,
+                        str(account_config.get("source") or ""),
+                    )
+            except Exception as exc:  # pragma: no cover - best-effort
+                logger.warning(
+                    "[%s] 从本地 SSOT 派生 account_config 失败（将继续使用默认/空账户）: %s",
+                    trace_id,
+                    exc,
+                    exc_info=True,
+                )
+
         plan_files = _collect_plan_files(
             plan_dir=plan_dir,
             mode=str(mode),
@@ -730,7 +759,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             selected_symbols_by_trader=selected_symbols_by_trader,
             stock_selection_snapshot_paths=stock_selection_snapshot_paths,
             governance_by_trader=governance_by_trader,
-            account_config=task.metadata.get("account_config"),
+            account_config=account_config,
             prefer_governed_output=prefer_governed_output,
             generate_trading_plan_for_date=generate_trading_plan_for_date,
             trace_id=trace_id,
@@ -749,7 +778,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 selected_symbols_by_trader=selected_symbols_by_trader,
                 stock_selection_snapshot_paths=stock_selection_snapshot_paths,
                 governance_by_trader=governance_by_trader,
-                account_config=task.metadata.get("account_config"),
+                account_config=account_config,
                 prefer_governed_output=prefer_governed_output,
                 generate_trading_plan_for_date=generate_trading_plan_for_date,
                 trace_id=trace_id,
