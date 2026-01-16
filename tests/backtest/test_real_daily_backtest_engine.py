@@ -55,7 +55,7 @@ def test_real_daily_backtest_has_config_snapshot_and_t1_open_execution() -> None
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=symbol,
         initial_capital=100000.0,
-        commission=0.0012,
+        commission=0.00012,
         slippage=0.0002,
     )
     strat = _BuyAndHoldStrategy(symbol=symbol)
@@ -67,7 +67,7 @@ def test_real_daily_backtest_has_config_snapshot_and_t1_open_execution() -> None
 
     snap = out.get("config_snapshot")
     assert isinstance(snap, dict)
-    assert abs(float(snap.get("commission") or 0.0) - 0.0012) < 1e-12
+    assert abs(float(snap.get("commission") or 0.0) - 0.00012) < 1e-12
     assert abs(float(snap.get("slippage") or 0.0) - 0.0002) < 1e-12
 
     trades = out.get("trade_history")
@@ -98,7 +98,7 @@ def test_real_daily_backtest_updates_portfolio_positions_and_daily_returns() -> 
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=symbol,
         initial_capital=100000.0,
-        commission=0.0012,
+        commission=0.00012,
         slippage=0.0002,
     )
     strat = _BuyAndHoldStrategy(symbol=symbol)

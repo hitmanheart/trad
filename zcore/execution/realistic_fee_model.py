@@ -16,8 +16,8 @@ class RealisticFeeModel(IFeeModel):
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         cfg = config or {}
-        # 佣金率（canonical key: commission），默认万分之三
-        self.commission: float = float(cfg.get("commission", 0.0003))
+        # 佣金率（canonical key: commission），默认万分之 1.2
+        self.commission: float = float(cfg.get("commission", 0.00012))
         # 最低佣金, 默认 5 元
         self.min_commission: float = float(cfg.get("min_commission", 5.0))
         # 印花税率, 默认千分之一（仅卖出）

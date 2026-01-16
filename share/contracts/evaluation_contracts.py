@@ -58,9 +58,9 @@ class EvaluationConfig:
     # 回测配置
     # 说明：
     # - 本字段默认值仅作为“契约兜底”，长期 SSOT 在 config.backtest.{commission, slippage}。
-    # - 本仓库用户已明确佣金口径：万分之 1.2 = 0.0012（请勿再用旧默认值覆盖）。
+    # - 本仓库用户已明确佣金口径：万分之 1.2 = 0.00012（请勿再用旧默认值覆盖）。
     # - 滑点按 2bp 近似：0.0002（如需调整请改 config/config.json）。
-    commission: float = 0.0012
+    commission: float = 0.00012
     slippage: float = 0.0002
 
     # 策略配置

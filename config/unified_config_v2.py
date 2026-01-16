@@ -150,9 +150,9 @@ class BacktestConfig:
     max_workers: int = 4
     initial_capital: float = 100000.0
     # 成本口径（长期 SSOT）：
-    # - 佣金率由用户明确提供：万分之 1.2 = 0.0012
+    # - 佣金率由用户明确提供：万分之 1.2 = 0.00012
     # - 滑点保留历史默认值（2bp = 0.0002），如需调整可在 config/config.json 覆盖
-    commission: float = 0.0012
+    commission: float = 0.00012
     slippage: float = 0.0002
 
 
@@ -525,7 +525,7 @@ class UnifiedConfigManagerV2:
             default_duration=config_data.get("backtest", {}).get("default_duration", "3y"),
             max_workers=config_data.get("backtest", {}).get("max_workers", 4),
             initial_capital=config_data.get("backtest", {}).get("initial_capital", 100000.0),
-            commission=config_data.get("backtest", {}).get("commission", 0.0012),
+            commission=config_data.get("backtest", {}).get("commission", 0.00012),
             slippage=config_data.get("backtest", {}).get("slippage", 0.0002),
         )
 
@@ -669,7 +669,7 @@ class UnifiedConfigManagerV2:
                 "default_duration": "3y",
                 "max_workers": 4,
                 "initial_capital": 100000.0,
-                "commission": 0.0012,
+                "commission": 0.00012,
                 "slippage": 0.0002,
             },
             "risk_management": {
