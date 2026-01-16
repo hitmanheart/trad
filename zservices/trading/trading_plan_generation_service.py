@@ -1842,13 +1842,10 @@ def _build_team_signals_from_trader_models(
             per_trader_signals[str(tr)] = sigs
 
     if not per_trader_signals:
-        # Observable fallback: keep B1 runnable, but DO NOT silently switch.
-        fb_signals, fb_diag = _build_team_signals_from_stock_selection_snapshot(snapshot, cfg=cfg)
-        fb_diag = dict(fb_diag or {})
-        fb_diag["fallback_mode"] = "b1_scores"
-        fb_diag["fallback_reason"] = "no_trader_signals"
-        fb_diag["per_trader"] = per_trader_diag
-        return fb_signals, fb_diag
+        # C1 fail-fast: do NOT synthesize signals from candidate scores.
+        # If we cannot derive trader signals from local OHLCV + snapshot, the correct behavior is
+        # to output `no_signals` (or `error`) rather than produce plans that look tradable.
+        return {}, {"reason": "no_trader_signals", "per_trader": per_trader_diag, "fail_fast": True}
 
     trader_types = sorted(per_trader_signals.keys())
     weights_by_trader, weights_diag = _load_trader_weights_from_offline_eval(
@@ -2347,32 +2344,12 @@ def generate_trading_plan_for_date(
                     "reason": "missing_stock_selection_snapshot" if snapshot_path else "missing_stock_selection_snapshot_path"
                 }
 
-            # Observable fallback: if trader model path yields nothing AND we have candidate scores, use B1 score-derived signals.
-            if not signals and symbols_for_orders:
-                capped = _rank_and_cap_symbols_for_orders(
-                    symbols_for_orders,
-                    scores_by_symbol,
-                    max_orders=int(cfg.max_orders_per_trader),
-                )
-                signals = _build_signals_from_candidates(
-                    symbols_for_orders=capped,
-                    scores_by_symbol=scores_by_symbol,
-                    cfg=cfg,
-                )
-                if plan_diagnostics is None:
-                    plan_diagnostics = {}
-                plan_diagnostics["fallback_mode"] = "b1_scores"
-                plan_diagnostics["fallback_reason"] = (
-                    (trader_diag or {}).get("reason") if isinstance(trader_diag, dict) else "no_trader_signals"
-                )
-                if not signals:
-                    try:
-                        if capped and all(
-                            float(scores_by_symbol.get(sym, 0.0) or 0.0) <= 0.0 for sym in capped
-                        ):
-                            plan_diagnostics["fallback_reason"] = "no_positive_scores"
-                    except Exception:
-                        pass
+            # C1 fail-fast: do NOT synthesize signals from candidate scores.
+            # If we cannot derive trader signals from local SSOT (snapshot + local OHLCV),
+            # output `no_signals`/`error` and record diagnostics; avoid generating tradable-looking plans.
+            if plan_diagnostics is None:
+                plan_diagnostics = {}
+            plan_diagnostics["fail_fast"] = True
 
             if not signals:
                 reason = "no_trader_signals (tp_v2_team_pipeline)"
