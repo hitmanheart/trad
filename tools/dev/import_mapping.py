@@ -44,7 +44,8 @@ ZCORE_MAPPINGS = {
 # 应用服务层(zservices) 映射
 ZSERVICES_MAPPINGS = {
     # 编排服务
-    "from zservices.orchestration.bootstrap.": "from zservices.orchestration.bootstrap.",
+    # 统一入口：bootstrap SSOT 收敛到 zservices.bootstrap；orchestration/bootstrap 已清零删除
+    "from zservices.orchestration.bootstrap": "from zservices.bootstrap",
     "from zservices.orchestration.commands.": "from zservices.orchestration.commands.",
     # 统一入口：events SSOT 收敛到 zservices.events；orchestration/events 已清零删除
     "from zservices.orchestration.events": "from zservices.events",
