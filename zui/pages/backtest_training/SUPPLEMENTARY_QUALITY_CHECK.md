@@ -1,4 +1,4 @@
-# 补充质量检查报告 - 按 PROJECT_WORK_RULES.md 执行
+# 补充质量检查报告 - 按 Agents.md / DESIGN.md 执行
 
 **检查日期**: 2025-10-18
 **检查人**: AI Assistant (按新规范执行)
@@ -8,7 +8,11 @@
 
 ## 📋 执行的补充检查
 
-按照 `PROJECT_WORK_RULES.md` 的要求，对已完成的重构任务进行了以下补充检查：
+说明：
+- 本仓库已移除历史目录 `.claude/`（含 `PROJECT_WORK_RULES.md` 等旧规范文档）。
+- 当前执行规程以 `Agents.md`（工作流）与 `DESIGN.md`（最高约束）为准。
+
+按照 `Agents.md` 的要求，对已完成的重构任务进行了以下补充检查：
 
 ### 1. ✅ 编码规范检查
 
@@ -81,7 +85,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 
 #### 按规范要求：发现架构问题必须立即同步
 
-根据 `PROJECT_WORK_RULES.md` 规定：
+根据 `Agents.md` 规定：
 > "发现系统结构性问题时，必须以军师角色主动提出修复方案或重构建议"
 > "发现严重架构问题时，即使与当前任务无关，也必须立即同步"
 
@@ -255,7 +259,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 
 ## ⚠️ 立即决策点
 
-### 按 PROJECT_WORK_RULES.md 要求
+### 按 Agents.md 要求
 
 根据规范：
 > "发现严重架构问题时，即使与当前任务无关，也必须立即同步并提出解决方案"
@@ -331,10 +335,10 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 
 ## 📚 生成的文档清单
 
-### 新增规范文档
-1. ✅ `PROJECT_WORK_RULES.md` - 完整工作规范（100% 覆盖用户要求）
-2. ✅ `QUICK_START.md` - 快速启动指南
-3. ✅ `quality_check.py` - 自动化质量检查脚本
+### 新增规范文档（现行）
+1. ✅ `Agents.md` - 执行规程/工作流（反脑裂 + Checkpoint）
+2. ✅ `DESIGN.md` - 最高约束（单任务单层/薄 shim/证据闭环）
+3. ✅ `tools/checks/no_pyc_syntax_gate.py` - 提交前最低语法闸门（无产物）
 
 ### 重构相关文档
 4. ✅ `IO_ALIGNMENT_MATRIX.md` - I/O 对齐矩阵
