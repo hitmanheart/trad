@@ -693,29 +693,6 @@
     "trace_audit_enabled": true
   },
   "moe_detailed": {
-    "gating_network": {
-      "architecture": {
-        "hidden_layers": [
-          64,
-          32
-        ],
-        "dropout_rate": 0.2,
-        "activation": "relu",
-        "output_activation": "softmax"
-      },
-      "training": {
-        "learning_rate": 0.001,
-        "batch_size": 32,
-        "epochs": 100,
-        "early_stopping_patience": 10,
-        "validation_split": 0.2
-      },
-      "regularization": {
-        "l1_reg": 0.0001,
-        "l2_reg": 0.001,
-        "gradient_clipping": 1.0
-      }
-    },
     "expert_models": {
       "stable_expert": {
         "weight": 0.33,

@@ -216,7 +216,28 @@ class GatingNetwork(nn.Module):
                         val = get_value("moe", {})
                         moe_config = val if isinstance(val, dict) else {}
 
-            if "gating_network" in moe_config:
+            # Long-term SSOT: `config/config.json` -> key `moe.gating_network_params`.
+            gating_params = moe_config.get("gating_network_params")
+            if isinstance(gating_params, dict):
+                if hasattr(self, "hidden_dims"):
+                    hidden = gating_params.get("hidden_dims", gating_params.get("hidden_layers"))
+                    if isinstance(hidden, list) and all(isinstance(x, int) for x in hidden):
+                        self.hidden_dims = hidden or self.hidden_dims
+
+                dr = gating_params.get("dropout_rate")
+                if isinstance(dr, (int, float)):
+                    self.dropout_rate = float(dr)
+
+                # Optional: allow configuring strategy via the canonical dict (default stays softmax).
+                strategy_name = gating_params.get("gating_strategy")
+                if isinstance(strategy_name, str):
+                    try:
+                        self.gating_strategy = GatingStrategy(strategy_name)
+                    except ValueError:
+                        logger.warning(f"未知门控策略: {strategy_name}, 使用默认softmax")
+
+            # Legacy (migration): some tests / old configs still provide `moe.gating_network`.
+            elif "gating_network" in moe_config:
                 gating_config = moe_config["gating_network"]
 
                 # 更新网络参数
@@ -859,9 +880,46 @@ def create_gating_network(config: dict[str, Any] | None = None) -> GatingNetwork
     # 从配置管理器获取参数
     try:
         config_manager = unified_config_manager
-        moe_config = config_manager.get_config("moe", {})
+        moe_config: dict[str, Any] = {}
+        get_cfg = getattr(config_manager, "get_config", None)
+        if callable(get_cfg):
+            try:
+                val = get_cfg("moe", {})
+            except TypeError:
+                val = get_cfg()
+            moe_config = val if isinstance(val, dict) else {}
+        elif isinstance(config_manager, dict):
+            moe = config_manager.get("moe", {})
+            moe_config = moe if isinstance(moe, dict) else {}
 
-        if "gating_network" in moe_config:
+        # Preferred schema (SSOT): moe.gating_network_params (flat dict).
+        gating_params = moe_config.get("gating_network_params")
+        if isinstance(gating_params, dict):
+            hidden = gating_params.get("hidden_dims", gating_params.get("hidden_layers", [64, 32]))
+            if not (isinstance(hidden, list) and all(isinstance(x, int) for x in hidden)):
+                hidden = [64, 32]
+
+            strategy_name = gating_params.get("gating_strategy", "softmax")
+            if not isinstance(strategy_name, str):
+                strategy_name = "softmax"
+
+            merged_config = {
+                "input_dim": int(gating_params.get("input_dim", 32)),
+                "num_experts": int(gating_params.get("num_experts", 3)),
+                "hidden_dims": hidden,
+                "dropout_rate": float(gating_params.get("dropout_rate", 0.1)),
+                "gating_strategy": GatingStrategy(strategy_name),
+                "top_k": int(gating_params.get("top_k", 2)),
+                "sparse_threshold": float(gating_params.get("sparse_threshold", 0.1)),
+                "temperature": float(gating_params.get("temperature", 1.0)),
+                "enable_attention": bool(gating_params.get("enable_attention", True)),
+                "config_manager": config_manager,
+                **config,  # 用户配置优先
+            }
+            config = merged_config
+
+        # Legacy schema: moe.gating_network (nested architecture/training dict).
+        elif "gating_network" in moe_config:
             gating_config = moe_config["gating_network"]
 
             # 合并配置

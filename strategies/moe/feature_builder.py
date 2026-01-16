@@ -162,13 +162,46 @@ class FeatureBuilder:
             get_cfg = getattr(config_manager, "get_config", None)
             if callable(get_cfg):
                 try:
-                    manager_config = get_cfg("moe", {})  # 优先 moE 配置
+                    # SSOT: config/config.json -> moe_detailed.feature_engineering
+                    manager_config = get_cfg("moe_detailed.feature_engineering", {})
                 except TypeError:
                     manager_config = get_cfg()
                 if isinstance(manager_config, dict):
-                    config_from_manager = manager_config.get("feature_builder", manager_config)
+                    cache_enabled = manager_config.get("cache_enabled", True)
+                    ttl_hours = manager_config.get("cache_ttl_hours")
+                    if isinstance(ttl_hours, (int, float)):
+                        ttl_seconds = int(float(ttl_hours) * 3600)
+                        config_from_manager["cache_ttl"] = ttl_seconds if cache_enabled else 0
+                    elif cache_enabled is False:
+                        config_from_manager["cache_ttl"] = 0
 
-        self.config = config or config_from_manager or {}
+                    fg = manager_config.get("feature_groups")
+                    if isinstance(fg, dict):
+                        config_from_manager["feature_groups"] = fg
+                    norm = manager_config.get("normalization")
+                    if isinstance(norm, dict):
+                        config_from_manager["normalization"] = norm
+
+            elif isinstance(config_manager, dict):
+                moe_detailed = config_manager.get("moe_detailed", {})
+                fe = moe_detailed.get("feature_engineering", {}) if isinstance(moe_detailed, dict) else {}
+                if isinstance(fe, dict):
+                    cache_enabled = fe.get("cache_enabled", True)
+                    ttl_hours = fe.get("cache_ttl_hours")
+                    if isinstance(ttl_hours, (int, float)):
+                        ttl_seconds = int(float(ttl_hours) * 3600)
+                        config_from_manager["cache_ttl"] = ttl_seconds if cache_enabled else 0
+                    elif cache_enabled is False:
+                        config_from_manager["cache_ttl"] = 0
+
+                    fg = fe.get("feature_groups")
+                    if isinstance(fg, dict):
+                        config_from_manager["feature_groups"] = fg
+                    norm = fe.get("normalization")
+                    if isinstance(norm, dict):
+                        config_from_manager["normalization"] = norm
+
+        self.config = {**config_from_manager, **(config or {})}
 
         # 加载配置
         self._load_feature_config()
@@ -221,9 +254,27 @@ class FeatureBuilder:
             # 从统一配置加载
             detailed_config = get_moe_detailed_config()
 
-            if detailed_config and "feature_builder" in detailed_config:
+            fe = detailed_config.get("feature_engineering") if isinstance(detailed_config, dict) else None
+            if isinstance(fe, dict):
+                cache_enabled = fe.get("cache_enabled", True)
+                ttl_hours = fe.get("cache_ttl_hours")
+                if isinstance(ttl_hours, (int, float)):
+                    ttl_seconds = int(float(ttl_hours) * 3600)
+                    self.config["cache_ttl"] = ttl_seconds if cache_enabled else 0
+                elif cache_enabled is False:
+                    self.config["cache_ttl"] = 0
+
+                fg = fe.get("feature_groups")
+                if isinstance(fg, dict):
+                    self.config["feature_groups"] = fg
+                norm = fe.get("normalization")
+                if isinstance(norm, dict):
+                    self.config["normalization"] = norm
+
+            elif detailed_config and "feature_builder" in detailed_config:
                 feature_config = detailed_config["feature_builder"]
-                self.config.update(feature_config)
+                if isinstance(feature_config, dict):
+                    self.config.update(feature_config)
 
         except Exception as e:
             logger.warning(f"加载特征配置失败，使用默认配置: {e}")

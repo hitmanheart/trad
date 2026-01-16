@@ -626,3 +626,16 @@
   - 处理进度（本轮已对齐实施）：
     - ✅ summary/progress 不再出现 total_findings vs 0
     - ⚠️ 该 JSON 是扫描度量，不代表清零完成
+
+## 清债批次（2026-01-16 Batch-27）
+
+- ✅ P2-MOE-1（MoE 配置口径收敛 + 清零死配置）：gating_network/config drift 清理
+    - 目标：MoE 门控网络配置以 moe.gating_network_params 为唯一 SSOT；特征工程以 moe_detailed.feature_engineering 为 SSOT；删除已无消费方的 moe_detailed.gating_network。
+    - 实施：
+    - strategies/moe/gating_network.py：create/_load_config 改为优先读取 moe.gating_network_params，并保留 moe.gating_network 作为迁移期 legacy fallback（薄映射，无新业务规则）。
+    - strategies/moe/feature_builder.py：config_manager 读取点改为 moe_detailed.feature_engineering，并将 cache_ttl_hours 映射为 FeatureBuilder 的 cache_ttl（秒）；保持默认行为不变。
+    - config/config.json：删除 moe_detailed.gating_network（无引用死配置），避免双口径。
+    - 验证：
+    - docker compose exec -T app sh -lc cd /app && python tools/checks/no_pyc_syntax_gate.py
+    - docker compose exec -T app sh -lc cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_moe_enhancement_contracts.py tests/strategies/moe/test_gating_network.py
+  - 备注：此批次不改变交易决策语义；只修复写了配置但不生效/读错 key类漂移风险。
