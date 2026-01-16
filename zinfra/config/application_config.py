@@ -10,14 +10,12 @@ from typing import Any
 # 业务服务实现
 from zinfra.di.dependency_injection_container import Container
 
-# 配置管理实现
-from zinfra.external.implementations.config.json_config_manager import (
-    JsonConfigManager as ConfigManager,
-)
+# 配置 SSOT：统一以 config.unified_config_v2.config_manager 为唯一入口（可回写）。
+from config.unified_config_v2 import config_manager as unified_config_manager
 from share.interfaces.i_cache_manager import ICacheManager
 
-# 通过字符串引用接口，避免直接导入zcore.interfaces
-from zinfra.interfaces.i_config_manager import IConfigManager
+# 配置接口以 share/interfaces 为准，避免多份 IConfigManager 脑裂。
+from share.interfaces.i_config_manager import IConfigManager
 from zinfra.interfaces.i_data_manager import IDataManager
 
 # 数据层实现（延迟容错，避免循环依赖）
@@ -159,8 +157,13 @@ class AppConfig:
 
     def _register_config_manager(self, config: dict) -> None:
         """注册配置管理器"""
-        self._container.register_instance(IConfigManager, ConfigManager(), allow_override=True)
-        logger.debug("已注册配置管理器，支持覆盖注册")
+        _ = config  # SSOT 由 unified_config_manager 内部负责加载/环境变量覆盖。
+        self._container.register_instance(
+            IConfigManager,
+            unified_config_manager,
+            allow_override=True,
+        )
+        logger.debug("已注册配置管理器（SSOT: config.unified_config_v2.config_manager）")
 
     def _register_cache_managers(self, config: dict) -> None:
         """注册缓存管理器"""
