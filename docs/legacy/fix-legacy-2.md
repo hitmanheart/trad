@@ -1487,3 +1487,29 @@
     - `tests/trad_data/test_stock_pool_factory.py`
   - Verification (executed):
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+
+
+## 清债批次 (2026-01-17 Batch-79)
+
+- DONE P3-TEST-CLEAN-4: Replace NEWS placeholder tests with real smoke tests
+  - Findings:
+    - `tests/news/test_*.py` were pure placeholders (`assert True`) and did not validate any behavior or imports.
+    - `tests/news/test_analyzer_config.yaml` had no in-repo consumer.
+  - Actions:
+    - Delete placeholder NEWS tests and unused YAML fixture:
+      - `tests/news/test_akshare_news_loader.py`
+      - `tests/news/test_authoritative_news.py`
+      - `tests/news/test_baidu_economic_loader.py`
+      - `tests/news/test_data_sources.py`
+      - `tests/news/test_eastmoney_loader.py`
+      - `tests/news/test_feature_bus.py`
+      - `tests/news/test_news_policy_analyzer.py`
+      - `tests/news/test_news_system.py`
+      - `tests/news/test_signal_fuser.py`
+      - `tests/news/test_structured_news.py`
+      - `tests/news/test_analyzer_config.yaml`
+    - Add minimal smoke tests:
+      - `tests/news/test_news_smoke_imports.py`
+  - Verification (executed):
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/news/test_news_smoke_imports.py"`
