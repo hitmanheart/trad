@@ -1066,3 +1066,22 @@
   - 实施:
     - 删除：`zcore/domain/kernel/__init__.py`
     - 删除：`zcore/domain/kernel/exceptions.py`
+
+## 清债批次 (2026-01-17 Batch-57)
+
+- DONE P3-SSOT-5: Mapping 配置 SSOT 收敛到 config/（canonical = config/mapping/mapping_config.json）
+  - 目标:
+    - 消除“配置散落在代码默认 dict + JSON 两套来源”的漂移风险（长期高成本技术债）
+    - 收敛到单一落盘 SSOT：便于审计/回放/迁移；也便于后续清零 legacy/shim 分支
+    - fail-fast：缺配置不再静默回退生成“看起来可用”的假映射
+  - Anti-Split 调研（关键命中）:
+    - `zcore/mapping/config_manager.py`：唯一 MappingConfigManager，且被 unified_mapper / market_state_mapper 等消费
+    - `zcore/mapping/config/mapping_config.json`：历史配置文件（已迁移）
+  - 实施:
+    - 配置文件迁移：`zcore/mapping/config/mapping_config.json` → `config/mapping/mapping_config.json`
+    - 读取逻辑收敛：`zcore/mapping/config_manager.py`
+      - 默认读取 canonical：`<repo_root>/config/mapping/mapping_config.json`
+      - 迁移窗口保留 legacy fallback（仅当 canonical 缺失时）
+      - 移除代码内置大段默认 dict，改为要求 JSON 必含 `data_sources/tushare_special/market_state/thresholds`
+  - 验证:
+    - 语法闸门 + MappingConfigManager import/初始化 smoke（见本批次提交）

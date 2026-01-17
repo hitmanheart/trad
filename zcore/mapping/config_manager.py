@@ -21,24 +21,37 @@ class MappingConfigManager:
         """初始化配置管理器
 
         Args:
-            config_dir: 配置文件目录, 默认为项目根目录下的config/mapping
+            config_dir: 配置文件目录, 默认使用项目根目录下的 `config/mapping/`
 
         """
-        self.config_dir = config_dir or Path(__file__).parent / "config"
+        self.config_dir = config_dir or self._get_default_config_dir()
         self._configs: dict[str, dict[str, Any]] = {}
         self._load_all_configs()
+
+    @staticmethod
+    def _get_default_config_dir() -> Path:
+        """默认配置目录（SSOT）。
+
+        约束：
+        - canonical：<repo_root>/config/mapping/mapping_config.json
+        - legacy（迁移窗口）：zcore/mapping/config/mapping_config.json
+        """
+        repo_root = Path(__file__).resolve().parents[2]
+        return repo_root / "config" / "mapping"
 
     def _load_all_configs(self):
         """加载所有映射配置"""
         try:
+            json_config = self._load_json_config()
+
             # 加载数据字段映射配置
-            self._load_data_field_configs()
+            self._load_data_field_configs(json_config)
 
             # 加载市场状态映射配置
-            self._load_market_state_configs()
+            self._load_market_state_configs(json_config)
 
             # 加载阈值映射配置
-            self._load_threshold_configs()
+            self._load_threshold_configs(json_config)
 
             logger.info(f"成功加载映射配置, 共 {len(self._configs)} 个配置文件")
 
@@ -47,123 +60,57 @@ class MappingConfigManager:
             raise ConfigurationError(f"加载映射配置失败: {e}") from e
 
     def _load_json_config(self) -> dict[str, Any]:
-        """从JSON文件加载配置"""
-        try:
-            config_file = self.config_dir / "mapping_config.json"
-            if config_file.exists():
+        """从JSON文件加载配置（fail-fast）。
+
+        说明：
+        - 为避免“代码内置默认 dict”与 JSON 配置长期漂移，本模块以落盘 JSON 为 SSOT；
+        - 若 canonical 文件不存在，允许短窗口回退到 legacy 路径并输出 warning；
+        - 若两者都不存在，直接抛错（fail-fast），避免静默降级出“看起来能跑”的假映射。
+        """
+        config_file = self.config_dir / "mapping_config.json"
+        legacy_file = Path(__file__).parent / "config" / "mapping_config.json"
+
+        if config_file.exists():
+            try:
                 with open(config_file, encoding="utf-8") as f:
                     return json.load(f)
-            else:
-                logger.warning(f"配置文件不存在: {config_file}")
-                return {}
-        except Exception as e:
-            logger.error(f"加载JSON配置文件失败: {e}")
-            return {}
+            except Exception as e:
+                raise ConfigurationError(f"加载JSON配置文件失败: {e}") from e
 
-    def _load_data_field_configs(self):
+        if legacy_file.exists():
+            logger.warning(
+                f"检测到 legacy mapping 配置路径: {legacy_file}; "
+                "请迁移到 canonical: <repo_root>/config/mapping/mapping_config.json"
+            )
+            try:
+                with open(legacy_file, encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as e:
+                raise ConfigurationError(f"加载JSON配置文件失败: {e}") from e
+
+        raise ConfigurationError(
+            f"映射配置文件不存在: {config_file} (canonical), {legacy_file} (legacy)"
+        )
+
+    def _load_data_field_configs(self, json_config: dict[str, Any]):
         """加载数据字段映射配置"""
-        # 从JSON配置文件加载data_sources配置
-        json_config = self._load_json_config()
-        if "data_sources" in json_config:
-            self._configs["data_sources"] = json_config["data_sources"]
-        else:
-            # 如果JSON配置不存在, 使用默认配置
-            self._configs["data_sources"] = {
-                "akshare": {
-                    "日期": "date",
-                    "交易日期": "date",
-                    "time": "date",
-                    "datetime": "date",
-                    "Date": "date",
-                    "DATE": "date",
-                    "trading_date": "date",
-                    "timestamp": "date",
-                    "开盘": "open",
-                    "开盘价": "open",
-                    "open_price": "open",
-                    "收盘": "close",
-                    "收盘价": "close",
-                    "close_price": "close",
-                    "最高": "high",
-                    "最高价": "high",
-                    "high_price": "high",
-                    "最低": "low",
-                    "最低价": "low",
-                    "low_price": "low",
-                    "成交量": "volume",
-                    "volume": "volume",
-                    "成交额": "amount",
-                    "amount": "amount",
-                },
-                "tushare": {
-                    "trade_date": "date",
-                    "ts_code": "symbol",
-                    "open": "open",
-                    "high": "high",
-                    "low": "low",
-                    "close": "close",
-                    "pre_close": "pre_close",
-                    "change": "change",
-                    "pct_chg": "pct_chg",
-                    "vol": "volume",
-                    "amount": "amount",
-                    "turnover_rate": "turnover_rate",
-                    "market_cap": "market_cap",
-                    "circ_mv": "circ_mv",
-                },
-                "baostock": {
-                    "date": "date",
-                    "open": "open",
-                    "high": "high",
-                    "low": "low",
-                    "close": "close",
-                    "volume": "volume",
-                    "amount": "amount",
-                },
-            }
+        if "data_sources" not in json_config:
+            raise ConfigurationError("mapping_config.json 缺少必需字段: data_sources")
+        if "tushare_special" not in json_config:
+            raise ConfigurationError("mapping_config.json 缺少必需字段: tushare_special")
 
-        # Tushare特殊映射
-        self._configs["tushare_special"] = {
-            "minute_extra": {
-                "trade_time": "date",
-                "volume": "volume",
-            },
-            "financial": {
-                "end_date": "report_date",
-                "eps": "eps",
-                "roe": "roe",
-                "n_income_attr_p": "net_profit",
-                "total_assets": "total_assets",
-                "total_liab": "total_liabilities",
-                "revenue": "revenue",
-            },
-        }
+        self._configs["data_sources"] = json_config["data_sources"]
+        self._configs["tushare_special"] = json_config["tushare_special"]
 
-    def _load_market_state_configs(self):
+    def _load_market_state_configs(self, json_config: dict[str, Any]):
         """加载市场状态映射配置"""
         try:
             from .unified_mapper import MarketEnv, UnifiedMarketState
 
-            # 从JSON文件加载市场状态配置
-            json_config = self._load_json_config()
-            if "market_state" in json_config:
-                self._configs["market_state"] = json_config["market_state"]
-            else:
-                # 默认市场状态配置
-                self._configs["market_state"] = {
-                    "A股": {
-                        "state_mapping": {
-                            "OPEN": "OPEN",
-                            "CLOSED": "CLOSED",
-                            "SUSPENDED": "SUSPENDED",
-                        },
-                        "trading_hours": {
-                            "MORNING": {"start": "09:30:00", "end": "12:00:00"},
-                            "AFTERNOON": {"start": "13:00:00", "end": "16:00:00"},
-                            "CLOSED": {"start": "16:00:00", "end": "09:30:00"},
-                        },
-                    },
-                }
+            if "market_state" not in json_config:
+                raise ConfigurationError("mapping_config.json 缺少必需字段: market_state")
+
+            self._configs["market_state"] = json_config["market_state"]
 
             # 市场环境到统一状态映射
             self._configs["market_env_to_unified"] = {
@@ -192,16 +139,15 @@ class MappingConfigManager:
             }
         except ImportError:
             # 如果无法导入原有的市场状态模块, 只加载JSON配置
-            json_config = self._load_json_config()
-            if "market_state" in json_config:
-                self._configs["market_state"] = json_config["market_state"]
+            if "market_state" not in json_config:
+                raise ConfigurationError("mapping_config.json 缺少必需字段: market_state")
+            self._configs["market_state"] = json_config["market_state"]
 
-    def _load_threshold_configs(self):
+    def _load_threshold_configs(self, json_config: dict[str, Any]):
         """加载阈值映射配置"""
-        # 从JSON配置文件加载thresholds配置
-        json_config = self._load_json_config()
-        if "thresholds" in json_config:
-            self._configs["thresholds"] = json_config["thresholds"]
+        if "thresholds" not in json_config:
+            raise ConfigurationError("mapping_config.json 缺少必需字段: thresholds")
+        self._configs["thresholds"] = json_config["thresholds"]
 
         # 环境阈值映射配置（保持现有逻辑）
         self._configs["threshold_mapping"] = {
