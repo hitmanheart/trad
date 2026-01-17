@@ -952,3 +952,18 @@
     - 内部引用同步：`zcore/algorithms/evaluation/rl_model_manager.py` 改为导入 canonical `zcore.evaluation.rl_feature_extractors`
   - 验证:
     - 语法闸门 + 契约/单测（见本批次提交）
+## 清债批次 (2026-01-17 Batch-52)
+
+- DONE P3-CLEAN-7: 删除未引用的 algorithms.evaluation 重复实现（ModelComparator / OptimizationLoop）
+  - 目标:
+    - 继续清除 zcore.evaluation vs zcore.algorithms.evaluation 的同名文件漂移风险
+    - 这两份 algorithms 版本与 canonical 语义不同或更弱，且仓内无引用；保留只会误导未来接入
+  - 实施:
+    - 删除（仓内无 import 引用）：
+      - `zcore/algorithms/evaluation/model_comparator.py`
+      - `zcore/algorithms/evaluation/optimization_loop.py`
+  - 说明:
+    - canonical 以 `zcore/evaluation/model_comparator.py` 与 `zcore/evaluation/optimization_loop.py` 为准
+    - 如未来需要 RL/HPO 的优化循环能力，应优先复用现有 `strategies/hyperparameter_optimizer.py` 等链路，避免再造同名模块
+  - 验证:
+    - 语法闸门（见本批次提交）
