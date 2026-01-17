@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zinfra.interfaces.i_data_operation_service import (
     IDataOperationService,
     OperationType,
@@ -32,7 +33,7 @@ from zinfra.persistence.unified_data_manager import (
     UnifiedDataManager,
     get_unified_data_manager,
 )
-from zservices.utils.data_status_checker import DataStatusChecker
+from zservices.monitoring.data_status_checker import DataStatusChecker
 from zservices.jobs.task_queue_manager import TaskQueueManager
 
 if TYPE_CHECKING:
@@ -89,8 +90,11 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         # 使用服务编排器替代SystemStatus和TaskManager
         self.service_orchestrator: ServiceOrchestrator | None = None
 
-        # 从配置中获取数据目录
-        data_dir = self.get_config_value("data_dir", "data")
+        # 从配置中获取数据目录（路径 SSOT：zinfra.config.path_settings）
+        data_dir = self.get_config_value(
+            "data_dir",
+            resolve_data_dir(default=DEFAULT_DATA_DIR),
+        )
         self.data_status_checker = DataStatusChecker(data_dir, self.config_manager)
 
         # 组件延迟实例缓存
@@ -135,7 +139,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             默认配置字典
         """
         return {
-            "data_dir": "data",
+            "data_dir": DEFAULT_DATA_DIR,
             "cache_enabled": True,
             "max_retry_attempts": 3,
             "timeout_seconds": 30,

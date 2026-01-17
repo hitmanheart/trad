@@ -863,3 +863,24 @@
     - 本仓库内未发现对 `zservices.performance.*` 的 import 引用（排除缓存目录）
     - 如未来确需该能力，建议以更库化的 `zservices/monitoring/performance/performance_utils.py`
       为候选入口（本批次不做行为迁移，仅清零死文件）
+## 清债批次 (2026-01-17 Batch-45)
+
+- DONE P3-SPLIT-7: DataStatusChecker 清零双入口（统一到 zservices.monitoring）
+  - 目标:
+    - 消除 `zservices.utils.*` 与 `zservices.monitoring.*` 并行实现导致的“同名文件/导入面脑裂”
+    - 修复 utils 版本 `check_data_status()` 伪造 exists=True 的问题（不符合 fail-fast 与真实业务语义）
+  - 实施:
+    - 统一 import 到 canonical：`zservices/monitoring/data_status_checker.py`
+    - 更新引用点：
+      - `zservices/data/data_operation_service.py`
+      - `zservices/data/data_operation_service_orchestration_mixin.py`
+      - `zservices/governance/adapters/unified_data_downloader_adapter.py`
+      - `zui/services/shared_resources.py`
+      - `tests/ui/services/test_shared_resources.py`
+    - canonical 入口对齐“路径 SSOT”：
+      - 默认 data_dir 改为 `zinfra.config.path_settings.resolve_data_dir(DEFAULT_DATA_DIR)`
+      - 元数据读取对齐 DataMetaManager：`<TRAD_DATA_ROOT>/metadata/stock/metadata.json`
+      - 股票文件检查覆盖 unified/raw/stock + daily + 极旧 stocks 目录（优先 canonical）
+    - 删除旧入口实现：`zservices/utils/data_status_checker.py`
+  - 验证:
+    - 语法闸门 + UI shared_resources 相关单测（见本批次提交）

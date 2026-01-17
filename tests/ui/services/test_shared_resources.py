@@ -118,9 +118,15 @@ def shared_resources_module(monkeypatch):
     class DummyStatusChecker(_CountingFactory):
         pass
 
-    status_checker_module = types.ModuleType("zservices.utils.data_status_checker")
+    status_checker_module = types.ModuleType(
+        "zservices.monitoring.data_status_checker",
+    )
     status_checker_module.DataStatusChecker = DummyStatusChecker
-    monkeypatch.setitem(sys.modules, "zservices.utils.data_status_checker", status_checker_module)
+    monkeypatch.setitem(
+        sys.modules,
+        "zservices.monitoring.data_status_checker",
+        status_checker_module,
+    )
 
     class DummyUnifiedDataDownloadService(_CountingFactory):
         pass

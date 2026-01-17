@@ -32,7 +32,7 @@ from zinfra.persistence.unified_data_manager import (
     UnifiedDataManager,
     get_unified_data_manager,
 )
-from zservices.utils.data_status_checker import DataStatusChecker
+from zservices.monitoring.data_status_checker import DataStatusChecker
 from zservices.jobs.task_queue_manager import TaskQueueManager
 
 if TYPE_CHECKING:

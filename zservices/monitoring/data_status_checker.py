@@ -1,6 +1,14 @@
 """
-数据状态检查器
+文件路径：zservices/monitoring/data_status_checker.py
+文件名：data_status_checker.py
+主要职责：基于本地路径 SSOT（zinfra.config.path_settings）检查数据落盘状态（UI/治理健康检查）。
+
+约束：
+- 只读本地文件/SSOT；不得触网取数；
+- 缺失时 fail-fast（返回 exists/has_data=False），禁止伪造“看起来正常”的状态。
 """
+
+from __future__ import annotations
 
 import json
 import os
@@ -9,6 +17,7 @@ from typing import Any
 
 # 修复导入路径
 from zinfra.base.audit import AuditAction, AuditLevel, get_audit_logger
+from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 
 # 获取审计日志记录器
 audit_logger = get_audit_logger()
@@ -17,10 +26,17 @@ audit_logger = get_audit_logger()
 class DataStatusChecker:
     """数据状态检查器"""
 
-    def __init__(self, data_dir: str = "data", config_manager=None):
+    def __init__(self, data_dir: str | None = None, config_manager=None):
         """初始化状态检查器"""
-        self.data_dir = data_dir
-        self.metadata_path = os.path.join(data_dir, "metadata.json")
+        # data_dir 的 SSOT 在 zinfra.config.path_settings；这里不再硬编码 "data"
+        self.data_dir = data_dir or resolve_data_dir(default=DEFAULT_DATA_DIR)
+        # 对齐 DataMetaManager：<TRAD_DATA_ROOT>/metadata/stock/metadata.json
+        self.metadata_path = os.path.join(
+            self.data_dir,
+            "metadata",
+            "stock",
+            "metadata.json",
+        )
         self.config_manager = config_manager
 
     def check_data_status(self, symbol: str) -> dict[str, Any]:
@@ -33,18 +49,50 @@ class DataStatusChecker:
             "file_size": 0,
         }
         try:
-            # 检查数据文件
-            stock_file = os.path.join(self.data_dir, "stocks", f"{symbol}.csv")
-            if os.path.exists(stock_file):
+            # 统一数据目录（SSOT）：<TRAD_DATA_ROOT>/unified/raw/stock/*
+            candidates: list[str] = [
+                os.path.join(self.data_dir, "unified", "raw", "stock", f"{symbol}.csv"),
+            ]
+
+            # 兼容：部分历史实现以 daily 子目录组织（按 symbol 分目录）
+            daily_dir = os.path.join(
+                self.data_dir,
+                "unified",
+                "raw",
+                "stock",
+                "daily",
+                symbol,
+            )
+            if os.path.isdir(daily_dir):
+                csv_files = [
+                    os.path.join(daily_dir, f)
+                    for f in os.listdir(daily_dir)
+                    if f.endswith(".csv")
+                ]
+                if csv_files:
+                    newest = max(csv_files, key=lambda p: os.path.getmtime(p))
+                    candidates.append(newest)
+
+            # 兼容：极旧目录结构（不推荐）
+            candidates.append(os.path.join(self.data_dir, "stocks", f"{symbol}.csv"))
+
+            selected = next((p for p in candidates if os.path.exists(p)), None)
+            if selected:
                 status["exists"] = True
-                status["file_size"] = os.path.getsize(stock_file)
-                # 读取元数据
-                if os.path.exists(self.metadata_path):
-                    with open(self.metadata_path, encoding="utf-8") as f:
-                        metadata = json.load(f)
-                        if symbol in metadata:
-                            status["last_update"] = metadata[symbol].get("last_update")
-                            status["data_range"] = metadata[symbol].get("date_range")
+                status["file_size"] = os.path.getsize(selected)
+                status["last_update"] = datetime.fromtimestamp(
+                    os.path.getmtime(selected)
+                ).isoformat()
+
+            # 元数据（若存在则覆盖 last_update / data_range）
+            if os.path.exists(self.metadata_path):
+                with open(self.metadata_path, encoding="utf-8") as f:
+                    metadata = json.load(f)
+                if isinstance(metadata, dict) and symbol in metadata:
+                    info = metadata.get(symbol) or {}
+                    if isinstance(info, dict):
+                        status["last_update"] = info.get("last_update", status["last_update"])
+                        status["data_range"] = info.get("date_range")
             return status
         except Exception as e:
             audit_logger.log(
@@ -95,8 +143,9 @@ class DataStatusChecker:
         try:
             # 检查数据目录，支持统一数据目录结构
             stocks_dirs = [
-                os.path.join(self.data_dir, "stocks"),  # 股票
-                os.path.join(self.data_dir, "unified", "raw", "stock", "daily"),  # 格式
+                os.path.join(self.data_dir, "unified", "raw", "stock"),  # canonical
+                os.path.join(self.data_dir, "unified", "raw", "stock", "daily"),  # 兼容
+                os.path.join(self.data_dir, "stocks"),  # 极旧兼容
             ]
             stock_files = []
             stocks_dir = None
@@ -160,7 +209,3 @@ class DataStatusChecker:
             )
             status["message"] = f"检查数据状态失败: {e}"
             return status
-
-
-# 全局实例
-data_status_checker = DataStatusChecker()

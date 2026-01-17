@@ -113,7 +113,7 @@ def get_data_status_checker_service():
         return container.get("IDataStatusChecker")
     except (ValueError, KeyError):
         # 降级到直接创建
-        from zservices.utils.data_status_checker import DataStatusChecker
+        from zservices.monitoring.data_status_checker import DataStatusChecker
 
         return DataStatusChecker()
 

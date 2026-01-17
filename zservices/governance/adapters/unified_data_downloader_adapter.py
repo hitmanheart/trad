@@ -29,7 +29,7 @@ class _DownloadMetrics(TypedDict):
     last_download_time: str | None
     average_download_time: float
     total_download_time: float
-from zservices.utils.data_status_checker import DataStatusChecker
+from zservices.monitoring.data_status_checker import DataStatusChecker
 
 
 class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
