@@ -1323,3 +1323,27 @@
     - 删除：`zservices/data/gbk_loader.py`
   - 验证（建议最小回归）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+
+
+## 清债批次 (2026-01-17 Batch-71)
+
+- DONE P3-ZI-SHIM-1: 清零删除 `zinfra.config.application_config` 迁移期薄 façade（避免“测试专用 shim”长期滞留）
+  - 结论:
+    - `zinfra/config/application_config.py` 仅做 re-export（thin facade），且仓内真实消费者仅剩契约测试引用；
+    - 该 shim 属于“迁移期 import surface”，长期保留会扩大脑裂面与维护噪音，符合“删除才算完成”的清零标准。
+  - 目标:
+    - 收敛 canonical：以 `zinfra.app_config` 为唯一入口（SSOT）
+    - 删除迁移入口：清零 `zinfra.config.application_config` 并同步移除 `zinfra.config.__init__` 的导出
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `zinfra.config.application_config`, `ApplicationConfig`, `AppConfig`, `zinfra.app_config`
+    - 关键命中:
+      - `tests/contracts/test_indicator_service_contract.py`: 仅此处两处导入 `zinfra.config.application_config.AppConfig`
+      - `zinfra/config/__init__.py`: 仅此处 re-export `ApplicationConfig`
+      - `zinfra/config/application_config.py`: shim-only（re-export）
+  - 实施:
+    - 删除：`zinfra/config/application_config.py`（走 Git 闭环）
+    - `zinfra/config/__init__.py`: 移除 `ApplicationConfig` re-export（避免形成多入口）
+    - `tests/contracts/test_indicator_service_contract.py`: 将契约测试改为直接导入 canonical `zinfra.app_config.AppConfig`
+  - 验证（本批次已执行）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/contracts/test_indicator_service_contract.py"`

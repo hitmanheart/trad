@@ -151,8 +151,8 @@ class TestIndicatorServiceContract:
             assert result is None
 
 
-class TestApplicationConfigContract:
-    """测试ApplicationConfig的向后兼容性契约"""
+class TestAppConfigContract:
+    """测试 AppConfig 的最小契约（canonical: zinfra.app_config）。"""
 
     def setup_method(self):
         """测试前设置"""
@@ -168,8 +168,8 @@ class TestApplicationConfigContract:
         self.container.get = Mock()
 
     def test_application_config_backward_compatibility(self):
-        """测试ApplicationConfig保持向后兼容性"""
-        from zinfra.config.application_config import AppConfig
+        """测试 AppConfig 可导入/可实例化，且具备 DI 相关最小能力。"""
+        from zinfra.app_config import AppConfig
 
         # 验证AppConfig类存在
         assert AppConfig is not None
@@ -188,7 +188,7 @@ class TestApplicationConfigContract:
 
     def test_register_indicator_calculators_migration_contract(self):
         """测试技术指标计算器注册迁移契约"""
-        from zinfra.config.application_config import AppConfig
+        from zinfra.app_config import AppConfig
 
         config = AppConfig()
 

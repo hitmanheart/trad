@@ -4,7 +4,6 @@
 """
 
 from .app_config_manager import AppConfigManager, get_config
-from .application_config import ApplicationConfig
 from .config_validator import ConfigValidator
 from .data_source_helper import DataSourceHelper
 from .data_type_config_manager import DataTypeConfigManager
@@ -13,7 +12,6 @@ from .unified_data_type_manager import UnifiedDataTypeManager
 
 __all__ = [
     "AppConfigManager",
-    "ApplicationConfig",
     "ConfigValidator",
     "DataSourceHelper",
     "DataTypeConfigManager",
