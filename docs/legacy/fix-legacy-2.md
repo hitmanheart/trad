@@ -817,3 +817,27 @@
     - 删除重复实现目录：`zservices/utils/mapping/*`（含 mapping_config.json）
   - 说明:
     - canonical UnifiedMapper/MarketEnv 以 `zcore/mapping/unified_mapper.py` 为准；本批次不引入新业务规则，仅做入口收敛与死代码清零
+
+## 清债批次 (2026-01-17 Batch-42)
+
+- DONE P3-SPLIT-5: IndexDataHandler 清零双入口（统一到 zservices.data.handlers）
+  - 目标:
+    - 删除仅被测试引用的 `zservices.handlers.*` 入口，避免与 `zservices.data.handlers.*` 并行导致导入面脑裂
+  - 实施:
+    - 更新测试引用到 canonical：`zservices.data.handlers.index_data_handler.IndexDataHandler`
+      - `tests/zservices/handlers/test_index_handler.py`
+      - `tests/integration/test_async_download_handlers.py`
+    - 删除迁移期入口包：`zservices/handlers/*`
+  - 验证:
+    - 语法闸门 + 相关测试用例（见本批次提交）
+
+- DONE P3-CLEAN-2: 删除未引用的 NewsDataDownloader 重复实现（zservices/services）
+  - 目标:
+    - 移除仓内无引用的并行实现，降低后续误用与“舱外网络”误导风险
+  - 实施:
+    - 删除：`zservices/services/news_data_downloader.py`（仓内无 import 引用）
+
+
+- 补充修复（同批次）
+  - `zservices/data/data_download_service_impl.py`: start_download 调用 handler.download_data 前剔除 metadata 中的 internal_call，避免重复传参 TypeError
+  - `zservices/data/handlers/index_data_handler.py`: 增加 internal_call 防递归保护，并补齐 result 的 status/success 最小契约

@@ -656,12 +656,16 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             for i, symbol in enumerate(symbols_to_download):
                 try:
                     # 下载单个股票数据
+                    # 防止 internal_call 在调用点被传递两次（显式参数 + metadata），导致 TypeError。
+                    meta = dict(task.metadata or {})
+                    meta.pop("internal_call", None)
+
                     await handler.download_data(
                         [symbol],
                         task.start_date,
                         task.end_date,
                         internal_call=True,  # 防止 handler 再次委托回统一下载服务导致递归
-                        **task.metadata,
+                        **meta,
                     )
 
                     completed_symbols.append(symbol)

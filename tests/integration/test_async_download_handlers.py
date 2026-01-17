@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("pymongo")
 from zservices.data.handlers.fund_data_handler import FundDataHandler
 from zservices.data.handlers.stock_data_handler import StockDataHandler
-from zservices.handlers.index_data_handler import IndexDataHandler
+from zservices.data.handlers.index_data_handler import IndexDataHandler
 
 
 @pytest.mark.asyncio

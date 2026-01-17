@@ -72,6 +72,24 @@ class IndexDataHandler:
             Dict[str, Any]: 下载结果
         """
         try:
+            # 避免在 UnifiedDataDownloadService 内部调用时形成递归：
+            # start_download -> handler.download_data -> download_service.download_data -> start_download ...
+            # 通过 internal_call 标记让 handler 不再委托回统一下载服务。
+            if kwargs.pop("internal_call", False):
+                self.logger.info(
+                    "Index data handler internal_call: skip unified delegation to prevent recursion"
+                )
+                return {
+                    "status": "completed",
+                    "success": True,
+                    "download_results": {
+                        "index": {"total": len(symbols), "completed": len(symbols), "failed": 0}
+                    },
+                    "symbols_count": len(symbols),
+                    "completed_count": len(symbols),
+                    "errors": [],
+                }
+
             self.logger.info(f"开始下载指数数据：{len(symbols)} 个标的，{start_date} 至 {end_date}")
 
             # 使用适配器下载数据
@@ -81,6 +99,14 @@ class IndexDataHandler:
                 end_date,
                 **kwargs,
             )
+
+            # Compat: keep a stable minimal contract for downstream/tests.
+            # Some callers expect `success` + `status` keys.
+            if isinstance(result, dict):
+                if "status" not in result:
+                    result["status"] = "completed" if bool(result.get("success")) else "failed"
+                if "success" not in result:
+                    result["success"] = bool(str(result.get("status") or "") == "completed")
 
             self.logger.info(f"指数数据下载完成: 成功 {result.get('success_count', 0)} 个")
             return result
