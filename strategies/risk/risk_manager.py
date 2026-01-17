@@ -603,6 +603,9 @@ class RiskManager:
         cur = self._to_float_or_none(md.get("current_portfolio_value"))
         peak = self._to_float_or_none(md.get("peak_portfolio_value"))
         day0 = self._to_float_or_none(md.get("day_start_portfolio_value"))
+        # Optional: can be provided by account snapshot SSOT to represent the
+        # intraday peak portfolio value (used for "max intraday drawdown").
+        day_peak = self._to_float_or_none(md.get("intraday_peak_portfolio_value"))
 
         missing: list[str] = []
         if cur is None:
@@ -615,9 +618,17 @@ class RiskManager:
             return 0.0, 0.0, 0.0, missing
 
         peak_dd = float((peak - cur) / peak) if peak and cur else 0.0
-        daily_dd = float((day0 - cur) / day0) if day0 and cur else 0.0
-        daily_loss = float(max(0.0, daily_dd))
-        return float(max(0.0, peak_dd)), float(max(0.0, daily_dd)), float(daily_loss), []
+
+        # daily_loss: day_start -> current (equity-based; includes unrealized P&L).
+        loss_ratio = float((day0 - cur) / day0) if day0 and cur else 0.0
+        daily_loss = float(max(0.0, loss_ratio))
+
+        # daily_drawdown: intraday_peak -> current when available; otherwise fallback to
+        # day_start -> current for backward compatibility.
+        ref = day_peak if day_peak is not None else day0
+        daily_dd = float((ref - cur) / ref) if ref and cur else 0.0
+
+        return float(max(0.0, peak_dd)), float(max(0.0, daily_dd)), float(max(0.0, daily_loss)), []
 
     def _calculate_risk_score(
         self,

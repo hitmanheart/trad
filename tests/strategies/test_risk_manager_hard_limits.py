@@ -87,3 +87,27 @@ def test_risk_manager_hard_limits_ok_returns_positive_effective_limit() -> None:
     )
     assert out.get("status") == "ok"
     assert float(out.get("effective_position_limit") or 0.0) > 0.0
+
+
+def test_risk_manager_daily_drawdown_uses_intraday_peak_when_available() -> None:
+    rm = RiskManager(
+        config={
+            "max_peak_drawdown": 0.5,
+            "max_daily_drawdown": 0.2,
+            "max_daily_loss": 0.5,
+            "max_position_size": 0.3,
+            "max_consecutive_losses": 3,
+        }
+    )
+    out = rm.get_hard_risk_limits(
+        {
+            "peak_portfolio_value": 100.0,
+            "current_portfolio_value": 95.0,
+            "day_start_portfolio_value": 100.0,  # day loss = 5%
+            "intraday_peak_portfolio_value": 120.0,  # intraday drawdown ~= 20.83%
+            "consecutive_losses": 0,
+        }
+    )
+    assert out.get("status") == "risk_blocked"
+    reasons = list(out.get("reasons") or [])
+    assert any(str(r).startswith("daily_drawdown_breached:") for r in reasons)
