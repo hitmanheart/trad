@@ -6,6 +6,7 @@
 """
 
 import logging
+import os
 from datetime import datetime, timedelta
 import calendar as _calendar
 from dataclasses import dataclass
@@ -23,8 +24,30 @@ from zservices.data.download_status_manager import DownloadStatusManager
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.data.download_facade import DataDownloadFacade
 from zinfra.utils.offline_mode import is_offline_mode
+from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
 
 logger = logging.getLogger(__name__)
+
+_FALLBACK_COUNTERS: dict[str, int] = {}
+
+
+def _record_fallback(counter_name: str) -> int:
+    """记录一次降级/异常路径使用次数，并 best-effort 落盘证据。
+
+    约束：证据写入只用于治理闭环，不得成为业务语义依赖。
+    """
+
+    count = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
+    _FALLBACK_COUNTERS[counter_name] = count
+
+    # 降低写入频率：仅在 count 为 2 的幂时写入（1/2/4/8/...），避免异常风暴下频繁 I/O。
+    if count & (count - 1) == 0:
+        write_legacy_fallback_evidence(
+            module_key="zservices.data.data_download_web_service",
+            counters=_FALLBACK_COUNTERS,
+        )
+
+    return count
 
 
 @dataclass(frozen=True)
@@ -47,6 +70,95 @@ class DataDownloadWebService:
         self.calendar = get_calendar_service()
         self.status_manager = DownloadStatusManager()
         logger.info("DataDownloadWebService initialized (using existing services)")
+
+    @staticmethod
+    def _allow_placeholder_symbols() -> bool:
+        """是否允许用单一 placeholder symbol 继续下载（不推荐；仅用于迁移/排障）。
+
+        默认：False（fail-fast），避免“看起来成功但实际只下载 1 支股票”的假能力。
+        """
+
+        v = str(os.getenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", "")).strip().lower()
+        return v in {"1", "true", "yes", "on"}
+
+    def _resolve_symbols_for_data_type(
+        self,
+        current_type: DataType,
+        *,
+        snapshot_first_types: set[DataType],
+    ) -> list[str] | None:
+        """为 symbol_based 下载解析 symbols 列表。
+
+        业务语义（fail-fast）：
+        - 无法获得完整 symbol universe 时，默认返回 None，让该 data_type 显式失败；
+        - 仅在显式打开 `ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1` 时才允许用 placeholder
+          `000001.SZ` 继续跑（迁移/排障用），并写入治理证据。
+        """
+
+        storage_mode = STORAGE_MODE_CONFIG.get(current_type, "symbol_based")
+        if current_type in snapshot_first_types or storage_mode in ["date_based", "global_versioned"]:
+            return None
+
+        if current_type == DataType.INDEX_DAILY:
+            from config.data_download_config import DEFAULT_INDEX_SYMBOLS
+
+            return list(DEFAULT_INDEX_SYMBOLS)
+
+        # 1) 优先读取本地 stock_basic（全市场 symbol universe）
+        from pathlib import Path
+
+        stock_basic_dir = Path("trad_data/unified/raw/stock/basic")
+        candidates = sorted(stock_basic_dir.glob("stock_basic_*.csv"), reverse=True)
+        if candidates:
+            try:
+                import pandas as pd
+
+                df = pd.read_csv(candidates[0])
+                if "symbol" in df.columns:
+                    symbols_any = df["symbol"].tolist()
+                    if isinstance(symbols_any, list) and all(
+                        isinstance(item, str) for item in symbols_any
+                    ):
+                        return symbols_any
+                _record_fallback("symbol_universe_stock_basic_invalid")
+            except Exception:
+                _record_fallback("symbol_universe_stock_basic_exception")
+
+        # 2) 次选：从 metadata manager 拿到 symbol_index（若存在）
+        try:
+            from trad_data.metadata.manager_factory import MetaManagerFactory
+
+            manager = MetaManagerFactory.get_manager(DataType.STOCK.value)
+            if manager is not None:
+                metadata = manager.get_metadata(force_refresh=False)
+                symbol_index = metadata.get("symbol_index")
+                if isinstance(symbol_index, dict):
+                    keys = [k for k in symbol_index.keys() if isinstance(k, str)]
+                    if keys:
+                        return keys
+        except Exception:
+            _record_fallback("symbol_universe_meta_manager_exception")
+
+        # 3) 最终：默认 fail-fast；仅在显式允许时才使用 placeholder
+        if self._allow_placeholder_symbols():
+            count = _record_fallback("symbol_universe_placeholder_enabled")
+            logger.warning(
+                "symbol universe unavailable for %s; using placeholder 000001.SZ (count=%d, allow=%s)",
+                current_type.value,
+                count,
+                True,
+            )
+            return ["000001.SZ"]
+
+        count = _record_fallback("symbol_universe_missing_failfast")
+        logger.error(
+            "symbol universe unavailable for %s; failing this data_type (count=%d). "
+            "Provide trad_data/unified/raw/stock/basic/stock_basic_*.csv or metadata symbol_index. "
+            "If you must bypass temporarily, set ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1.",
+            current_type.value,
+            count,
+        )
+        return None
 
     def get_today_status(self) -> dict[str, Any]:
         """获取今日更新状态
@@ -425,48 +537,6 @@ class DataDownloadWebService:
             DataType.INSTITUTIONAL_FLOW,
         }
 
-        def _get_symbols_for_data_type(current_type: DataType) -> list[str] | None:
-            storage_mode = STORAGE_MODE_CONFIG.get(current_type, "symbol_based")
-            if current_type in snapshot_first_types or storage_mode in ["date_based", "global_versioned"]:
-                return None
-
-            if current_type == DataType.INDEX_DAILY:
-                from config.data_download_config import DEFAULT_INDEX_SYMBOLS
-
-                return list(DEFAULT_INDEX_SYMBOLS)
-
-            try:
-                import pandas as pd
-                from pathlib import Path
-
-                stock_basic_dir = Path("trad_data/unified/raw/stock/basic")
-                candidates = sorted(stock_basic_dir.glob("stock_basic_*.csv"), reverse=True)
-                if candidates:
-                    df = pd.read_csv(candidates[0])
-                    symbols_any = df["symbol"].tolist()
-                    if isinstance(symbols_any, list) and all(
-                        isinstance(item, str) for item in symbols_any
-                    ):
-                        return symbols_any
-            except Exception:
-                pass
-
-            try:
-                from trad_data.metadata.manager_factory import MetaManagerFactory
-
-                manager = MetaManagerFactory.get_manager(DataType.STOCK.value)
-                if manager is None:
-                    return ["000001.SZ"]
-                metadata = manager.get_metadata(force_refresh=False)
-                symbol_index = metadata.get("symbol_index")
-                if isinstance(symbol_index, dict):
-                    keys = [k for k in symbol_index.keys() if isinstance(k, str)]
-                    return keys if keys else ["000001.SZ"]
-            except Exception:
-                return ["000001.SZ"]
-
-            return ["000001.SZ"]
-
         # 开始任务
         task_id = self.status_manager.start_daily_update(
             date=date,
@@ -477,7 +547,10 @@ class DataDownloadWebService:
         results: list[dict[str, Any]] = []
         for data_type in data_types:
             try:
-                symbols = _get_symbols_for_data_type(data_type)
+                symbols = self._resolve_symbols_for_data_type(
+                    data_type,
+                    snapshot_first_types=snapshot_first_types,
+                )
                 trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
 
                 if data_type in snapshot_first_types:
@@ -500,7 +573,10 @@ class DataDownloadWebService:
                     )
                 else:
                     if symbols is None:
-                        raise ValueError(f"missing symbols for data_type={data_type.value}")
+                        raise ValueError(
+                            "symbol universe unavailable for data_type="
+                            f"{data_type.value} (see logs; set ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1 only for temporary bypass)"
+                        )
                     download_result = self.facade.service.core.download_data(
                         data_type=data_type,
                         symbols=symbols,

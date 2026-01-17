@@ -1258,3 +1258,25 @@
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/core/test_market_environment_types_no_tradertype_shim.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/unit/test_market_env_judge.py"`
+
+
+## 清债批次 (2026-01-17 Batch-68)
+
+- DONE P3-DATA-SYMBOLS-1: DataDownloadWebService 清零“symbol_universe 缺失 => 000001.SZ”假能力（默认 fail-fast）
+  - 目标:
+    - 避免 symbol_based 下载在无法获得完整 symbol universe 时，偷偷用单一 placeholder `000001.SZ` 继续跑，导致“看起来成功但数据严重不完整”的亏钱风险
+    - 默认 fail-fast：无法解析 symbols 时显式失败该 data_type；仅允许通过 env 临时绕过（排障用）
+    - 证据化：降级路径计数落盘到 `runtime_data/legacy_fallback_counters.json`
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `_get_symbols_for_data_type`, `000001.SZ`, `download_single_day`, `STORAGE_MODE_CONFIG`
+    - 关键命中:
+      - `zservices/data/data_download_web_service.py`: 原实现多处 `except: return ["000001.SZ"]` 静默兜底
+  - 实施:
+    - `zservices/data/data_download_web_service.py`:
+      - 抽取 `_resolve_symbols_for_data_type(...)` 并默认 fail-fast（返回 None -> 该 data_type 标记 failed）
+      - 增加 env `ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1` 作为临时绕过（明确不推荐）
+      - 降级/异常路径写入治理证据（2 的幂节流写入）
+    - 新增单测：`tests/zservices/data/test_data_download_web_service_symbol_universe_contract.py`
+  - 验证（建议最小回归）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/zservices/data/test_data_download_web_service_symbol_universe_contract.py"`
