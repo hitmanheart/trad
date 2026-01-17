@@ -1,4 +1,3 @@
-import importlib
 import json
 import logging
 from typing import Any
@@ -7,14 +6,6 @@ from share.interfaces import IMarketEnvJudge
 from zcore.evaluation.ssot_evaluator import SSOTEvaluator
 
 logger = logging.getLogger(__name__)
-try:
-    log_config_module = importlib.import_module("zservices.monitoring.logging.log_config")
-    get_logger = log_config_module.get_logger
-    resolved_logger = get_logger(__name__)
-    if resolved_logger is not None:
-        logger = resolved_logger
-except (ImportError, AttributeError):
-    pass
 
 
 class DynamicParameterAdjuster:

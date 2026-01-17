@@ -924,3 +924,15 @@
     - 兼容点：支持 analyzer.run_analysis()；对旧 analyzer 提供 get_analysis_results() 兜底（迁移期）
   - 验证:
     - 语法闸门 + SSOT adapter 集成测试（见本批次提交）
+## 清债批次 (2026-01-17 Batch-50)
+
+- DONE P3-SPLIT-9: DynamicParameterAdjuster 收敛 + 移除 zcore->zservices 动态导入
+  - 目标:
+    - 消除 zcore.evaluation vs zcore.algorithms.evaluation 的重复实现漂移（同名类多入口）
+    - 纠正分层违规：zcore 不应动态导入 zservices 作为 logger（不影响业务能力，仅影响日志路径）
+  - 实施:
+    - canonical 保留：`zcore/evaluation/dynamic_parameter_adjuster.py`
+      - 删除 importlib + zservices.monitoring.logging.log_config 的动态导入；回退为标准 logging.getLogger
+    - legacy 路径降级为薄 re-export：`zcore/algorithms/evaluation/dynamic_parameter_adjuster.py`
+  - 验证:
+    - 语法闸门 + import smoke（见本批次提交）
