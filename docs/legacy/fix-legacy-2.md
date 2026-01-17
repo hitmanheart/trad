@@ -1199,3 +1199,14 @@
   - 验证：
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/zinfra/test_data_source_helper_fallback_evidence.py tests/zinfra/test_exception_handlers_silent_evidence.py tests/core/test_exception_handlers.py"`
+
+
+## 清债批次 (2026-01-17 Batch-65)
+
+- DONE P3-ZI-10: ErrorHandler 去“延迟导入自救”分支（更彻底收敛循环依赖风险）
+  - 目标：移除 `try/except ImportError -> False` 的静默降级，避免隐藏真实导入问题。
+  - 实施：
+    - `zinfra/utils/error_handler.py`：直接导入 `share.exceptions.{DataError, ServiceError}`，并简化 `_is_data_error/_is_service_error`。
+  - 验证：
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/core/test_error_handler.py"`

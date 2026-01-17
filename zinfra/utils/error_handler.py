@@ -9,8 +9,10 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-# 延迟导入避免循环依赖
 from zinfra.exceptions import CacheError, ConfigurationError, ValidationError
+
+# share 层不应反向依赖 zinfra；因此可直接导入，不需要 try/except 的“自救式”降级。
+from share.exceptions import DataError, ServiceError
 
 
 class ErrorHandler:
@@ -216,22 +218,12 @@ class ErrorHandler:
             self._error_stats["other_errors"] += 1
 
     def _is_data_error(self, error):
-        """检查是否为数据错误，使用延迟导入避免循环依赖"""
-        try:
-            from share.exceptions import DataError
-
-            return isinstance(error, DataError)
-        except ImportError:
-            return False
+        """检查是否为数据错误。"""
+        return isinstance(error, DataError)
 
     def _is_service_error(self, error):
-        """检查是否为服务错误，使用延迟导入避免循环依赖"""
-        try:
-            from share.exceptions import ServiceError
-
-            return isinstance(error, ServiceError)
-        except ImportError:
-            return False
+        """检查是否为服务错误。"""
+        return isinstance(error, ServiceError)
 
     def _log_error(
         self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
