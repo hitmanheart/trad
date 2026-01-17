@@ -1105,3 +1105,15 @@
     - 同步策略接口导入为 direct import（不再静默降级）
   - 验证:
     - 语法闸门 + import smoke（MappingConfigManager / zcore.interfaces）
+
+## 清债批次 (2026-01-17 Batch-59)
+
+- DONE P3-CLEAN-15: 删除重复且未被引用的 coverage_format_service_adapter
+  - 目标:
+    - 消除同名类（CoverageFormatAdapter）在不同文件中的重复实现漂移风险
+    - 清除未被引用的 legacy adapter（避免未来误用）
+  - Anti-Split 调研（关键命中）:
+    - `zinfra/external/adapters/__init__.py` 仅导出 canonical `coverage_format_adapter.py`
+    - 全仓无 `coverage_format_service_adapter` 导入引用
+  - 实施:
+    - 删除：`zinfra/external/adapters/coverage_format_service_adapter.py`
