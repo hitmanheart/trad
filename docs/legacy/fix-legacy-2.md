@@ -1028,3 +1028,41 @@
     - 清除已知过期/无法运行的示例（导入不存在模块与旧 API），避免误导与静默腐化
   - 实施:
     - 删除：`news/examples/market_state_integration_demo.py`
+
+## 清债批次 (2026-01-17 Batch-56)
+
+- DONE P3-SPLIT-14: InsufficientPositionError 异常 SSOT 收敛（canonical = share.exceptions）
+  - 目标:
+    - 消除同名异常在不同层/不同模块的重复定义漂移风险（zcore.domain.kernel / zinfra.persistence）
+    - 让“持仓不足”异常成为零依赖可跨层复用的稳定契约（Share 层）
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `InsufficientPositionError`, `zcore.domain.kernel.exceptions`, `zinfra.persistence.structures`
+    - 关键命中:
+      - `zinfra/persistence/structures.py`：本地定义并在持仓操作处 raise
+      - `zcore/domain/kernel/exceptions.py`：迁移期占位定义（仅测试引用）
+      - `tests/unit/test_imports.py`：仅用于 import smoke
+  - 实施:
+    - 新增 SSOT：`share/exceptions/core_exceptions.py` 增加 `InsufficientPositionError`
+    - 对外导出：`share/exceptions/__init__.py` 增加 `InsufficientPositionError`
+    - infra 收敛：`zinfra/persistence/structures.py` 改为 `from share.exceptions import InsufficientPositionError`
+    - 测试收敛：`tests/unit/test_imports.py` 改为从 `share.exceptions` 导入
+
+- DONE P3-SPLIT-15: zcore.kernel.exceptions 导出收敛到 Share SSOT（保持 import surface）
+  - 目标:
+    - 避免 `zcore/kernel/exceptions.py` 与 `share/exceptions/core_exceptions.py` 的同名重复实现长期漂移
+  - 实施:
+    - `zcore/kernel/exceptions.py` 在模块末尾强制 re-export `share.exceptions.core_exceptions`（不改变 import surface）
+
+- DONE P3-CLEAN-12: 删除无引用且已破损的架构监控脚本
+  - 目标:
+    - 清除无人消费且导入链路已破损（引用不存在模块）的脚本，避免“看起来可用”的技术债
+  - 实施:
+    - 删除：`tools/architecture/architecture_monitor.py`
+
+- DONE P3-CLEAN-13: 清零删除 zcore.domain.kernel（迁移期占位包）
+  - 目标:
+    - 该包仅剩占位 exceptions 且已与真实 SSOT 漂移（工具/适配器依赖导致动态导入、占位异常等）
+    - 收敛到真实入口：异常以 `share.exceptions` / `zcore.kernel.exceptions` 为准；其余 kernel 能力以 `zcore.kernel.*` 为准
+  - 实施:
+    - 删除：`zcore/domain/kernel/__init__.py`
+    - 删除：`zcore/domain/kernel/exceptions.py`

@@ -7,10 +7,8 @@ from typing import Any
 
 import pandas as pd
 
-
-# 定义本地异常类，避免对zcore的直接依赖
-class InsufficientPositionError(Exception):
-    """持仓不足错误"""
+# 统一异常：Share 层提供零依赖异常类型（避免同名重复定义漂移；不引入 zcore 依赖）
+from share.exceptions import InsufficientPositionError
 
 
 # 先此处直接导入会造成循环依赖:

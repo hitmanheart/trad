@@ -23,9 +23,8 @@ ZINFRA_MAPPINGS = {
 # 核心业务(zcore) 映射
 ZCORE_MAPPINGS = {
     # 领域内核
-    "from zcore.domain.kernel.": "from zcore.domain.kernel.",
-    "from zcore.domain.kernel.exceptions": "from zcore.domain.kernel.exceptions",
-    "from zcore.domain.kernel.enums": "from zcore.domain.kernel.enums",
+    # kernel SSOT：旧 zcore.domain.kernel.* 已清零删除，统一迁移到 zcore.kernel.*
+    "from zcore.domain.kernel.": "from zcore.kernel.",
     # 算法模块
     "from zcore.algorithms.strategies.": "from zcore.algorithms.strategies.",
     "from zcore.algorithms.indicators.": "from zcore.indicators.",

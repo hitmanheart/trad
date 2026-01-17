@@ -511,3 +511,10 @@ def convert_exception(
         error_code=error_code or "SYSTEM_ERROR",
         context=context,
     )
+
+
+# --- SSOT 收敛 ---
+# share.exceptions.core_exceptions 是零依赖异常 SSOT。
+# 为避免 `share/exceptions/core_exceptions.py` 与本文件的同名重复定义长期漂移，
+# 在模块末尾将导出符号强制指向 share 版本（保留 zcore.kernel.exceptions 的 import surface）。
+from share.exceptions.core_exceptions import *  # noqa: F401,F403,E402

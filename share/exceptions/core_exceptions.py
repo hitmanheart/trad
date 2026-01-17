@@ -494,6 +494,33 @@ class BusinessError(BaseError):
         super().__init__(message, context=context, **kwargs)
 
 
+# 持仓/风控相关异常（零依赖，可跨层使用）
+class InsufficientPositionError(BusinessError):
+    """持仓不足异常。
+
+    说明：
+    - 用于“需要卖出/减仓/平仓，但当前持仓不足”的场景；
+    - 该异常保持零依赖，供 zinfra/zcore/zservices 统一复用，避免同名重复定义漂移。
+    """
+
+    def __init__(
+        self,
+        message: str,
+        symbol: str | None = None,
+        current_position: float | int | None = None,
+        required_position: float | int | None = None,
+        **kwargs,
+    ):
+        context = kwargs.pop("context", {})
+        if symbol:
+            context["symbol"] = symbol
+        if current_position is not None:
+            context["current_position"] = current_position
+        if required_position is not None:
+            context["required_position"] = required_position
+        super().__init__(message, context=context, **kwargs)
+
+
 # 资源未找到异常
 class ResourceNotFoundError(ResourceError):
     """资源未找到错误

@@ -4,23 +4,10 @@
 提供向后兼容性支持
 """
 
-import importlib
-import sys
 from typing import Any
 
-# 添加 sys.path 配置
-sys.path.insert(0, "/app")
-
-# 使用字符串导入避免架构违反
-try:
-    kernel_exceptions_module = importlib.import_module("zcore.domain.kernel.exceptions")
-    KernelValidationError = kernel_exceptions_module.KernelValidationError
-except (ImportError, AttributeError):
-    # 创建占位符异常类
-    class KernelValidationError(Exception):
-        """占位符异常类，用于保持兼容性"""
-
-        pass
+# 统一异常：Share 层提供零依赖异常类型；避免 zinfra -> zcore 的动态导入“隐式反向依赖”。
+from share.exceptions import ValidationError as KernelValidationError
 
 
 from zinfra.base.audit import generate_trace_id

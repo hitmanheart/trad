@@ -28,7 +28,7 @@ def test_unified_mapper_import():
 def test_zinfra_base_import():
     """Test zinfra.base module import."""
     try:
-        from zcore.domain.kernel.exceptions import InsufficientPositionError
+        from share.exceptions import InsufficientPositionError
         from zinfra.base import BaseDataLoader
 
         assert BaseDataLoader is not None

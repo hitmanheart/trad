@@ -19,6 +19,7 @@ from .core_exceptions import (
     DataProcessingError,
     ExternalServiceError,
     GapAnalysisException,
+    InsufficientPositionError,
     NetworkError,
     RateLimitError,
     ResourceError,
@@ -99,6 +100,7 @@ __all__ = [
     "UIError",
     # 特殊异常
     "GapAnalysisException",
+    "InsufficientPositionError",
     # 工厂函数
     "create_validation_error",
     "create_business_error",
