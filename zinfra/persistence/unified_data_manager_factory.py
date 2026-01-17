@@ -235,28 +235,6 @@ def get_unified_data_manager_factory() -> IDataManagerFactory:
                 _factory_instance = UnifiedDataManagerFactory()
     return _factory_instance
 
-
-def get_unified_data_manager(
-    base_path: str | None = None,
-    cache_dir: str | None = None,
-    data_loader=None,
-    **kwargs,
-) -> IUnifiedDataManager:
-    """Legacy entrypoint alias for contracts/tests.
-    Note: tests may patch
-    zinfra.persistence.unified_data_manager_factory.get_unified_data_manager.
-    This delegates to the unified data manager factory to preserve the existing
-    instantiation semantics.
-    """
-    factory = get_unified_data_manager_factory()
-    return factory.get_instance(
-        base_path=base_path,
-        cache_dir=cache_dir,
-        data_loader=data_loader,
-        **kwargs,
-    )
-
-
 def reset_unified_data_manager_factory() -> None:
     """重置全局工厂实例（主要用于测试）"""
     global _factory_instance

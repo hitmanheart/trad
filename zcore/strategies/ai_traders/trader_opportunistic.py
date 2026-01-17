@@ -37,7 +37,7 @@ class OpportunisticTrader(_RealOpportunisticTrader or object):
     def data_loader(self):
         if self._data_loader is None:
             try:
-                from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager
+                from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
                 manager = get_unified_data_manager()
                 if manager is not None:

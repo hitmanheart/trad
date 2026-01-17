@@ -1671,3 +1671,19 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zinfra/test_data_source_helper_fallback_evidence.py tests/unit/test_imports.py tests/core/test_circular_import.py\
+
+## 清债批次 (2026-01-18 Batch-89)
+
+- DONE P3-UDM-SSOT-1: UnifiedDataManager patch 点收敛（canonical = zinfra.persistence.unified_data_manager.get_unified_data_manager）
+  - Findings:
+    - `zinfra.persistence.unified_data_manager.get_unified_data_manager` 与 `zinfra.persistence.unified_data_manager_factory.get_unified_data_manager` 同时存在，形成双入口/双 patch 点，存在“patch 漂移”与长期治理噪音风险。
+    - 仓内 consumers 可闭环修订：契约测试 patch 点 + OpportunisticTrader fallback 路径。
+  - Actions:
+    - Delete legacy alias (single entrypoint):
+      - `zinfra/persistence/unified_data_manager_factory.py`: 删除 `get_unified_data_manager`（仅保留 `get_unified_data_manager_factory`）
+    - Update call sites / patch targets:
+      - `zcore/strategies/ai_traders/trader_opportunistic.py`: 统一改为 import `zinfra.persistence.unified_data_manager.get_unified_data_manager`
+      - `tests/contracts/test_data_migration_contract.py`: patch 路径从 `...unified_data_manager_factory.get_unified_data_manager` 改为 `...unified_data_manager.get_unified_data_manager`
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/contracts/test_data_migration_contract.py tests/unit/test_imports.py tests/core/test_circular_import.py\

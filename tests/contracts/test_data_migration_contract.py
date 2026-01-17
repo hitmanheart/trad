@@ -108,7 +108,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_unified_data_manager_injection_contract(self):
         """测试统一数据管理器注入契约"""
         with patch(
-            "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager"
+            "zinfra.persistence.unified_data_manager.get_unified_data_manager"
         ) as mock_get_manager:
             mock_manager = Mock()
             mock_get_manager.return_value = mock_manager
@@ -131,7 +131,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_fallback_mechanism_contract(self):
         """测试降级机制契约"""
         with patch(
-            "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager"
+            "zinfra.persistence.unified_data_manager.get_unified_data_manager"
         ) as mock_get_manager:
             # 模拟统一数据管理器获取失败
             mock_get_manager.side_effect = Exception("统一数据管理器不可用")
