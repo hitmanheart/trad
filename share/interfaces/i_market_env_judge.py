@@ -11,11 +11,11 @@ import pandas as pd
 
 from share.types.market_environment_types import (
     ConceptHeatInfo,
+    MarketEnvTraderStyle,
     MarketEnvironment,
     MarketEnvironmentScore,
     MarketStateFeatures,
     TraderEnvironmentAdaptation,
-    TraderType,
 )
 
 
@@ -47,7 +47,7 @@ class IMarketEnvJudge(Protocol):
 
     def get_trader_environment_score(
         self,
-        trader_type: TraderType,
+        trader_type: MarketEnvTraderStyle,
         environment: MarketEnvironment | None = None,
         timestamp: datetime | None = None,
     ) -> TraderEnvironmentAdaptation:
@@ -262,7 +262,7 @@ class MarketEnvJudgeBase(ABC):
     @abstractmethod
     def get_trader_environment_score(
         self,
-        trader_type: TraderType,
+        trader_type: MarketEnvTraderStyle,
         environment: MarketEnvironment | None = None,
         timestamp: datetime | None = None,
     ) -> TraderEnvironmentAdaptation:

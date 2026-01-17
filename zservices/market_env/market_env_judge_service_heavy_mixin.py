@@ -25,9 +25,9 @@ from share.contracts.market_env_contracts import (
 from share.types.market_environment_types import (
     ConceptHeatInfo,
     FeatureCacheConfig,
+    MarketEnvTraderStyle,
     MarketEnvironment as ShareMarketEnvironment,
     MarketStateFeatures,
-    TraderType,
     TrendDirection,
     UnifiedMarketFeatures,
     VolatilityState,
@@ -62,17 +62,17 @@ class MarketEnvJudgeServiceHeavyMixin:
         def _get_default_output(self, timestamp: datetime) -> dict[str, Any]: ...
         def _calculate_performance_expectation(
             self,
-            trader_type: TraderType,
+            trader_type: MarketEnvTraderStyle,
             market_state: MarketEnvJudgeOutputContract,
             adaptation_score: float,
         ) -> float: ...
         def _assess_risk_level(self, market_state: MarketEnvJudgeOutputContract) -> str: ...
         def _recommend_position_size(
-            self,
-            trader_type: TraderType,
-            market_state: MarketEnvJudgeOutputContract,
-            adaptation_score: float,
-        ) -> float: ...
+              self,
+              trader_type: MarketEnvTraderStyle,
+              market_state: MarketEnvJudgeOutputContract,
+              adaptation_score: float,
+          ) -> float: ...
         def _features_to_dict(self, features: Any) -> dict[str, Any]: ...
 
     def judge_market_state(
@@ -97,12 +97,57 @@ class MarketEnvJudgeServiceHeavyMixin:
 
         """
         start_time = time.time()
+        ts = timestamp or datetime.now()
+
+        # fail-fast(业务语义)：当输入缺失/无效时，绝不把“全零特征”喂给 ML 模型并产出看似
+        # 高置信度的环境判断；应回退到稳定默认输出（NEUTRAL, confidence=0.5）。
+        def _return_default(reason: str) -> MarketEnvJudgeOutputContract:
+            if reason:
+                logger.warning(f"MarketEnvJudgeService: {reason}; fallback to default output")
+            default_result = self._get_default_output(ts)
+            return MarketEnvJudgeOutputContract(
+                environment=default_result["environment"],
+                confidence=float(default_result["confidence"]),
+                probability_distribution=default_result["probability_distribution"],
+                volatility_state=default_result["volatility_state"],
+                trend_direction=default_result["trend_direction"],
+                trend_strength=float(default_result["trend_strength"]),
+                timestamp=ts,
+                processing_time_ms=float((time.time() - start_time) * 1000.0),
+                model_version=getattr(self.config, "model_version", None),
+            )
+
+        if not isinstance(index_data, pd.DataFrame):
+            return _return_default("index_data is not a pandas DataFrame")
+        if index_data.empty:
+            return _return_default("index_data is empty")
+        required_cols = {"trade_date", "close"}
+        if not required_cols.issubset(set(index_data.columns)):
+            return _return_default(f"index_data missing required columns: {sorted(required_cols - set(index_data.columns))}")
 
         try:
             # 1. 特征提取
             features = self.extract_market_features(
                 index_data, concept_data, macro_data, industry_data
             )
+
+            # 特征提取失败/无产出时：回退默认（避免“无数据 => 假预测”）
+            if isinstance(features, MarketStateFeatures):
+                maybe_empty_fields = (
+                    "rsi",
+                    "macd",
+                    "bollinger_position",
+                    "advance_decline_ratio",
+                    "new_high_low_ratio",
+                    "parkinson_volatility",
+                    "realized_volatility",
+                    "volume_ratio",
+                    "volume_trend",
+                    "concept_heat_avg",
+                    "hot_concept_count",
+                )
+                if all(getattr(features, k, None) is None for k in maybe_empty_fields):
+                    return _return_default("market features are empty (no usable signals)")
 
             # 2. 环境预测
             if self._is_model_loaded and self.is_model_trained():
@@ -151,23 +196,11 @@ class MarketEnvJudgeServiceHeavyMixin:
 
         except Exception as e:
             logger.error(f"市场状态判断失败: {e}")
-            # 返回默认结果
-            default_result = self._get_default_output(timestamp or datetime.now())
-            return MarketEnvJudgeOutputContract(
-                environment=default_result["environment"],
-                confidence=float(default_result["confidence"]),
-                probability_distribution=default_result["probability_distribution"],
-                volatility_state=default_result["volatility_state"],
-                trend_direction=default_result["trend_direction"],
-                trend_strength=float(default_result["trend_strength"]),
-                timestamp=timestamp or datetime.now(),
-                processing_time_ms=float((time.time() - start_time) * 1000.0),
-                model_version=getattr(self.config, "model_version", None),
-            )
+            return _return_default(f"exception: {e}")
 
     def get_trader_environment_score(
         self,
-        trader_type: TraderType,
+        trader_type: MarketEnvTraderStyle,
         environment: ShareMarketEnvironment | None = None,
         market_state: ShareMarketEnvironment | None = None,
         timestamp: datetime | None = None,
@@ -495,42 +528,42 @@ class MarketEnvJudgeServiceHeavyMixin:
 
     def _calculate_trader_adaptation(
         self,
-        trader_type: TraderType,
+        trader_type: MarketEnvTraderStyle,
         market_state: MarketEnvJudgeOutputContract,
     ) -> float:
         """计算交易员适应性评分"""
 
         # 交易员类型与市场环境的适应性矩阵
         adaptation_matrix = {
-            TraderType.TREND_FOLLOWER: {
+            MarketEnvTraderStyle.TREND_FOLLOWER: {
                 ShareMarketEnvironment.TREND_UP: 0.9,
                 ShareMarketEnvironment.TREND_DOWN: 0.9,
                 ShareMarketEnvironment.HIGH_VOLATILITY: 0.3,
                 ShareMarketEnvironment.RANGE_BOUND: 0.4,
                 ShareMarketEnvironment.NEUTRAL: 0.5,
             },
-            TraderType.MEAN_REVERTER: {
+            MarketEnvTraderStyle.MEAN_REVERTER: {
                 ShareMarketEnvironment.TREND_UP: 0.3,
                 ShareMarketEnvironment.TREND_DOWN: 0.3,
                 ShareMarketEnvironment.HIGH_VOLATILITY: 0.7,
                 ShareMarketEnvironment.RANGE_BOUND: 0.9,
                 ShareMarketEnvironment.NEUTRAL: 0.6,
             },
-            TraderType.MOMENTUM: {
+            MarketEnvTraderStyle.MOMENTUM: {
                 ShareMarketEnvironment.TREND_UP: 0.8,
                 ShareMarketEnvironment.TREND_DOWN: 0.8,
                 ShareMarketEnvironment.HIGH_VOLATILITY: 0.9,
                 ShareMarketEnvironment.RANGE_BOUND: 0.2,
                 ShareMarketEnvironment.NEUTRAL: 0.4,
             },
-            TraderType.CONTRARIAN: {
+            MarketEnvTraderStyle.CONTRARIAN: {
                 ShareMarketEnvironment.TREND_UP: 0.4,
                 ShareMarketEnvironment.TREND_DOWN: 0.4,
                 ShareMarketEnvironment.HIGH_VOLATILITY: 0.8,
                 ShareMarketEnvironment.RANGE_BOUND: 0.7,
                 ShareMarketEnvironment.NEUTRAL: 0.6,
             },
-            TraderType.SWING: {
+            MarketEnvTraderStyle.SWING: {
                 ShareMarketEnvironment.TREND_UP: 0.7,
                 ShareMarketEnvironment.TREND_DOWN: 0.7,
                 ShareMarketEnvironment.HIGH_VOLATILITY: 0.6,
@@ -547,7 +580,11 @@ class MarketEnvJudgeServiceHeavyMixin:
         # 根据波动性调整
         volatility_adjustment = 0.0
         if market_state.volatility_state == VolatilityState.HIGH:
-            volatility_adjustment = -0.1 if trader_type in [TraderType.TREND_FOLLOWER] else 0.1
+            volatility_adjustment = (
+                -0.1
+                if trader_type in [MarketEnvTraderStyle.TREND_FOLLOWER]
+                else 0.1
+            )
 
         final_score = base_score + confidence_adjustment + volatility_adjustment
 

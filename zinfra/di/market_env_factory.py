@@ -19,11 +19,11 @@ import pandas as pd
 from share.interfaces.i_market_env_judge import IMarketEnvJudge, IMarketEnvJudgeFactory
 from share.types.market_environment_types import (
     ConceptHeatInfo,
+    MarketEnvTraderStyle,
     MarketEnvironment,
     MarketEnvironmentScore,
     MarketStateFeatures,
     TraderEnvironmentAdaptation,
-    TraderType,
     TrendDirection,
     VolatilityState,
 )
@@ -94,7 +94,7 @@ class MarketEnvJudgeAdapter(IMarketEnvJudge):
 
     def get_trader_environment_score(
         self,
-        trader_type: TraderType,
+        trader_type: MarketEnvTraderStyle,
         environment: MarketEnvironment | None = None,
         timestamp: datetime | None = None,
     ) -> TraderEnvironmentAdaptation:

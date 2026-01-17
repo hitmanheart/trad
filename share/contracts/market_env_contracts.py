@@ -10,8 +10,8 @@ from typing import Any
 import pandas as pd
 
 from share.types.market_environment_types import (
+    MarketEnvTraderStyle,
     MarketEnvironment,
-    TraderType,
     TrendDirection,
     VolatilityState,
 )
@@ -181,7 +181,7 @@ class MarketEnvJudgeOutputContract:
 class TraderAdaptationContract:
     """交易员适应性契约"""
 
-    trader_type: TraderType  # 交易员类型
+    trader_type: MarketEnvTraderStyle  # 交易员类型（MarketEnv 风格画像）
     environment: MarketEnvironment  # 市场环境
     adaptation_score: float  # 适应性评分 [0, 1]
     performance_expectation: float  # 预期表现 [-1, 1]

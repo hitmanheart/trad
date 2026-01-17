@@ -57,13 +57,6 @@ class MarketEnvTraderStyle(Enum):
     SCALPER = "scalper"  # 剥头皮交易者
 
 
-# Backward compatibility (migration shim):
-# Historically this module exported a `TraderType` Enum, which conflicts with the system
-# trader role `share.types.business_types.TraderType`.
-# New code MUST use `MarketEnvTraderStyle`. Old imports may still reference `TraderType`.
-TraderType = MarketEnvTraderStyle
-
-
 @dataclass
 class MarketEnvironmentScore:
     """市场环境评分"""
@@ -172,7 +165,7 @@ class FeatureCacheConfig:
 class TraderEnvironmentAdaptation:
     """交易员环境适应性"""
 
-    trader_type: TraderType
+    trader_type: MarketEnvTraderStyle
     environment: MarketEnvironment
     adaptation_score: float  # 适应性评分 [0, 1]
     performance_expectation: float  # 预期表现 [-1, 1]
@@ -187,7 +180,7 @@ DEFAULT_TREND_DIRECTION = TrendDirection.SIDEWAYS
 
 # 环境适应性映射表
 TRADER_ENVIRONMENT_ADAPTATION_MAP = {
-    TraderType.TREND_FOLLOWER: {
+    MarketEnvTraderStyle.TREND_FOLLOWER: {
         MarketEnvironment.BULL_MARKET: 0.9,
         MarketEnvironment.BEAR_MARKET: 0.9,
         MarketEnvironment.TREND_UP: 0.8,
@@ -200,7 +193,7 @@ TRADER_ENVIRONMENT_ADAPTATION_MAP = {
         MarketEnvironment.NEUTRAL: 0.5,
         MarketEnvironment.UNKNOWN: 0.5,
     },
-    TraderType.MEAN_REVERTER: {
+    MarketEnvTraderStyle.MEAN_REVERTER: {
         MarketEnvironment.BULL_MARKET: 0.3,
         MarketEnvironment.BEAR_MARKET: 0.3,
         MarketEnvironment.TREND_UP: 0.2,

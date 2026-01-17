@@ -1234,3 +1234,27 @@
   - 验证（建议最小回归）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/zservices/data/test_data_download_web_service_failfast_contract.py"`
+
+
+## 清债批次 (2026-01-17 Batch-67)
+
+- DONE P3-SHIM-2: 移除 market_environment_types.TraderType 迁移别名（避免与系统 TraderType 混淆）
+  - 目标:
+    - `share.types.market_environment_types` 的历史别名 `TraderType` 与系统角色 `share.types.business_types.TraderType` 同名但语义不同，容易造成“导入没错、业务语义错”的亏钱风险
+    - 以删除为完成标准：先完成全仓引用迁移，再清零删除（减少长期兼容债）
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `market_environment_types`, `TraderType`, `MarketEnvTraderStyle`
+    - 关键命中:
+      - `share/interfaces/i_market_env_judge.py`：接口层曾导入 `TraderType`（现已迁移为 `MarketEnvTraderStyle`）
+      - `share/contracts/market_env_contracts.py`：契约层曾导入 `TraderType`（现已迁移为 `MarketEnvTraderStyle`）
+      - `zservices/market_env/*`：市场环境服务内部使用 `TraderType.*`（现已迁移为 `MarketEnvTraderStyle.*`）
+      - `zinfra/di/market_env_factory.py`：DI 适配器参数类型已迁移为 `MarketEnvTraderStyle`
+  - 实施:
+    - `share/types/market_environment_types.py`: 删除 `TraderType` 迁移别名，并将内部类型引用统一为 `MarketEnvTraderStyle`
+    - `share/contracts/market_env_contracts.py` / `share/interfaces/i_market_env_judge.py` / `zservices/market_env/*` / `zinfra/di/market_env_factory.py`: 统一将 `TraderType`（MarketEnv 风格画像）迁移为 `MarketEnvTraderStyle`
+    - `zservices/market_env/market_env_judge_service_heavy_mixin.py`: 对 `index_data=None/empty/缺列` 与“特征无产出”场景回退默认输出（NEUTRAL, confidence=0.5），避免“无数据 => 假预测高置信度”
+    - 新增单测：`tests/core/test_market_environment_types_no_tradertype_shim.py`
+  - 验证（建议最小回归）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/core/test_market_environment_types_no_tradertype_shim.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/unit/test_market_env_judge.py"`

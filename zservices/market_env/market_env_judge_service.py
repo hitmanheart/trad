@@ -21,9 +21,9 @@ from share.contracts.market_env_contracts import (
 from share.types.market_environment_types import (
     ConceptHeatInfo,
     FeatureCacheConfig,
+    MarketEnvTraderStyle,
     MarketEnvironment as ShareMarketEnvironment,
     MarketStateFeatures,
-    TraderType,
     TrendDirection,
     UnifiedMarketFeatures,
     VolatilityState,
@@ -530,7 +530,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
     def _calculate_performance_expectation(
         self,
-        trader_type: TraderType,
+        trader_type: MarketEnvTraderStyle,
         market_state: MarketEnvJudgeOutputContract,
         adaptation_score: float,
     ) -> float:
@@ -541,7 +541,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         # 根据趋势强度调整
         trend_adjustment = market_state.trend_strength * 0.3
-        if trader_type == TraderType.CONTRARIAN:
+        if trader_type == MarketEnvTraderStyle.CONTRARIAN:
             trend_adjustment *= -1
 
         final_performance = base_performance + trend_adjustment
@@ -576,7 +576,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
     def _recommend_position_size(
         self,
-        trader_type: TraderType,
+        trader_type: MarketEnvTraderStyle,
         market_state: MarketEnvJudgeOutputContract,
         adaptation_score: float,
     ) -> float:

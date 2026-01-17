@@ -12,11 +12,11 @@ import pandas as pd
 
 from share.types.market_environment_types import (
     ConceptHeatInfo,
+    MarketEnvTraderStyle,
     MarketEnvironment,
     MarketEnvironmentScore,
     MarketStateFeatures,
     TraderEnvironmentAdaptation,
-    TraderType,
 )
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
 
@@ -181,7 +181,7 @@ class MarketEnvJudge:
 
     def get_trader_environment_score(
         self,
-        trader_type: TraderType,
+        trader_type: MarketEnvTraderStyle,
         environment: MarketEnvironment | None = None,
         timestamp: datetime | None = None,
         **kwargs,
@@ -356,7 +356,7 @@ class MarketEnvJudge:
             return False
 
     def get_trader_environment_affinity(
-        self, trader_type: TraderType, environment: MarketEnvironment
+        self, trader_type: MarketEnvTraderStyle, environment: MarketEnvironment
     ) -> float:
         """
         获取交易员类型对特定环境的适应性（向后兼容方法）
