@@ -325,7 +325,7 @@ class RLModelManager:
                     if isinstance(extractor_name, str):
                         try:
                             # 获取特征提取器类
-                            from zcore.algorithms.evaluation.rl_feature_extractors import (
+                            from zcore.evaluation.rl_feature_extractors import (
                                 get_feature_extractor_class,
                             )
 

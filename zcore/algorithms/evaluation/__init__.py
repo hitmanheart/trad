@@ -1,67 +1,32 @@
-"""评估算法模块
+"""Compatibility shims for legacy import surfaces.
 
-提供各种评估算法和工具，包括：
-- 强化学习模型管理
-- 奖励机制
-- 反馈分析
-- 模型比较
-- 动态参数调整
-- 优化循环
-- 交易员评估
+Canonical evaluation stack lives under `zcore.evaluation`.
+Modules under `zcore.algorithms.evaluation` are being deprecated and will be
+removed once all call sites have migrated.
 """
 
-# 导出契约接口
-from share.contracts.reward_function_contracts import (
+from zcore.evaluation import (
+    EnhancedRewardMechanism,
     IRewardFunction,
     IRewardFunctionRegistry,
     RewardCalculationContext,
     RewardFunctionConfig,
+    RewardFunctionFactory,
+    RewardFunctionRegistry,
     RewardFunctionType,
     RewardResult,
+    SSOTEvaluator,
 )
-
-from .enhanced_reward_mechanism import EnhancedRewardMechanism
-from .reward_factory import RewardFunctionFactory
-
-# 奖励函数抽象基类
-from .reward_functions import (
-    BaseRewardFunction,
-    MaxDrawdownPenalty,
-    ProfitFactorReward,
-    RiskAdjustedReturnReward,
-    SharpeRatioReward,
-    TraderTypeSpecificReward,
-    VolatilityPenaltyReward,
-    WinRateReward,
-)
-from .reward_registry import RewardFunctionRegistry
-from .ssot_evaluator import SSOTEvaluator
 
 __all__ = [
-    "BaseRewardFunction",
-    "DynamicParameterAdjuster",
+    "SSOTEvaluator",
+    "RewardFunctionRegistry",
+    "RewardFunctionFactory",
     "EnhancedRewardMechanism",
-    "FeedbackAnalyzer",
     "IRewardFunction",
     "IRewardFunctionRegistry",
-    "MaxDrawdownPenalty",
-    "ModelComparator",
-    "OptimizationLoop",
-    "ProfitFactorReward",
-    "RLEnvironmentFactory",
-    "RLFeatureExtractor",
-    "RLModelManager",
-    "RewardCalculationContext",
     "RewardFunctionConfig",
-    "RewardFunctionFactory",
-    "RewardFunctionRegistry",
-    "RewardFunctionType",
+    "RewardCalculationContext",
     "RewardResult",
-    "RiskAdjustedReturnReward",
-    "SSOTEvaluator",
-    "SharpeRatioReward",
-    "TraderEvaluator",
-    "TraderTypeSpecificReward",
-    "VolatilityPenaltyReward",
-    "WinRateReward",
+    "RewardFunctionType",
 ]

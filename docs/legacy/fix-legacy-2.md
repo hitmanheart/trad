@@ -936,3 +936,19 @@
     - legacy 路径降级为薄 re-export：`zcore/algorithms/evaluation/dynamic_parameter_adjuster.py`
   - 验证:
     - 语法闸门 + import smoke（见本批次提交）
+## 清债批次 (2026-01-17 Batch-51)
+
+- DONE P3-SPLIT-10: zcore.algorithms.evaluation 奖励栈收敛（降级为薄 facade）
+  - 目标:
+    - 收敛 zcore.evaluation vs zcore.algorithms.evaluation 的重复实现（奖励函数/注册表/工厂），避免两套口径并行漂移
+    - 让 algorithms.evaluation 成为可删除窗口内的薄 re-export，而非真实实现
+  - 实施:
+    - 将以下模块降级为 re-export（canonical = zcore.evaluation）：
+      - `zcore/algorithms/evaluation/__init__.py`
+      - `zcore/algorithms/evaluation/enhanced_reward_mechanism.py`
+      - `zcore/algorithms/evaluation/reward_registry.py`
+      - `zcore/algorithms/evaluation/reward_factory.py`
+      - `zcore/algorithms/evaluation/reward_functions.py`
+    - 内部引用同步：`zcore/algorithms/evaluation/rl_model_manager.py` 改为导入 canonical `zcore.evaluation.rl_feature_extractors`
+  - 验证:
+    - 语法闸门 + 契约/单测（见本批次提交）
