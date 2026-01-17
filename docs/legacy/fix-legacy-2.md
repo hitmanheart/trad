@@ -722,7 +722,7 @@
     - `tools/trade_gate/offline_compare.py`: `--commission/--slippage` 默认改为 None -> 回落到 `config.backtest` SSOT（不再隐式默认 0.001）
     - `strategies/stock_selector.py`: 向后兼容 shim 已清零删除（canonical: `strategies/stock_selector_moe.py`）
     - `share/exceptions/error_types.py`: 向后兼容 shim 已清零删除（canonical: `share/types/error_types.py`）
-    - 同步引用: `strategies/ai_role_registry.py`、`share/exceptions/__init__.py`、`share/exceptions/error_response.py`、`docs/ai_roles/ai_collaboration_guide.md`、`readme2.md`
+    - 同步引用: `strategies/ai_role_registry.py`、`share/exceptions/__init__.py`、`share/exceptions/error_response.py`、`docs/ai_roles/ai_collaboration_guide.md`
   - 验证(已跑):
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
     - docker compose exec -T app sh -lc "cd /app && pytest -q tests/contracts/test_share_exceptions.py tests/test_import_paths.py tests/unit/zservices/test_trade_gate_offline_compare_service.py"
@@ -781,3 +781,17 @@
     - 更新测试 patch 点: `tests/unit/test_enhanced_evaluators_new.py` 改为 patch canonical `strategies.ai_traders.evaluators.rl_enhanced.*`
   - 说明:
     - 本批次只调整测试 patch 路径 + 删除 shim；不改变 evaluator 的业务实现与行为
+
+## 清债批次 (2026-01-17 Batch-39)
+
+- DONE P3-DOC-2: readme2 清零删除（避免“向后兼容叙事”长期误导）
+  - 目标:
+    - 删除历史长文档入口，统一文档入口到 `README.md` / `DESIGN.md` / `docs/*`，减少脑裂来源
+  - 实施:
+    - 删除：`readme2.md`
+    - 删除维护脚本：`tools/dev/update_readme2.py`、`tools/dev/update_readme2.bat`
+    - 同步引用：
+      - `README.md`
+      - `docs/system_investigation_report.md`
+  - 说明:
+    - 若未来确需“操作指南索引”，建议在 `docs/` 下新增小而准的 guide（而非单一巨型 readme2）

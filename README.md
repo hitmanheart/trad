@@ -54,7 +54,7 @@
 - 最高约束：`DESIGN.md`
 - 下一阶段工作总入口：`my/fix-wanshan.md`
 - 上一阶段闭环归档：`my/fix-liucheng.md`
-- 技术实现与操作指南（包含部分历史记录；遇到冲突以 `DESIGN.md` / `README.md` / 代码事实为准）：`readme2.md`
+- 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/implementation/*）
 
 ## 7) 能力索引（按目录）
 

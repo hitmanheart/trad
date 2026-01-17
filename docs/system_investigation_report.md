@@ -147,7 +147,7 @@ available_pages = {
 ---
 
 #### 6. 决策流程设计
-**发现位置**: `README.md`, `readme2.md`
+**发现位置**: `README.md`, `DESIGN.md`
 
 **需要查看**:
 - README中是否有决策流程说明
