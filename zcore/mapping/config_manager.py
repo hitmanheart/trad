@@ -34,7 +34,6 @@ class MappingConfigManager:
 
         约束：
         - canonical：<repo_root>/config/mapping/mapping_config.json
-        - legacy（迁移窗口）：zcore/mapping/config/mapping_config.json
         """
         repo_root = Path(__file__).resolve().parents[2]
         return repo_root / "config" / "mapping"
@@ -64,33 +63,17 @@ class MappingConfigManager:
 
         说明：
         - 为避免“代码内置默认 dict”与 JSON 配置长期漂移，本模块以落盘 JSON 为 SSOT；
-        - 若 canonical 文件不存在，允许短窗口回退到 legacy 路径并输出 warning；
-        - 若两者都不存在，直接抛错（fail-fast），避免静默降级出“看起来能跑”的假映射。
+        - canonical 文件不存在则直接抛错（fail-fast），避免静默降级出“看起来能跑”的假映射。
         """
         config_file = self.config_dir / "mapping_config.json"
-        legacy_file = Path(__file__).parent / "config" / "mapping_config.json"
+        if not config_file.exists():
+            raise ConfigurationError(f"映射配置文件不存在: {config_file}")
 
-        if config_file.exists():
-            try:
-                with open(config_file, encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                raise ConfigurationError(f"加载JSON配置文件失败: {e}") from e
-
-        if legacy_file.exists():
-            logger.warning(
-                f"检测到 legacy mapping 配置路径: {legacy_file}; "
-                "请迁移到 canonical: <repo_root>/config/mapping/mapping_config.json"
-            )
-            try:
-                with open(legacy_file, encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                raise ConfigurationError(f"加载JSON配置文件失败: {e}") from e
-
-        raise ConfigurationError(
-            f"映射配置文件不存在: {config_file} (canonical), {legacy_file} (legacy)"
-        )
+        try:
+            with open(config_file, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            raise ConfigurationError(f"加载JSON配置文件失败: {e}") from e
 
     def _load_data_field_configs(self, json_config: dict[str, Any]):
         """加载数据字段映射配置"""

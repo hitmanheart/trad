@@ -1085,3 +1085,23 @@
       - 移除代码内置大段默认 dict，改为要求 JSON 必含 `data_sources/tushare_special/market_state/thresholds`
   - 验证:
     - 语法闸门 + MappingConfigManager import/初始化 smoke（见本批次提交）
+
+## 清债批次 (2026-01-17 Batch-58)
+
+- DONE P3-SSOT-6: MappingConfigManager 清零移除 legacy fallback（只认 canonical）
+  - 目标:
+    - 完成 Batch-57 的“删除里程碑”：移除 legacy fallback，保证 mapping 配置只有一个入口
+    - 避免未来误把旧路径当作有效入口导致脑裂
+  - 实施:
+    - `zcore/mapping/config_manager.py`：移除对 `zcore/mapping/config/mapping_config.json` 的 fallback 读取逻辑
+    - 缺配置直接抛 `ConfigurationError`（fail-fast）
+
+- DONE P3-CLEAN-14: zcore.interfaces 指标接口导入面收敛（canonical = zcore.kernel.interfaces）
+  - 目标:
+    - 移除 `try/except ImportError -> None` 的静默降级（会导致 NoneType 继续向下游扩散）
+    - 统一指标/技术指标接口的 import surface，避免“接口存在但为 None”的假能力
+  - 实施:
+    - `zcore/interfaces/__init__.py`：改为直接从 `zcore.kernel.interfaces` 导入 IIndicator* / ITechnical* 接口
+    - 同步策略接口导入为 direct import（不再静默降级）
+  - 验证:
+    - 语法闸门 + import smoke（MappingConfigManager / zcore.interfaces）
