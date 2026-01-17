@@ -670,3 +670,13 @@
   - 验证（已跑）：
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
     - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/strategies/test_risk_manager_hard_limits.py tests/contracts/test_unified_config_v2_contract.py"
+
+## 清债批次 (2026-01-16 Batch-31)
+
+- DONE P3-ACC-2: 账户快照 SSOT 补齐 intraday_peak_portfolio_value (为"日内最大回撤"口径做准备)
+  - 提交: `1b6eb3b93`
+  - 变更点: `account_snapshot_last.json`/history 与 `account_config.risk_inputs` 增加 `intraday_peak_portfolio_value`
+  - 说明: 本批次只补齐 SSOT 字段与测试, 不改变 RiskManager 的消费口径与交易计划行为
+  - 验证(已跑):
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+    - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/zservices/accounting/test_account_snapshot_service.py"
