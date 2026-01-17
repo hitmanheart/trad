@@ -884,3 +884,13 @@
     - 删除旧入口实现：`zservices/utils/data_status_checker.py`
   - 验证:
     - 语法闸门 + UI shared_resources 相关单测（见本批次提交）
+## 清债批次 (2026-01-17 Batch-46)
+
+- DONE P3-CLEAN-4: 删除未引用的 DataGapAnalyzer 占位实现（清零 mock_data）
+  - 目标:
+    - 移除 `zservices/data/unified_downloader/data_gap_analysis.py` 的占位/伪实现（返回 mock_data），避免误用与测试/生产语义漂移
+  - 实施:
+    - 删除：`zservices/data/unified_downloader/data_gap_analysis.py`
+    - 更新导出：`zservices/data/unified_downloader/__init__.py` 移除 DataGapAnalyzer
+  - 说明:
+    - 本仓库内未发现对 DataGapAnalyzer 的引用（排除缓存目录）；删除不影响现有下载管线
