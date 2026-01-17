@@ -680,3 +680,15 @@
   - 验证(已跑):
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
     - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/zservices/accounting/test_account_snapshot_service.py"
+
+## 清债批次 (2026-01-16 Batch-32)
+
+- DONE P3-RISK-2: RiskManager 区分 daily_drawdown vs daily_loss (intraday_peak 优先)
+  - 提交: `858e4ed09`
+  - 语义:
+    - daily_loss = day_start -> current (权益口径, 含浮盈浮亏)
+    - daily_drawdown = intraday_peak -> current (若提供 intraday_peak; 否则回退 day_start)
+  - 影响: 当 intraday_peak > day_start 且回撤发生时, daily_drawdown 可能显著大于 daily_loss, 从而更早触发 `max_daily_drawdown` 硬限制
+  - 验证(已跑):
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+    - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/strategies/test_risk_manager_hard_limits.py"
