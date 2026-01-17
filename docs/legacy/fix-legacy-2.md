@@ -1592,3 +1592,18 @@
       - 	ests/integration/test_sentiment_integration.py
     - Add manual diagnostic tool (offline deterministic by default, --live is explicit):
       - 	ools/diagnostics/sentiment_feature_integration_check.py
+
+## 清债批次 (2026-01-17 Batch-84)
+
+- DONE P3-CONFIG-COLLISION-1: Fix config import collision caused by third-party sys.path mutation (cv2)
+  - Findings:
+    - Importing strategies.moe.expert_models_factory could fail with NameError: LOADER_DIR because sys.path was mutated to include .../site-packages/cv2 ahead of /app, causing import config.* to resolve to cv2/config.py.
+    - This is a real business risk: MoE import surface breaks even without explicit cv2 usage.
+  - Actions:
+    - Add startup import stabilizer:
+      - sitecustomize.py (ensure repo root on sys.path; pre-import in-repo config SSOT)
+    - Add regression smoke:
+      - 	ests/unit/test_imports.py::test_moe_expert_models_factory_import
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\

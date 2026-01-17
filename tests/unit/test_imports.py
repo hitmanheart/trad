@@ -86,3 +86,8 @@ def test_signal_converter_import():
     from zcore.signal_to_order import SignalConverter
 
     assert SignalConverter is not None
+
+
+def test_moe_expert_models_factory_import() -> None:
+    """Guard against `config` import collision (e.g., cv2 injecting config.py)."""
+    import strategies.moe.expert_models_factory as _factory  # noqa: F401
