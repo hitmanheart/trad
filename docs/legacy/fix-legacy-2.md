@@ -1527,3 +1527,32 @@
   - Verification (executed):
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py"`
+
+## 清债批次 (2026-01-17 Batch-81)
+
+- DONE P3-TEST-CLEAN-5: Remove fake/diagnostic scripts mistakenly placed under tests/
+  - Findings:
+    - 	ests/data/test_catalog_path_debug.py was a manual path debugging script (print + __main__), not a repeatable pytest test.
+    - 	ests/core/test_import.py, 	ests/utils/test_path_matching.py, 	ests/core/test_exception_context.py were not real tests (no pytest assertions / only print / only find_spec).
+  - Actions (git rm):
+    - 	ests/data/test_catalog_path_debug.py
+    - 	ests/core/test_import.py
+    - 	ests/utils/test_path_matching.py
+    - 	ests/core/test_exception_context.py
+  - Replacement manual tool (not under pytest discovery):
+    - 	ools/diagnostics/catalog_path_debug.py
+
+- DONE P3-SHIM-CLEAN-2: Fix/remove broken import surfaces (fail-fast)
+  - Findings:
+    - zservices/commands/__init__.py imported missing modules (ase_command, command_registry), which would break importing zservices.commands.*.
+    - zservices/providers/__init__.py and zservices/strategy/__init__.py were broken placeholder packages (imported missing modules) and had no in-repo consumers.
+    - 	ools/migration/__init__.py imported missing modules (call_converter, migration_tracker); in-repo usage only imports concrete submodules.
+  - Actions:
+    - Update: zservices/commands/__init__.py to keep only real exports from data_download_commands.
+    - Delete (git rm):
+      - zservices/providers/__init__.py
+      - zservices/strategy/__init__.py
+      - 	ools/migration/__init__.py
+
+- Test clean-up (make it real):
+  - Replace 	ests/core/test_circular_import.py with a minimal pytest import-smoke that does real imports (not ind_spec).

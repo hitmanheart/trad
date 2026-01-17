@@ -1,0 +1,96 @@
+"""
+File: tools/diagnostics/catalog_path_debug.py
+Purpose: Help diagnose CatalogService / path configuration issues (manual tool).
+
+Design:
+- Default is offline + read-only. It does not download data.
+- It can optionally try to resolve the DI container and run a directory scan,
+  but that is behind an explicit flag.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+
+def _safe_exists(p: Path) -> bool:
+    try:
+        return p.exists()
+    except OSError:
+        return False
+
+
+def build_report(*, data_type: str, scan_catalog: bool) -> dict[str, Any]:
+    from config.path_manager import get_path_manager
+    from trad_data.metadata.metadata_config import DATA_TYPE_CONFIGS, get_data_type_config
+
+    pm = get_path_manager()
+
+    report: dict[str, Any] = {
+        "data_type": data_type,
+        "configured": {},
+        "path_manager": {},
+        "all_data_types": {},
+        "catalog_scan": {"enabled": bool(scan_catalog), "ok": None, "error": None, "count": None},
+    }
+
+    try:
+        cfg = get_data_type_config(data_type)
+        configured = Path(str(cfg.get("data_directory", "")))
+        report["configured"] = {
+            "data_directory": str(configured),
+            "exists": _safe_exists(configured),
+        }
+    except Exception as e:  # noqa: BLE001 - diagnostics tool
+        report["configured"] = {"error": f"{type(e).__name__}: {e}"}
+
+    # A couple of common canonical roots.
+    report["path_manager"] = {
+        "trad_data_root": str(pm.get_trad_data_root()),
+        "raw_stock_daily": str(pm.get_data_dir("raw/stock/daily")),
+    }
+
+    # Summarize all configured data types.
+    for k, v in DATA_TYPE_CONFIGS.items():
+        p = Path(str(v.get("data_directory", "")))
+        report["all_data_types"][k] = {"data_directory": str(p), "exists": _safe_exists(p)}
+
+    if scan_catalog:
+        try:
+            from zinfra.di.bootstrap import get_initialized_container
+            from zinfra.interfaces.data_catalog_service import IDataCatalogService
+
+            container = get_initialized_container()
+            catalog = container.get(IDataCatalogService)
+            entries = catalog.scan_data_directory(data_type)
+            report["catalog_scan"].update({"ok": True, "count": int(len(entries))})
+        except Exception as e:  # noqa: BLE001 - diagnostics tool
+            report["catalog_scan"].update({"ok": False, "error": f"{type(e).__name__}: {e}"})
+
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Catalog/path diagnostics (manual).")
+    parser.add_argument("--data-type", default="stock", help="Data type to inspect (default: stock).")
+    parser.add_argument(
+        "--scan-catalog",
+        action="store_true",
+        help="Also resolve DI container and call CatalogService.scan_data_directory (may be slower).",
+    )
+    args = parser.parse_args()
+
+    report = build_report(data_type=str(args.data_type), scan_catalog=bool(args.scan_catalog))
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+    # Fail-fast: if catalog scan was requested and failed, return non-zero.
+    if report["catalog_scan"]["enabled"] and not report["catalog_scan"]["ok"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
