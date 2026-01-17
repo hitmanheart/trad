@@ -4,6 +4,7 @@
 """
 
 import logging
+import os
 import time
 import traceback
 from collections.abc import Callable, Generator
@@ -58,7 +59,7 @@ class ExceptionHandlingStrategy(Enum):
     LOG_AND_CONTINUE = "log_and_continue"  # 记录日志并继续执行
     RETRY = "retry"  # 重试操作
     FALLBACK = "fallback"  # 使用降级方案
-    SILENT = "silent"  # 静默处理，不记录日志
+    SILENT = "silent"  # 静默处理：不记录日志（但会写入 best-effort 证据计数）
 
 
 @dataclass
@@ -618,19 +619,21 @@ def exception_handler(
     fallback_value: Any = None,
     max_retries: int = 3,
     retry_delay: float = 1.0,
+    silent_strict: bool | None = None,
 ) -> Callable:
     """异常处理装饰器
 
     提供统一的异常处理机制，支持多种处理策略。
 
-    Args:
+      Args:
         operation: 操作名称
         module: 模块名称
         handler_type: 处理器类型
         strategy: 异常处理策略
         fallback_value: 降级返回值
         max_retries: 最大重试次数
-        retry_delay: 重试延迟时间
+          retry_delay: 重试延迟时间
+          silent_strict: 仅对 strategy=SILENT 生效；若为 True（或 env 打开），则异常时改为抛出（fail-fast）
 
     Returns:
         装饰器函数
@@ -662,15 +665,11 @@ def exception_handler(
                         if attempt == max_retries - 1:
                             # 最后一次重试失败
                             raise
-                        else:
-                            get_default_handler().logger.warning(
-                                f"Operation {operation} attempt {attempt + 1} "
-                                f"failed, retrying: {e}",
-                                extra=context,
-                            )
-                            import time
-
-                            time.sleep(retry_delay)
+                        get_default_handler().logger.warning(
+                            f"Operation {operation} attempt {attempt + 1} failed, retrying: {e}",
+                            extra=context,
+                        )
+                        time.sleep(retry_delay)
             else:
                 # 其他策略
                 try:
@@ -678,22 +677,30 @@ def exception_handler(
                 except Exception as e:
                     if strategy == ExceptionHandlingStrategy.FAIL_FAST:
                         raise
-                    elif strategy == ExceptionHandlingStrategy.LOG_AND_CONTINUE:
+                    if strategy == ExceptionHandlingStrategy.LOG_AND_CONTINUE:
                         get_default_handler().logger.error(
-                            f"Operation {operation} failed: {e}", extra=context
+                            f"Operation {operation} failed: {e}",
+                            extra=context,
                         )
                         return fallback_value
-                    elif strategy == ExceptionHandlingStrategy.FALLBACK:
+                    if strategy == ExceptionHandlingStrategy.FALLBACK:
                         get_default_handler().logger.error(
-                            f"Operation {operation} failed, using fallback: {e}", extra=context
+                            f"Operation {operation} failed, using fallback: {e}",
+                            extra=context,
                         )
                         return fallback_value
-                    elif strategy == ExceptionHandlingStrategy.SILENT:
+                    if strategy == ExceptionHandlingStrategy.SILENT:
                         _record_silent_fallback("exception_handler_silent_strategy_exception")
+                        strict_env = str(os.getenv("ZINFRA_SILENT_STRICT", "")).strip().lower() in {
+                            "1",
+                            "true",
+                            "yes",
+                            "on",
+                        }
+                        if bool(silent_strict) or strict_env:
+                            raise
                         return fallback_value
-                    else:
-                        raise
-
+                    raise
         return wrapper
 
     return decorator

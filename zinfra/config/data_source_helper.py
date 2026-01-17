@@ -5,6 +5,7 @@
 """
 
 import logging
+import os
 
 from config.unified_config_v2 import get_data_source_config
 from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
@@ -14,22 +15,41 @@ logger = logging.getLogger(__name__)
 _FALLBACK_COUNTERS: dict[str, int] = {}
 
 
+def _is_strict_enabled(strict: bool | None) -> bool:
+    """是否启用 fail-fast（不改变默认行为；仅当调用方显式打开或通过 env 打开）。"""
+
+    if strict is not None:
+        return bool(strict)
+    v = str(os.getenv("ZINFRA_STRICT_DATA_SOURCE_CONFIG", "")).strip().lower()
+    return v in {"1", "true", "yes", "on"}
+
+
 def _record_fallback(counter_name: str) -> int:
     """记录一次降级/异常路径使用次数，并 best-effort 落盘证据。"""
 
-    _FALLBACK_COUNTERS[counter_name] = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
-    write_legacy_fallback_evidence(
-        module_key="zinfra.config.data_source_helper",
-        counters=_FALLBACK_COUNTERS,
-    )
-    return _FALLBACK_COUNTERS[counter_name]
+    count = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
+    _FALLBACK_COUNTERS[counter_name] = count
+
+    # 降低写入频率：仅在 count 为 2 的幂时写入（1/2/4/8/...），避免异常风暴下频繁 I/O。
+    if count & (count - 1) == 0:
+        write_legacy_fallback_evidence(
+            module_key="zinfra.config.data_source_helper",
+            counters=_FALLBACK_COUNTERS,
+        )
+
+    return count
 
 
 class DataSourceHelper:
     """数据源配置辅助类"""
 
     @staticmethod
-    def get_preferred_data_source(data_type: str = "stock_basic", fallback: str = "tushare") -> str:
+    def get_preferred_data_source(
+        data_type: str = "stock_basic",
+        fallback: str = "tushare",
+        *,
+        strict: bool | None = None,
+    ) -> str:
         """获取指定数据类型的首选数据源
 
         Args:
@@ -56,11 +76,22 @@ class DataSourceHelper:
 
         except Exception as e:
             count = _record_fallback("get_preferred_data_source_exception")
-            logger.warning("从配置获取数据源失败，使用降级数据源 %s（count=%d）: %s", fallback, count, e)
+            if _is_strict_enabled(strict):
+                raise
+            logger.warning(
+                "从配置获取数据源失败，使用降级数据源 %s（count=%d）: %s",
+                fallback,
+                count,
+                e,
+            )
             return fallback
 
     @staticmethod
-    def get_data_source_priority(data_type: str = "stock_basic") -> list[str]:
+    def get_data_source_priority(
+        data_type: str = "stock_basic",
+        *,
+        strict: bool | None = None,
+    ) -> list[str]:
         """获取指定数据类型的数据源优先级列表
 
         Args:
@@ -75,11 +106,13 @@ class DataSourceHelper:
             return data_source_config.source_priority.get(data_type, default_sources)
         except Exception as e:
             count = _record_fallback("get_data_source_priority_exception")
+            if _is_strict_enabled(strict):
+                raise
             logger.warning("获取数据源优先级失败（count=%d）: %s", count, e)
             return ["tushare", "akshare", "baostock"]
 
     @staticmethod
-    def validate_data_source_config() -> bool:
+    def validate_data_source_config(*, strict: bool | None = None) -> bool:
         """验证数据配置是否有效
 
         Returns:
@@ -107,11 +140,13 @@ class DataSourceHelper:
 
         except Exception as e:
             count = _record_fallback("validate_data_source_config_exception")
+            if _is_strict_enabled(strict):
+                raise
             logger.error("数据配置验证失败（count=%d）: %s", count, e)
             return False
 
     @staticmethod
-    def get_all_data_types() -> list[str]:
+    def get_all_data_types(*, strict: bool | None = None) -> list[str]:
         """获取所有支持的数据类型
 
         Returns:
@@ -122,11 +157,18 @@ class DataSourceHelper:
             return list(data_source_config.source_priority.keys())
         except Exception as e:
             count = _record_fallback("get_all_data_types_exception")
+            if _is_strict_enabled(strict):
+                raise
             logger.warning("获取数据类型列表失败（count=%d）: %s", count, e)
             return ["stock_basic", "daily_price", "index_data", "financial_data"]
 
     @staticmethod
-    def is_data_source_available(data_source: str, data_type: str) -> bool:
+    def is_data_source_available(
+        data_source: str,
+        data_type: str,
+        *,
+        strict: bool | None = None,
+    ) -> bool:
         """检查数据源是否可用于指定数据类型
 
         Args:
@@ -142,11 +184,17 @@ class DataSourceHelper:
             return data_source in sources
         except Exception as e:
             count = _record_fallback("is_data_source_available_exception")
+            if _is_strict_enabled(strict):
+                raise
             logger.warning("检查数据源可用性失败（count=%d）: %s", count, e)
             return False
 
     @staticmethod
-    def get_fallback_data_source(data_type: str) -> str | None:
+    def get_fallback_data_source(
+        data_type: str,
+        *,
+        strict: bool | None = None,
+    ) -> str | None:
         """获取指定数据类型的降级数据源
 
         Args:
@@ -167,36 +215,48 @@ class DataSourceHelper:
                 return None
         except Exception as e:
             count = _record_fallback("get_fallback_data_source_exception")
+            if _is_strict_enabled(strict):
+                raise
             logger.warning("获取降级数据源失败（count=%d）: %s", count, e)
             return None
 
 
 # 保持向后兼容的函数接口
-def get_preferred_data_source(data_type: str = "stock_basic", fallback: str = "tushare") -> str:
+def get_preferred_data_source(
+    data_type: str = "stock_basic",
+    fallback: str = "tushare",
+    *,
+    strict: bool | None = None,
+) -> str:
     """获取指定数据类型的首选数据源（向后兼容接口）"""
-    return DataSourceHelper.get_preferred_data_source(data_type, fallback)
+    return DataSourceHelper.get_preferred_data_source(data_type, fallback, strict=strict)
 
 
-def get_data_source_priority(data_type: str = "stock_basic") -> list[str]:
+def get_data_source_priority(data_type: str = "stock_basic", *, strict: bool | None = None) -> list[str]:
     """获取指定数据类型的数据源优先级列表（向后兼容接口）"""
-    return DataSourceHelper.get_data_source_priority(data_type)
+    return DataSourceHelper.get_data_source_priority(data_type, strict=strict)
 
 
-def validate_data_source_config() -> bool:
+def validate_data_source_config(*, strict: bool | None = None) -> bool:
     """验证数据配置是否有效（向后兼容接口）"""
-    return DataSourceHelper.validate_data_source_config()
+    return DataSourceHelper.validate_data_source_config(strict=strict)
 
 
-def get_all_data_types() -> list[str]:
+def get_all_data_types(*, strict: bool | None = None) -> list[str]:
     """获取所有支持的数据类型（向后兼容接口）"""
-    return DataSourceHelper.get_all_data_types()
+    return DataSourceHelper.get_all_data_types(strict=strict)
 
 
-def is_data_source_available(data_source: str, data_type: str) -> bool:
+def is_data_source_available(
+    data_source: str,
+    data_type: str,
+    *,
+    strict: bool | None = None,
+) -> bool:
     """检查数据源是否可用于指定数据类型（向后兼容接口）"""
-    return DataSourceHelper.is_data_source_available(data_source, data_type)
+    return DataSourceHelper.is_data_source_available(data_source, data_type, strict=strict)
 
 
-def get_fallback_data_source(data_type: str) -> str | None:
+def get_fallback_data_source(data_type: str, *, strict: bool | None = None) -> str | None:
     """获取指定数据类型的降级数据源（向后兼容接口）"""
-    return DataSourceHelper.get_fallback_data_source(data_type)
+    return DataSourceHelper.get_fallback_data_source(data_type, strict=strict)

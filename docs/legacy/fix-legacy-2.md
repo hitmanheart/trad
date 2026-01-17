@@ -1182,3 +1182,20 @@
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/contracts/test_indicator_service_contract.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/core/test_app_config.py"`
+
+
+## 清债批次 (2026-01-17 Batch-64)
+
+- DONE P3-ZI-8: DataSourceHelper 降级路径收敛（证据化 + 可选 strict fail-fast）
+  - 目标：避免配置读取失败时静默回退造成“看起来可用”的假数据源选择；默认保持兼容行为，但提供长期可控的 fail-fast 开关。
+  - 实施：
+    - `zinfra/config/data_source_helper.py`：fallback 证据写入降频（1/2/4/8...），新增 `strict` 参数与 env 开关 `ZINFRA_STRICT_DATA_SOURCE_CONFIG=1`。
+
+- DONE P3-ZI-9: exception_handler(SILENT) 迁移期去静默（证据化 + 可选 strict fail-fast）
+  - 目标：SILENT 默认仍保持返回值语义，但新增可控 fail-fast，用于逐步清零“静默吞错”技术债。
+  - 实施：
+    - `zinfra/exception_handlers.py`：新增 `silent_strict` 参数与 env 开关 `ZINFRA_SILENT_STRICT=1`；默认不改变现有测试/生产语义。
+
+  - 验证：
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/zinfra/test_data_source_helper_fallback_evidence.py tests/zinfra/test_exception_handlers_silent_evidence.py tests/core/test_exception_handlers.py"`
