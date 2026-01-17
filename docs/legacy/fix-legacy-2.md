@@ -1117,3 +1117,17 @@
     - 全仓无 `coverage_format_service_adapter` 导入引用
   - 实施:
     - 删除：`zinfra/external/adapters/coverage_format_service_adapter.py`
+
+## 清债批次 (2026-01-17 Batch-60)
+
+- DONE P3-CLEAN-16: 清理仓库根目录的误入跟踪垃圾文件（避免误导/脏入口）
+  - 目标:
+    - 根目录存在无语义的小文件且被 Git 跟踪（`Found` / `file``），容易误导与污染项目
+    - 清零删除，保持仓库干净统一
+  - Anti-Split 调研:
+    - 全仓无业务代码引用该两文件（仅存在同名英文单词的无关文档命中，不构成引用）
+  - 实施:
+    - 删除：`Found`
+    - 删除：`file``
+  - 验证:
+    - 语法闸门（见本批次提交）
