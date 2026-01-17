@@ -112,6 +112,10 @@ class AccountSnapshotService:
                 "current_portfolio_value": float(snap.get("current_portfolio_value") or 0.0),
                 "peak_portfolio_value": float(snap.get("peak_portfolio_value") or 0.0),
                 "day_start_portfolio_value": float(snap.get("day_start_portfolio_value") or 0.0),
+                # Optional (long-term): distinguish intraday drawdown vs day loss.
+                "intraday_peak_portfolio_value": float(
+                    snap.get("intraday_peak_portfolio_value") or 0.0
+                ),
             },
         }
         return account_config
@@ -127,6 +131,7 @@ class AccountSnapshotService:
             "current_portfolio_value": 0.0,
             "peak_portfolio_value": 0.0,
             "day_start_portfolio_value": 0.0,
+            "intraday_peak_portfolio_value": 0.0,
             "evidence": {},
         }
 
@@ -281,12 +286,22 @@ class AccountSnapshotService:
 
         # day_start policy (A): first snapshot generated for the day fixes it.
         day_start = current_value
+        intraday_peak = current_value
         existing = _json_load(self.paths.snapshot_history_path(as_of_date=str(as_of_date)))
         if isinstance(existing, dict) and existing.get("as_of_date") == str(as_of_date):
             try:
                 day_start = float(existing.get("day_start_portfolio_value") or day_start)
             except Exception:
                 day_start = current_value
+            try:
+                prev_intraday = float(
+                    existing.get("intraday_peak_portfolio_value")
+                    or existing.get("current_portfolio_value")
+                    or intraday_peak
+                )
+            except Exception:
+                prev_intraday = intraday_peak
+            intraday_peak = max(float(prev_intraday), float(current_value))
 
         # peak policy (A): all-time peak-to-current, derived from last snapshot.
         peak = current_value
@@ -304,6 +319,7 @@ class AccountSnapshotService:
         out["current_portfolio_value"] = float(current_value)
         out["day_start_portfolio_value"] = float(day_start)
         out["peak_portfolio_value"] = float(peak)
+        out["intraday_peak_portfolio_value"] = float(intraday_peak)
         out["evidence"]["prices_used"] = dict(prices)
         out["evidence"]["holding_symbols"] = list(holding_symbols)
         return out
