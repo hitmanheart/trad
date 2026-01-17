@@ -851,3 +851,15 @@
     - 更新测试引用：	ests/conftest.py 改为 import zservices.data.error_status_handler.ErrorStatusHandler
     - 更新单例重置路径：	ests/base/test_mixins.py
     - 删除：zservices/error_status_handler.py
+
+## 清债批次 (2026-01-17 Batch-44)
+
+- DONE P3-CLEAN-3: 删除未引用的 performance_utils 重复实现（消除同名文件误导）
+  - 目标:
+    - 清理 `zservices/performance/*` 内未被任何业务逻辑消费的重复实现，减少后续误用/脑裂
+  - 实施:
+    - 删除未引用实现：`zservices/performance/performance_utils.py`
+  - 说明:
+    - 本仓库内未发现对 `zservices.performance.*` 的 import 引用（排除缓存目录）
+    - 如未来确需该能力，建议以更库化的 `zservices/monitoring/performance/performance_utils.py`
+      为候选入口（本批次不做行为迁移，仅清零死文件）
