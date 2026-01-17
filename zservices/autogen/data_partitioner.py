@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 # 修复导入错误，使用延迟导入
-from zservices.utils.mapping.unified_mapper import MarketEnv
+from zcore.mapping.unified_mapper import MarketEnv
 
 logger = logging.getLogger(__name__)
 

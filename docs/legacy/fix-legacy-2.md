@@ -805,3 +805,15 @@
     - 删除未引用实现: `zservices/registry/service_registry_adapters.py`
   - 说明:
     - canonical 仍以 `zservices/services/service_registry_adapters.py` 为准（本批次不改行为，仅清零死文件）
+
+## 清债批次 (2026-01-17 Batch-41)
+
+- DONE P3-SPLIT-4: 收敛 mapping SSOT：删除 zservices.utils.mapping 重复实现（统一到 zcore.mapping）
+  - 目标:
+    - 消除 zservices 与 zcore 两套 UnifiedMapper/MarketEnv 的并行实现，降低同名模块误导与口径漂移风险
+  - 实施:
+    - 更新：`zservices/autogen/data_partitioner.py` 改用 canonical：`zcore.mapping.unified_mapper.MarketEnv`
+    - 更新：`tools/dev/import_mapping.py` 将旧 mapping 导向 `zcore.mapping.*`
+    - 删除重复实现目录：`zservices/utils/mapping/*`（含 mapping_config.json）
+  - 说明:
+    - canonical UnifiedMapper/MarketEnv 以 `zcore/mapping/unified_mapper.py` 为准；本批次不引入新业务规则，仅做入口收敛与死代码清零
