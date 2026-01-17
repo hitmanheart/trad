@@ -1471,3 +1471,19 @@
   - Verification (executed):
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/backtest/test_backtest.py"`
+
+
+## 清债批次 (2026-01-17 Batch-78)
+
+- DONE P3-TEST-CLEAN-3: Delete empty placeholder test files (reduce noise / fake test surfaces)
+  - Findings:
+    - Several files under `tests/` were placeholders only (a docstring + `if __name__ == "__main__"`), with no actual pytest tests.
+    - Keeping them in `tests/` increases maintenance noise and can mislead about coverage.
+  - Actions (git rm):
+    - `tests/core/data/test_data_update_scheduler.py`
+    - `tests/core/di/test_service_container.py`
+    - `tests/core/test_integration.py`
+    - `tests/services/test_calendar_service.py`
+    - `tests/trad_data/test_stock_pool_factory.py`
+  - Verification (executed):
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
