@@ -904,3 +904,11 @@
     - 删除：`zservices/data/service_health.py`
   - 说明:
     - 本批次不改任何业务逻辑，仅清零死文件；健康检查以 governance/health_monitor 等 canonical 机制为准
+## 清债批次 (2026-01-17 Batch-48)
+
+- DONE P3-CLEAN-6: 删除未引用的 EnvPolicy 伪实现（避免固定阈值误导风控/仓位）
+  - 目标:
+    - 清理 `zcore/position_sizing/env_policy.py`：当前实现返回固定波动率/固定阈值，若被误用会产生“看起来智能但实际硬编码”的风险敞口偏差
+    - 在未完成真实数据链路与业务契约前，宁可缺失并 fail-fast，也不保留伪实现入口
+  - 实施:
+    - 删除：`zcore/position_sizing/env_policy.py`（仓内无 import 引用）
