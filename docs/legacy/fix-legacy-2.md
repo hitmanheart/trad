@@ -1210,3 +1210,27 @@
   - 验证：
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/core/test_error_handler.py"`
+
+
+## 清债批次 (2026-01-17 Batch-66)
+
+- DONE P3-DATA-WEB-1: DataDownloadWebService 去“错误=空列表”静默降级（UI fail-fast 显式化）
+  - 目标:
+    - 避免 UI 将“真实错误”误判为“暂无记录/无需下载”，导致数据链路问题被掩盖（高概率亏钱风险）
+    - 默认不破坏 UI 可用性，但让错误显式可见（status=error/no_data）
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `DataDownloadWebService`, `get_download_history`, `check_need_initial_download`, `simplified_download_tab`
+    - 关键命中:
+      - `zui/pages/data_management_page_modules/simplified_download_tab.py`: 唯一消费 `get_download_history/check_need_initial_download`
+      - `zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py`: 仅消费 `refresh_trading_calendar`（不受本批次影响）
+  - 实施:
+    - `zservices/data/data_download_web_service.py`:
+      - `get_download_history(...)`：异常时返回单条 `status=error` 记录（不再返回 `[]`）
+      - `check_need_initial_download(...)`：补齐 `status=success/no_data/error`，并在 error/no_data 时显式说明
+    - `zui/pages/data_management_page_modules/simplified_download_tab.py`:
+      - 初始下载检查失败时显式提示 error/no_data（避免 UI 静默吞错）
+      - 下载历史 error 记录显式提示
+    - 新增单测：`tests/zservices/data/test_data_download_web_service_failfast_contract.py`
+  - 验证（建议最小回归）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/zservices/data/test_data_download_web_service_failfast_contract.py"`

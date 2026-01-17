@@ -271,6 +271,11 @@ def render_simplified_download_tab() -> None:
             # 检查是否需要初始下载
             need_check = web_service.check_need_initial_download()
             need_download = need_check.get("need_download", False)
+            check_status = need_check.get("status")
+            if check_status == "error" and need_check.get("error"):
+                st.error(f"❌ 初始下载需求检查失败: {need_check.get('error')}")
+            elif check_status == "no_data":
+                st.info("ℹ️ 未发现本地历史数据（no_data），需要先执行一次初始下载")
 
             if need_download:
                 st.warning(
@@ -503,6 +508,11 @@ def render_simplified_download_tab() -> None:
             if not history:
                 st.info("暂无下载历史记录")
             else:
+                # fail-fast(显式)：若 WebService 发生错误，history 会包含 status=error 记录
+                if any(r.get("status") == "error" for r in history):
+                    first_err = next((r for r in history if r.get("status") == "error"), {})
+                    if first_err.get("error"):
+                        st.error(f"❌ 获取下载历史失败: {first_err.get('error')}")
                 for record in history:
                     date = record.get("date", "未知")
                     status = record.get("status", "unknown")

@@ -661,28 +661,51 @@ class DataDownloadWebService:
     def get_download_history(self, days: int = 7) -> list[dict[str, Any]]:
         """获取下载历史
 
+        约束（fail-fast 但不破坏 UI）：
+        - 默认不抛异常以保证 UI 可用；
+        - 但一旦发生错误，必须显式返回一条 `status=error` 记录，避免 UI 把错误误当成“暂无记录”。
+
         Args:
             days: 查询天数
 
         Returns:
-            下载历史列表
+            下载历史列表（列表元素为 dict；出错时返回单条 error 记录）
         """
         try:
             return self.status_manager.get_download_history(days=days)
         except Exception as e:
-            logger.error(f"获取下载历史失败: {e}")
-            return []
+            logger.error(f"获取下载历史失败: {e}", exc_info=True)
+            now = datetime.now()
+            return [
+                {
+                    "date": now.strftime("%Y-%m-%d"),
+                    "status": "error",
+                    "updated": False,
+                    "trigger_type": "error",
+                    "update_time": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    "details": [
+                        {
+                            "type": "download_history",
+                            "status": "failed",
+                            "records": 0,
+                            "error": str(e),
+                        }
+                    ],
+                    "error": str(e),
+                }
+            ]
 
-    def check_need_initial_download(self) -> dict:
+    def check_need_initial_download(self) -> dict[str, Any]:
         """检查是否需要初始数据下载
 
         通过检查每日数据类型是否有至少3年历史数据
 
         Returns:
             dict: {
+                "status": str,  # success/no_data/error（用于 UI 显式展示）
                 "need_download": bool,  # 是否需要下载
                 "three_years_ago": str,  # 3年前的日期
-                "earliest_date": str,  # 最早的数据日期
+                "earliest_date": str | None,  # 最早的数据日期
                 "days_diff": int  # 距今天数
             }
         """
@@ -713,12 +736,13 @@ class DataDownloadWebService:
                     continue
 
             if not earliest_dates:
-                # 没有任何数据，需要初始下载
+                # 没有任何数据，需要初始下载（显式 no_data，避免误判为“已覆盖”）
                 return {
+                    "status": "no_data",
                     "need_download": True,
                     "three_years_ago": three_years_ago,
                     "earliest_date": None,
-                    "days_diff": 0
+                    "days_diff": 0,
                 }
 
             # 找出最早的日期
@@ -732,22 +756,24 @@ class DataDownloadWebService:
             need_download = days_diff < 1095
 
             return {
+                "status": "success",
                 "need_download": need_download,
                 "three_years_ago": three_years_ago,
                 "earliest_date": earliest_date,
-                "days_diff": days_diff
+                "days_diff": days_diff,
             }
 
         except Exception as e:
-            logger.error(f"检查初始下载需求失败: {e}")
-            # 出错时保守返回需要下载
-            three_years_ago = (datetime.now() - timedelta(days=1095)).strftime('%Y-%m-%d')
+            logger.error(f"检查初始下载需求失败: {e}", exc_info=True)
+            # 出错时保守返回需要下载，但必须显式标记 error（避免 UI 静默当作 no_data）
+            three_years_ago = (datetime.now() - timedelta(days=1095)).strftime("%Y-%m-%d")
             return {
+                "status": "error",
                 "need_download": True,
                 "three_years_ago": three_years_ago,
                 "earliest_date": None,
                 "days_diff": 0,
-                "error": str(e)
+                "error": str(e),
             }
 
 
