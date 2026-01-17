@@ -13,10 +13,28 @@ Usage (container recommended):
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
+import sys
 import time
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    # Ensure in-repo packages (e.g., config/) win over any site-packages name conflicts.
+    sys.path.insert(0, str(_REPO_ROOT))
+
+# Guard against third-party packages polluting sys.modules["config"].
+cfg_mod = sys.modules.get("config")
+cfg_file = str(getattr(cfg_mod, "__file__", "") or "")
+expected_cfg = str((_REPO_ROOT / "config" / "__init__.py").resolve())
+if cfg_mod is not None and cfg_file and cfg_file != expected_cfg:
+    sys.modules.pop("config", None)
+
+# Eagerly import the in-repo config package to stabilize subsequent imports.
+importlib.import_module("config")
 
 import pandas as pd
 

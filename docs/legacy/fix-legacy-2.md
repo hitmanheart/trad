@@ -1581,3 +1581,14 @@
     - .qoder/quests/unknown-task.md is an auto-generated design narrative and is not referenced by in-repo code/docs; it adds noise and can drift from SSOT.
   - Actions (git rm):
     - .qoder/quests/unknown-task.md
+
+## 清债批次 (2026-01-17 Batch-83)
+
+- DONE P3-TEST-CLEAN-8: Move network/integration script out of pytest discovery (offline-by-default)
+  - Findings:
+    - 	ests/integration/test_sentiment_integration.py mixed random data + print + __main__ runner + optional network calls, which is not suitable for repeatable pytest.
+  - Actions:
+    - Delete (git rm):
+      - 	ests/integration/test_sentiment_integration.py
+    - Add manual diagnostic tool (offline deterministic by default, --live is explicit):
+      - 	ools/diagnostics/sentiment_feature_integration_check.py
