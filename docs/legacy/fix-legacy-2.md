@@ -795,3 +795,13 @@
       - `docs/system_investigation_report.md`
   - 说明:
     - 若未来确需“操作指南索引”，建议在 `docs/` 下新增小而准的 guide（而非单一巨型 readme2）
+
+## 清债批次 (2026-01-17 Batch-40)
+
+- DONE P3-SPLIT-3: 删除未引用的 service_registry_adapters 重复实现（消除同名文件误导）
+  - 目标:
+    - 清理 `zservices/registry/*` 内未被任何业务逻辑消费的重复实现，减少后续误用/脑裂
+  - 实施:
+    - 删除未引用实现: `zservices/registry/service_registry_adapters.py`
+  - 说明:
+    - canonical 仍以 `zservices/services/service_registry_adapters.py` 为准（本批次不改行为，仅清零死文件）
