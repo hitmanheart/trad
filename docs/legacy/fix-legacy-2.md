@@ -912,3 +912,15 @@
     - 在未完成真实数据链路与业务契约前，宁可缺失并 fail-fast，也不保留伪实现入口
   - 实施:
     - 删除：`zcore/position_sizing/env_policy.py`（仓内无 import 引用）
+## 清债批次 (2026-01-17 Batch-49)
+
+- DONE P3-SPLIT-8: SSOTEvaluator 双实现收敛（canonical = zcore.evaluation）
+  - 目标:
+    - 消除 zcore.evaluation vs zcore.algorithms.evaluation 的重复实现漂移，避免同名类在不同路径下行为不一致
+    - 移除 zcore.evaluation.ssot_evaluator 中的字符串动态导入/占位 analyzer（避免静默返回空指标）
+  - 实施:
+    - canonical 保留：`zcore/evaluation/ssot_evaluator.py`（仅依赖注入 analyzer；不再 string-import zservices）
+    - legacy 路径降级为薄 re-export：`zcore/algorithms/evaluation/ssot_evaluator.py`
+    - 兼容点：支持 analyzer.run_analysis()；对旧 analyzer 提供 get_analysis_results() 兜底（迁移期）
+  - 验证:
+    - 语法闸门 + SSOT adapter 集成测试（见本批次提交）
