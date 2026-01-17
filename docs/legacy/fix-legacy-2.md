@@ -1513,3 +1513,17 @@
   - Verification (executed):
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/news/test_news_smoke_imports.py"`
+
+
+## 清债批次 (2026-01-17 Batch-80)
+
+- DONE P3-SHIM-CLEAN-1: Delete unused/broken compatibility wrappers (SSOT: remove dead import surfaces)
+  - Findings:
+    - `strategies/ai_traders/training_utils.py` was a pure re-export shim to `indicators` and had no in-repo consumers.
+    - `zinfra/web_performance/adapters/__init__.py` imported a missing module (`web_performance_manager_adapter`) and had no in-repo consumers; keeping it is a "broken fake surface".
+  - Actions (git rm):
+    - `strategies/ai_traders/training_utils.py`
+    - `zinfra/web_performance/adapters/__init__.py`
+  - Verification (executed):
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py"`
