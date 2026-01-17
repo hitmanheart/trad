@@ -1399,3 +1399,26 @@
   - 验证（本批次已执行）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/zservices/jobs/test_task_queue_manager_config.py tests/zservices/services/test_stock_basic_info_service.py tests/unit/test_imports.py"`
+
+
+## 清债批次 (2026-01-17 Batch-74)
+
+- DONE P3-CONFIG-SHIM-2: 清零删除未被业务消费的 config 便捷兼容函数（减少噪音与误用入口）
+  - 结论:
+    - `config.unified_config_v2.get_cache_config` / `get_data_source_priority` 仅被 `config/__init__.py` re-export，仓内无真实消费者；
+    - 这类“无人消费的兼容函数”长期保留会制造假入口与脑裂风险，应直接清零删除。
+  - 目标:
+    - 删除迁移入口：移除两个未消费的便捷函数及其 `config/__init__.py` 导出
+    - 保持业务能力不变：无调用方，因此删除不应影响运行链路
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `get_cache_config`, `get_data_source_priority`, `config/__init__.py`, `unified_config_v2`
+    - 关键命中:
+      - `config/unified_config_v2.py`: 两个便捷函数定义（本批次已删除）
+      - `config/__init__.py`: 唯一 re-export（本批次已清零）
+      - `zinfra/config/data_source_helper.py`: 自身已有 `get_data_source_priority`（与 config 便捷函数重复，删除后更不易误用）
+  - 实施:
+    - `config/unified_config_v2.py`: 删除 `get_cache_config` / `get_data_source_priority`
+    - `config/__init__.py`: 移除上述函数的导入与 __all__ 导出
+  - 验证（本批次已执行）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/unit/test_imports.py tests/zinfra/test_data_source_helper_fallback_evidence.py tests/core/test_app_config.py"`

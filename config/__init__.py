@@ -35,11 +35,9 @@ from .unified_config_v2 import (
     UnifiedConfig,
     UnifiedConfigManagerV2,
     get_backtest_config,
-    get_cache_config,
     get_config,
     get_config_value,
     get_data_source_config,
-    get_data_source_priority,
     get_database_config,
     get_redis_config,
     get_risk_management_config,
@@ -78,6 +76,4 @@ __all__ = [
     "get_config_value",
     # 向后兼容函数
     "get_config",
-    "get_data_source_priority",
-    "get_cache_config",
 ]

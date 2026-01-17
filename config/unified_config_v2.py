@@ -1244,26 +1244,6 @@ def get_config_value(key_path: str, default: Any = None) -> Any:
 
 
 # Direct backward-compatible convenience functions (without adapter layer)
-def get_data_source_priority() -> dict[str, list[str]]:
-    """获取数据源优先级配置"""
-    return _unified_config_manager.get_data_source_config().source_priority
-
-
-def get_cache_config() -> dict[str, Any]:
-    """获取缓存配置"""
-    config = _unified_config_manager.get_config()
-    return {
-        "redis": {
-            "host": config.redis.host,
-            "port": config.redis.port,
-            "db": config.redis.db,
-            "enabled": config.redis.enabled,
-            "password": config.redis.password,
-        },
-        "data_cache_path": config.data_cache_path,
-    }
-
-
 def get_config(key_path: str | None = None, default: Any = None) -> Any:
     """获取配置"""
     if key_path is None:
