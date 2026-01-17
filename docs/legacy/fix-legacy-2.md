@@ -1170,3 +1170,15 @@
   - 验证:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/unit/test_imports.py tests/test_import_paths.py"`
+
+
+## 清债批次 (2026-01-17 Batch-63)
+
+- DONE P3-SPLIT-16: AppConfig 入口收敛（消除重复实现/脑裂风险）
+  - 结论：`zinfra.config.application_config` 在仓内仅被契约测试引用；生产链路使用 `zinfra.app_config`。
+  - 治理：将 `zinfra/config/application_config.py` 改为 thin facade / re-export（canonical = `zinfra.app_config`），并保留 `ApplicationConfig = AppConfig` 兼容别名。
+  - 目标：避免两套 AppConfig 长期并存导致漂移、循环导入“自救式 try/except”与维护噪音。
+  - 验证：
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/contracts/test_indicator_service_contract.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/core/test_app_config.py"`
