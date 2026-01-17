@@ -1422,3 +1422,22 @@
   - 验证（本批次已执行）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/unit/test_imports.py tests/zinfra/test_data_source_helper_fallback_evidence.py tests/core/test_app_config.py"`
+
+
+## 清债批次 (2026-01-17 Batch-75)
+
+- DONE P3-CONFIG-CLEAN-1: 清零删除无人消费的 `config/cache_config.py`（避免重复/假入口）
+  - 结论:
+    - `config/cache_config.py` 在仓内无 import 消费方（且与 `config.unified_config_v2` 的配置 SSOT 方向冲突）；
+    - 删除可减少误用入口与维护噪音，符合“删除才算完成”的清零标准。
+  - 目标:
+    - 删除死文件：以删除为完成标准，避免未来被误接回形成脑裂
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `cache_config`, `get_cache_config`, `config/cache_config.py`
+    - 关键命中:
+      - `git grep 'config.cache_config'` / `git grep 'from config.cache_config'`：仓内无引用（仅文件自身定义）
+  - 实施:
+    - 删除：`config/cache_config.py`（走 Git 闭环）
+  - 验证（本批次已执行）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/unit/test_imports.py"`
