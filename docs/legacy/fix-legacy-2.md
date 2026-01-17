@@ -967,3 +967,14 @@
     - 如未来需要 RL/HPO 的优化循环能力，应优先复用现有 `strategies/hyperparameter_optimizer.py` 等链路，避免再造同名模块
   - 验证:
     - 语法闸门（见本批次提交）
+## 清债批次 (2026-01-17 Batch-53)
+
+- DONE P3-SPLIT-11: 删除 zcore.algorithms.evaluation 整包（避免长期双入口/同名漂移）
+  - 目标:
+    - 将“评估栈”的唯一 canonical 收敛到 `zcore/evaluation/*`，彻底移除 `zcore/algorithms/evaluation/*` 这套并行实现，避免未来脑裂/误用
+  - 实施:
+    - 删除整包：`zcore/algorithms/evaluation/*`（仓内无 import 引用；此前已完成 SSOTEvaluator / DynamicParameterAdjuster / reward 栈的收敛）
+  - 说明:
+    - 若未来需要算法侧的“评价/优化”能力，请直接复用 `zcore/evaluation/*` 或 `strategies/hyperparameter_optimizer.py` 等既有链路，避免再引入同名包
+  - 验证:
+    - 语法闸门 + 评估相关单测（见本批次提交）
