@@ -41,6 +41,16 @@ def _as_str(v: Any) -> str:
     except Exception:
         return ""
 
+def _float_bucket(v: Any, *, ndigits: int = 4) -> str:
+    try:
+        x = float(v)
+    except Exception:
+        return ""
+    try:
+        return f"{round(x, ndigits):.{ndigits}f}"
+    except Exception:
+        return ""
+
 
 def _iter_plan_files(root: Path) -> list[Path]:
     if not root.exists():
@@ -95,6 +105,10 @@ def main() -> int:
     thresholds_ctr: Counter[str] = Counter()
     thresholds_samples: dict[str, dict[str, Any]] = {}
 
+    rec_cap_ctr: Counter[str] = Counter()
+    rec_base_max_pos_ctr: Counter[str] = Counter()
+    rec_eff_max_pos_ctr: Counter[str] = Counter()
+
     for p in files:
         doc = _safe_load_json(p)
         if not doc:
@@ -137,6 +151,18 @@ def main() -> int:
             # keep one sample per unique thresholds blob
             thresholds_samples.setdefault(key, {"thresholds": th, "example": f"{as_of_date} {trader_type} {p}"})
 
+        rr = diag.get("risk_recommendations") if isinstance(diag.get("risk_recommendations"), dict) else {}
+        if rr:
+            cap_k = _float_bucket(rr.get("market_env_cap_factor"))
+            if cap_k:
+                rec_cap_ctr[cap_k] += 1
+            base_k = _float_bucket(rr.get("base_max_position_size"))
+            if base_k:
+                rec_base_max_pos_ctr[base_k] += 1
+            eff_k = _float_bucket(rr.get("effective_max_position_size_after_cap"))
+            if eff_k:
+                rec_eff_max_pos_ctr[eff_k] += 1
+
     summary = {
         "status": "ok",
         "root": str(root),
@@ -148,6 +174,11 @@ def main() -> int:
             "unique": int(len(thresholds_ctr)),
             "top": thresholds_ctr.most_common(10),
             "samples": list(thresholds_samples.values())[: min(5, len(thresholds_samples))],
+        },
+        "risk_recommendations": {
+            "cap_factor_top": rec_cap_ctr.most_common(10),
+            "base_max_position_size_top": rec_base_max_pos_ctr.most_common(10),
+            "effective_max_position_size_after_cap_top": rec_eff_max_pos_ctr.most_common(10),
         },
         "examples": {k: v for k, v in list(reason_examples.items())[: min(20, len(reason_examples))]},
     }

@@ -132,13 +132,13 @@
     "update_frequency": 30
   },
   "stock_pool_config_path": "config/stock_pool_config.json",
-  "risk_management": {
-    "max_peak_drawdown": 0.1,
-    "max_daily_drawdown": 0.05,
-    "max_daily_loss": 0.05,
-    "max_position_size": 0.3,
-    "max_consecutive_losses": 3
-  },
+    "risk_management": {
+      "max_peak_drawdown": 0.1,
+      "max_daily_drawdown": 0.05,
+      "max_daily_loss": 0.05,
+      "max_position_size": 0.4,
+      "max_consecutive_losses": 3
+    },
   "fund_behavior": {
     "large_order_threshold": 0.005
   },

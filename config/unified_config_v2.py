@@ -168,7 +168,11 @@ class RiskManagementConfig:
     max_peak_drawdown: float = 0.1
     max_daily_drawdown: float = 0.05
     max_daily_loss: float = 0.05
-    max_position_size: float = 0.3
+    # 集中风格基线（少票高权重）：0.4
+    # - 注意：该值是 SSOT 的“默认基线”，不代表任何时刻都应该放满；
+    # - 运行时应由 MarketEnv/offline-eval 的 cap_factor（仅影响 exposure）做收缩/扩张；
+    # - drawdown 护栏不应随意缩放，避免在最需要刹车时失效。
+    max_position_size: float = 0.4
     max_consecutive_losses: int = 3
 
 

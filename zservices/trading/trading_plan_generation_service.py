@@ -1619,6 +1619,23 @@ def _derive_market_env_trader_suggestions_from_evidence(
     return out
 
 
+def _risk_thresholds_from_ssot() -> dict[str, Any]:
+    """读取风险阈值 SSOT（仅用于 diagnostics 对照；不改变下单语义）。"""
+    try:
+        from config.unified_config_v2 import get_risk_management_config
+
+        rm = get_risk_management_config()
+        return {
+            "max_peak_drawdown": float(rm.max_peak_drawdown),
+            "max_daily_drawdown": float(rm.max_daily_drawdown),
+            "max_daily_loss": float(rm.max_daily_loss),
+            "max_position_size": float(rm.max_position_size),
+            "max_consecutive_losses": int(rm.max_consecutive_losses),
+        }
+    except Exception:
+        return {}
+
+
 def _normalize_trader_prediction(pred: Any) -> dict[str, Any]:
     # Normalized output contract:
     # - action: "buy"|"sell"|"hold"
@@ -2540,16 +2557,26 @@ def generate_trading_plan_for_date(
             rh = risk_hard_limits if isinstance(risk_hard_limits, dict) else None
             ev = (rh or {}).get("evidence") if isinstance((rh or {}).get("evidence"), dict) else {}
             th = ev.get("thresholds") if isinstance(ev.get("thresholds"), dict) else {}
+
+            ssot_th = _risk_thresholds_from_ssot()
+            base_thresholds = dict(th) if th else dict(ssot_th)
+            base_src = "risk_hard_limits" if th else ("ssot(config.risk_management)" if ssot_th else "missing")
+            base_max_pos = float(base_thresholds.get("max_position_size", 0.0) or 0.0)
+            eff_max_pos = float(base_max_pos) * float(market_env_cap_factor)
+
             plan_diagnostics["risk_recommendations"] = {
                 "mode": "facts_only",
                 "market_env_cap_factor": float(market_env_cap_factor),
-                "base_thresholds": dict(th),
+                "base_thresholds_source": str(base_src),
+                "base_thresholds": dict(base_thresholds),
+                "base_max_position_size": float(base_max_pos),
+                "effective_max_position_size_after_cap": float(eff_max_pos),
                 "suggested_thresholds_after_cap": {
                     # Only suggest scaling exposure-related limits; drawdown thresholds
                     # generally should stay as absolute risk guardrails.
-                    "max_position_size": float(th.get("max_position_size", 0.0) or 0.0)
-                    * float(market_env_cap_factor),
+                    "max_position_size": float(eff_max_pos),
                 },
+                "note": "facts_only; canonical orders unchanged",
             }
         except Exception as exc:
             plan_diagnostics["market_env"] = {

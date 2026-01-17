@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,11 @@ def main() -> int:
         help="Output root directory for risk observation plans.",
     )
     ap.add_argument(
+        "--run-id",
+        default=None,
+        help="Optional run id. When omitted, a random id is used to avoid state carry-over.",
+    )
+    ap.add_argument(
         "--initial-cash",
         type=float,
         default=100000.0,
@@ -65,13 +71,15 @@ def main() -> int:
     out_root = Path(str(args.out_root))
     out_ok = out_root / as_of_date / "ok"
     out_loss = out_root / as_of_date / "loss"
+    run_id = str(args.run_id) if args.run_id else uuid.uuid4().hex[:8]
 
     from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
     from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
     from zservices.trading import trading_plan_generation_service as gen
 
     # Isolated SSOT base dir (avoid polluting runtime_data/accounting).
-    base_dir = Path("runtime_data") / "test_unified" / "accounting_risk_obs" / as_of_date
+    # Use a unique run_id to avoid state carry-over across multiple runs.
+    base_dir = Path("runtime_data") / "test_unified" / "accounting_risk_obs" / as_of_date / run_id
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
     snap_paths = AccountSnapshotPaths(base_dir=base_dir)
     snap_svc = AccountSnapshotService(ledger=ledger, snapshot_paths=snap_paths, timezone="Asia/Shanghai")
@@ -144,20 +152,29 @@ def main() -> int:
         rh = port.get("risk_hard_limits")
         return rh if isinstance(rh, dict) else None
 
+    def _rr(doc: dict[str, Any]) -> dict[str, Any] | None:
+        diag = doc.get("diagnostics") if isinstance(doc.get("diagnostics"), dict) else {}
+        rr = diag.get("risk_recommendations")
+        return rr if isinstance(rr, dict) else None
+
     summary = {
         "as_of_date": as_of_date,
+        "run_id": run_id,
         "out_ok": str(out_ok),
         "out_loss": str(out_loss),
         "ok": {
             "trading_plan_status": (ok_plan.get("trading_plan") or {}).get("status"),
             "risk_hard_limits": _rh(ok_plan),
+            "risk_recommendations": _rr(ok_plan),
         },
         "loss": {
             "trading_plan_status": (loss_plan.get("trading_plan") or {}).get("status"),
             "risk_hard_limits": _rh(loss_plan),
+            "risk_recommendations": _rr(loss_plan),
         },
     }
-    _write_json(out_root / as_of_date / "risk_obs_summary.json", summary)
+    _write_json(out_root / as_of_date / "risk_obs_summary_last.json", summary)
+    _write_json(out_root / as_of_date / f"risk_obs_summary_{run_id}.json", summary)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 
