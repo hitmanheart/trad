@@ -1455,3 +1455,19 @@
   - Verification (executed):
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/core/data/test_data_loader.py"`
+
+
+## 清债批次 (2026-01-17 Batch-77)
+
+- DONE P3-TEST-CLEAN-2: Remove more diagnostic-style tests from backtest test suite
+  - Findings:
+    - `tests/backtest/test_backtest.py` and `tests/backtest/test_backtest_simple.py` were mostly prints/filesystem probes and did not truly test imports/behavior.
+    - `tests/backtest/test_backtest_simple.py` used `py_compile`, which can create `__pycache__` artifacts during tests.
+  - Actions:
+    - Replace `tests/backtest/test_backtest.py` with minimal import smoke tests for:
+      - `backtest.engine.backtest_engine.BacktestEngine`
+      - `backtest.engine.real_daily_backtest.RealDailyBacktestEngine`
+    - Delete `tests/backtest/test_backtest_simple.py` (redundant + non-test behaviors).
+  - Verification (executed):
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/backtest/test_backtest.py"`
