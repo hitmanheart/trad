@@ -71,7 +71,7 @@ try:
     from trad_data.metadata.unified_data_meta_manager import (
         UnifiedDataMetaManager as _UnifiedDataMetaManager,
     )
-    from zservices.error_status_handler import ErrorStatusHandler as _ErrorStatusHandler
+    from zservices.data.error_status_handler import ErrorStatusHandler as _ErrorStatusHandler
     from zservices.data.data_type_specific_handler import (
         DataTypeSpecificHandler as _DataTypeSpecificHandler,
     )

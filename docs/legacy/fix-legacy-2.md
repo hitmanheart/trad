@@ -841,3 +841,13 @@
 - 补充修复（同批次）
   - `zservices/data/data_download_service_impl.py`: start_download 调用 handler.download_data 前剔除 metadata 中的 internal_call，避免重复传参 TypeError
   - `zservices/data/handlers/index_data_handler.py`: 增加 internal_call 防递归保护，并补齐 result 的 status/success 最小契约
+
+## 清债批次 (2026-01-17 Batch-43)
+
+- DONE P3-SPLIT-6: ErrorStatusHandler 清零双入口（统一到 zservices.data.error_status_handler）
+  - 目标:
+    - 删除 zservices 顶层 re-export 入口，避免与 data 模块并行导致导入面脑裂
+  - 实施:
+    - 更新测试引用：	ests/conftest.py 改为 import zservices.data.error_status_handler.ErrorStatusHandler
+    - 更新单例重置路径：	ests/base/test_mixins.py
+    - 删除：zservices/error_status_handler.py

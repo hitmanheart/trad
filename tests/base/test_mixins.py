@@ -26,7 +26,7 @@ class SingletonResetMixin:
         "services.validation.validation_service_factory.ValidationServiceFactory",
         "config.time_window_config.TimeWindowConfig",
         "config.path_config.PathConfig",
-        "services.error_status_handler.ErrorStatusHandler",
+        "zservices.data.error_status_handler.ErrorStatusHandler",
         "trad_data.loader.data_loader.DataLoader",
         "zinfra.persistence.data_loader_factory.DataLoaderFactory",
         "config.environment_config.EnvironmentConfig",
