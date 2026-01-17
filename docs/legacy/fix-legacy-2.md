@@ -1607,3 +1607,26 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
+
+## 清债批次 (2026-01-17 Batch-85)
+
+- DONE P3-TEST-CLEAN-9: Delete dead/unused pytest perf plugin module
+  - Findings:
+    - 	ests/conftest_performance.py was not auto-loaded by pytest (only conftest.py is special) and had no in-repo imports; it was effectively dead code under tests/.
+  - Actions (git rm):
+    - 	ests/conftest_performance.py
+
+- DONE P3-TEST-CLEAN-10: Remove fake ConfigManager tests (module already deleted)
+  - Findings:
+    - 	ests/core/test_config_manager.py depended on zinfra.config_manager (missing) and silently fell back to local fake implementations inside tests.
+  - Actions (git rm):
+    - 	ests/core/test_config_manager.py
+
+- DONE P3-TEST-CLEAN-11: Replace config validator tests with real fail-fast coverage
+  - Findings:
+    - 	ests/core/config/test_config_validator.py used try/except ImportError and local fallback validators, masking real regressions.
+  - Actions:
+    - Rebuild the test file to directly test zinfra.config.config_validator without fallbacks.
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/core/config/test_config_validator.py tests/unit/test_imports.py\
