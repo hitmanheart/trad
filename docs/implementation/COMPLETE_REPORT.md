@@ -130,7 +130,7 @@ symbol = (row.get("ts_code") or row.get("symbol") or "").strip()
 **修复：**
 ```python
 # 正确的 Mock 路径
-patch('zservices.data.gap_detector.build_symbol_file_path')
+patch('zservices.data.core.gap_detector.build_symbol_file_path')
 ```
 
 **影响：** 🟡 中等 - 导致测试无法验证生产代码
@@ -286,7 +286,7 @@ if dt_key in ["stock", "stock_fundamental"]:
 patch('zservices.data.storage_paths_provider.build_symbol_file_path')
 
 # ✅ 正确
-patch('zservices.data.gap_detector.build_symbol_file_path')
+patch('zservices.data.core.gap_detector.build_symbol_file_path')
 ```
 
 ---

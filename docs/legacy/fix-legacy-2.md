@@ -743,3 +743,30 @@
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
     - docker compose exec -T app sh -lc "cd /app && pytest -q tests/contracts/test_unified_config_v2_contract.py tests/strategies/test_risk_manager_hard_limits.py tests/unit/zservices/test_trading_plan_generation_evidence.py tests/unit/zservices/test_trade_gate_offline_compare_service.py"
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/run_trading_plan_risk_obs.py --as-of-date 2026-01-16"
+
+## 清债批次 (2026-01-17 Batch-36)
+
+- DONE P3-SPLIT-1: 清理未引用的同名实现，降低“同名文件/导入面脑裂”风险
+  - 目标:
+    - 删除仓库内未被任何业务逻辑消费的重复实现文件，避免后续误导与重复治理
+  - 实施:
+    - 删除未引用实现: `zservices/registry/unified_service_registry.py`
+  - 说明:
+    - 当前实际使用路径仍以 `zservices/services/unified_service_registry.py` 为准；本批次仅做“死文件清零”，不改变生产语义
+
+## 清债批次 (2026-01-17 Batch-37)
+
+- DONE P3-SPLIT-2: 清零 zservices/data 的“文档稳定入口”薄 façade，统一到 core 路径
+  - 目标:
+    - 避免 `zservices/data/*` 出现“看似 canonical 但实际只是转发”的薄入口，减少同名文件误导与脑裂风险
+  - 实施:
+    - 删除薄 façade:
+      - `zservices/data/unified_download_core.py`
+      - `zservices/data/gap_detector.py`
+      - `zservices/data/metadata_manager.py`
+    - 同步文档引用到 canonical:
+      - `docs/DATA_TYPE_CLASSIFICATION_AND_DOWNLOAD_STRATEGY.md`
+      - `docs/architecture/completeness_validation_vs_gap_detection_20251104.md`
+      - `docs/implementation/COMPLETE_REPORT.md`
+  - 说明:
+    - 若未来确需“稳定入口”，应优先通过 `zservices.data.core.__init__` 的显式导出实现（而非散落多个同名转发模块）

@@ -267,7 +267,7 @@ elif job_name == "gap_detection_daily":
     end_date = today.strftime("%Y%m%d")
 
     # 调用 GapDetector
-    from zservices.data.gap_detector import GapDetector
+    from zservices.data.core.gap_detector import GapDetector
     detector = GapDetector(MetadataManager())
     result = detector.detect_gaps(
         data_type=DataType.STOCK,
