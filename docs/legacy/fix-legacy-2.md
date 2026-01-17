@@ -1280,3 +1280,25 @@
   - 验证（建议最小回归）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "pytest -q tests/zservices/data/test_data_download_web_service_symbol_universe_contract.py"`
+
+
+## 清债批次 (2026-01-17 Batch-69)
+
+- DONE P3-CLEAN-19: 清零删除未被业务消费的 zinfra.di.market_env_factory（去“延迟导入自救”噪音）
+  - 结论:
+    - `zinfra/di/market_env_factory.py` 在仓内仅被 `zinfra/di/service_factory.py` 的 `get_market_env_judge`（便捷入口）引用；且该入口无其他调用方。
+    - 该模块内部依赖 `share.di.get_global_registry()` 试图取回 `"market_env_judge_service"`，但仓内不存在对应注册点，属于“看起来可用但实际不可用”的技术债噪音。
+  - 目标:
+    - 以删除为完成标准：清理无人消费且语义不可靠的 DI 工厂模块，降低维护成本与循环依赖误报
+    - 避免继续用“延迟导入/registry 自救”掩盖缺失的 composition root 注册事实
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `MarketEnvFactory`, `get_market_env_judge`, `zinfra.di.market_env_factory`, `check_circular_deps`
+    - 关键命中:
+      - `zinfra/di/service_factory.py`: 唯一引用 `MarketEnvFactory`（已移除该入口）
+      - `tools/analysis/check_circular_deps.py`: 将该模块列为待检测项（已同步移除）
+  - 实施:
+    - 删除：`zinfra/di/market_env_factory.py`（走 Git 闭环）
+    - `zinfra/di/service_factory.py`: 移除 `get_market_env_judge` 便捷入口（避免返回 None 的静默失败）
+    - `tools/analysis/check_circular_deps.py`: 移除已删除模块的检测条目
+  - 验证（建议最小回归）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`

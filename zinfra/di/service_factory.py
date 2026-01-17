@@ -98,24 +98,6 @@ class ServiceFactory:
         """
         return self.adapter.create_service("IDataCatalogService")
 
-    def get_market_env_judge(self, config=None):
-        """获取市场环境判断服务实例
-
-        Args:
-            config: 可选的服务配置
-
-        Returns:
-            市场环境判断服务实例或None
-        """
-        try:
-            from zinfra.di.market_env_factory import MarketEnvFactory
-
-            factory = MarketEnvFactory()
-            return factory.create_market_env_judge(config=config)
-        except Exception as e:
-            self.logger.warning(f"无法创建市场环境判断服务: {e}")
-            return None
-
 
 # 全局服务工厂实例
 _factory = ServiceFactory()
@@ -144,8 +126,3 @@ def create_gap_analysis_service(catalog_service=None):
 def get_data_catalog_service():
     """便捷函数，获取数据目录服务实例"""
     return get_service_factory().get_data_catalog_service()
-
-
-def get_market_env_judge(config=None):
-    """便捷函数，获取市场环境判断服务实例"""
-    return get_service_factory().get_market_env_judge(config=config)
