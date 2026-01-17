@@ -1556,3 +1556,28 @@
 
 - Test clean-up (make it real):
   - Replace 	ests/core/test_circular_import.py with a minimal pytest import-smoke that does real imports (not ind_spec).
+
+## 清债批次 (2026-01-17 Batch-82)
+
+- DONE P3-TEST-CLEAN-6: Delete fake import-path tests (prefer canonical import-smoke)
+  - Findings:
+    - 	ests/test_import_paths.py and 	ests/core/test_domain_import.py were unittest/print placeholders and did not validate real imports.
+    - We already have canonical import-smoke coverage: 	ests/unit/test_imports.py + 	ests/core/test_circular_import.py.
+  - Actions (git rm):
+    - 	ests/test_import_paths.py
+    - 	ests/core/test_domain_import.py
+
+- DONE P3-TEST-CLEAN-7: Remove flaky performance assertions from pytest discovery
+  - Findings:
+    - 	ests/performance/test_cache_performance.py is a micro-benchmark with wall-clock thresholds; this is typically flaky under CI/containers.
+  - Actions:
+    - Move to manual benchmark tool:
+      - Add 	ools/benchmarks/cache_performance.py
+    - Delete pytest-discovered benchmark:
+      - 	ests/performance/test_cache_performance.py
+
+- DONE P3-DOC-CLEAN-1: Remove tool-generated legacy doc artifact
+  - Findings:
+    - .qoder/quests/unknown-task.md is an auto-generated design narrative and is not referenced by in-repo code/docs; it adds noise and can drift from SSOT.
+  - Actions (git rm):
+    - .qoder/quests/unknown-task.md
