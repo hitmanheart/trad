@@ -333,8 +333,9 @@ class TestTrainingOrchestratorIntegration:
         )
 
         # 测试单个引擎训练
+        trend_engine = orchestrator_with_engines.registry.get_engine("trend")
         with patch.object(
-            orchestrator_with_engines.training_engines["trend"], "train"
+            trend_engine, "train"
         ) as mock_train:
             mock_train.return_value = TrainingResult(
                 success=True,
@@ -371,12 +372,14 @@ class TestTrainingOrchestratorIntegration:
         ]
 
         # 模拟训练结果
+        trend_engine = orchestrator_with_engines.registry.get_engine("trend")
+        stable_engine = orchestrator_with_engines.registry.get_engine("stable")
         with (
             patch.object(
-                orchestrator_with_engines.training_engines["trend"], "train"
+                trend_engine, "train"
             ) as mock_trend_train,
             patch.object(
-                orchestrator_with_engines.training_engines["stable"], "train"
+                stable_engine, "train"
             ) as mock_stable_train,
         ):
             mock_trend_train.return_value = TrainingResult(

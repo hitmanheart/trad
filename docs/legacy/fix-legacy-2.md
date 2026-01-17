@@ -1687,3 +1687,18 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/contracts/test_data_migration_contract.py tests/unit/test_imports.py tests/core/test_circular_import.py\
+
+## 清债批次 (2026-01-18 Batch-90)
+
+- DONE P3-TRAIN-ORCH-ALIAS-1: 清零删除 TrainingOrchestrator.training_engines 迁移期别名（避免测试专用双入口）
+  - Findings:
+    - `strategies/training_orchestrator.py` 为满足测试 patch 点，暴露 `training_engines = registry._engines`，属于“内部结构外泄”的 legacy/contract alias。
+    - 仓内真实消费者仅为契约测试，可安全改为走 canonical `registry.get_engine()`。
+  - Actions:
+    - Delete legacy alias:
+      - `strategies/training_orchestrator.py`: 移除 `training_engines` 字段
+    - Update tests:
+      - `tests/contracts/test_unified_training_orchestrator_contracts.py`: patch 点改为 `orchestrator.registry.get_engine(...)` 返回的 engine 实例
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/contracts/test_unified_training_orchestrator_contracts.py\

@@ -177,8 +177,6 @@ class TrainingOrchestrator(ServiceGovernanceBase):
 
         # 初始化核心组件
         self.registry = TrainingEngineRegistry()
-        # Legacy/contract alias: tests patch and access training_engines directly
-        self.training_engines = self.registry._engines
         self.evaluator = TrainingEvaluator()
         self.executor = TrainingPipelineExecutor(self.registry, self.evaluator)
 
