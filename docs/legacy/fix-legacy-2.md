@@ -3,7 +3,7 @@
 - 生成日期：2026-01-14
 - 归档日期：2026-01-15（本文持续补充“清债过程记录”，并不代表已完全收口）
 - 归档位置：docs/legacy/fix-legacy-2.md
-- 阶段性收口提交（as-of 2026-01-17）：88972e3e7（成本口径回落 SSOT + 清零向后兼容 shim：stock_selector/error_types）、c27baadaf（风险观测闭环：risk_hard_limits 证据化 + tools/checks 观测脚本 + 现金-only 快照快路径）、8a40a902d（Batch-32：RiskManager 日内口径拆分记录）
+- 阶段性收口提交（as-of 2026-01-17）：b71a52b73（风控SSOT基线 max_position_size=0.4 + diagnostics 对照补齐）、88972e3e7（成本口径回落 SSOT + 清零向后兼容 shim：stock_selector/error_types）、c27baadaf（风险观测闭环：risk_hard_limits 证据化 + tools/checks 观测脚本 + 现金-only 快照快路径）、8a40a902d（Batch-32：RiskManager 日内口径拆分记录）
 - 说明：本文保留历史过程；若与当前代码冲突，以 git log（最新提交）为准。
 - 目标：通过关键字扫描（兼容/旧/legacy/adapter/薄层/向后）定位迁移痕迹，
   - 前提：不影响业务能力（语义正确优先）。
@@ -726,3 +726,20 @@
   - 验证(已跑):
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
     - docker compose exec -T app sh -lc "cd /app && pytest -q tests/contracts/test_share_exceptions.py tests/test_import_paths.py tests/unit/zservices/test_trade_gate_offline_compare_service.py"
+
+## 清债批次 (2026-01-17 Batch-35)
+
+- DONE P3-RISK-BASE-1: 风控 SSOT 基线 max_position_size=0.4（集中风格基线）+ diagnostics 对照补齐
+  - 提交: `b71a52b73`
+  - 目标:
+    - 将集中风格的单票仓位上限基线明确落入 SSOT（默认 0.4），避免口径漂移
+    - 仅影响 exposure：通过 diagnostics 给出 base vs cap 后 effective 的对照证据，为 B→A 晋升做准备
+  - 实施:
+    - `config/config.json` + `config/unified_config_v2.py`: `risk_management.max_position_size` 0.3 → 0.4
+    - `zservices/trading/trading_plan_generation_service.py`: `diagnostics.risk_recommendations` 增加 base/effective 字段；无 `risk_hard_limits` 时回落到 SSOT 阈值
+    - `tools/checks/run_trading_plan_risk_obs.py`: 引入 run_id 避免多次运行导致账本状态串跑；summary 输出 risk_recommendations
+    - `tools/checks/observe_trading_plan_risk.py`: 汇总 cap/base/effective 分布（便于后续调参观测）
+  - 验证(已跑):
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+    - docker compose exec -T app sh -lc "cd /app && pytest -q tests/contracts/test_unified_config_v2_contract.py tests/strategies/test_risk_manager_hard_limits.py tests/unit/zservices/test_trading_plan_generation_evidence.py tests/unit/zservices/test_trade_gate_offline_compare_service.py"
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/run_trading_plan_risk_obs.py --as-of-date 2026-01-16"
