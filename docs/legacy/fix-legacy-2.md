@@ -3,7 +3,7 @@
 - 生成日期：2026-01-14
 - 归档日期：2026-01-15（本文持续补充“清债过程记录”，并不代表已完全收口）
 - 归档位置：docs/legacy/fix-legacy-2.md
-- 阶段性收口提交（as-of 2026-01-17）：c27baadaf（风险观测闭环：risk_hard_limits 证据化 + tools/checks 观测脚本 + 现金-only 快照快路径）、8a40a902d（Batch-32：RiskManager 日内口径拆分记录）
+- 阶段性收口提交（as-of 2026-01-17）：88972e3e7（成本口径回落 SSOT + 清零向后兼容 shim：stock_selector/error_types）、c27baadaf（风险观测闭环：risk_hard_limits 证据化 + tools/checks 观测脚本 + 现金-only 快照快路径）、8a40a902d（Batch-32：RiskManager 日内口径拆分记录）
 - 说明：本文保留历史过程；若与当前代码冲突，以 git log（最新提交）为准。
 - 目标：通过关键字扫描（兼容/旧/legacy/adapter/薄层/向后）定位迁移痕迹，
   - 前提：不影响业务能力（语义正确优先）。
@@ -710,3 +710,19 @@
     - docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/accounting/test_account_snapshot_service.py::test_cash_only_snapshot_does_not_require_data_manager"
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/run_trading_plan_risk_obs.py --as-of-date 2026-01-16"
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/observe_trading_plan_risk.py --root reports/trader_plans_risk_obs --json"
+
+## 清债批次 (2026-01-17 Batch-34)
+
+- DONE P3-COST-SSOT-1 + P3-SHIM-0: 成本口径回落 SSOT + 清零两处向后兼容 shim
+  - 提交: `88972e3e7`
+  - 目标:
+    - 避免工具/脚本的旧默认值覆盖用户已确认的 SSOT（佣金万分之 1.2 = 0.00012）
+    - 以删除为完成标准，移除无人引用的向后兼容入口，降低同名文件/导入面脑裂风险
+  - 实施:
+    - `tools/trade_gate/offline_compare.py`: `--commission/--slippage` 默认改为 None -> 回落到 `config.backtest` SSOT（不再隐式默认 0.001）
+    - `strategies/stock_selector.py`: 向后兼容 shim 已清零删除（canonical: `strategies/stock_selector_moe.py`）
+    - `share/exceptions/error_types.py`: 向后兼容 shim 已清零删除（canonical: `share/types/error_types.py`）
+    - 同步引用: `strategies/ai_role_registry.py`、`share/exceptions/__init__.py`、`share/exceptions/error_response.py`、`docs/ai_roles/ai_collaboration_guide.md`、`readme2.md`
+  - 验证(已跑):
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+    - docker compose exec -T app sh -lc "cd /app && pytest -q tests/contracts/test_share_exceptions.py tests/test_import_paths.py tests/unit/zservices/test_trade_gate_offline_compare_service.py"
