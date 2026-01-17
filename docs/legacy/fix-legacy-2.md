@@ -991,3 +991,40 @@
     - 删除旧实现整包：`zcore/algorithms/indicators/*`
   - 验证:
     - 语法闸门 + 指标相关契约/单测（见本批次提交）
+
+## 清债批次 (2026-01-17 Batch-55)
+
+- DONE P3-SPLIT-13: 清零删除 zcore.rules.market_state（canonical = zcore.market_state）
+  - 目标:
+    - 消除 `zcore.market_state/*` 与 `zcore.rules.market_state/*` 的同名文件/双入口风险（state_provider.py / unified_interface.py）
+    - 避免未来误用/脑裂：两套实现风格与依赖不同，且 rules 版本存在“导入目标文件缺失”的风险
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `zcore.market_state`, `zcore.rules.market_state`, `state_provider`, `unified_interface`, `MarketStateProvider`
+    - 关键命中:
+      - `news/signal_fuser.py` → `from zcore.market_state.state_provider import MarketStateProvider`
+      - `zcore/adapters/market_env_trader_adapter.py` → `from zcore.market_state import MarketStateProvider`
+      - `tools/dev/import_mapping.py` → 仍有 `zcore.rules.market_state` 映射条目（需同步收敛）
+  - 实施:
+    - 删除整包（仓内无业务引用，仅残留映射/旧脚本引用）:
+      - `zcore/rules/market_state/__init__.py`
+      - `zcore/rules/market_state/state_provider.py`
+      - `zcore/rules/market_state/unified_interface.py`
+    - 迁移工具映射收敛：`tools/dev/import_mapping.py`
+      - `from zcore.rules.market_state.*` → `from zcore.market_state.*`
+      - `from zcore.rules.market_state.market_env_judge` → `from zcore.domain.market_env_judge`
+
+- DONE P3-CLEAN-10: 删除 zservices.autogen/data_partitioner.py（重复且默认退化为 NEUTRAL）
+  - 目标:
+    - 清除重复实现：本仓已存在 canonical `zcore/domain/environment_data_partitioner.py`（并被 tests 直接消费）
+    - 避免“看起来在分区、实际 env_judge=None 退化为全 NEUTRAL”的假能力
+  - Anti-Split 调研（关键命中）:
+    - `zservices/autogen/zoned_evolution_runner.py` 使用的是 `zcore.domain.environment_data_partitioner.EnvironmentDataPartitioner`
+    - `zservices/autogen/data_partitioner.py` 仅自引用且依赖 `zcore.rules.market_state.market_env_judge`（该文件不存在）
+  - 实施:
+    - 删除：`zservices/autogen/data_partitioner.py`
+
+- DONE P3-CLEAN-11: 删除过期示例 `news/examples/market_state_integration_demo.py`
+  - 目标:
+    - 清除已知过期/无法运行的示例（导入不存在模块与旧 API），避免误导与静默腐化
+  - 实施:
+    - 删除：`news/examples/market_state_integration_demo.py`

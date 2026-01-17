@@ -34,8 +34,9 @@ ZCORE_MAPPINGS = {
         "from zcore.indicators.technical_indicators"
     ),
     # 规则引擎
-    "from zcore.rules.market_state.": "from zcore.rules.market_state.",
-    "from zcore.rules.market_state.market_env_judge": "from zcore.rules.market_state.env_judge",
+    # market_state: SSOT 收敛到 zcore.market_state；zcore.rules.market_state 已清零删除
+    "from zcore.rules.market_state.market_env_judge": "from zcore.domain.market_env_judge",
+    "from zcore.rules.market_state.": "from zcore.market_state.",
     "from zcore.rules.": "from zcore.rules.",
     # 接口定义
     "from zcore.interfaces": "from zcore.interfaces",
