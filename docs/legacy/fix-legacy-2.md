@@ -978,3 +978,16 @@
     - 若未来需要算法侧的“评价/优化”能力，请直接复用 `zcore/evaluation/*` 或 `strategies/hyperparameter_optimizer.py` 等既有链路，避免再引入同名包
   - 验证:
     - 语法闸门 + 评估相关单测（见本批次提交）
+## 清债批次 (2026-01-17 Batch-54)
+
+- DONE P3-SPLIT-12: 指标计算入口收敛（canonical = zcore.indicators）
+  - 目标:
+    - 清除 `zcore/algorithms/indicators/*` 与 `zcore/indicators/*` 两套并行实现，避免同名文件/导入面脑裂
+    - 修复隐患：旧 algorithms 版本引用 `zcore.interfaces.i_data_manager`（仓内不存在）导致注册链路可能被 try/except 静默跳过
+  - 实施:
+    - 组合根入口切换到 canonical：`bootstrap_app_services.py` 改为 import `zcore.indicators`
+    - 迁移工具修订：`tools/dev/import_mapping.py` 将旧路径映射到 `zcore.indicators.*`
+    - 清理误导注释：`zinfra/config/application_config.py` 注释导入路径改为 `zcore.indicators`
+    - 删除旧实现整包：`zcore/algorithms/indicators/*`
+  - 验证:
+    - 语法闸门 + 指标相关契约/单测（见本批次提交）

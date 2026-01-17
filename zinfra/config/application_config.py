@@ -60,7 +60,7 @@ def get_cache_strategy_manager() -> CacheStrategyManager | None:
 # 保留导入以维持向后兼容性，但设为None
 try:
     # 这些导入已迁移到service_bootstrap.py中的延迟导入
-    # from zcore.algorithms.indicators import (
+    # from zcore.indicators import (
     #     CachedIndicatorCalculator,
     #     TechnicalIndicatorCalculator
     # )

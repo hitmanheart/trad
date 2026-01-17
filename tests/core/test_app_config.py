@@ -54,7 +54,8 @@ class TestAppConfig(unittest.TestCase):
         """Test initialization state default value"""
         self.assertFalse(self.app_config.is_initialized())
 
-    @patch("zinfra.app_config.ConfigManager")
+    # ConfigManager legacy symbol was removed; keep patching stable in tests.
+    @patch("zinfra.app_config.ConfigManager", create=True)
     def test_register_core_services(self, mock_config_manager):
         """Test registering core services"""
         # Mock configuration manager
@@ -217,7 +218,8 @@ class TestAppConfigIntegration(unittest.TestCase):
         """Test setup"""
         self.app_config = AppConfig()
 
-    @patch("zinfra.app_config.ConfigManager")
+    # ConfigManager legacy symbol was removed; keep patching stable in tests.
+    @patch("zinfra.app_config.ConfigManager", create=True)
     @patch("zinfra.app_config.CacheStrategyManager")
     def test_full_initialization_flow(self, mock_cache_strategy_manager, mock_config):
         """Test full initialization flow"""

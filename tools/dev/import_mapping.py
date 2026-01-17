@@ -28,10 +28,10 @@ ZCORE_MAPPINGS = {
     "from zcore.domain.kernel.enums": "from zcore.domain.kernel.enums",
     # 算法模块
     "from zcore.algorithms.strategies.": "from zcore.algorithms.strategies.",
-    "from zcore.algorithms.indicators.": "from zcore.algorithms.indicators.",
+    "from zcore.algorithms.indicators.": "from zcore.indicators.",
     "from zcore.algorithms.position_sizing.": "from zcore.position_sizing.",
     "from zcore.algorithms.indicators.technical_indicators": (
-        "from zcore.algorithms.indicators.tech_indicators"
+        "from zcore.indicators.technical_indicators"
     ),
     # 规则引擎
     "from zcore.rules.market_state.": "from zcore.rules.market_state.",

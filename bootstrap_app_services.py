@@ -56,7 +56,8 @@ def register_indicator_calculator(container: Any, config: dict[str, Any] | None 
     This preserves the legacy behavior of zinfra.app_config without letting zinfra import zcore.
     """
 
-    from zcore.algorithms.indicators import CachedIndicatorCalculator, TechnicalIndicatorCalculator
+    # Canonical indicator calculators live under zcore.indicators.
+    from zcore.indicators import CachedIndicatorCalculator, TechnicalIndicatorCalculator
 
     indicator_config = config or {}
     cache_enabled = bool(indicator_config.get("cache_enabled", True))
