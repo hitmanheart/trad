@@ -1302,3 +1302,24 @@
     - `tools/analysis/check_circular_deps.py`: 移除已删除模块的检测条目
   - 验证（建议最小回归）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+
+
+## 清债批次 (2026-01-17 Batch-70)
+
+- DONE P3-CLEAN-20: 清零删除三处“空壳/无人消费”遗留模块（避免假能力与维护噪音）
+  - 目标:
+    - 以删除为完成标准：移除仓内无人消费的空壳模块，避免误导与技术债堆积
+    - 不影响真实业务能力：仓内无 import 消费方；若未来需要，应以 canonical 模块重建而非保留空壳
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `EnvironmentThresholdMapper`, `env_threshold_mapper`, `IncrementalUpdateService`, `incremental_update_service`, `gbk_loader`
+    - 关键命中:
+      - `strategies/env_threshold_mapper.py`: 全仓仅文件内自引用（无 import 消费方）
+      - `zservices/data/incremental_update_service.py`: 全仓无引用（纯 pass 空壳）
+      - `zservices/data/gbk_loader.py`: 全仓无引用（空文件）
+      - `zcore/mapping/threshold_mapper.py` / `zcore/mapping/adapters.py`: 已存在 canonical 替代（EnvThresholdMapperAdapter / UnifiedThresholdMapper），不依赖 strategies/env_threshold_mapper.py
+  - 实施:
+    - 删除：`strategies/env_threshold_mapper.py`
+    - 删除：`zservices/data/incremental_update_service.py`
+    - 删除：`zservices/data/gbk_loader.py`
+  - 验证（建议最小回归）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
