@@ -894,3 +894,13 @@
     - 更新导出：`zservices/data/unified_downloader/__init__.py` 移除 DataGapAnalyzer
   - 说明:
     - 本仓库内未发现对 DataGapAnalyzer 的引用（排除缓存目录）；删除不影响现有下载管线
+## 清债批次 (2026-01-17 Batch-47)
+
+- DONE P3-CLEAN-5: 删除未引用的 service_health 死代码（含舱外/网络健康检查占位）
+  - 目标:
+    - 清理 `zservices/data/service_health.py`：包含 requests/HTTP 探测与占位 health server，且仓内无 import 引用，易误导为“生产健康检查入口”
+    - 对齐“仓库无舱外脚本访问”原则：避免遗留网络探测/依赖检查脚本被误接入生产链路
+  - 实施:
+    - 删除：`zservices/data/service_health.py`
+  - 说明:
+    - 本批次不改任何业务逻辑，仅清零死文件；健康检查以 governance/health_monitor 等 canonical 机制为准
