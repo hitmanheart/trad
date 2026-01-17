@@ -407,7 +407,3 @@ class TestExpertModelIntegration:
                 f"ExpertType枚举值必须是字符串类型 {expert_type}"
             )
             assert len(expert_type.value) > 0, f"ExpertType枚举值不能为空 {expert_type}"
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

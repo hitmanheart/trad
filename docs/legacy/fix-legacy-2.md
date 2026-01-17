@@ -1630,3 +1630,20 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/core/config/test_config_validator.py tests/unit/test_imports.py\
+
+## 清债批次 (2026-01-17 Batch-86)
+
+- DONE P3-TEST-CLEAN-12: Remove __main__ runners from real pytest tests
+  - Findings:
+    - Some real pytest modules still had script-style runners at the bottom.
+  - Actions:
+    - Remove __main__ blocks:
+      - tests/unit/test_reward_system_consolidated.py
+      - tests/contracts/test_expert_model_contracts.py
+      - tests/strategies/moe/test_integration.py
+      - tests/strategies/moe/test_moe_canary_integration.py
+  - Evidence:
+    - tools/checks/scan_suspect_tests.py now reports candidates: 0
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_reward_system_consolidated.py::TestRewardSystemIntegration::test_reward_system_initialization tests/contracts/test_expert_model_contracts.py::TestExpertModelContracts::test_expert_interface_compliance\

@@ -423,7 +423,3 @@ class TestConsolidatedRewardSystem:
         assert hasattr(rewards, "reward_value"), (
             "Expected RewardSignal object with reward_value attribute"
         )
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])

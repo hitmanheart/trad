@@ -331,7 +331,3 @@ class TestMoECanaryIntegration:
         # identical results, but basic validation should pass
         assert len(result1.selected_stocks) > 0
         assert len(result2.selected_stocks) > 0
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])

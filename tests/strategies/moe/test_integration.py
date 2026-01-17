@@ -718,7 +718,3 @@ class TestMoESystemBenchmark:
         assert degraded_features["quality_metrics"]["overall_quality"] < 0.5, (
             "整体数据质量应反映降级状态"
         )
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v", "-s"])
