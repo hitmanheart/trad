@@ -1373,3 +1373,29 @@
   - 验证（本批次已执行）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/trad_data/test_data_loader_config_update_contract.py"`
+
+
+## 清债批次 (2026-01-17 Batch-73)
+
+- DONE P3-CONFIG-SHIM-1: 清零删除两处“向后兼容便捷函数”并迁移真实消费者到 SSOT（减少双入口）
+  - 结论:
+    - `config.unified_config_v2.get_tushare_config` / `get_mongodb_config` 属于“面向历史调用口径的 dict 便捷函数”，会扩大兼容面与双入口风险；
+    - 仓内真实消费者可收敛为直接使用 SSOT（`get_data_source_config` / `get_database_config`），因此可安全删除。
+  - 目标:
+    - 收敛 SSOT：消费者直接读取强类型配置（DataSourceConfig / DatabaseConfig）
+    - 删除迁移入口：移除 `get_tushare_config` / `get_mongodb_config`（以及 `config/__init__.py` 的 re-export）
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `get_tushare_config`, `get_mongodb_config`, `get_data_source_config`, `get_database_config`, `stock_basic_info_service`, `task_queue_manager`
+    - 关键命中:
+      - `zservices/services/stock_basic_info_service.py`: 仅此处消费 `get_tushare_config`（已迁移）
+      - `zservices/jobs/task_queue_manager.py` + `tests/zservices/jobs/test_task_queue_manager_config.py`: 仅此处消费/patch `get_mongodb_config`（已迁移）
+      - `config/__init__.py`: re-export 形成额外入口（已同步清零）
+  - 实施:
+    - `config/unified_config_v2.py`: 删除 `get_tushare_config` / `get_mongodb_config`
+    - `config/__init__.py`: 移除上述函数的导入与 __all__ 导出
+    - `zservices/services/stock_basic_info_service.py`: 改为直接使用 `get_data_source_config().tushare`
+    - `zservices/jobs/task_queue_manager.py`: 改为使用 `get_database_config()` 并构造 Mongo 连接参数
+    - `tests/zservices/jobs/test_task_queue_manager_config.py`: 改为 patch `get_database_config`
+  - 验证（本批次已执行）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/zservices/jobs/test_task_queue_manager_config.py tests/zservices/services/test_stock_basic_info_service.py tests/unit/test_imports.py"`

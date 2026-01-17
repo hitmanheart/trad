@@ -68,8 +68,8 @@ def test_task_queue_manager_can_fall_back_to_unified_config(monkeypatch):
 
     monkeypatch.setattr(
         uc,
-        "get_mongodb_config",
-        lambda: {"host": "mongo", "port": 27017, "database": "trad_db"},
+        "get_database_config",
+        lambda: uc.DatabaseConfig(host="mongo", port=27017, database="trad_db"),
     )
 
     mgr = tqm.TaskQueueManager()

@@ -46,11 +46,13 @@ class DataLoader:
             pass
 
         try:
-            from config import get_tushare_config
+            from config.unified_config_v2 import get_data_source_config
             from trad_data.sources.tushare.tushare_config import TushareConfig
             from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-            cfg = TushareConfig.from_unified_config({"tushare": get_tushare_config()})
+            cfg = TushareConfig.from_unified_config(
+                {"tushare": get_data_source_config().tushare}
+            )
             tushare_loader = TushareLoader(cfg)
             stock_basic = tushare_loader.load_stock_basic(
                 exchange=exchange,
@@ -262,11 +264,13 @@ class StockBasicInfoService(IStockBasicInfoService):
         try:
             stock_basic: pd.DataFrame | None
             # Tushare
-            from config import get_tushare_config
+            from config.unified_config_v2 import get_data_source_config
             from trad_data.sources.tushare.tushare_config import TushareConfig
             from trad_data.sources.tushare.tushare_loader import TushareLoader
 
-            cfg = TushareConfig.from_unified_config({"tushare": get_tushare_config()})
+            cfg = TushareConfig.from_unified_config(
+                {"tushare": get_data_source_config().tushare}
+            )
             tushare_loader = TushareLoader(cfg)
             stock_basic = tushare_loader.load_stock_basic(
                 exchange=exchange,

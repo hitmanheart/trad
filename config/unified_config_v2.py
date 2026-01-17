@@ -1249,11 +1249,6 @@ def get_data_source_priority() -> dict[str, list[str]]:
     return _unified_config_manager.get_data_source_config().source_priority
 
 
-def get_tushare_config() -> dict[str, Any]:
-    """获取Tushare配置"""
-    return _unified_config_manager.get_data_source_config().tushare
-
-
 def get_cache_config() -> dict[str, Any]:
     """获取缓存配置"""
     config = _unified_config_manager.get_config()
@@ -1266,19 +1261,6 @@ def get_cache_config() -> dict[str, Any]:
             "password": config.redis.password,
         },
         "data_cache_path": config.data_cache_path,
-    }
-
-
-def get_mongodb_config() -> dict[str, Any]:
-    """获取MongoDB配置"""
-    db_config = _unified_config_manager.get_database_config()
-    return {
-        "host": db_config.host,
-        "port": db_config.port,
-        "database": db_config.database,
-        "enabled": db_config.enabled,
-        "username": db_config.username,
-        "password": db_config.password,
     }
 
 

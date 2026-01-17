@@ -41,13 +41,11 @@ from .unified_config_v2 import (
     get_data_source_config,
     get_data_source_priority,
     get_database_config,
-    get_mongodb_config,
     get_redis_config,
     get_risk_management_config,
     get_strategy_config,
     get_system_config,
     get_training_config,
-    get_tushare_config,
     get_unified_config,
 )
 
@@ -81,7 +79,5 @@ __all__ = [
     # 向后兼容函数
     "get_config",
     "get_data_source_priority",
-    "get_tushare_config",
     "get_cache_config",
-    "get_mongodb_config",
 ]

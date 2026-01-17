@@ -49,7 +49,7 @@ def _resolve_task_queue_mongo_settings(
     优先级（高 -> 低）：
     1) 显式传入参数
     2) 环境变量（TRAD_MONGO_URI / TRAD_MONGO_DB_NAME）
-    3) 统一配置（config.unified_config_v2.get_mongodb_config）
+    3) 统一配置（config.unified_config_v2.get_database_config）
     4) 旧默认值（保持向后兼容）
     """
 
@@ -66,9 +66,17 @@ def _resolve_task_queue_mongo_settings(
         return resolved_mongo_uri, resolved_db_name
 
     try:
-        from config.unified_config_v2 import get_mongodb_config
+        from config.unified_config_v2 import get_database_config
 
-        mongodb_config = get_mongodb_config()
+        db_config = get_database_config()
+        mongodb_config = {
+            "host": db_config.host,
+            "port": db_config.port,
+            "database": db_config.database,
+            "enabled": db_config.enabled,
+            "username": db_config.username,
+            "password": db_config.password,
+        }
         config_uri, config_db_name = _build_mongo_uri_from_config(mongodb_config)
         if not resolved_mongo_uri and config_uri:
             resolved_mongo_uri = config_uri
