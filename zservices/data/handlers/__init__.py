@@ -5,7 +5,6 @@
 """
 
 from .fund_data_handler import FundDataHandler
-from .news_data_processor import NewsDataProcessor
 from .stock_data_handler import StockDataHandler
 
-__all__ = ["StockDataHandler", "FundDataHandler", "NewsDataProcessor"]
+__all__ = ["StockDataHandler", "FundDataHandler"]

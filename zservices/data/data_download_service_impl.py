@@ -205,8 +205,6 @@ class DataTypeRegistry:
 
     def _register_default_handlers(self):
         """注册默认的数据处理器"""
-        from zservices.data.handlers import NewsDataProcessor
-
         # 导入新增的AI角色数据增强处理器
         from .handlers.dragon_tiger_handler import DragonTigerListHandler
         from .handlers.fund_data_handler import FundDataHandler
@@ -218,11 +216,10 @@ class DataTypeRegistry:
         self._handlers[DataType.STOCK] = StockDataHandler(download_service=self._download_service)
         self._handlers[DataType.FUND_DATA] = FundDataHandler(download_service=self._download_service)
         self._handlers[DataType.INDEX_DAILY] = IndexDataHandler(download_service=self._download_service)
-        # News pipeline has optional dependencies; failure must not block other data handlers.
-        try:
-            self._handlers[DataType.NEWS] = NewsDataProcessor()
-        except Exception as e:
-            self.logger.warning(f"NEWS 数据处理器初始化失败，将跳过注册: {e!s}")
+        # NEWS pipeline:
+        # - 本仓库目前没有“真实可用”的新闻下载链路实现（历史上存在占位/伪实现风险）。
+        # - 为避免“看起来支持但实际不可用”的假能力，故不默认注册 DataType.NEWS handler。
+        # - 若未来补齐真实实现，应以明确的 SSOT + 契约测试方式接入，并在此处恢复注册。
 
         # 注册新增的AI角色数据增强处理器
         self._handlers[DataType.DRAGON_TIGER_LIST] = DragonTigerListHandler(download_service=self._download_service)

@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
 from zservices.data.data_download_service_impl import DownloadTask
-from zservices.data.news_data_downloader import TaskStatus
+from share.types import TaskStatus
 
 _FALLBACK_COUNTERS: dict[str, int] = {}
 

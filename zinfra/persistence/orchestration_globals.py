@@ -28,13 +28,7 @@ def initialize_orchestration_layer() -> dict[str, Any]:
 
 def _register_core_services():
     """Register core services"""
-    # Register news data download service
-    # news_service = NewsDataDownloadService() # Removed, please use new implementation
-    # services.news_data_downloader.NewsDataDownloader
-    # data_service_registry.register_service("data_download",
-    # data_types=news_service.get_supported_data_types(),
-    # service_factory=lambda **kwargs: news_service, # Ignore any keyword arguments
-    # config={"tools": []})
+    # No-op: orchestration layer migrated out of this repo.
 
 
 def cleanup_orchestration_layer():

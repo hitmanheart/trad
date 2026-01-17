@@ -68,15 +68,9 @@ try:
 except Exception as e:  # noqa: BLE001
     failed.append({"module": "DataDownloadWebService:init", "error": str(e)})
 
-# 3) 轻量验证新闻下载相关模块的导入与实例化（不触发真实下载）
-try:
-    from zservices.data.handlers.news_data_processor import NewsDataProcessor
-    from zservices.data.news_data_downloader import NewsDataDownloader
-
-    _nd = NewsDataDownloader()
-    _np = NewsDataProcessor()
-except Exception as e:  # noqa: BLE001
-    failed.append({"module": "news_data_pipeline", "error": str(e)})
+# 3) NEWS 下载链路：
+# 当前阶段本仓库不提供默认可用的“新闻下载”能力（避免保留伪实现/占位实现造成假能力）。
+# 若未来补齐真实实现，可在此处恢复 import smoke（并配套契约测试与证据闭环）。
 
 print("OK" if not failed else "FAIL")
 print(json.dumps({"failed": failed, "svc_status": svc_status}, ensure_ascii=False))

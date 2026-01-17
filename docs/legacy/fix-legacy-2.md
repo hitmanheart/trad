@@ -1148,3 +1148,25 @@
     - 删除上述文件中的 `import sys` 与 `sys.path.insert(0, "/app")`
   - 验证:
     - 语法闸门 + import smoke（见本批次提交）
+
+
+## 清债批次 (2026-01-17 Batch-62)
+
+- DONE P3-CLEAN-18: 清零删除 NEWS 下载伪实现入口（避免假能力 / 更彻底收敛）
+  - 结论：本仓库当前阶段不提供默认可用的 NEWS 下载链路；宁可缺失并 fail-fast，也不保留占位/伪实现入口。
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `NewsDataDownloader`, `news_data_downloader`, `NewsDataProcessor`, `DataType.NEWS`, `download_news_data`
+    - 关键命中:
+      - `zservices/data/data_download_service_impl.py`：曾在 DataTypeRegistry 默认注册 NEWS handler（但实现不完整）
+      - `zservices/data/handlers/news_data_processor.py`：调用 `download_news_data(...)`，但 downloader 未实现该方法（高风险假能力）
+      - `zservices/data/breakpoint_resume_manager.py`：仅需要 `TaskStatus`，不应依赖 NEWS downloader 模块
+      - `scripts/healthcheck/quick_import_check.py`：仅做 import smoke，可随能力清零同步更新
+  - 实施:
+    - 删除 tracked 文件：`zservices/data/news_data_downloader.py`
+    - 删除 tracked 文件：`zservices/data/handlers/news_data_processor.py`
+    - `zservices/data/data_download_service_impl.py`：不再默认注册 DataType.NEWS handler（避免对外宣称支持但不可用）
+    - `zservices/data/breakpoint_resume_manager.py`：`TaskStatus` 统一从 `share.types` 导入
+    - `scripts/healthcheck/quick_import_check.py`：移除 NEWS import smoke（避免 healthcheck 依赖已清零能力）
+  - 验证:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "pytest -q tests/unit/test_imports.py tests/test_import_paths.py"`

@@ -73,12 +73,7 @@ except ImportError:
     TechnicalIndicatorCalculator = None
     IIndicatorCalculator = None
 
-# 业务服务 - 通过延迟加载避免直接导入zservices
-# try:
-#     from zservices.data.news_data_downloader import NewsDataDownloader
-# except ImportError:
-#     NewsDataDownloader = None
-
+# 业务服务 - 通过延迟加载避免直接导入 zservices
 logger = logging.getLogger(__name__)
 
 
