@@ -200,3 +200,37 @@ def test_intraday_peak_is_monotonic_and_day_start_is_stable(tmp_path: Path, monk
     snap3 = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
     assert float(snap3["day_start_portfolio_value"]) == pytest.approx(day_start_1)
     assert float(snap3["intraday_peak_portfolio_value"]) == pytest.approx(peak_day_2)
+
+
+def test_cash_only_snapshot_does_not_require_data_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base_dir = tmp_path / "accounting"
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
+
+    ledger.append_event(
+        {
+            "event_id": "e_deposit_1",
+            "event_time": "2025-01-01T09:00:00",
+            "type": "deposit",
+            "payload": {"amount": 100000.0},
+        }
+    )
+
+    # Ensure the snapshot path is usable even when UnifiedDataManager is not.
+    import zinfra.persistence.unified_data_manager as udm
+
+    def _raise() -> None:
+        raise RuntimeError("udm unavailable")
+
+    monkeypatch.setattr(udm, "get_unified_data_manager", _raise)
+
+    svc = AccountSnapshotService(
+        ledger=ledger,
+        snapshot_paths=snapshot_paths,
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+    assert isinstance(account_config, dict)
+    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    assert snap_last["status"] == "ok"
+    assert float(snap_last["cash"]) == pytest.approx(100000.0)

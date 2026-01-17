@@ -224,6 +224,52 @@ class AccountSnapshotService:
             positions[str(sym)] = {"shares": float(total_shares), "cost_price": float(avg_cost)}
             holding_symbols.append(str(sym))
 
+        # Fast path: cash-only portfolio does not require market data.
+        # This keeps the UI/manual-ledger workflow usable even when local OHLCV
+        # data is not available yet.
+        if not holding_symbols:
+            current_value = float(pt.cash)
+
+            # day_start policy (A): first snapshot generated for the day fixes it.
+            day_start = current_value
+            intraday_peak = current_value
+            existing = _json_load(self.paths.snapshot_history_path(as_of_date=str(as_of_date)))
+            if isinstance(existing, dict) and existing.get("as_of_date") == str(as_of_date):
+                try:
+                    day_start = float(existing.get("day_start_portfolio_value") or day_start)
+                except Exception:
+                    day_start = current_value
+                try:
+                    prev_intraday = float(
+                        existing.get("intraday_peak_portfolio_value")
+                        or existing.get("current_portfolio_value")
+                        or intraday_peak
+                    )
+                except Exception:
+                    prev_intraday = intraday_peak
+                intraday_peak = max(float(prev_intraday), float(current_value))
+
+            # peak policy (A): all-time peak-to-current, derived from last snapshot.
+            peak = current_value
+            last = _json_load(self.paths.snapshot_last_path)
+            if isinstance(last, dict):
+                try:
+                    prev_peak = float(last.get("peak_portfolio_value") or 0.0)
+                except Exception:
+                    prev_peak = 0.0
+                peak = max(prev_peak, current_value)
+
+            out["status"] = "ok"
+            out["cash"] = float(pt.cash)
+            out["positions"] = dict(positions)
+            out["current_portfolio_value"] = float(current_value)
+            out["day_start_portfolio_value"] = float(day_start)
+            out["peak_portfolio_value"] = float(peak)
+            out["intraday_peak_portfolio_value"] = float(intraday_peak)
+            out["evidence"]["prices_used"] = {}
+            out["evidence"]["holding_symbols"] = []
+            return out
+
         # Price snapshot for valuation (local SSOT only).
         prices: dict[str, float] = {}
         missing_price: list[str] = []

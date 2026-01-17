@@ -860,6 +860,12 @@ def _build_executable_orders_from_signals(
     if isinstance(risk_hard_limits, dict):
         # Evidence-only snapshot for debugging/offline compare.
         try:
+            evidence_obj = risk_hard_limits.get("evidence")
+            evidence: dict[str, Any] = evidence_obj if isinstance(evidence_obj, dict) else {}
+            thresholds_obj = evidence.get("thresholds")
+            thresholds: dict[str, Any] = (
+                dict(thresholds_obj) if isinstance(thresholds_obj, dict) else {}
+            )
             diag["risk_hard_limits"] = {
                 "status": str(risk_hard_limits.get("status") or ""),
                 "effective_position_limit": float(
@@ -867,6 +873,13 @@ def _build_executable_orders_from_signals(
                 ),
                 "max_position_size": float(risk_hard_limits.get("max_position_size", 0.0) or 0.0),
                 "reasons": list(risk_hard_limits.get("reasons") or []),
+                # Keep evidence small but useful: it explains why a limit was derived.
+                "evidence": {
+                    "peak_drawdown": float(evidence.get("peak_drawdown", 0.0) or 0.0),
+                    "daily_drawdown": float(evidence.get("daily_drawdown", 0.0) or 0.0),
+                    "daily_loss": float(evidence.get("daily_loss", 0.0) or 0.0),
+                    "thresholds": dict(thresholds),
+                },
             }
         except Exception:
             diag["risk_hard_limits"] = {"status": "error", "reason": "non_jsonable"}
@@ -1543,7 +1556,8 @@ def _derive_market_env_trader_suggestions_from_evidence(
     }
     e = evidence or {}
     if str(e.get("status") or "").lower() != "success":
-        out["reason"] = "market_env_evidence_missing_or_failed"
+        # Propagate the underlying reason (e.g., index_data_missing) for observability.
+        out["reason"] = str(e.get("reason") or "market_env_evidence_missing_or_failed")
         return out
     prob_raw = e.get("probability_distribution")
     prob = prob_raw if isinstance(prob_raw, dict) else {}
@@ -2521,6 +2535,22 @@ def generate_trading_plan_for_date(
             plan_diagnostics["market_env_trader_suggestion"] = dict(
                 market_env_trader_suggestions or {}
             )
+            # Facts-only: surface risk baseline and conservative suggestions without
+            # changing canonical orders. Governed artifacts may choose to consume them.
+            rh = risk_hard_limits if isinstance(risk_hard_limits, dict) else None
+            ev = (rh or {}).get("evidence") if isinstance((rh or {}).get("evidence"), dict) else {}
+            th = ev.get("thresholds") if isinstance(ev.get("thresholds"), dict) else {}
+            plan_diagnostics["risk_recommendations"] = {
+                "mode": "facts_only",
+                "market_env_cap_factor": float(market_env_cap_factor),
+                "base_thresholds": dict(th),
+                "suggested_thresholds_after_cap": {
+                    # Only suggest scaling exposure-related limits; drawdown thresholds
+                    # generally should stay as absolute risk guardrails.
+                    "max_position_size": float(th.get("max_position_size", 0.0) or 0.0)
+                    * float(market_env_cap_factor),
+                },
+            }
         except Exception as exc:
             plan_diagnostics["market_env"] = {
                 "status": "skipped",
@@ -2530,6 +2560,11 @@ def generate_trading_plan_for_date(
             plan_diagnostics["market_env_trader_suggestion"] = {
                 "status": "skipped",
                 "reason": f"market_env_trader_suggestion_error: {exc}",
+                "as_of_date": str(as_of_date),
+            }
+            plan_diagnostics["risk_recommendations"] = {
+                "status": "skipped",
+                "reason": f"risk_recommendations_error: {exc}",
                 "as_of_date": str(as_of_date),
             }
 
