@@ -1647,3 +1647,11 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_reward_system_consolidated.py::TestRewardSystemIntegration::test_reward_system_initialization tests/contracts/test_expert_model_contracts.py::TestExpertModelContracts::test_expert_interface_compliance\
+
+## 清债批次 (2026-01-17 Batch-87)
+
+- DONE P3-DOC-PROGRESS-1: Regenerate docs/legacy_code_progress.json (facts-only)
+  - Purpose:
+    - Keep governance progress doc consistent with current code after multi-batch cleanup.
+  - Actions:
+    - Run: docker compose exec -T app sh -lc  python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
