@@ -1347,3 +1347,29 @@
   - 验证（本批次已执行）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/contracts/test_indicator_service_contract.py"`
+
+
+## 清债批次 (2026-01-17 Batch-72)
+
+- DONE P3-TD-FAKE-1: 修复 DataLoader 的 BaseDataLoader hook 契约不一致（避免“可初始化/可热更新配置”的伪能力）
+  - 结论:
+    - `trad_data.loader.data_loader.DataLoader` 同时存在两处 hook 签名与基类契约不一致：
+      - `_validate_config_impl(self, config)`（应为无参），导致 `BaseDataLoader.initialize()` 直接报错；
+      - `_on_config_updated(self, old_config, new_config)`（应为 `config_updates`），导致 `update_config()` 静默吞错且 `_default_source` 不会随 config 更新。
+    - 这属于“看起来有初始化/配置热更新能力，但实际不可用”的高风险伪能力。
+  - 目标:
+    - 让 DataLoader 按 BaseDataLoader 契约可初始化（initialize 可用）
+    - 让 `update_config({...})` 真正生效：同步更新 `_default_source`，避免静默漂移
+  - Anti-Split 调研（关键字 + 关键命中）:
+    - 关键词: `BaseDataLoader.initialize`, `_validate_config_impl`, `_on_config_updated`, `update_config`, `default_source`
+    - 关键命中:
+      - `zinfra/base/base_data_loader.py`: `initialize()` 调用 `_validate_config_impl()`；`update_config()` 以 keyword 调用 `_on_config_updated(config_updates=...)`
+      - `trad_data/loader/data_loader.py`: DataLoader 两处 hook 签名与基类不一致（本批次已修复）
+  - 实施:
+    - `trad_data/loader/data_loader.py`:
+      - `_validate_config_impl(self)`：改为无参并写回 `self._config`
+      - `_on_config_updated(self, config_updates)`：按契约接收更新，并同步 `_default_source`（保留 `source` 作为迁移期别名）
+    - 新增回归测试：`tests/trad_data/test_data_loader_config_update_contract.py`
+  - 验证（本批次已执行）:
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/trad_data/test_data_loader_config_update_contract.py"`

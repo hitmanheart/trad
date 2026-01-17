@@ -100,30 +100,41 @@ class DataLoader(BaseDataLoader):
             symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
         )
 
-    def _validate_config_impl(self, config: dict[str, Any]) -> dict[str, Any]:
-        """验证配置的具体实现"""
-        validated_config = config.copy()
+    def _validate_config_impl(self) -> None:
+        """验证配置的具体实现（契约：BaseDataLoader.initialize）。"""
+        validated_config = dict(self._config or {})
 
-        # 验证数据源配置
+        # 验证数据源配置（如果提供）
         if "data_sources" in validated_config:
             data_sources = validated_config["data_sources"]
             if not isinstance(data_sources, dict):
                 raise ValueError("data_sources配置必须是字典类型")
 
-        return validated_config
+        # 将验证后的配置写回（保持 BaseDataLoader 的 self._config 为真）
+        self._config = validated_config
 
-    def _on_config_updated(self, old_config: dict[str, Any], new_config: dict[str, Any]) -> None:
-        """配置更新时的回调处理"""
-        self.logger.info(f"DataLoader配置已更新: {self._manager_name}")
+    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+        """配置更新时的回调处理（契约：BaseDataLoader.update_config）。"""
+        self.logger.info("DataLoader 配置已更新: %s", self._manager_name)
 
-        # 检查数据源是否发生变化
-        old_source = old_config.get("source", "tushare")
-        new_source = new_config.get("source", "tushare")
+        # BaseDataLoader.update_config 会先更新 self._config，然后以 keyword 调用本方法。
+        # DataLoader 还维护了缓存字段 `_default_source`，必须与 config 变更保持一致，
+        # 否则会出现“config 已更新但运行时仍用旧 default_source”的伪能力/静默漂移。
+        old_default_source = getattr(self, "_default_source", None)
 
-        if old_source != new_source:
-            self.logger.info(f"数据源从 {old_source} 更改为 {new_source}")
-            # 重新初始化数据源相关组件
-            self._init_data_sources()
+        if "default_source" in config_updates:
+            new_default_source = config_updates.get("default_source")
+        elif "source" in config_updates:
+            # legacy alias (migration only)
+            new_default_source = config_updates.get("source")
+        else:
+            return
+
+        if old_default_source != new_default_source:
+            self.logger.info(
+                "default_source 从 %s 更改为 %s", old_default_source, new_default_source
+            )
+            self._default_source = new_default_source
 
     def _perform_health_check(self) -> dict[str, Any]:
         """执行健康检查"""
