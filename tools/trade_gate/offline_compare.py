@@ -40,8 +40,18 @@ def main() -> int:
         help="number of recent joined days to include (only used when --window-mode=trading_days)",
     )
     ap.add_argument("--initial-capital", type=float, default=100000.0)
-    ap.add_argument("--commission", type=float, default=0.001)
-    ap.add_argument("--slippage", type=float, default=0.001)
+    ap.add_argument(
+        "--commission",
+        type=float,
+        default=None,
+        help="commission rate; default uses SSOT config.backtest.commission (user-provided: 0.00012).",
+    )
+    ap.add_argument(
+        "--slippage",
+        type=float,
+        default=None,
+        help="slippage rate; default uses SSOT config.backtest.slippage.",
+    )
     ap.add_argument("--no-write", action="store_true", help="do not write runtime_data outputs")
     args = ap.parse_args()
 
@@ -50,8 +60,8 @@ def main() -> int:
             window_days=int(args.window_days),
             window_mode=str(args.window_mode),
             initial_capital=float(args.initial_capital),
-            commission=float(args.commission),
-            slippage=float(args.slippage),
+            commission=(float(args.commission) if args.commission is not None else None),
+            slippage=(float(args.slippage) if args.slippage is not None else None),
             write=(not bool(args.no_write)),
         )
         return 0

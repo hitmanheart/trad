@@ -2422,7 +2422,7 @@ HookTrader（钩子策略交易员）
 StockSelector（选股官）
 - **定位**: 根据不同交易员的风格偏好，提供定制化的股票池服务。
 - **核心能力**: 多维度股票筛选（基本面、技术面、市场情绪等），为每类交易员维护和动态调整专属股票池。
-- **文件**: `strategies/stock_selector.py`
+- **文件**: `strategies/stock_selector_moe.py`
 
 DoubleLayerArbitrator（双层仲裁器）
 - **定位**: 系统的中央协调器，负责协调整个流程、解决冲突并做出最终的交易决策。

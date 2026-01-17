@@ -399,7 +399,7 @@ class AIRoleRegistry:
                     name="StockSelector",
                     role_type=AIRoleType.SELECTOR,
                     description="股票选择器，基于多维度分析选择投资标的",
-                    implementation_file="strategies/stock_selector.py",
+                    implementation_file="strategies/stock_selector_moe.py",
                     class_name="StockSelector",
                     capabilities=["多因子选股", "风险评估", "组合构建"],
                     data_requirements=["股票数据", "财务数据", "市场数据"],

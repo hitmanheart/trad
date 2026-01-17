@@ -16,7 +16,7 @@ from typing import Any
 
 from share.utils import generate_trace_id
 
-from .error_types import ErrorCategory
+from share.types.error_types import ErrorCategory
 
 
 class ErrorCode:

@@ -51,7 +51,6 @@
 
 - **代表模块**：
   - `strategies/stock_selector_moe.py::StockSelector`；
-  - `strategies/stock_selector.py`（向后兼容包装）。
 - **主要职责**：
   - 在给定股票池和市场数据的前提下，根据 Trader 类型输出候选股票列表；
   - 在传统规则与 MoE 智能选股之间做灰度切换；

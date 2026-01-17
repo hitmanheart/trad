@@ -47,7 +47,7 @@ from .core_exceptions import (
     create_validation_error,
 )
 from .error_response import ErrorCode, ErrorResponse, ErrorResponseBuilder, create_error_response
-from .error_types import (
+from share.types.error_types import (
     ERROR_CATEGORY_MAPPING,
     ERROR_SEVERITY_MAPPING,
     ErrorCategory,
