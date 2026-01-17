@@ -17,14 +17,10 @@
 - ERROR状态数据的统一处理
 """
 
-import sys
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
 from typing import Any
-
-# 确保项目目录在sys.path中
-sys.path.insert(0, "/app")
 
 from share.types.business.data_types import DataType
 from trad_data.metadata.data_meta_manager import DataMetaManager

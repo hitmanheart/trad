@@ -14,13 +14,9 @@
 - 实时状态查询和报告
 - 支持dry-run模式
 """
-import sys
 import time
 from datetime import datetime, timedelta
 from typing import Any
-
-# 确保项目的目录在sys.path中
-sys.path.insert(0, "/app")
 
 from share.types import TaskStatus
 

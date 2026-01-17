@@ -17,11 +17,7 @@ Author: AI Assistant
 Created: 2024-01-XX
 """
 
-import sys
 from typing import Any
-
-# Add sys.path configuration
-sys.path.insert(0, "/app")
 
 from share.contracts.coverage_analysis_contract import (
     AccurateDataTypeCoverage,

@@ -15,15 +15,11 @@
 """
 
 import re
-import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-
-# 确保项目根目录在 sys.path 中
-sys.path.insert(0, "/app")
 
 from config.path_manager import get_path_manager
 from share.types import DataType

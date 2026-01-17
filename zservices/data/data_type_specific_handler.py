@@ -16,15 +16,11 @@ Includes enhanced gap analysis related data structures:
 """
 
 import logging
-import sys
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
 from typing import Any
-
-# Ensure project directory is in sys.path
-sys.path.insert(0, "/app")
 
 from share.types import DataType
 from zinfra.base.audit import audit_logger

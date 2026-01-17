@@ -1131,3 +1131,20 @@
     - 删除：`file``
   - 验证:
     - 语法闸门（见本批次提交）
+
+## 清债批次 (2026-01-17 Batch-61)
+
+- DONE P3-CLEAN-17: 清理包内 sys.path 注入（去 shim，环境问题交由环境修复）
+  - 目标:
+    - 移除在包模块中 `sys.path.insert(0, "/app")` 的“自救式”环境注入（shim）
+    - 保持导入面干净统一：依赖应由容器/入口脚本/环境变量负责，而非业务模块内硬编码
+  - Anti-Split 调研（关键命中）:
+    - `zinfra/external/adapters/coverage_format_adapter.py`
+    - `zservices/data/data_type_specific_handler.py`
+    - `zservices/data/news_data_downloader.py`
+    - `trad_data/metadata/typed_data_meta_managers.py`
+    - `trad_data/metadata/unified_data_meta_manager.py`
+  - 实施:
+    - 删除上述文件中的 `import sys` 与 `sys.path.insert(0, "/app")`
+  - 验证:
+    - 语法闸门 + import smoke（见本批次提交）
