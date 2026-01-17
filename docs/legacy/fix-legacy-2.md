@@ -3,14 +3,14 @@
 - 生成日期：2026-01-14
 - 归档日期：2026-01-15（本文持续补充“清债过程记录”，并不代表已完全收口）
 - 归档位置：docs/legacy/fix-legacy-2.md
-- 阶段性收口提交（as-of 2026-01-16）：8da95716f（风控 SSOT 收敛 + RiskManager 口径修复与 fail-fast）、00ff242f3（清理废弃脚本）、a4aa3ffd1（MoE 配置口径收敛）
+- 阶段性收口提交（as-of 2026-01-17）：c27baadaf（风险观测闭环：risk_hard_limits 证据化 + tools/checks 观测脚本 + 现金-only 快照快路径）、8a40a902d（Batch-32：RiskManager 日内口径拆分记录）
 - 说明：本文保留历史过程；若与当前代码冲突，以 git log（最新提交）为准。
 - 目标：通过关键字扫描（兼容/旧/legacy/adapter/薄层/向后）定位迁移痕迹，
   - 前提：不影响业务能力（语义正确优先）。
   - 方向：统一设计 + 单一入口（SSOT/canonical）+ 最终零 legacy。
   - 方法：证据闭环（任务/线上/脚本/测试）达成后再删除。
 
-- 最新决策（as-of 2026-01-16）
+- 最新决策（as-of 2026-01-17）
   - 时区 SSOT：`Asia/Shanghai`（用于 day_start 边界，以及 `max_daily_drawdown` / `daily_loss` 的日内口径）
   - 账户状态来源：UI 仅输入初始资金 + 出入金 + 手工录入成交回执；仓位/可用现金/权益由成交回执回放自动计算（避免手填仓位导致脑裂）
   - 仲裁迁移：`DoubleLayerArbitrator`（legacy）已删除；仲裁/融合角色以 `TeamDecisionCoordinator`（canonical team pipeline）为准
@@ -692,3 +692,21 @@
   - 验证(已跑):
     - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
     - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/strategies/test_risk_manager_hard_limits.py"
+
+## 清债批次 (2026-01-17 Batch-33)
+
+- DONE P3-RISK-OBS-1: 风险观测闭环（facts-first），补齐“可回放证据”但不改变默认下单语义
+  - 提交: `c27baadaf`
+  - 目标:
+    - 能从本地 SSOT/手工账本派生 account_config，使 trading_plan 产物稳定携带 `diagnostics.*.risk_hard_limits`
+    - 通过只读脚本统计 risk_blocked 的原因分布/阈值配置轮廓，支撑后续“阈值治理”与市场环境自适应（facts-only）
+  - 实施:
+    - `zservices/accounting/account_snapshot_service.py`: cash-only 快路径（无持仓时不依赖 UnifiedDataManager 行情，也能产出 snapshot/account_config），确保 UI/手工账本流程可用
+    - `zservices/trading/trading_plan_generation_service.py`: `diagnostics.executable_orders.risk_hard_limits` 增补 evidence/thresholds；新增 `diagnostics.risk_recommendations`（facts-only，建议缩放 exposure 类阈值，不触碰 drawdown 护栏）
+    - `tools/checks/run_trading_plan_risk_obs.py`: 隔离生成观测 plan（写入 `runtime_data/test_unified/*` 与 `reports/trader_plans_risk_obs/*`）
+    - `tools/checks/observe_trading_plan_risk.py`: 只读扫描 trading_plan 产物，汇总 risk_status/reasons/threshold_profiles
+  - 验证(已跑):
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+    - docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/accounting/test_account_snapshot_service.py::test_cash_only_snapshot_does_not_require_data_manager"
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/run_trading_plan_risk_obs.py --as-of-date 2026-01-16"
+    - docker compose exec -T app sh -lc "cd /app && python tools/checks/observe_trading_plan_risk.py --root reports/trader_plans_risk_obs --json"
