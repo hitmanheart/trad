@@ -1441,3 +1441,17 @@
   - 验证（本批次已执行）:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/unit/test_imports.py"`
+
+
+## 清债批次 (2026-01-17 Batch-76)
+
+- DONE P3-TEST-CLEAN-1: Remove "diagnostic scripts disguised as tests" from pytest collection (reduce fake tests)
+  - Findings:
+    - `tests/core/data/test_data_loader.py` executed code at import-time and used prints with no assertions.
+    - `tests/core/data/test_tushare_connection.py` was a manual live-check script (tushare import + prints) that could silently pass and/or slow CI.
+  - Actions:
+    - Replace `tests/core/data/test_data_loader.py` with real pytest smoke tests (explicit assertions, no import-time side effects).
+    - Delete `tests/core/data/test_tushare_connection.py` from test suite; keep an explicit manual tool at `tools/diagnostics/tushare_connection_check.py` (offline-safe by default; `--live` required for network calls).
+  - Verification (executed):
+    - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/core/data/test_data_loader.py"`

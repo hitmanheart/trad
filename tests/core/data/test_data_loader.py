@@ -1,30 +1,21 @@
-#!/usr/bin/env python3
-"""测试数据加载器功能"""
+"""
+File: tests/core/data/test_data_loader.py
+Purpose: Smoke tests to ensure DataLoader / UnifiedDataManager are importable and instantiable.
 
-try:
+This file used to be a diagnostic script disguised as a test (import-time side effects + prints
+and no assertions). It is now a proper pytest module with explicit assertions and no network.
+"""
+
+
+def test_data_loader_importable_and_instantiable() -> None:
     from trad_data.loader.data_loader import DataLoader
-    print("测试 DataLoader 导入成功")
 
-    # 测试初始化
     dl = DataLoader()
-    print("测试 DataLoader 初始化成功")
+    assert dl is not None
 
-    # 测试配置获取
-    config = dl._get_data_sources_config()
-    print(f"测试数据源配置获取成功，配置类型: {type(config)}")
 
-except Exception as e:
-    print(f"测试 DataLoader 测试失败: {e}")
-
-try:
+def test_unified_data_manager_importable_and_instantiable() -> None:
     from zinfra.persistence.unified_data_manager import UnifiedDataManager
-    print("测试 UnifiedDataManager 导入成功")
 
-    # 测试初始化
     udm = UnifiedDataManager()
-    print("测试 UnifiedDataManager 初始化成功")
-
-except Exception as e:
-    print(f"测试 UnifiedDataManager 测试失败: {e}")
-
-print("\n测试所有核心模块测试完成")
+    assert udm is not None
