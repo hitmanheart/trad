@@ -37,7 +37,7 @@ from strategies.risk.risk_manager import RiskManager
 from strategies.training_orchestrator import TrainingOrchestrator
 from trad_data.stock_pool_manager import StockPoolManager
 from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
-from zinfra.config.data_source_helper import get_preferred_data_source
+from zinfra.config.data_source_helper import DataSourceHelper
 from zinfra.logging.log_config import get_logger
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
@@ -161,7 +161,7 @@ class TrainingManager(TrainingOrchestratorInterface):
         if data_loader:
             self.data_loader = data_loader
         else:
-            preferred_source = get_preferred_data_source("stock_basic")
+            preferred_source = DataSourceHelper.get_preferred_data_source("stock_basic")
             manager = get_unified_data_manager_factory().get_instance(source=preferred_source)
             loader = manager.get_loader() if hasattr(manager, "get_loader") else manager
             if loader is None:

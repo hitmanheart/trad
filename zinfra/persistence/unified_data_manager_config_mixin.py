@@ -255,11 +255,11 @@ class UnifiedDataManagerConfigMixin:
             self._initializing_loader = True
             try:
                 # 延迟导入以避免循环导入
-                from zinfra.config.data_source_helper import get_preferred_data_source
+                from zinfra.config.data_source_helper import DataSourceHelper
                 from zinfra.persistence.data_loader_factory import get_data_loader_factory
 
                 # 从配置中获取首选数据源，避免硬编码
-                preferred_source = get_preferred_data_source("stock_basic")
+                preferred_source = DataSourceHelper.get_preferred_data_source("stock_basic")
                 self.logger.info(f"UnifiedDataManager使用数据源 {preferred_source}")
 
                 # 使用DataLoaderFactory创建数据加载器实例，避免循环依赖

@@ -1655,3 +1655,19 @@
     - Keep governance progress doc consistent with current code after multi-batch cleanup.
   - Actions:
     - Run: docker compose exec -T app sh -lc  python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+
+## 清债批次 (2026-01-17 Batch-88)
+
+- DONE P3-ZI-DS-API-1: 清零删除 DataSourceHelper 的 module-level 向后兼容函数入口（减少多入口/脑裂）
+  - Findings:
+    - `zinfra/config/data_source_helper.py` 仍保留一组 `get_*` module-level wrapper（标注“向后兼容接口”），导致同一能力存在“类方法 + module 函数”双入口。
+    - 仓内真实生产引用面很小（仅 2 处），可安全收口为单入口（DataSourceHelper）。
+  - Actions:
+    - Delete (single entrypoint):
+      - `zinfra/config/data_source_helper.py`: 删除 module-level wrappers（`get_preferred_data_source`/`get_data_source_priority`/`validate_data_source_config`/`get_all_data_types`/`is_data_source_available`/`get_fallback_data_source`）
+    - Update call sites:
+      - `strategies/training_manager.py`: 改为 `DataSourceHelper.get_preferred_data_source(...)`
+      - `zinfra/persistence/unified_data_manager_config_mixin.py`: 改为 `DataSourceHelper.get_preferred_data_source(...)`
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zinfra/test_data_source_helper_fallback_evidence.py tests/unit/test_imports.py tests/core/test_circular_import.py\
