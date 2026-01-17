@@ -67,14 +67,17 @@ class TestRLEnhancedEvaluator:
         enhanced_config = {"detailed_analysis": True}
 
         # Simulate gym available scenario
-        with patch("strategies.moe.evaluators.rl_enhanced.GYM_AVAILABLE", True):
+        with patch(
+            "strategies.ai_traders.evaluators.rl_enhanced.GYM_AVAILABLE",
+            True,
+        ):
             with patch(
-                "strategies.moe.evaluators.rl_enhanced._evaluate_policy_safe"
+                "strategies.ai_traders.evaluators.rl_enhanced._evaluate_policy_safe"
             ) as mock_eval_policy:
                 mock_eval_policy.return_value = (100.0, 10.0)  # mean_reward, std_reward
 
                 with patch(
-                    "strategies.moe.evaluators.rl_enhanced._collect_episode_data_enhanced"
+                    "strategies.ai_traders.evaluators.rl_enhanced._collect_episode_data_enhanced"
                 ) as mock_collect:
                     # portfolio_history, trade_history
                     mock_collect.return_value = (pd.DataFrame(), [])

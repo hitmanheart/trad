@@ -770,3 +770,14 @@
       - `docs/implementation/COMPLETE_REPORT.md`
   - 说明:
     - 若未来确需“稳定入口”，应优先通过 `zservices.data.core.__init__` 的显式导出实现（而非散落多个同名转发模块）
+
+## 清债批次 (2026-01-17 Batch-38)
+
+- DONE P3-SHIM-1: 清零 strategies.moe.evaluators 的 legacy patch-path shim
+  - 目标:
+    - 删除纯 re-export 的迁移期 shim，统一到 canonical import surface，避免长期保留“旧 patch 点”
+  - 实施:
+    - 删除 shim 包: `strategies/moe/evaluators/*`
+    - 更新测试 patch 点: `tests/unit/test_enhanced_evaluators_new.py` 改为 patch canonical `strategies.ai_traders.evaluators.rl_enhanced.*`
+  - 说明:
+    - 本批次只调整测试 patch 路径 + 删除 shim；不改变 evaluator 的业务实现与行为
