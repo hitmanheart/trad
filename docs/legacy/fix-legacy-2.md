@@ -2116,3 +2116,19 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-18 Batch-168)
+
+- P3-ADAPTER-DEAD-REMOVE-1: delete unused validation/ui data adapter modules (reduce adapter/shim surface)
+  - Delete:
+    - zservices/validation/validation_service_adapter.py (no in-repo imports; not exported by zservices.validation.__init__)
+    - zservices/utils/data_adapter.py (no in-repo imports; not exported by zservices.utils.__init__)
+  - Evidence:
+    - git grep ValidationServiceAdapter -> only self
+    - git grep zservices.utils.data_adapter -> empty
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
