@@ -1,11 +1,11 @@
 """评估契约数据类定义
 
 定义UnifiedTrainingEvaluator的标准化配置和结果格式，
-确保3种评估器（SSOTEvaluator、BacktestEngine、autogen/evaluator.py）
+确保3种评估器（SSOTEvaluator、BacktestEngine、zservices/autogen/evaluator.py）
 的接口统一和结果格式一致。
 
 设计原则：
-1. 向后兼容 - 保持现有评估器接口不变
+1. 接口稳定（迁移期）- 以契约为准，避免隐式“兼容逻辑”长期堆积
 2. 类型安全 - 使用严格的类型注解
 3. 可扩展性 - 支持新增指标和配置项
 4. 契约先行 - 明确输入输出格式
