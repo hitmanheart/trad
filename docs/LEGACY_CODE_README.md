@@ -33,6 +33,15 @@
 - 清零迁移期 thin shim：
   - 删除 `zinfra/config/unified_config_manager_v2.py`（SSOT 已收敛到 `config.unified_config_v2`）
 
+- 批次清零（SSOT 收敛 + 删除迁移入口）：
+  - Batch-125~134：清零删除“假能力/死文件/无人消费兼容入口”并修复同名风险
+    - 删除 `zservices/jobs/data_update_service.py`（DataUpdateService 假能力）
+    - 删除 `zservices/market_env/backtest_adapter.py`（未被消费的死文件）
+    - 删除 `zinfra/config/market_env_config.py`（MarketEnvConfig 同名脑裂风险治理；canonical= `zcore.market_state.MarketEnvConfig`）
+    - UnifiedDataManager 去除无人消费的迁移期 API/全局变量（减少噪音与误用）
+    - MoE 持久化获取入口收敛（canonical= `get_moe_persistence_extension`）
+    - 提交：`69236cafe`
+
 
 ## 快速命令（容器内执行）
 
