@@ -171,8 +171,13 @@ class BacktestConfigLoader:
 
 if __name__ == "__main__":
     # Test configuration loader
+    import logging
+
+    logging.basicConfig(level=logging.INFO)
     loader = BacktestConfigLoader()
     config = loader.load_config()
     if config:
-        print("Configuration loaded successfully")
-        print(json.dumps(config, ensure_ascii=False, indent=2))
+        loader.logger.info("Configuration loaded successfully")
+        loader.logger.info(json.dumps(config, ensure_ascii=False, indent=2))
+    else:
+        loader.logger.error("Failed to load configuration")
