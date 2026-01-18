@@ -28,7 +28,11 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
-from tools.migration.rollback_manager import RollbackConfig, RollbackManager, RollbackStrategy
+from zservices.market_env.rollback_manager import (
+    RollbackConfig,
+    RollbackManager,
+    RollbackStrategy,
+)
 from zinfra.web_performance.contracts.i_performance_monitor import IPerformanceMonitor
 from zservices.market_env.accuracy_monitor import MarketEnvAccuracyMonitor
 from zservices.market_env.model_management import ModelRegistry
