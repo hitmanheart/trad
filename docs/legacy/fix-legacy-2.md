@@ -1816,3 +1816,51 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_bootstrap_market_env_judge_service_registry.py\
+
+## 清债批次 (2026-01-18 Batch-112)
+
+- DONE P3-DOC-PROGRESS-2: 刷新 docs/legacy_code_progress.json（facts-only）
+  - Actions:
+    - Run:
+      - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+
+## 清债批次 (2026-01-18 Batch-113)
+
+- DONE P3-CONFIG-ENTRYPOINT-SSOT-1: 清零删除 legacy `config.get_config` 入口（单入口：get_config_value / get_raw_config_data）
+  - Findings:
+    - `config/__init__.py` 暴露 `get_config` 作为整包 dict 入口；仓内存在多处调用点，且 import 烟雾测试依赖该入口。
+    - 该入口语义模糊（既可能被当作“typed config”，也可能被当作“原始 dict SSOT”），导致迁移期长期噪音与 patch 漂移风险。
+  - Actions:
+    - Add:
+      - `config.unified_config_v2.get_raw_config_data()`（deepcopy，避免调用方意外修改 SSOT）
+    - Update:
+      - `config/__init__.py`: 移除 `get_config` 导出，改为导出 `get_raw_config_data`
+      - `trad_data/data_processor.py` / `docker_data/data/data_processor.py`: 改为使用 `get_raw_config_data`（并保留迁移期对外部 config_manager.get_config 的兼容）
+      - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py`: 读取 `stock_selector` 改为 `get_config_value("stock_selector", {})`
+      - `strategies/*`: `get_config()` 替换为 `get_config_value` 或 `get_raw_config_data`
+      - `zcore/domain/*`: 读取配置统一改为 `UnifiedConfigManagerV2.get_value(...)`（移除 `get_config` 双入口）
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
+
+## 清债批次 (2026-01-18 Batch-114)
+
+- DONE P3-ZI-APP-CONFIG-INDICATOR-1: 清理 zinfra.app_config 的 indicator shim（测试改 patch composition root）
+  - Findings:
+    - `zinfra/app_config.py` 存在 `_register_indicator_services` 旧方法名与 module-level placeholder（仅为测试 patch surface 提供），属于“兼容壳”技术债。
+    - 实际注册路径已收敛到 composition root：`bootstrap_app_services.register_indicator_calculator(...)`。
+  - Actions:
+    - Update:
+      - `tests/core/test_app_config.py`: patch 目标改为 `bootstrap_app_services.register_indicator_calculator`
+    - Delete:
+      - `zinfra/app_config.py`: 删除 `_register_indicator_services` 与 indicator placeholder
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/core/test_app_config.py tests/unit/test_imports.py tests/core/test_circular_import.py\
+
+## 清债批次 (2026-01-18 Batch-115)
+
+- DONE P3-DOC-PROGRESS-3: 再次刷新 docs/legacy_code_progress.json（用于反映 config 入口清零后的现状）
+  - Actions:
+    - Run:
+      - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
