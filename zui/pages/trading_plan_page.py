@@ -607,19 +607,51 @@ class TradingPlanPage(ZBasePage):
             return {}
 
         try:
-            from zcore.domain.market_env_judge import MarketEnvironment
+            # 支持两类实现（避免 MarketEnvironment 枚举 brainsplit）：
+            # - legacy: zcore.domain.market_env_judge.MarketEnvJudge（identify_market_environment）
+            # - zservices 注入: market_env_factory.MarketEnvJudge（judge_market_state / get_environment_features）
+            if hasattr(self._market_env_judge, "judge_market_state"):
+                score = self._market_env_judge.judge_market_state(  # type: ignore[attr-defined]
+                    index_data=index_data,
+                    concept_data=None,
+                    macro_data=None,
+                    industry_data=None,
+                    timestamp=datetime.now(),
+                )
+                market_env = getattr(score, "environment", None)
+            else:
+                market_env = self._market_env_judge.identify_market_environment(  # type: ignore[attr-defined]
+                    index_data,
+                    window=20,
+                )
 
-            market_env = self._market_env_judge.identify_market_environment(index_data, window=20)
-            features = self._market_env_judge.get_environment_features(index_data, window=20)
+            features = self._market_env_judge.get_environment_features(  # type: ignore[attr-defined]
+                index_data,
+                window=20,
+            )
+
+            raw = getattr(market_env, "value", market_env)
+            key = str(raw).lower() if raw is not None else "unknown"
+
+            # Normalize different enum vocabularies (share.types vs zcore.domain).
+            if key in {"sideways_market", "range_bound", "calm_sideways", "volatile_sideways"}:
+                key = "sideways"
+            if key == "high_volatility":
+                key = "high_vol"
+            if key == "low_volatility":
+                key = "low_vol"
 
             env_map = {
-                MarketEnvironment.BULL_MARKET: ("牛市", "持续上涨"),
-                MarketEnvironment.BEAR_MARKET: ("熊市", "持续下跌"),
-                MarketEnvironment.SIDEWAYS_MARKET: ("震荡市", "横盘整理"),
-                MarketEnvironment.HIGH_VOLATILITY: ("高波动", "价格剧烈波动"),
-                MarketEnvironment.LOW_VOLATILITY: ("低波动", "价格相对稳定"),
+                "bull_market": ("牛市", "持续上涨"),
+                "bear_market": ("熊市", "持续下跌"),
+                "trend_up": ("上升趋势", "趋势向上"),
+                "trend_down": ("下降趋势", "趋势向下"),
+                "sideways": ("震荡市", "横盘整理"),
+                "high_vol": ("高波动", "价格剧烈波动"),
+                "low_vol": ("低波动", "价格相对稳定"),
+                "neutral": ("中性", "无法判断"),
             }
-            env_label, trend = env_map.get(market_env, ("未知", "无法判断"))
+            env_label, trend = env_map.get(key, ("未知", "无法判断"))
 
             volatility = float((features or {}).get("volatility") or 0.0)
             if volatility > 0.02:
