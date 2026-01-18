@@ -112,18 +112,14 @@ class TestAppConfig(unittest.TestCase):
         except Exception as e:
             self.assertIsInstance(e, (ImportError, AttributeError))
 
-    @patch("zinfra.app_config.TechnicalIndicatorCalculator")
-    @patch("zinfra.app_config.CachedIndicatorCalculator")
-    def test_register_indicator_services(self, mock_cached_calc, mock_tech_calc):
-        """Test registering technical indicator services"""
-        config = {"indicators": {"cache_enabled": True, "calculation_timeout": 30}}
-
-        # Mock indicator calculators
-        mock_tech_calc.return_value = Mock()
-        mock_cached_calc.return_value = Mock()
+    @patch("bootstrap_app_services.register_indicator_calculator")
+    def test_register_indicator_calculators(self, mock_register):
+        """Test registering technical indicator calculators via composition root"""
+        config = {"cache_enabled": True, "calculation_timeout": 30}
 
         try:
-            self.app_config._register_indicator_services(config)
+            self.app_config._register_indicator_calculators(config)
+            mock_register.assert_called_once()
             self.assertTrue(True)
         except Exception as e:
             self.assertIsInstance(e, (ImportError, AttributeError))

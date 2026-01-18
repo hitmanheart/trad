@@ -22,11 +22,6 @@ from zinfra.persistence import (
 )
 from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
-# Backward-compat patch surface: tests may patch these symbols by module path.
-# Do NOT import zcore here (zinfra -> zcore is forbidden by Layered Architecture).
-CachedIndicatorCalculator = None
-TechnicalIndicatorCalculator = None
-
 logger = logging.getLogger(__name__)
 
 
@@ -170,10 +165,6 @@ class AppConfig:
         except Exception as e:
             logger.warning(f"技术指标计算器注册失败，跳过注册: {e}")
             return
-
-    def _register_indicator_services(self, config: dict) -> None:
-        """兼容旧方法名：委托到 _register_indicator_calculators"""
-        self._register_indicator_calculators(config)
 
     def _register_services_via_bootstrap(self) -> None:
         """使用service_bootstrap注册业务服务，避免架构违规"""
