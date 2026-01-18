@@ -2132,3 +2132,20 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-18 Batch-169)
+
+- P3-SCRIPTS-MAINT-REMOVE-1: delete hard-coded local-path maintenance scripts (legacy/noise)
+  - Delete (hard-coded path g:/gp/trad + print-based, not reusable in container/CI):
+    - scripts/maintenance/check_encoding.py
+    - scripts/maintenance/check_all_encoding.py
+    - scripts/maintenance/check_fffd.py
+    - scripts/maintenance/check_all_fffd.py
+  - Replacement:
+    - Prefer tools/checks/* for repo-wide checks; these scripts were effectively non-functional outside the author machine.
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
