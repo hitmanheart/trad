@@ -76,11 +76,16 @@ def _build_cost_model_snapshot(cfg: TradingPlanGenerationConfig) -> dict[str, An
     }
 
 
-def get_unified_data_manager():  # noqa: ANN001
-    """Wrapper for patching in tests; real implementation is provided by zinfra."""
-    from zinfra.persistence.unified_data_manager import get_unified_data_manager as _get
+def _get_unified_data_manager():  # noqa: ANN001
+    """Return the UnifiedDataManager via the canonical SSOT entrypoint.
 
-    return _get()
+    Note: call through the module attribute so tests can patch
+    `zinfra.persistence.unified_data_manager.get_unified_data_manager` without
+    patch drift.
+    """
+    from zinfra.persistence import unified_data_manager as udm
+
+    return udm.get_unified_data_manager()
 
 
 def _ensure_dir(path: str) -> None:
@@ -724,7 +729,7 @@ def _build_portfolio_for_planner(
     positions: dict[str, float] = {}
     prices: dict[str, float] = {}
     try:
-        dm = get_unified_data_manager()
+        dm = _get_unified_data_manager()
         dm_reason = "ok"
     except Exception as exc:
         dm = None
@@ -798,7 +803,7 @@ def _build_executable_orders_from_signals(
         return [], diag
 
     try:
-        dm = get_unified_data_manager()
+        dm = _get_unified_data_manager()
         dm_reason = "ok"
     except Exception as exc:
         dm = None
@@ -1415,7 +1420,7 @@ def _try_get_market_env_evidence(
         "lookback_days": int(lookback_days),
     }
     try:
-        data_manager = get_unified_data_manager()
+        data_manager = _get_unified_data_manager()
     except Exception as exc:
         out["reason"] = f"data_manager_load_error: {exc}"
         return out
@@ -1888,7 +1893,7 @@ def _build_team_signals_from_trader_models(
         return {}, {"reason": "missing_stock_selection_by_trader"}
 
     try:
-        data_manager = get_unified_data_manager()
+        data_manager = _get_unified_data_manager()
         dm_reason = "ok"
     except Exception as exc:
         data_manager = None
@@ -2323,7 +2328,7 @@ def generate_trading_plan_for_date(
         traders=["stable", "trend", "opportunistic", "explorer"],
     )
     try:
-        dm_for_fresh = get_unified_data_manager()
+        dm_for_fresh = _get_unified_data_manager()
     except Exception:
         dm_for_fresh = None
 
@@ -2427,7 +2432,7 @@ def generate_trading_plan_for_date(
             signals = {}
             if snapshot is not None:
                 try:
-                    dm = get_unified_data_manager()
+                    dm = _get_unified_data_manager()
                     dm_reason: str | None = "ok"
                 except Exception as exc:
                     dm = None

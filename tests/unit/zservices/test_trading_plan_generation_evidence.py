@@ -39,6 +39,7 @@ class _FakeUnifiedDataManager:
 
 def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_path, monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
+    import zinfra.persistence.unified_data_manager as udm
 
     # Force deterministic MarketEnv evidence to trigger governed artifact generation.
     monkeypatch.setattr(
@@ -46,7 +47,7 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
         "_try_get_market_env_evidence",
         lambda **_kwargs: {"status": "success", "risk_level": "high", "confidence": 0.9},
     )
-    monkeypatch.setattr(m, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
 
     snapshot = {
         "stock_selection_by_trader": {

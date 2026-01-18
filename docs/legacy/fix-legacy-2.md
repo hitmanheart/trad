@@ -1702,3 +1702,20 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/contracts/test_unified_training_orchestrator_contracts.py\
+
+## 清债批次 (2026-01-18 Batch-91)
+
+- DONE P3-TPG-UDM-PATCH-1: trading_plan_generation_service UDM patch 点收敛（canonical = zinfra.persistence.unified_data_manager.get_unified_data_manager）
+  - Findings:
+    - `zservices/trading/trading_plan_generation_service.py` 提供 `get_unified_data_manager()` 作为“测试 patch wrapper”，形成额外双入口/双 patch 点。
+    - 仓内多个测试通过 monkeypatch 该 wrapper，存在“patch 漂移”的长期风险（与 Batch-89 的 UDM SSOT 决策冲突）。
+  - Actions:
+    - Delete wrapper export:
+      - `zservices/trading/trading_plan_generation_service.py`: 删除 `get_unified_data_manager`（改为私有 `_get_unified_data_manager` 且通过 module attribute 调用 canonical）
+    - Update tests patch target:
+      - `tests/zservices/trading/test_trading_plan_generation_service_team_default.py`: monkeypatch 目标改为 `zinfra.persistence.unified_data_manager.get_unified_data_manager`
+      - `tests/unit/zservices/test_trading_plan_generation_evidence.py`: 同上
+      - `tests/unit/zservices/test_trading_plan_generation_missing_inputs.py`: 同上
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/trading/test_trading_plan_generation_service_team_default.py tests/unit/zservices/test_trading_plan_generation_evidence.py tests/unit/zservices/test_trading_plan_generation_missing_inputs.py\

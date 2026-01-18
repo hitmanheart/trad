@@ -63,8 +63,9 @@ def _write_snapshot(tmp_path: Path) -> Path:
 
 def test_missing_index_data_records_market_env_skipped(tmp_path, monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
+    import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(m, "get_unified_data_manager", lambda: _FakeUnifiedDataManagerIndexMissing())
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManagerIndexMissing())
 
     snapshot_path = _write_snapshot(tmp_path)
     plan_inputs = {
@@ -105,8 +106,9 @@ def test_missing_index_data_records_market_env_skipped(tmp_path, monkeypatch) ->
 
 def test_missing_offline_eval_report_is_observable(tmp_path, monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
+    import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(m, "get_unified_data_manager", lambda: _FakeUnifiedDataManagerIndexMissing())
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManagerIndexMissing())
 
     snapshot_path = _write_snapshot(tmp_path)
     plan_inputs = {

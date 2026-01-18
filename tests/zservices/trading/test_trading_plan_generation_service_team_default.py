@@ -33,6 +33,7 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(
     # independent from the real local data store.
     import pandas as pd
     import zservices.trading.trading_plan_generation_service as tpg
+    import zinfra.persistence.unified_data_manager as udm
 
     class _DummyDM:
         def get_stock_data(
@@ -51,7 +52,7 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(
         _ = (trader, trader_type, ohlcv)
         return {"action": "buy", "position": 1.0, "confidence": 0.8}
 
-    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
     monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
@@ -121,6 +122,7 @@ def test_default_team_plan_uses_offline_eval_weights_when_present(
 ) -> None:
     import pandas as pd
     import zservices.trading.trading_plan_generation_service as tpg
+    import zinfra.persistence.unified_data_manager as udm
 
     class _DummyDM:
         def get_stock_data(
@@ -139,7 +141,7 @@ def test_default_team_plan_uses_offline_eval_weights_when_present(
         _ = (trader, trader_type, ohlcv)
         return {"action": "buy", "position": 1.0, "confidence": 0.8}
 
-    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
     monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
