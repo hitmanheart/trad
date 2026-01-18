@@ -2004,7 +2004,7 @@
 - 当前“配置高成本线”仅指：
   - 以 `config/unified_config_v2.py` 为核心的 SSOT、写回能力、导入边界与循环依赖治理；
   - 并以“最终删除迁移面”为目标逐步清零 `UnifiedConfigManagerV2/config_manager`（避免长期保留 shim）。
-- 备注：`my/` 目录在工作区存在大量个人笔记文件；当前 Git 跟踪仅包含其中少数文件（`git ls-files my` 仅代表 tracked 集合，不代表目录总文件数）。
+- 备注：my/ 目录为个人笔记目录；已通过 .gitignore 统一忽略，当前无任何 tracked 文件（git ls-files my 为 0）。
 
 ## 清债批次 (2026-01-18 Batch-150~158)
 
@@ -2074,3 +2074,20 @@
     - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
     - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
     - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_evaluation_contracts.py tests/backtest/test_real_daily_backtest_engine.py tests/unit/test_enhanced_evaluators_new.py"`
+
+## Debt Batch (2026-01-18 Batch-165)
+
+- P0-DEBT-META-LEGACY-1: remove unused _extract_date_from_content_legacy helpers from metadata managers (reduce legacy surface)
+  - Files:
+    - trad_data/metadata/stock_daily_data_meta_manager.py
+    - trad_data/metadata/stock_fundamental_data_meta_manager.py
+    - trad_data/metadata/stock_minute_data_meta_manager.py
+  - Rationale:
+    - Private legacy helper had no in-repo consumers; keeping it increases confusion surface.
+    - Prefer deterministic metadata extraction; avoid hidden content-scan fallbacks.
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

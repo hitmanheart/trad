@@ -112,53 +112,6 @@ class StockDailyDataMetaManager(DataMetaManager):
         self.logger.info(f"扫描到{len(data_files)}个股票日线数据文件")
         return data_files
 
-    def _extract_date_from_content_legacy(
-        self,
-        file_path: Path,
-    ) -> tuple[datetime | None, datetime | None]:
-        """从文件内容中提取日期范围
-
-        Args:
-            file_path: 文件路径
-
-        Returns:
-            (开始日期, 结束日期) 元组，如果无法提取则返回 (None, None)
-
-        """
-        try:
-            # 读取CSV文件的前几行和后几行来确定日期范围
-            df_head = pd.read_csv(file_path, nrows=5)
-            df_tail = pd.read_csv(file_path).tail(5)
-
-            # 尝试找到日期列
-            date_column = None
-            for col in self.date_columns:
-                if col in df_head.columns:
-                    date_column = col
-                    break
-
-            if not date_column:
-                self.logger.warning(f"文件 {file_path} 中未找到日期列")
-                return None, None
-
-            # 提取日期范围
-            dates_head = pd.to_datetime(df_head[date_column], errors="coerce")
-            dates_tail = pd.to_datetime(df_tail[date_column], errors="coerce")
-
-            all_dates = pd.concat([dates_head, dates_tail]).dropna()
-
-            if len(all_dates) == 0:
-                return None, None
-
-            start_date = all_dates.min().to_pydatetime()
-            end_date = all_dates.max().to_pydatetime()
-
-            return start_date, end_date
-
-        except Exception as e:
-            self.logger.error(f"从文件 {file_path} 提取日期时出错: {e!s}")
-            return None, None
-
     def _validate_stock_data_quality(self, file_path: Path) -> dict[str, Any]:
         """验证股票日线数据质量
 

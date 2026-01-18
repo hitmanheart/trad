@@ -110,53 +110,6 @@ class StockMinuteDataMetaManager(DataMetaManager):
         self.logger.info(f"扫描到{len(data_files)}个股票分钟数据文件")
         return data_files
 
-    def _extract_date_from_content_legacy(
-        self,
-        file_path: Path,
-    ) -> tuple[datetime | None, datetime | None]:
-        """从文件内容中提取时间范围
-
-        Args:
-            file_path: 文件路径
-
-        Returns:
-            (开始时间, 结束时间) 元组，如果无法提取则返回 (None, None)
-
-        """
-        try:
-            # 读取CSV文件的前几行和后几行来确定时间范围
-            df_head = pd.read_csv(file_path, nrows=10)
-            df_tail = pd.read_csv(file_path).tail(10)
-
-            # 尝试找到时间列
-            datetime_column = None
-            for col in self.datetime_columns:
-                if col in df_head.columns:
-                    datetime_column = col
-                    break
-
-            if not datetime_column:
-                self.logger.warning(f"文件 {file_path} 中未找到时间列")
-                return None, None
-
-            # 提取时间范围
-            datetimes_head = pd.to_datetime(df_head[datetime_column], errors="coerce")
-            datetimes_tail = pd.to_datetime(df_tail[datetime_column], errors="coerce")
-
-            all_datetimes = pd.concat([datetimes_head, datetimes_tail]).dropna()
-
-            if len(all_datetimes) == 0:
-                return None, None
-
-            start_time = all_datetimes.min().to_pydatetime()
-            end_time = all_datetimes.max().to_pydatetime()
-
-            return start_time, end_time
-
-        except Exception as e:
-            self.logger.error(f"从文件 {file_path} 提取时间时出错: {e!s}")
-            return None, None
-
     def _validate_stock_data_quality(self, file_path: Path) -> dict[str, Any]:
         """验证股票分钟数据质量
 
