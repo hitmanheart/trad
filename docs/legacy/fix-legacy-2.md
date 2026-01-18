@@ -1997,3 +1997,11 @@
 - Verify (最小闭环):
   - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
   - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_unified_config_v2_contract.py"
+
+## Guardrails: 配置高成本线标签澄清（防误导）
+
+- ✅ `config/config_manager.py` 已在 Batch-26 清零删除（提交 `1641c7761`），后续禁止再将其作为“待治理项”。
+- 当前“配置高成本线”仅指：
+  - 以 `config/unified_config_v2.py` 为核心的 SSOT、写回能力、导入边界与循环依赖治理；
+  - 并以“最终删除迁移面”为目标逐步清零 `UnifiedConfigFacade/config_manager`（避免长期保留 shim）。
+- 备注：`my/` 目录在工作区存在大量个人笔记文件；当前 Git 跟踪仅包含其中少数文件（`git ls-files my` 仅代表 tracked 集合，不代表目录总文件数）。
