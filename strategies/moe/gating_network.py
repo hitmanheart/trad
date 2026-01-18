@@ -889,7 +889,7 @@ def create_gating_network(config: dict[str, Any] | None = None) -> GatingNetwork
                 val = get_cfg()
             moe_config = val if isinstance(val, dict) else {}
         elif isinstance(config_manager, dict):
-            moe = config_manager.get("moe", {})
+            moe = config_manager.get_config("moe", {})
             moe_config = moe if isinstance(moe, dict) else {}
 
         # Preferred schema (SSOT): moe.gating_network_params (flat dict).

@@ -142,12 +142,12 @@ class DataConfigManager:
         if config_manager:
             try:
                 # 获取数据相关配置
-                data_config = config_manager.get("data", {})
+                data_config = config_manager.get_config("data", {})
                 if data_config:
                     config.update(data_config)
 
                 # 获取路径配置
-                path_config = config_manager.get("paths", {})
+                path_config = config_manager.get_config("paths", {})
                 if path_config:
                     # 更新数据路径配置
                     for key, value in path_config.items():

@@ -767,7 +767,7 @@ class UnifiedConfigManagerV2:
         }
 
     # 公共API方法
-    def get_config(self) -> UnifiedConfig:
+    def get_unified_config(self) -> UnifiedConfig:
         """获取统一配置对象"""
         if self._config is None:
             self._load_config()
@@ -776,45 +776,94 @@ class UnifiedConfigManagerV2:
 
     def get_data_source_config(self) -> DataSourceConfig:
         """获取数据源配置"""
-        return self.get_config().data_sources
+        return self.get_unified_config().data_sources
 
     def get_database_config(self) -> DatabaseConfig:
         """获取数据库配置"""
-        return self.get_config().mongodb
+        return self.get_unified_config().mongodb
 
     def get_redis_config(self) -> RedisConfig:
         """获取Redis配置"""
-        return self.get_config().redis
+        return self.get_unified_config().redis
 
     def get_strategy_config(self) -> StrategyConfig:
         """获取策略配置"""
-        return self.get_config().strategies
+        return self.get_unified_config().strategies
 
     def get_system_config(self) -> SystemConfig:
         """获取系统配置"""
-        return self.get_config().system
+        return self.get_unified_config().system
 
     def get_training_config(self) -> TrainingConfig:
         """获取训练配置"""
-        return self.get_config().training
+        return self.get_unified_config().training
 
     def get_backtest_config(self) -> BacktestConfig:
         """获取回测配置"""
-        return self.get_config().backtest
+        return self.get_unified_config().backtest
 
     def get_risk_management_config(self) -> RiskManagementConfig:
         """获取风险管理配置"""
-        assert self._config is not None
-        return self._config.risk_management
+        return self.get_unified_config().risk_management
 
     def get_moe_config(self) -> MoEConfig:
         """获取MoE配置"""
-        assert self._config is not None
-        return self._config.moe
+        return self.get_unified_config().moe
 
     def get_moe_detailed_config(self) -> dict[str, Any]:
         """获取详细MoE配置"""
+        if self._config_data is None:
+            self._load_config()
         return (self._config_data or {}).get("moe_detailed", {})
+
+    # IConfigManager-compatible API (dict/value view)
+    #
+    # - key is None: returns a deepcopy of the raw config dict (SSOT)
+    # - key is not None: returns value by dot-path, fallback to default
+    def get_config(self, key: str | None = None, default: Any = None) -> Any:
+        if key is None:
+            if self._config_data is None:
+                self._load_config()
+            assert self._config_data is not None
+            return copy.deepcopy(self._config_data)
+        return self.get_value(key, default)
+
+    def set_config(self, key: str, value: Any) -> None:
+        # In-memory only; persistence requires an explicit save_config().
+        self.set_value(key, value)
+
+    def save_config(self) -> None:
+        # Persist main config.json only (avoid writing merged overlays).
+        self.save_main_config()
+
+    def has_config(self, key: str) -> bool:
+        sentinel = object()
+        return self.get_value(key, sentinel) is not sentinel
+
+    def delete_config(self, key: str) -> bool:
+        # In-memory only; persistence requires an explicit save_config().
+        if self._config_data is None:
+            self._load_config()
+        assert self._config_data is not None
+        keys = key.split(".")
+        current: Any = self._config_data
+        for part in keys[:-1]:
+            if not isinstance(current, dict) or part not in current:
+                return False
+            current = current[part]
+        if not isinstance(current, dict) or keys[-1] not in current:
+            return False
+        del current[keys[-1]]
+        self._config = self._create_config_object(self._config_data)
+        return True
+
+    def get_all_configs(self) -> dict[str, Any]:
+        cfg = self.get_config()
+        return cfg if isinstance(cfg, dict) else {}
+
+    def validate_config(self, config: dict[str, Any] | None = None) -> bool:
+        _ = config
+        return True
 
     def get_evolution_enhancement_config(self, section: str | None = None) -> dict[str, Any]:
         """获取进化增强配置"""
@@ -1110,99 +1159,14 @@ class UnifiedConfigManagerV2:
 _unified_config_manager = UnifiedConfigManagerV2()
 
 
-class UnifiedConfigFacade:
-    """A config-manager-like facade for migration.
-
-    Many call sites expect a `get_config(key, default)` style API. The SSOT remains
-    `UnifiedConfigManagerV2`, this facade only normalizes the surface.
-    """
-
-    def __init__(self, manager: UnifiedConfigManagerV2 | None = None) -> None:
-        self._manager = manager or _unified_config_manager
-
-    def get_config(self, key: str | None = None, default: Any = None) -> Any:
-        if key is None:
-            if self._manager._config_data is None:
-                self._manager._load_config()
-            assert self._manager._config_data is not None
-            return copy.deepcopy(self._manager._config_data)
-        return self._manager.get_value(key, default)
-
-    def set_config(self, key: str, value: Any) -> None:
-        self._manager.set_value(key, value)
-
-    def save_config(self) -> None:
-        self._manager.save_main_config()
-
-    def reload_config(self) -> None:
-        self._manager.reload_config()
-
-    def has_config(self, key: str) -> bool:
-        sentinel = object()
-        return self._manager.get_value(key, sentinel) is not sentinel
-
-    def delete_config(self, key: str) -> bool:
-        if self._manager._config_data is None:
-            self._manager._load_config()
-        assert self._manager._config_data is not None
-        keys = key.split(".")
-        current: Any = self._manager._config_data
-        for part in keys[:-1]:
-            if not isinstance(current, dict) or part not in current:
-                return False
-            current = current[part]
-        if not isinstance(current, dict) or keys[-1] not in current:
-            return False
-        del current[keys[-1]]
-        self._manager._config = self._manager._create_config_object(self._manager._config_data)
-        return True
-
-    def get_all_configs(self) -> dict[str, Any]:
-        return self.get_config()
-
-    def validate_config(self, config: dict[str, Any] | None = None) -> bool:
-        _ = config
-        return True
-
-    # Compat aliases
-    def get(self, key: str, default: Any = None) -> Any:
-        return self.get_config(key, default)
-
-    def set(self, key: str, value: Any) -> None:
-        self.set_config(key, value)
-
-    def save(self) -> None:
-        self.save_config()
-
-    def reload(self) -> None:
-        self.reload_config()
-
-    def update_moe_role_config(
-        self,
-        role_type: str,
-        config_updates: dict[str, Any],
-        *,
-        persist: bool = True,
-    ) -> bool:
-        return self._manager.update_moe_role_config(role_type, config_updates, persist=persist)
-
-    def get_moe_config(self) -> dict[str, Any]:
-        moe = self.get_config("moe", {})
-        return moe if isinstance(moe, dict) else {}
-
-    def get_moe_detailed_config(self) -> dict[str, Any]:
-        detailed = self.get_config("moe_detailed", {})
-        return detailed if isinstance(detailed, dict) else {}
-
-
 # Preferred injection target (string-key DI: "IConfigManager")
-config_manager = UnifiedConfigFacade()
+config_manager = _unified_config_manager
 
 
 # 便捷访问函数
 def get_unified_config() -> UnifiedConfig:
     """获取统一配置对象"""
-    return _unified_config_manager.get_config()
+    return _unified_config_manager.get_unified_config()
 
 
 def get_data_source_config() -> DataSourceConfig:

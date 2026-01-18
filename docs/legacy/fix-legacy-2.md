@@ -382,7 +382,7 @@
 
 - P0-CONFIG-1: MoE role config SSOT + unified_config_v2 write-back (no strategies.* reverse import)
   - SSOT: `config/config.json` -> `moe.role_configs`
-  - DI: inject `config.unified_config_v2.config_manager` as `"IConfigManager"` (thin facade)
+  - DI: inject `config.unified_config_v2.config_manager` as `"IConfigManager"` (SSOT; no facade)
   - API: `get_config/set_config/get_moe_config/update_moe_role_config(persist=...)`
   - Verified:
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
@@ -395,7 +395,7 @@
 
 - P0-CONFIG-2: remove legacy `config/config_manager.py` (repo-internal import surface cleared)
   - Status: deleted tracked file via `git rm` after clearing all in-repo imports
-  - Note: `config/__init__.py` now imports `UnifiedConfigFacade as ConfigManager` to avoid migration warning noise
+  - Note: `config/__init__.py` no longer exports the legacy `ConfigManager` entry; use `config.unified_config_v2` as SSOT.
 ## 扫描方法（可复现）
 
 - 扫描入口（容器内执行，可复制即用）：
@@ -2003,7 +2003,7 @@
 - ✅ `config/config_manager.py` 已在 Batch-26 清零删除（提交 `1641c7761`），后续禁止再将其作为“待治理项”。
 - 当前“配置高成本线”仅指：
   - 以 `config/unified_config_v2.py` 为核心的 SSOT、写回能力、导入边界与循环依赖治理；
-  - 并以“最终删除迁移面”为目标逐步清零 `UnifiedConfigFacade/config_manager`（避免长期保留 shim）。
+  - 并以“最终删除迁移面”为目标逐步清零 `UnifiedConfigManagerV2/config_manager`（避免长期保留 shim）。
 - 备注：`my/` 目录在工作区存在大量个人笔记文件；当前 Git 跟踪仅包含其中少数文件（`git ls-files my` 仅代表 tracked 集合，不代表目录总文件数）。
 
 ## 清债批次 (2026-01-18 Batch-150~158)
@@ -2021,3 +2021,15 @@
 - Verify (最小闭环):
   - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
   - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/core/test_circular_import.py"
+
+
+## Debt Batch (2026-01-18 Batch-161)
+
+- P0-CONFIG-3: remove UnifiedConfigFacade shim; make UnifiedConfigManagerV2 the single SSOT + IConfigManager-compatible surface
+  - Outcome: `config.unified_config_v2.config_manager` now points to `_unified_config_manager` (no facade).
+  - Migration: removed all `UnifiedConfigFacade` imports/annotations; updated call sites from `get()/set()` aliases to `get_config()/set_config()`.
+  - Safety: DI registrations that used `_unified_config_manager` now work because the manager exposes `get_config(key, default)` / `set_config` / `save_config` / `reload_config`.
+  - Verified:
+    - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/core/test_circular_import.py tests/contracts/test_unified_config_v2_contract.py"`
+    - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_moe_enhancement_contracts.py -k configuration_validation"`

@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from threading import Event, Lock, Thread
 from typing import Any, TypedDict
 
-from config.unified_config_v2 import UnifiedConfigFacade
 from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import AuditAction, AuditLevel, audit_logger, generate_trace_id
@@ -79,7 +78,7 @@ class ServiceHealthMonitor:
         self,
         service_factory: ServiceGovernanceFactory,
         config: HealthMonitorConfig | None = None,
-        config_manager: UnifiedConfigFacade | None = None,
+        config_manager: Any | None = None,
     ):
         """初始化健康监控器
 

@@ -16,7 +16,6 @@ from datetime import datetime
 from threading import Lock
 from typing import Any, TypedDict, TypeVar
 
-from config.unified_config_v2 import UnifiedConfigFacade
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
@@ -188,7 +187,7 @@ class ServiceGovernanceFactory:
     负责创建、配置和管理符合治理标准的服务实例
     """
 
-    def __init__(self, config_manager: UnifiedConfigFacade | None = None):
+    def __init__(self, config_manager: Any | None = None):
         self.config_manager = config_manager or unified_config_manager
         self.registry = ServiceRegistry()
         self.logger = logging.getLogger("ServiceGovernanceFactory")

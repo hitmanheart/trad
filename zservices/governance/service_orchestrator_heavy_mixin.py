@@ -18,7 +18,6 @@ from enum import Enum
 from threading import Event, Lock, Thread
 from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict
 
-from config.unified_config_v2 import UnifiedConfigFacade
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.health_monitor import HealthMonitorConfig, ServiceHealthMonitor

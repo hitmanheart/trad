@@ -259,7 +259,7 @@ class TestMoEEndToEndWithEnhancements:
         unified_config_manager.reload_config()
 
         # Ensure the in-process manager sees the same config dict.
-        unified_config_manager.set("moe", moe_config_dict)
+        unified_config_manager.set_config("moe", moe_config_dict)
         yield unified_config_manager
 
         monkeypatch.delenv("TRAD_CONFIG_DIR", raising=False)
@@ -354,7 +354,7 @@ class TestMoEEndToEndWithEnhancements:
             assert field in audit_data, f"审计数据缺少字段: {field}"
 
         # 6. 验证角色配置应用
-        moe_config = config_manager.get_moe_config()
+        moe_config = config_manager.get_config("moe", {})
         assert "role_configs" in moe_config
 
         for role_type in ["stable", "trend", "opportunistic"]:
@@ -488,7 +488,7 @@ class TestMoEEndToEndWithEnhancements:
             assert success, f"角色 {role_type} 的配置更新应该成功"
 
             # 验证配置已保存
-            moe_config = config_manager.get_moe_config()
+            moe_config = config_manager.get_config("moe", {})
             saved_config = moe_config["role_configs"][role_type]
             assert saved_config["risk_tolerance"] == config_update["risk_tolerance"]
 

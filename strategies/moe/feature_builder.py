@@ -183,7 +183,7 @@ class FeatureBuilder:
                         config_from_manager["normalization"] = norm
 
             elif isinstance(config_manager, dict):
-                moe_detailed = config_manager.get("moe_detailed", {})
+                moe_detailed = config_manager.get_config("moe_detailed", {})
                 fe = moe_detailed.get("feature_engineering", {}) if isinstance(moe_detailed, dict) else {}
                 if isinstance(fe, dict):
                     cache_enabled = fe.get("cache_enabled", True)

@@ -57,7 +57,7 @@ class MoETrainingEngineLifecycleMixin:
             return False
 
         try:
-            cfg = self.config_manager.get_moe_config() if self.config_manager else {}
+            cfg = self.config_manager.get_config("moe", {}) if self.config_manager else {}
             data = self.data_manager.get_training_data() if self.data_manager else []
             if not data:
                 return False
