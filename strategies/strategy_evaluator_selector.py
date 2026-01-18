@@ -10,7 +10,6 @@ import pandas as pd
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zinfra.logging.log_config import get_logger
 from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
-from zservices.market_env.market_env_factory import MarketEnvJudge
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 logger = get_logger(__name__)
@@ -29,7 +28,7 @@ class StrategySelector:
 
         参数:
             evaluator: UnifiedTrainingEvaluator 实例，用于执行评估（统一评估器）
-            market_judge: MarketEnvJudge 实例，用于判断市场环境
+            market_judge: MarketEnvJudgeService 实例，用于判断市场环境
             evolutionary_framework: AIEvolutionaryFramework 实例，用于处理AI策略
         """
         self.evaluator = evaluator

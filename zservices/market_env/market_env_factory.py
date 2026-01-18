@@ -66,15 +66,9 @@ class MarketEnvJudge:
         self._entity_extractor = entity_extractor
         self.config_manager = config_manager
 
-        # 向后兼容：从配置管理器获取环境配置
-        if config_manager:
-            try:
-                self.env_config = config_manager.get_config("market_environment", {})
-            except Exception as e:
-                logger.warning(f"Failed to get market_environment config: {e}")
-                self.env_config = {}
-        else:
-            self.env_config = {}
+        # 向后兼容：保留 env_config 属性，但不再通过 config_manager.get_config()
+        # 读取旧配置入口，避免引入额外的 config 双入口与脑裂风险。
+        self.env_config: dict[str, Any] = {}
 
         # 设置日志
         self.logger = logger
