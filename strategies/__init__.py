@@ -15,7 +15,6 @@ __all__ = [
     "EvolutionManager",
     "ExplorerTrader",
     "GeneticOptimizer",
-    "MarketEnvJudge",
     "ParameterOptimizer",
     "RLAgent",
     "UnifiedTrainingEvaluator",
@@ -31,7 +30,6 @@ _module_mapping = {
     "UnifiedTrainingEvaluator": "ai_traders.unified_training_evaluator",
     "BaseTrader": "base_trader",
     "ExplorerTrader": "ai_traders.trader_explorer",
-    "MarketEnvJudge": "market_env_judge",
     "ParameterOptimizer": "evolutionary_optimizer",
     "AdaptiveThresholdSystem": "adaptive_threshold_system",
 }

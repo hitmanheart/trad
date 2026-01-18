@@ -1764,3 +1764,15 @@
       - `trad_data/unified/index.json`: `index_data` -> `index`；`last_update` -> `last_updated`
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+
+## 清债批次 (2026-01-18 Batch-108)
+
+- DONE P3-STRAT-EXPORT-CLEAN-1: 清理 strategies 包中失效的 MarketEnvJudge 懒加载导出（避免“假能力/导入面断裂”）
+  - Findings:
+    - `strategies/__init__.py` 的 `_module_mapping` 指向不存在的 `strategies/market_env_judge`，属于失效导出；这会在外部使用 `from strategies import MarketEnvJudge` 时触发 import 错误，造成“看起来支持但实际不可用”的假能力风险。
+  - Actions:
+    - Update:
+      - `strategies/__init__.py`: 移除 `MarketEnvJudge` 从 `__all__` 与 `_module_mapping`
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
