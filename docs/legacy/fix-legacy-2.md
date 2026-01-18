@@ -1801,3 +1801,18 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/ui/pages/test_trading_plan_page.py::test_trading_plan_page_market_env_multi_uses_local_index_data\
+
+## 清债批次 (2026-01-18 Batch-111)
+
+- DONE P3-SHARE-DI-MARKETENV-SSOT-1: 为 share.di 补齐 market_env_judge_service 注册点（消除“看起来可用但实际不可用”的假能力）
+  - Findings:
+    - 多处下游（`zcore/domain/environment_data_partitioner.py`、`zcore/market_state/*`、`zinfra/persistence/market_data_provider.py`）尝试从 `share.di.get_global_registry()` 获取 `"market_env_judge_service"`，但仓内缺少对应注册点，导致只能回退 legacy judge（隐性退化且难以治理）。
+  - Actions:
+    - Add:
+      - `bootstrap_app_services.py`: 新增 `register_market_env_judge_service()`，以 lazy singleton factory 的方式注册到 share.di
+      - `tests/unit/test_bootstrap_market_env_judge_service_registry.py`: 回归测试（注册点存在且可取回实例）
+    - Update:
+      - `zinfra/app_config.py`: 在 initialize 阶段 best-effort 调用 `register_market_env_judge_service()`，确保生产初始化路径可用
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_bootstrap_market_env_judge_service_registry.py\

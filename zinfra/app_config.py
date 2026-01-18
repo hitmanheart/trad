@@ -73,6 +73,15 @@ class AppConfig:
             # 注册技术指标计算器（使用延迟导入避免架构违规）
             self._register_indicator_calculators(config.get("indicators", {}))
 
+            # Cross-layer share.di registration (composition root).
+            # Best-effort: do not block startup if optional services fail to register.
+            try:
+                from bootstrap_app_services import register_market_env_judge_service
+
+                register_market_env_judge_service()
+            except Exception as e:
+                logger.warning("market_env_judge_service registration failed: %s", e)
+
             # 使用service_bootstrap注册业务服务，避免架构违规
             self._register_services_via_bootstrap()
 

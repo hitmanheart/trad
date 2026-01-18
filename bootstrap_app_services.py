@@ -50,6 +50,34 @@ def register_technical_indicators_service() -> None:
     )
 
 
+def register_market_env_judge_service() -> None:
+    """Register `market_env_judge_service` into share.di global registry.
+
+    Consumers:
+    - zcore.domain.environment_data_partitioner
+    - zcore.market_state.* providers
+
+    NOTE:
+    - This must live in the composition root (outside layer packages) because it
+      needs to import zservices while registering into share.di.
+    """
+
+    from share.di import get_global_registry
+
+    registry = get_global_registry()
+
+    # Register as a lazy singleton factory to keep startup light.
+    def _factory():
+        from zservices.market_env.market_env_judge_service import (
+            MarketEnvJudgeService,
+            ServiceConfig,
+        )
+
+        return MarketEnvJudgeService(config=ServiceConfig())
+
+    registry.register_factory("market_env_judge_service", _factory, singleton=True)
+
+
 def register_indicator_calculator(container: Any, config: dict[str, Any] | None = None) -> None:
     """Register `IIndicatorCalculator` factory into zinfra DI container.
 
@@ -101,4 +129,5 @@ def register_all_cross_layer_services(container: Any, *, indicator_config: dict[
     register_zservices_adapters(container)
     register_zoned_evolution_runner(container)
     register_technical_indicators_service()
+    register_market_env_judge_service()
     register_indicator_calculator(container, indicator_config)
