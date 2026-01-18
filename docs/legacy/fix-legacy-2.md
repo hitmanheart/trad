@@ -1544,7 +1544,7 @@
 
 - DONE P3-SHIM-CLEAN-2: Fix/remove broken import surfaces (fail-fast)
   - Findings:
-    - zservices/commands/__init__.py imported missing modules (ase_command, command_registry), which would break importing zservices.commands.*.
+    - zservices/commands/__init__.py imported missing modules (base_command, command_registry), which would break importing zservices.commands.*.
     - zservices/providers/__init__.py and zservices/strategy/__init__.py were broken placeholder packages (imported missing modules) and had no in-repo consumers.
     - 	ools/migration/__init__.py imported missing modules (call_converter, migration_tracker); in-repo usage only imports concrete submodules.
   - Actions:
@@ -1555,7 +1555,7 @@
       - 	ools/migration/__init__.py
 
 - Test clean-up (make it real):
-  - Replace 	ests/core/test_circular_import.py with a minimal pytest import-smoke that does real imports (not ind_spec).
+  - Replace 	ests/core/test_circular_import.py with a minimal pytest import-smoke that does real imports (not find_spec).
 
 ## 清债批次 (2026-01-17 Batch-82)
 
@@ -1606,6 +1606,20 @@
       - 	ests/unit/test_imports.py::test_moe_expert_models_factory_import
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+
+## 清债批次 (2026-01-18 Batch-106)
+
+- DONE P3-ZS-DATA-BRM-DELETE-1: 清零删除未被业务链路消费的 BreakpointResumeManager 旧实现（同名风险治理）
+  - Findings:
+    - `zservices/data/breakpoint_resume_manager.py` 仅被其回归测试引用（仓内无真实业务消费者），属于“看起来有能力但实际未接入”的 legacy 模块。
+    - 仓内真实下载链路使用 `zservices/data/data_download_service_impl.py` 内部的 `BreakpointResumeManager`（MongoClient 直连实现）。
+  - Actions:
+    - Delete:
+      - `zservices/data/breakpoint_resume_manager.py`
+      - `tests/zservices/data/test_breakpoint_resume_manager_fallback_evidence.py`
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
 
 ## 清债批次 (2026-01-17 Batch-85)
