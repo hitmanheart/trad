@@ -10,6 +10,7 @@
 
 import copy
 import json
+import logging
 import os
 import tempfile
 from dataclasses import dataclass, field
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -334,14 +337,14 @@ class UnifiedConfigManagerV2:
     def _load_json_config(self, config_path: Path) -> dict[str, Any]:
         """加载JSON配置文件"""
         if not config_path.exists():
-            print(f"警告: 配置文件 {config_path} 不存在，使用默认配置")
+            logger.warning("配置文件不存在，使用默认配置: %s", config_path)
             return self._get_default_config()
 
         try:
             with open(config_path, encoding="utf-8") as f:
                 return json.load(f)
         except (json.JSONDecodeError, OSError) as e:
-            print(f"警告: 读取配置文件 {config_path} 失败: {e}，使用默认配置")
+            logger.warning("读取配置文件失败，使用默认配置: %s (%s)", config_path, e)
             return self._get_default_config()
 
     def _merge_additional_configs(self, config_data: dict[str, Any], config_dir: Path) -> None:
@@ -357,7 +360,7 @@ class UnifiedConfigManagerV2:
                 if strategies_data:
                     config_data.setdefault("strategies", {})["definitions"] = strategies_data
             except Exception as e:
-                print(f"警告: 读取策略配置文件失败: {e}")
+                logger.warning("读取策略配置文件失败: %s", e)
 
         # 合并HPO配置
         hpo_config = config_dir / "hpo_config.json"
@@ -377,7 +380,7 @@ class UnifiedConfigManagerV2:
                 if viz_data:
                     config_data["visualization"] = viz_data
             except Exception as e:
-                print(f"警告: 读取可视化配置文件失败: {e}")
+                logger.warning("读取可视化配置文件失败: %s", e)
 
         # 合并进化增强配置
         evolution_enhancement_config = config_dir / "system" / "evolution_enhancement_config.yaml"
@@ -390,7 +393,7 @@ class UnifiedConfigManagerV2:
                 if evolution_data:
                     config_data["evolution_enhancement"] = evolution_data["evolution_enhancement"]
             except Exception as e:
-                print(f"警告: 读取进化增强配置文件失败: {e}")
+                logger.warning("读取进化增强配置文件失败: %s", e)
 
         # 合并策略目录下的配置
         strategies_dir = config_dir / "strategies"
@@ -823,25 +826,25 @@ class UnifiedConfigManagerV2:
         required_sections = ["visualization", "zoned_evolution", "parameter_optimization"]
         for section in required_sections:
             if section not in config:
-                print(f"警告: 进化增强配置缺少必需的节: {section}")
+                logger.warning("进化增强配置缺少必需的节: %s", section)
                 return False
 
         # 可视化配置验证
         viz_config = config.get("visualization", {})
         if not isinstance(viz_config.get("enabled"), bool):
-            print("警告: 可视化配置的enabled字段必须是布尔值")
+            logger.warning("可视化配置的 enabled 字段必须是布尔值")
             return False
 
         # 分区进化配置验证
         zoned_config = config.get("zoned_evolution", {})
         if not isinstance(zoned_config.get("enabled"), bool):
-            print("警告: 分区进化配置的enabled字段必须是布尔值")
+            logger.warning("分区进化配置的 enabled 字段必须是布尔值")
             return False
 
         # 参数优化配置验证
         param_config = config.get("parameter_optimization", {})
         if not isinstance(param_config.get("enabled"), bool):
-            print("警告: 参数优化配置的enabled字段必须是布尔值")
+            logger.warning("参数优化配置的 enabled 字段必须是布尔值")
             return False
 
         return True
