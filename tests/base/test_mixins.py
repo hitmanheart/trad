@@ -227,9 +227,9 @@ class ConfigResetMixin:
     def reset_config_managers(self) -> None:
         """重置配置管理器"""
         try:
-            from config.unified_config_v2 import reload_config
+            from config.unified_config_v2 import config_manager as unified_config_manager
 
-            reload_config()
+            unified_config_manager.reload_config()
         except ImportError:
             pass
 

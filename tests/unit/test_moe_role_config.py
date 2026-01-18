@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from config.unified_config_v2 import config_manager as unified_config_manager
-from config.unified_config_v2 import reload_config
 from config.unified_config_v2 import EnhancedMoEConfig, MoEConfig
 from strategies.ai_traders.role_training_engines import RoleSpecificConfig, RoleType
 
@@ -155,7 +154,7 @@ class TestConfigManagerMoEIntegration:
         # Point unified config manager to the temp directory for this test.
         self._mp = pytest.MonkeyPatch()
         self._mp.setenv("TRAD_CONFIG_DIR", str(self.config_dir))
-        reload_config()
+        unified_config_manager.reload_config()
 
     def teardown_method(self):
         if getattr(self, "_mp", None) is not None:

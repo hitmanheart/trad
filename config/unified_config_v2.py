@@ -1269,10 +1269,5 @@ def get_raw_config_data() -> dict[str, Any]:
     return _unified_config_manager.get_raw_config_data()
 
 
-def reload_config() -> None:
-    """重新加载配置"""
-    _unified_config_manager.reload_config()
-
-
 # NOTE: LegacyConfigAdapter / legacy_adapter removed (Batch-45): only test-only
 # compatibility surface remained, and it created a second config entry point.

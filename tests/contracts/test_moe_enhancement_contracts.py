@@ -21,7 +21,6 @@ import pandas as pd
 import pytest
 
 from config.unified_config_v2 import config_manager as unified_config_manager
-from config.unified_config_v2 import reload_config
 from config.unified_config_v2 import EnhancedMoEConfig
 from strategies.moe.expert_models import BaseExpert, ExpertPrediction
 from strategies.moe.gating_network import GatingDecision, GatingNetwork
@@ -257,14 +256,14 @@ class TestMoEEndToEndWithEnhancements:
         )
 
         monkeypatch.setenv("TRAD_CONFIG_DIR", str(config_dir))
-        reload_config()
+        unified_config_manager.reload_config()
 
         # Ensure the in-process manager sees the same config dict.
         unified_config_manager.set("moe", moe_config_dict)
         yield unified_config_manager
 
         monkeypatch.delenv("TRAD_CONFIG_DIR", raising=False)
-        reload_config()
+        unified_config_manager.reload_config()
 
     def test_moe_end_to_end_with_enhancements(
         self, moe_coordinator, sample_market_data, config_manager, mock_gating_network, mock_experts
