@@ -2149,3 +2149,21 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-18 Batch-170)
+
+- P0-EXC-ALIAS-REMOVE-1: remove unused share.exceptions backward-compat alias exceptions (reduce legacy surface + naming conflicts)
+  - Delete (no in-repo consumers):
+    - share.exceptions.DataProcessingError
+    - share.exceptions.ExternalServiceError
+  - Keep:
+    - share.exceptions.TradingSystemError (still actively consumed by error_response/convert_exception)
+  - Evidence:
+    - git grep DataProcessingError -> empty after change
+    - share ExternalServiceError had no consumers and conflicted in naming with zinfra.exceptions.ExternalServiceError
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

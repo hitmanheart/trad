@@ -467,14 +467,6 @@ class TradingSystemError(BaseError):
     """交易系统错误（向后兼容）"""
 
 
-class DataProcessingError(DataError):
-    """数据处理错误（向后兼容）"""
-
-
-class ExternalServiceError(ServiceError):
-    """外部服务错误（向后兼容）"""
-
-
 # 业务异常基类
 class BusinessError(BaseError):
     """业务异常基类
