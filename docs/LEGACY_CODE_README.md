@@ -41,6 +41,10 @@
     - UnifiedDataManager 去除无人消费的迁移期 API/全局变量（减少噪音与误用）
     - MoE 持久化获取入口收敛（canonical= `get_moe_persistence_extension`）
     - 提交：`69236cafe`
+  - Batch-136~137：zservices 清理多入口 + 补齐 dry_run 语义（避免测试/预演超时）
+    - ValidationServiceFactory 清零删除等价 compat 方法（单入口：`create_default_service`）
+    - `download_data(..., dry_run=True)` 提前返回（不创建任务、不下载、不做验证目录扫描）
+    - 提交：`c1edeac38`
 
 
 ## 快速命令（容器内执行）
