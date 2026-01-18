@@ -1,11 +1,11 @@
 {
   "metadata": {
-    "generated_at": "2026-01-18T04:35:17.093630+00:00",
+    "generated_at": "2026-01-18T04:56:52.500254+00:00",
     "report_version": "2.0",
     "scope": "git_ls_files:*.py"
   },
   "summary": {
-    "scan_date": "2026-01-18T04:35:17.093660+00:00",
+    "scan_date": "2026-01-18T04:56:52.500280+00:00",
     "total_findings": 1124,
     "by_phase": {
       "phase_0": 1124
