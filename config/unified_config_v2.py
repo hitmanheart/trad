@@ -17,7 +17,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from dotenv import load_dotenv
+try:
+    # Optional dependency: absence should not break import-time usage (e.g. pre-commit hooks).
+    from dotenv import load_dotenv
+except Exception:  # pragma: no cover - import-time optional dependency
+    def load_dotenv(*_args: object, **_kwargs: object) -> bool:
+        return False
 
 logger = logging.getLogger(__name__)
 
