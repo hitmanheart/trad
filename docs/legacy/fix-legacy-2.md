@@ -1981,3 +1981,19 @@
   - Actions:
     - Run:
       - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+
+## 清债批次 (2026-01-18 Batch-140~148)
+
+- DONE P3-TOOLS-AUTOGEN-1 (Batch-140, e2712478a): 删除失效脚本 `tools/analysis/detect_encoding.py`（引用已清零删除的 /app/autogen 路径）
+- DONE P3-TOOLS-RANDOM-1 (Batch-141, 9053b2a7a): `tools/checks/random_usage_report.py` 移除已不存在的 `autogen/` 分桶（避免暗示“根目录 autogen”仍是有效入口）
+- DONE P3-CONFIG-TOOLS-1 (Batch-142, a0e01796c): 重写 `config/config_consolidator.py`（UTF-8/LF + logger 输出 + fail-fast），清理乱码/print 技术债
+- DONE P3-CONFIG-PRINT-1 (Batch-143, 8070d3784): `config/unified_config_v2.py` 将 print 警告改为 logger.warning（减少噪音、统一日志口径）
+- DONE P3-EVAL-DOC-1 (Batch-144, 3415c0741): `share/contracts/evaluation_contracts.py` 文档口径更新为 canonical `zservices/autogen`（避免 autogen 旧入口叙事）
+- DONE P3-BACKTEST-PRINT-1 (Batch-145, 95ef5f4b9): `backtest/configs/backtest_config_loader.py` CLI demo 移除 print（改为 logger）
+- DONE P3-TOOLS-ANALYSIS-1 (Batch-146, fa08261fd): `tools/analysis/analyze_complexity.py` 改为 report-driven（不再硬编码 2025 报告路径；找不到报告则 fail-fast）
+- DONE P3-TOOLS-ANALYSIS-2 (Batch-147, 035c84ddc): `tools/analysis/analyze_duplicates.py` 改为 report-driven（同上）
+- DONE P3-CONFIG-DOTENV-1 (Batch-148, 2ac55323d): `config/unified_config_v2.py` 将 python-dotenv 变为可选依赖（避免 import-time 失败影响 hooks/工具链）
+
+- Verify (最小闭环):
+  - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+  - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_unified_config_v2_contract.py"
