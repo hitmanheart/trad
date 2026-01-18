@@ -2091,3 +2091,15 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-18 Batch-166)
+
+- P3-SCRIPTS-LEGACY-REMOVE-1: delete unused batch refactor script (legacy regex patcher)
+  - Delete: scripts/batch_refactor_handlers.py
+  - Evidence: no in-repo references (git grep batch_refactor_handlers.py -> empty)
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
