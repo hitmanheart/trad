@@ -1847,6 +1847,20 @@
   - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
   - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/integration/test_async_download_handlers.py tests/unit/test_imports.py tests/core/test_circular_import.py\
 
+## 清债批次 (2026-01-18 Batch-139)
+
+- DONE P3-ZS-FUND-DATATYPE-SSOT-1: fund 下载任务口径修正（避免 moneyflow 被误当作 DataType）
+  - Findings:
+    - `UnifiedDataDownloadService.download_fund_data` 之前把 `fund_types[0]` 直接当作 DataType 传入，导致 `moneyflow` 这类 fund subtype 触发 DataType 枚举解析失败并产生误导性错误日志。
+  - Actions:
+    - Update:
+      - `zservices/data/data_download_service_impl.py`: fund 任务类型统一为 `DataType.FUND_DATA`，并把 `fund_types` 作为 metadata 透传给 handler
+      - `zservices/data/handlers/fund_data_handler.py`: `fund_types` 从 kwargs 中 `pop`，避免重复传参导致潜在 TypeError
+      - `zservices/data/data_download_service_impl.py`: dry_run 提前返回路径保持“不强制 DataType 枚举解析”，避免预演阶段噪音
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/integration/test_async_download_handlers.py\
+
 ## 清债批次 (2026-01-18 Batch-125 ~ Batch-134)
 
 - DONE P3-JOBS-FAKE-SVC-1: 清零删除未实现的 DataUpdateService（避免“假能力”）

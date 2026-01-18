@@ -448,10 +448,11 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
                 raise ValueError("目前只支持单一数据类型下载")
 
             data_type_str = data_types[0]
-            data_type = DataType(data_type_str)
 
             # dry_run 约束（测试/预演路径）：
             # - 仅做参数校验与返回格式适配；不创建任务、不触发下载、不做目录扫描验证；
+            # - dry_run 不强制要求 data_type_str 可被 DataType 枚举解析（否则会在预演阶段
+            #   产生误导性错误日志）。
             # - 明确标记 dry_run=true，避免“像真的”下载结果。
             if bool(kwargs.get("dry_run", False)):
                 return {
@@ -472,6 +473,8 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
                     },
                     "message": "dry_run: no task created, no download executed, no validation scan executed",
                 }
+
+            data_type = DataType(data_type_str)
 
             # 创建下载任务
             task_id = await self.create_download_task(
@@ -582,12 +585,15 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
 
         Map fund download to the unified `download_data` entrypoint.
         """
-        data_type = (fund_types[0] if fund_types else DataType.FUND_DATA.value)
+        # 资金数据子类型（moneyflow/margin/...) 不是 share.types.DataType 的枚举值；
+        # 统一任务口径以 FUND_DATA 为准，并把 fund_types 作为 metadata 传递给 handler。
+        data_type = DataType.FUND_DATA.value
         return await self.download_data(
             data_types=[data_type],
             symbols=symbols,
             start_date=start_date,
             end_date=end_date,
+            fund_types=fund_types,
             **kwargs,
         )
 

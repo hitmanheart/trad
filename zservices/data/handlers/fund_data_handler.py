@@ -58,7 +58,7 @@ class FundDataHandler:
         """
         try:
             # 获取需要下载的资金数据类型
-            fund_types = kwargs.get("fund_types", list(self.fund_data_types.keys()))
+            fund_types = kwargs.pop("fund_types", list(self.fund_data_types.keys()))
             if "hsgt_flow" in fund_types:
                 raise ValueError("fund_type 'hsgt_flow' has been discontinued and removed")
 
