@@ -2005,3 +2005,19 @@
   - 以 `config/unified_config_v2.py` 为核心的 SSOT、写回能力、导入边界与循环依赖治理；
   - 并以“最终删除迁移面”为目标逐步清零 `UnifiedConfigFacade/config_manager`（避免长期保留 shim）。
 - 备注：`my/` 目录在工作区存在大量个人笔记文件；当前 Git 跟踪仅包含其中少数文件（`git ls-files my` 仅代表 tracked 集合，不代表目录总文件数）。
+
+## 清债批次 (2026-01-18 Batch-150~158)
+
+- DONE P3-ZS-FACADE-REMOVE-1 (Batch-150, 0d2fc4f7c): 删除未引用的 `zservices/facade/*`（避免“看似稳定入口”的脑裂误导），并移除 `tools/dev/import_mapping.py` 中对应映射。
+- DONE P0-CONFIG-GUARD-1 (Batch-151, 602f7863c): 补充“配置高成本线标签澄清”Guardrails，明确 `config/config_manager.py` 已删除，后续聚焦 `unified_config_v2` 与迁移面清零。
+- DONE P3-MARKETENV-ROLLBACK-BOUNDARY-1 (Batch-152, 7a76c75d9): 将 `RollbackManager` 从 `tools/*` 迁移到 `zservices.market_env.rollback_manager`，消除生产链路对 tools 的依赖。
+- DONE P3-TOOLS-MIGRATION-REMOVE-1 (Batch-153, bbb20f184): 删除未被仓内生产代码引用的 `tools/migration/*`（迁移/兼容工具包），避免长期误用。
+- DONE P3-SCRIPTS-COMPAT-REMOVE-1 (Batch-154, d9f651066): 删除 `scripts/dependency_upgrade_plan.py`（兼容/升级路线脚本，仓内无引用）。
+- DONE P3-SCRIPTS-COMPAT-REMOVE-2 (Batch-155, d61143b6b): 删除 `scripts/phase1_environment_stabilization.py`（兼容工具脚本，仓内无引用）。
+- DONE P3-COVERAGE-COMPAT-REMOVE-1 (Batch-156, d1db148e8): 删除 `.coveragerc.compatible`（旧兼容覆盖率配置，已无引用）。
+- DONE P3-DATA-ACCESS-FACADE-REMOVE-1 (Batch-157, 986d4de37): 删除未被任何调用方消费的 `DataAccessFacadeImpl`（死门面实现）。
+- DONE P3-SHARE-INTERFACE-REMOVE-1 (Batch-158, 31656985f): 删除未被任何调用方消费的 `IDataAccessFacade` 接口，并同步移除 `zinfra/di/service_bootstrap.py` 中的占位符注册。
+
+- Verify (最小闭环):
+  - docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"
+  - docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/core/test_circular_import.py"
