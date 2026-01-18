@@ -45,7 +45,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
 
         # Create test instance
         with patch(
-            "zcore.domain.environment_data_partitioner.get_unified_data_manager_factory"
+            "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory"
         ) as mock_get_factory:
             mock_get_factory.return_value = self.mock_factory
             self.partitioner = EnvironmentDataPartitioner(market_judge=self.mock_market_judge)
@@ -85,7 +85,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         """Test initialization with default MarketEnvJudge"""
         with patch("zcore.domain.environment_data_partitioner.MarketEnvJudge") as mock_judge_class:
             with patch(
-                "zcore.domain.environment_data_partitioner.get_unified_data_manager_factory"
+                "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory"
             ) as mock_get_factory:
                 mock_instance = Mock()
                 mock_judge_class.return_value = mock_instance
@@ -302,7 +302,7 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         """Test integration with data manager factory"""
         # Verify factory method is called
         with patch(
-            "zcore.domain.environment_data_partitioner.get_unified_data_manager_factory"
+            "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory"
         ) as mock_get_factory:
             mock_factory = Mock()
             mock_data_manager = Mock()

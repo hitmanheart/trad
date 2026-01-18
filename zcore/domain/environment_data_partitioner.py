@@ -22,15 +22,6 @@ from share.types.business_types import TraderType
 from zcore.domain.market_env_judge import MarketEnvironment, MarketEnvJudge
 
 
-def get_unified_data_manager_factory():
-    """兼容入口：供测试/调用方 patch 与注入统一数据工厂。"""
-    from zinfra.persistence.unified_data_manager_factory import (
-        get_unified_data_manager_factory as _get_unified_data_manager_factory,
-    )
-
-    return _get_unified_data_manager_factory()
-
-
 class EnvironmentDataPartitioner:
     """环境数据分区器
 
@@ -48,8 +39,12 @@ class EnvironmentDataPartitioner:
         self.logger = logging.getLogger(__name__)
         self.market_judge = market_judge or self._create_market_judge()
 
-        # 兼容入口：优先从统一数据管理器工厂获取（便于测试 patch）
+        # 优先从统一数据管理器工厂获取（便于测试 patch；patch 点收敛到 canonical 模块）
         try:
+            from zinfra.persistence.unified_data_manager_factory import (
+                get_unified_data_manager_factory,
+            )
+
             factory = get_unified_data_manager_factory()
             self.data_manager = factory.get_instance()
         except Exception:
