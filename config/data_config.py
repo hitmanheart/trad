@@ -361,7 +361,3 @@ def reload_data_config() -> None:
 def ensure_data_paths_exist() -> None:
     """显式创建数据相关目录（避免加载期副作用）。"""
     _data_config_manager.ensure_paths_exist()
-
-
-# 向后兼容的别名
-get_config = get_data_config

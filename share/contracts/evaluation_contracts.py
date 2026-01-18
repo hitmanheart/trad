@@ -296,7 +296,3 @@ class EvaluationResponse:
 # I/O 对齐矩阵类型定义
 EvaluationInput = EvaluationRequest | dict[str, Any]
 EvaluationOutput = EvaluationResponse | dict[str, Any]
-
-# 兼容性类型别名（保持向后兼容）
-TrainingEvaluationConfig = EvaluationConfig
-TrainingEvaluationResult = EvaluationResult

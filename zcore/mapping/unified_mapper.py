@@ -554,7 +554,7 @@ class UnifiedMapper:
         """将 MarketEnvJudge 的原始输出映射为统一格式（薄适配）
 
         说明：
-        - 该方法是为兼容历史调用面（例如 UnifiedMarketEnvInterface）提供的 thin shim；
+        - 该方法是为兼容历史调用面提供的 thin shim；
         - 仅做字段标准化与状态名映射，不引入新业务规则。
 
         Args:

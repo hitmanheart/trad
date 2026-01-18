@@ -158,8 +158,3 @@ class IDataIntegrityService(ABC):
             dict: 完整性摘要
 
         """
-
-
-# 向后兼容的别名
-IntegrityCheckLevel = IntegrityLevel
-IntegrityCheckReport = IntegrityReport

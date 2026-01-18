@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from zinfra.interfaces.i_data_integrity_service import IntegrityCheckLevel
+from zinfra.interfaces.i_data_integrity_service import IntegrityLevel
 
 # 导入接口定义用于Mock
 from zinfra.interfaces.i_data_manager import IDataManager
@@ -248,7 +248,7 @@ class TestDataIntegrityService:
 
         # 执行完整性检查
         result = integrity_service.check_data_integrity(
-            symbols=test_symbols, data_type="stock", level=IntegrityCheckLevel.BASIC
+            symbols=test_symbols, data_type="stock", level=IntegrityLevel.BASIC
         )
 
         # 验证结果
@@ -263,7 +263,7 @@ class TestDataIntegrityService:
 
         # 执行完整性检查
         result = integrity_service.check_data_integrity(
-            symbols=test_symbols, data_type="stock", level=IntegrityCheckLevel.STANDARD
+            symbols=test_symbols, data_type="stock", level=IntegrityLevel.STANDARD
         )
 
         # 验证结果
@@ -279,7 +279,7 @@ class TestDataIntegrityService:
 
         # 执行严格级别的完整性检查（包含数据质量检查）
         result = integrity_service.check_data_integrity(
-            symbols=test_symbols, data_type="stock", level=IntegrityCheckLevel.STRICT
+            symbols=test_symbols, data_type="stock", level=IntegrityLevel.STRICT
         )
 
         # 验证结果
@@ -302,7 +302,7 @@ class TestDataIntegrityService:
         result = integrity_service.check_data_integrity(
             symbols=test_symbols,
             data_type="stock",
-            level=IntegrityCheckLevel.STANDARD,
+            level=IntegrityLevel.STANDARD,
             validation_rules=custom_rules,
         )
 

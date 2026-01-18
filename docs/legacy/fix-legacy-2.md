@@ -2033,3 +2033,32 @@
     - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/core/test_circular_import.py tests/contracts/test_unified_config_v2_contract.py"`
     - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_moe_enhancement_contracts.py -k configuration_validation"`
+
+## Debt Batch (2026-01-18 Batch-162)
+
+- P0-QUALITY-1: make ruff+mypy quality gates green (tools/benchmarks + tools/diagnostics)
+  - Outcome: scripts now satisfy E402/F401/F841/F541/UP015 (import order + unused cleanups).
+  - Also cleared dead migration surfaces:
+    - deleted `zcore/mapping/adapters.py` (unused mapping compat adapters; no in-repo imports)
+    - deleted `zcore/market_state/unified_interface.py` (unused legacy interface; removed noisy print)
+  - Verified:
+    - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
+    - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
+
+## Debt Batch (2026-01-18 Batch-163)
+
+- P0-DEBT-10: continue legacy/shim/backward-compat cleanup (low-risk, evidence-based)
+  - Removed unused backward-compat aliases / entry points:
+    - `config/data_config.py`: drop unused `get_config` alias
+    - `config/time_window_config.py`: remove unused legacy convenience wrappers (kept canonical calculate_* APIs)
+    - `share/contracts/evaluation_enums.py`: drop unused enum alias members
+    - `share/contracts/evaluation_contracts.py`: drop unused TrainingEvaluation* aliases
+    - `zinfra/interfaces/i_data_integrity_service.py`: drop unused IntegrityCheck* aliases; migrate tests to IntegrityLevel
+    - `zcore/kernel/exceptions.py`: drop redundant local alias classes (SSOT is share.exceptions.core_exceptions)
+    - `zcore/kernel/performance_config.py`: drop unused backward-compat global getters
+    - `strategies/ai_traders/unified_training_evaluator.py`: drop unused deprecated factory `create_unified_evaluator`
+  - Verified:
+    - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
+    - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`

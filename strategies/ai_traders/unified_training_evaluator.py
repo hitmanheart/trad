@@ -1015,14 +1015,4 @@ class _ModelComparatorStub:
         return self._evaluator.compare_models(models, test_data)
 
 
-def create_unified_evaluator(config: dict | None = None) -> UnifiedTrainingEvaluator:
-    """过渡期兼容函数（计划废弃）。"""
-    warnings.warn(
-        "create_unified_evaluator已废弃，请直接使用UnifiedTrainingEvaluator",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return UnifiedTrainingEvaluator(config=config or {})
-
-
-__all__ = ["UnifiedTrainingEvaluator", "create_unified_evaluator"]
+__all__ = ["UnifiedTrainingEvaluator"]

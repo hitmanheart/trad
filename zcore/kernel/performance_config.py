@@ -300,57 +300,6 @@ class ContainerOptimizer:
             self._container_cache.clear()
 
 
-# 全局变量（保持向后兼容）
-_global_config: TestPerformanceConfig | None = None
-_global_monitor: PerformanceMonitor | None = None
-_global_optimizer: ContainerOptimizer | None = None
-
-# 统一性能引擎实例缓存
-_unified_engine = None
-
-
-def get_performance_config() -> TestPerformanceConfig:
-    """获取全局性能配置（向后兼容接口）"""
-    global _global_config
-    if _global_config is None:
-        _global_config = TestPerformanceConfig.from_environment()
-        _global_config.apply_optimization_level()
-    return _global_config
-
-
-def get_performance_monitor() -> PerformanceMonitor:
-    """获取全局性能监控器（向后兼容接口）
-
-    注意：此函数返回旧版本的PerformanceMonitor以保持兼容性
-    新代码应使用 get_unified_performance_engine().get_monitor()
-    """
-    global _global_monitor
-    if _global_monitor is None:
-        _global_monitor = PerformanceMonitor(get_performance_config())
-    return _global_monitor
-
-
-def get_container_optimizer() -> ContainerOptimizer:
-    """获取全局容器优化器（向后兼容接口）
-
-    注意：此函数返回旧版本的ContainerOptimizer以保持兼容性
-    新代码应使用 get_unified_performance_engine().get_optimizer()
-    """
-    global _global_optimizer
-    if _global_optimizer is None:
-        _global_optimizer = ContainerOptimizer(get_performance_config())
-    return _global_optimizer
-
-
-def reset_performance_globals() -> None:
-    """重置全局性能组件（主要用于测试）"""
-    global _global_config, _global_monitor, _global_optimizer, _unified_engine
-    _global_config = None
-    _global_monitor = None
-    _global_optimizer = None
-    _unified_engine = None
-
-
 # 装饰器：性能监控（更新为使用统一性能引擎）
 def monitor_performance(test_name: str | None = None):
     """性能监控装饰器（已更新为使用统一性能引擎）"""

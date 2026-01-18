@@ -448,19 +448,6 @@ class StrategyRegistrationError(StrategyError):
         super().__init__(message, context=context, **kwargs)
 
 
-# 向后兼容的异常别名
-class TradingSystemError(BaseError):
-    """交易系统错误（向后兼容）"""
-
-
-class DataProcessingError(DataError):
-    """数据处理错误（向后兼容）"""
-
-
-class ExternalServiceError(ServiceError):
-    """外部服务错误（向后兼容）"""
-
-
 # 异常工厂函数
 def create_validation_error(
     message: str,
