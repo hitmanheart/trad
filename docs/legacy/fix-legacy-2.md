@@ -1754,6 +1754,20 @@
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
 
+## 清债批次 (2026-01-18 Batch-109)
+
+- DONE P3-ZS-MARKETENV-FALLBACK-EVIDENCE-1: MarketEnvJudgeService 默认回退路径证据化（不改输出语义）
+  - Findings:
+    - `MarketEnvJudgeService` 对无效/缺失输入采用 `NEUTRAL + confidence=0.5` 默认回退，符合“不产出假高置信度预测”的底线，但此前缺少可回放的“回退次数/原因”证据，容易在生产链路里长期漂移且难以量化。
+  - Actions:
+    - Update:
+      - `zservices/market_env/market_env_judge_service_heavy_mixin.py`: 对关键回退分支（空输入/缺列/特征空/模型预测异常/兜底异常）增加计数，并 best-effort 写入 `runtime_data/legacy_fallback_counters.json`（2 的幂采样避免 I/O 风暴）。
+    - Add:
+      - `tests/zservices/market_env/test_market_env_judge_service_fallback_evidence.py`: 回归测试（空输入回退语义不变 + 证据写入）
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/market_env/test_market_env_judge_service_fallback_evidence.py\
+
 ## 清债批次 (2026-01-18 Batch-107)
 
 - DONE P3-TD-INDEX-SSOT-1: 修正 trad_data/unified/index.json 的 SSOT 字段名与 IndexManager 读取口径一致

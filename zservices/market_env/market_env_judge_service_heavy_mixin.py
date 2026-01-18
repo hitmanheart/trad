@@ -38,8 +38,27 @@ from zcore.market_env.feature_engineering import (
     UnifiedMarketFeatureEngineer,
 )
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig, ModelMetrics
+from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
 
 logger = logging.getLogger(__name__)
+
+_FALLBACK_COUNTERS: dict[str, int] = {}
+
+
+def _is_power_of_two(n: int) -> bool:
+    return n > 0 and (n & (n - 1) == 0)
+
+
+def _record_fallback(counter_name: str) -> int:
+    """记录一次兼容/降级路径计数，并 best-effort 落盘证据（采样写入以避免 I/O 风暴）。"""
+    _FALLBACK_COUNTERS[counter_name] = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
+    count = _FALLBACK_COUNTERS[counter_name]
+    if _is_power_of_two(count):
+        write_legacy_fallback_evidence(
+            module_key="zservices.market_env.market_env_judge_service",
+            counters=_FALLBACK_COUNTERS,
+        )
+    return count
 
 
 class MarketEnvJudgeServiceHeavyMixin:
@@ -118,11 +137,14 @@ class MarketEnvJudgeServiceHeavyMixin:
             )
 
         if not isinstance(index_data, pd.DataFrame):
+            _record_fallback("index_data_not_dataframe")
             return _return_default("index_data is not a pandas DataFrame")
         if index_data.empty:
+            _record_fallback("index_data_empty")
             return _return_default("index_data is empty")
         required_cols = {"trade_date", "close"}
         if not required_cols.issubset(set(index_data.columns)):
+            _record_fallback("index_data_missing_required_columns")
             return _return_default(f"index_data missing required columns: {sorted(required_cols - set(index_data.columns))}")
 
         try:
@@ -147,6 +169,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                     "hot_concept_count",
                 )
                 if all(getattr(features, k, None) is None for k in maybe_empty_fields):
+                    _record_fallback("features_empty")
                     return _return_default("market features are empty (no usable signals)")
 
             # 2. 环境预测
@@ -160,6 +183,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                     else:
                         prediction_result = self._predict_with_model(features)
                 except Exception as ml_error:
+                    _record_fallback("ml_predict_error")
                     logger.warning(f"ML模型预测失败，使用回退方案: {ml_error}")
                     # 回退到规则基础预测
                     if isinstance(features, UnifiedMarketFeatures):
@@ -195,6 +219,7 @@ class MarketEnvJudgeServiceHeavyMixin:
             )
 
         except Exception as e:
+            _record_fallback("exception")
             logger.error(f"市场状态判断失败: {e}")
             return _return_default(f"exception: {e}")
 
