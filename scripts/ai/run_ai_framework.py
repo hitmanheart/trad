@@ -11,7 +11,7 @@
 from optim.evolutionary_optimizer import EvolutionaryOptimizer
 
 from backtest.engine.backtest_engine import BacktestEngine
-from config import get_config
+from config import get_config_value, get_raw_config_data
 from strategies.ai_traders.genetic_trader import GeneticOptimizer
 from strategies.ai_traders.trader_stable import TradingEnv
 from strategies.hyperparameter_optimizer import HyperparameterOptimizer
@@ -31,7 +31,7 @@ def main():
     try:
         # 1. 初始化配置管理器
         logger.info("🔧 加载配置...")
-        config = get_config()
+        config = get_raw_config_data()
 
         # 2. 加载数据
         logger.info("📈 加载数据...")
@@ -74,8 +74,8 @@ def main():
             strategy_creator=strategy_creator,
             env_creator=env_creator,
             evaluator=ssot_evaluator,
-            population_size=config.get("ai_framework.population_size", 50),
-            generations=config.get("ai_framework.generations", 20),
+            population_size=int(get_config_value("ai_framework.population_size", 50)),
+            generations=int(get_config_value("ai_framework.generations", 20)),
         )
 
         # 5. 实现AI框架
@@ -84,7 +84,7 @@ def main():
         hyperparameter_optimizer = HyperparameterOptimizer(
             strategy_creator=strategy_creator,
             env_creator=env_creator,
-            n_trials=config.get("ai_framework.n_trials", 100),
+            n_trials=int(get_config_value("ai_framework.n_trials", 100)),
         )
         ai_framework = AIEvolutionaryFramework(
             backtest_engine=backtest_engine,

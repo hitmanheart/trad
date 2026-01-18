@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 import torch
 from torch import distributed as dist
 
-from config import get_config
+from config import get_raw_config_data
 from config.time_window_config import TimeWindowType
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
 from news.entity_relation_extractor import EntityRelationExtractor
@@ -169,7 +169,9 @@ class TrainingManager(TrainingOrchestratorInterface):
             self.data_loader = cast("DataLoader", loader)
             self.logger.info(f"TrainingManager使用数据源: {preferred_source}")
         self.stock_pool_manager = (
-            stock_pool_manager if stock_pool_manager else StockPoolManager(get_config())
+            stock_pool_manager
+            if stock_pool_manager
+            else StockPoolManager(get_raw_config_data())
         )
         if self.stock_pool_manager and self.data_loader is not None:
             self.stock_pool_manager.set_data_loader(self.data_loader)
@@ -180,7 +182,7 @@ class TrainingManager(TrainingOrchestratorInterface):
 
         self.market_judge = MarketEnvJudgeService()
         self.risk_manager = RiskManager()
-        unified_config = get_config()
+        unified_config = get_raw_config_data()
 
         stable_config = dict(unified_config)
         stable_config.setdefault("enable_news_policy_features", True)

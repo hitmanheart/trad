@@ -567,7 +567,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
     try:
         from datetime import datetime as _dt
 
-        from config import get_config
+        from config import get_config_value
         from strategies.stock_selector_moe import create_stock_selector
         from zinfra.persistence.unified_data_manager_factory import (
             get_unified_data_manager_factory,
@@ -587,8 +587,9 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
 
         logger.info(f"[{trace_id}] 开始智能选股任务...")
 
-        cfg = get_config()
-        selector_cfg = cfg.get("stock_selector", {}) if isinstance(cfg, dict) else {}
+        selector_cfg = get_config_value("stock_selector", {})
+        if not isinstance(selector_cfg, dict):
+            selector_cfg = {}
         selector_version_id: str | None = None
 
         # 如配置版本注册表中存在“当前生产版本”，在基础配置上叠加该版本配置。

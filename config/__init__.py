@@ -9,14 +9,17 @@
 - 本包不再提供旧的 `ConfigManager` 入口；统一以 `config.unified_config_v2` 为 SSOT。
 
 使用方式：
-    from config import get_config, get_redis_config, get_database_config
+    from config import get_config_value, get_raw_config_data, get_redis_config, get_database_config
 
-    # 获取完整配置
-    config = get_config()
+    # 获取原始配置字典（SSOT；逐步迁移中仍有旧组件需要整包 dict 入参）
+    raw_config = get_raw_config_data()
 
     # 获取特定配置
     redis_config = get_redis_config()
     db_config = get_database_config()
+
+    # 获取任意配置值（点路径）
+    trading_cfg = get_config_value("trading", {})
 """
 
 import logging
@@ -35,10 +38,10 @@ from .unified_config_v2 import (
     UnifiedConfig,
     UnifiedConfigManagerV2,
     get_backtest_config,
-    get_config,
     get_config_value,
     get_data_source_config,
     get_database_config,
+    get_raw_config_data,
     get_redis_config,
     get_risk_management_config,
     get_strategy_config,
@@ -74,6 +77,6 @@ __all__ = [
     "get_backtest_config",
     "get_risk_management_config",
     "get_config_value",
-    # 向后兼容函数
-    "get_config",
+    # 原始配置字典（迁移期过渡：逐步从 dict 入参迁移到 typed getters）
+    "get_raw_config_data",
 ]

@@ -864,6 +864,20 @@ class UnifiedConfigManagerV2:
         except (KeyError, TypeError):
             return default
 
+    def get_raw_config_data(self) -> dict[str, Any]:
+        """获取“原始配置字典”（SSOT，deepcopy）。
+
+        - 适用于仍以 dict 作为配置入参的旧组件/脚本。
+        - 新代码优先使用 typed getters 或 `get_value(...)`。
+        """
+
+        import copy
+
+        if self._config_data is None:
+            self._load_config()
+        assert self._config_data is not None
+        return copy.deepcopy(self._config_data)
+
     def _config_to_dict(self) -> dict[str, Any]:
         """将配置对象转换为字典"""
         if self._config is None:
@@ -1243,12 +1257,16 @@ def get_config_value(key_path: str, default: Any = None) -> Any:
     return _unified_config_manager.get_value(key_path, default)
 
 
-# Direct backward-compatible convenience functions (without adapter layer)
-def get_config(key_path: str | None = None, default: Any = None) -> Any:
-    """获取配置"""
-    if key_path is None:
-        return _unified_config_manager._config_to_dict()
-    return _unified_config_manager.get_value(key_path, default)
+def get_raw_config_data() -> dict[str, Any]:
+    """获取“原始配置字典”（SSOT）。
+
+    说明：
+    - 用于需要“整包配置”入参的旧组件/脚本（逐步迁移中）。
+    - 新代码优先使用 typed getters（get_*_config）或 `get_config_value(...)`。
+    - 返回值为 deepcopy，避免调用方意外修改全局 SSOT。
+    """
+
+    return _unified_config_manager.get_raw_config_data()
 
 
 def reload_config() -> None:

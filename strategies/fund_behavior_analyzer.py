@@ -6,7 +6,7 @@ import pandas as pd
 from sklearn.cluster import DBSCAN
 from sklearn.preprocessing import StandardScaler
 
-from config import get_config
+from config import get_config_value
 from share.contracts.fund_behavior_analysis_contract import (
     MONGODB_COLLECTION_NAME,
     FundBehaviorAnalysisOutput,
@@ -34,10 +34,10 @@ class FundBehaviorAnalyzer:
         :param data_processor: 数据处理器实例
         :param data_manager: 数据管理器实例，用于获取资金数据
         """
-        # 获取配置管理器实例
-        config_obj = get_config()
-        full_config = config_obj if config_obj is not None else {}
-        trading_config = full_config.get("trading", {}) if full_config is not None else {}
+        # 获取配置（点路径；避免依赖 legacy get_config 整包 dict）
+        trading_config = get_config_value("trading", {})
+        if not isinstance(trading_config, dict):
+            trading_config = {}
 
         base_cfg = {
             "large_order_threshold": trading_config.get("large_order_threshold", 0.005),

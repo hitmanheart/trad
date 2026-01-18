@@ -5,7 +5,7 @@ from typing import Any
 import pandas as pd
 
 # from trad_data.data_cleaner import DataCleaner  # 模块不存在，暂时注释
-from config import get_config
+from config import get_raw_config_data
 from trad_data.data_cache import DataCache
 from trad_data.data_validator_module import DataValidator
 from trad_data.feature_calculator import FeatureCalculator
@@ -25,14 +25,21 @@ class DataProcessor:
         self.config: dict[str, Any] = {}
         if config_manager:
             self.cm = config_manager
-            cfg = getattr(config_manager, "get_config", dict)()
+            # Prefer SSOT raw config; keep legacy get_config only for migration.
+            cfg = getattr(config_manager, "get_raw_config_data", None)
+            if callable(cfg):
+                cfg = cfg()
+            else:
+                cfg = getattr(config_manager, "get_config", dict)()
             self.config = cfg if isinstance(cfg, dict) else {}
         else:
-            cfg = get_config()
-            self.config = cfg if isinstance(cfg, dict) else {}
+            self.config = get_raw_config_data()
             self.cm = None
         try:
-            if hasattr(self.cm, "get_config"):
+            if hasattr(self.cm, "get_raw_config_data"):
+                cfg2 = self.cm.get_raw_config_data()
+                self.config = cfg2 if isinstance(cfg2, dict) else {}
+            elif hasattr(self.cm, "get_config"):
                 cfg2 = self.cm.get_config()
                 self.config = cfg2 if isinstance(cfg2, dict) else {}
         except Exception:

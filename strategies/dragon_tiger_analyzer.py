@@ -10,7 +10,7 @@ from typing import Any
 
 import pandas as pd
 
-from config import get_config
+from config import get_config_value
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
 # 配置日志
@@ -35,10 +35,10 @@ class DragonTigerAnalyzer:
             data_manager: 数据管理器实例
 
         """
-        # 获取配置
-        config_obj = get_config()
-        full_config = config_obj if config_obj is not None else {}
-        trading_config = full_config.get("trading", {}) if full_config is not None else {}
+        # 获取配置（点路径；避免依赖 legacy get_config 整包 dict）
+        trading_config = get_config_value("trading", {})
+        if not isinstance(trading_config, dict):
+            trading_config = {}
 
         base_cfg = {
             "min_net_amount_threshold": trading_config.get(

@@ -63,10 +63,11 @@ class MarketEnvJudge:
         """
         self.logger = logger  # 使用模块级logger
         self.config_manager = config_manager or UnifiedConfigManagerV2()
-        # 使用向后兼容的配置获取方式
-        from config.unified_config_v2 import get_config
-
-        self.env_config = get_config("market_environment", {})
+        # 统一从配置管理器读取（避免 legacy get_config 双入口）
+        self.env_config = self.config_manager.get_value(
+            "market_environment",
+            {},
+        )
 
         # 默认配置参数
         self._default_config = {

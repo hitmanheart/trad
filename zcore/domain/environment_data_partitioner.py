@@ -65,10 +65,11 @@ class EnvironmentDataPartitioner:
 
         # 获取配置管理器
         self.config_manager = UnifiedConfigManagerV2()
-        # 使用向后兼容的配置获取方式
-        from config.unified_config_v2 import get_config
-
-        self.partition_config = get_config("environment_partitioner", {})
+        # 统一从配置管理器读取（避免 legacy get_config 双入口）
+        self.partition_config = self.config_manager.get_value(
+            "environment_partitioner",
+            {},
+        )
 
         # 默认配置
         self._default_config = {
