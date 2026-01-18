@@ -12,13 +12,19 @@
 
 ## Active Shims（移除窗口清单）
 
-- （当前为空）本仓库以“SSOT 收敛 + 删除迁移入口”为准则；thin shim 在完成引用清零后应直接删除。
+- 当前未维护“手工移除窗口清单”；以 `docs/legacy/fix-legacy-2.md` 的最新批次记录与 `docs/legacy_code_progress.json` 为准。
+- 原则：本仓库以“SSOT 收敛 + 删除迁移入口”为准则；thin shim 在完成引用清零后应直接删除。
 
 ## 已完成里程碑（清零删除 / SSOT 收敛）
 
 - 佣金口径 SSOT：
   - 用户明确口径：万分之 1.2 = `0.00012`（注意不是 `0.0012`）
   - 纠错提交：`41c1d2eb2`（同步更新 config / contract / fee model / 测试）
+- 配置入口 SSOT 收敛：
+  - 清零删除 legacy `config.get_config`；新增 `config.unified_config_v2.get_raw_config_data()`（deepcopy）并统一使用 `get_config_value(...)`：`7179d4805`
+  - 清零删除 `config.unified_config_v2.reload_config` 迁移期 shim（测试改为调用 `config_manager.reload_config()`）：`89ea03389`
+- UDM patch 点收敛（EnvironmentDataPartitioner）：
+  - 清零删除 `zcore.domain.environment_data_partitioner.get_unified_data_manager_factory` wrapper（patch 点收敛到 `zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory`）：`6cb1ccdcd`
 - 同名/双入口清零（避免脑裂开发）：
   - 删除 `zservices/orchestration/events`，统一入口到 `zservices.events`：`3472eeac1`
   - 删除 `zservices/orchestration/bootstrap`，统一入口到 `zservices.bootstrap`：`5f0c8d316`
