@@ -195,7 +195,7 @@ if fund_result.get("data_status") != "success":
 
 ### 测试环境
 
-- **测试脚本**: `tools/pytest/test_opponent_price_analysis.py`
+- **测试脚本**: `tools/diagnostics/opponent_price_analysis_check.py`
 - **测试范围**: OpponentAnalyzer三个新增方法
 - **测试股票**: 600519.SH（贵州茅台）, 000001.SZ（平安银行）, 000002.SZ（万科A）
 - **运行环境**: Docker容器（trad-app）
@@ -219,7 +219,7 @@ if fund_result.get("data_status") != "success":
 | 文件 | 变更类型 | 新增/修改行数 | 关键功能 |
 |------|---------|-------------|----------|
 | `strategies/opponent_analyzer.py` | 实现+修复 | ~200行 | 价格数据分析三大功能 + bug修复 |
-| `tools/pytest/test_opponent_price_analysis.py` | 新增 | ~250行 | 功能测试脚本 |
+| `tools/diagnostics/opponent_price_analysis_check.py` | 新增 | ~250行 | 功能测试脚本 |
 
 ### 总计
 
@@ -408,7 +408,7 @@ if fund_result.get("data_status") != "success":
 - `strategies/opponent_analyzer.py` - 核心实现
 
 #### 新增文件
-- `tools/pytest/test_opponent_price_analysis.py` - 测试脚本
+- `tools/diagnostics/opponent_price_analysis_check.py` - 测试脚本
 - `docs/OPPONENT_ANALYZER_BASIC_FUNCTIONS_IMPLEMENTATION_REPORT.md` - 本报告
 
 ### C. 快速验证命令
@@ -418,7 +418,7 @@ if fund_result.get("data_status") != "success":
 python -m py_compile strategies/opponent_analyzer.py
 
 # 2. 功能测试（Docker环境）
-docker compose exec app python tools/pytest/test_opponent_price_analysis.py
+docker compose exec app python tools/diagnostics/opponent_price_analysis_check.py
 
 # 3. 完整回测（需修复API限流问题后）
 docker-compose exec app python scripts/backtest_opponent_analyzer.py
