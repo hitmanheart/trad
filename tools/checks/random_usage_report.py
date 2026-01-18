@@ -63,8 +63,6 @@ def _bucket_for_path(rel_path: str) -> str:
         return "training"
     if rel_path.startswith("zservices/autogen/"):
         return "experimental"
-    if rel_path.startswith("autogen/"):
-        return "experimental"
     if rel_path.startswith("strategies/"):
         return "strategies"
     if rel_path.startswith("tests/"):
