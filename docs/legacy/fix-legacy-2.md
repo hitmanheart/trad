@@ -2167,3 +2167,17 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-18 Batch-171)
+
+- P3-ZS-ADAPTER-REMOVE-1: delete unused legacy CatalogServiceAdapter (reduce adapter/shim surface)
+  - Delete: zservices/adapters/catalog_service_adapter.py
+  - Update: zservices/adapters/__init__.py remove re-export
+  - Evidence:
+    - git grep CatalogServiceAdapter -> only zservices/adapters/__init__.py + the module itself (no consumers)
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
