@@ -244,7 +244,6 @@ class ServiceBootstrap:
         try:
             from share.interfaces import (
                 ICommandBus,
-                IDataAccessFacade,
                 IGapAnalysisService,
                 IIndicatorCalculator,
                 IModelArtifactStore,
@@ -269,13 +268,6 @@ class ServiceBootstrap:
             # 注册命令总线接口（占位符，由zservices层提供实现）
             self.container.register(
                 ICommandBus,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
-
-            # 注册数据访问门面接口（占位符，由zservices层提供实现）
-            self.container.register(
-                IDataAccessFacade,
                 lambda: None,  # 占位符实现，由zservices层提供
                 allow_override=True,
             )

@@ -11,7 +11,6 @@ from .i_cache_manager import ICacheManager
 from .i_catalog_service import CatalogEntry, CatalogSnapshot, ICatalogService
 from .i_command_bus import ICommandBus
 from .i_config_manager import IConfigManager
-from .i_data_access_facade import IDataAccessFacade
 from .i_data_integrity_service import IDataIntegrityService, IntegrityIssue, IntegrityReport
 from .i_data_manager import IDataManager
 from .i_gap_analysis_service import IGapAnalysisService
@@ -48,7 +47,6 @@ __all__ = [
     "AuditLevel",
     "ICacheManager",
     "IConfigManager",
-    "IDataAccessFacade",
     "ICatalogService",
     "CatalogEntry",
     "CatalogSnapshot",
