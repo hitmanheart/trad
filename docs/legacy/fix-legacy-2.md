@@ -1824,6 +1824,42 @@
     - Run:
       - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
 
+## 清债批次 (2026-01-18 Batch-117)
+
+- DONE P3-CONFIG-RELOAD-SHIM-REMOVE-1: 清零删除 unified_config_v2.reload_config 迁移期 shim
+  - Findings:
+    - `reload_config()` 仅作为 module-level 便利入口存在；真实 SSOT 管理器为 `config.unified_config_v2.config_manager`。
+  - Actions:
+    - Delete:
+      - `config/unified_config_v2.py`: 移除 module-level `reload_config()`
+    - Update:
+      - tests: 改为调用 `config_manager.reload_config()`
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/contracts/test_moe_enhancement_contracts.py tests/unit/test_moe_role_config.py tests/unit/test_imports.py tests/core/test_circular_import.py\
+
+## 清债批次 (2026-01-18 Batch-118)
+
+- DONE P3-ZCORE-ENV-DM-FACTORY-SSOT-1: 清零删除 EnvironmentDataPartitioner 的 UDM factory shim（patch 点收敛到 canonical）
+  - Findings:
+    - `zcore/domain/environment_data_partitioner.py` 内存在 wrapper `get_unified_data_manager_factory()` 仅用于测试 patch surface，形成额外 patch 点。
+  - Actions:
+    - Delete:
+      - `zcore/domain/environment_data_partitioner.py`: 移除 wrapper
+    - Update:
+      - `EnvironmentDataPartitioner.__init__`: 直接从 `zinfra.persistence.unified_data_manager_factory` import 并调用 canonical 函数
+      - `tests/unit/test_environment_data_partitioner.py`: patch 目标改为 `zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory`
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_environment_data_partitioner.py tests/unit/test_imports.py tests/core/test_circular_import.py\
+
+## 清债批次 (2026-01-18 Batch-119)
+
+- DONE P3-DOC-PROGRESS-4: 再次刷新 docs/legacy_code_progress.json（反映 Batch-117/118 的清零状态）
+  - Actions:
+    - Run:
+      - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+
 ## 清债批次 (2026-01-18 Batch-113)
 
 - DONE P3-CONFIG-ENTRYPOINT-SSOT-1: 清零删除 legacy `config.get_config` 入口（单入口：get_config_value / get_raw_config_data）
