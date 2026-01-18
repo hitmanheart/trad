@@ -5,7 +5,6 @@
 主要职责：手工冒烟验证缺口分析服务能否正确读取元数据中的已下载数据。
 """
 import json
-from datetime import datetime
 from pathlib import Path
 
 from config.path_manager import get_path_manager
@@ -36,7 +35,7 @@ def test_metadata_reading():
     print("=" * 60)
 
     meta_path = _resolve_stock_meta_json_path()
-    with open(meta_path, "r", encoding="utf-8") as f:
+    with open(meta_path, encoding="utf-8") as f:
         metadata = json.load(f)
 
     symbol_index = metadata.get('symbol_index', {})
@@ -72,7 +71,7 @@ def test_metadata_reading():
         # 测试单个标的的缺口检测
         test_symbol = '000001.SZ'
         print(f"\n测试标的: {test_symbol}")
-        print(f"查询日期范围: 2022-10-20 ~ 2025-10-20 (近3年)")
+        print("查询日期范围: 2022-10-20 ~ 2025-10-20 (近3年)")
 
         # 调用analyze_gaps
         result = gap_service.analyze_gaps(
@@ -84,7 +83,7 @@ def test_metadata_reading():
             end_date="2025-10-20",
         )
 
-        print(f"\n缺口分析结果:")
+        print("\n缺口分析结果:")
         print(f"  总标的数: {result.total_symbols}")
         print(f"  总缺口数: {result.total_gaps}")
         print(f"  预估时间: {result.estimated_time_minutes:.2f} 分钟")
@@ -93,7 +92,7 @@ def test_metadata_reading():
         print(f"  门控消息: {result.gate_message}")
 
         if result.gaps:
-            print(f"\n缺口详情 (前5个):")
+            print("\n缺口详情 (前5个):")
             for i, gap in enumerate(result.gaps[:5], 1):
                 print(f"  {i}. {gap.symbol}: {gap.start_date} ~ {gap.end_date} ({gap.gap_days}天)")
                 print(f"     状态: {gap.metadata.get('status', 'unknown')}")

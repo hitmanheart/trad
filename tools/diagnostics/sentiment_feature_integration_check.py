@@ -19,6 +19,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pandas as pd
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     # Ensure in-repo packages (e.g., config/) win over any site-packages name conflicts.
@@ -32,10 +35,9 @@ if cfg_mod is not None and cfg_file and cfg_file != expected_cfg:
     sys.modules.pop("config", None)
 
 # Eagerly import the in-repo config package to stabilize subsequent imports.
+
 importlib.import_module("config")
 
-import numpy as np
-import pandas as pd
 
 
 EXPECTED_FEATURES = [

@@ -63,7 +63,7 @@ def test_gap_analysis_with_date_range():
     )
 
     print()
-    print(f"✅ 缺口分析完成！")
+    print("✅ 缺口分析完成！")
     print(f"   总标的数: {result.total_symbols}")
     print(f"   总缺口数: {result.total_gaps}")
     print(f"   预估时间: {result.estimated_time_minutes:.1f} 分钟")
@@ -79,13 +79,12 @@ def test_gap_analysis_with_date_range():
 
             # 验证日期是否在近3年范围内
             gap_start = datetime.strptime(gap.start_date, "%Y-%m-%d")
-            gap_end = datetime.strptime(gap.end_date, "%Y-%m-%d")
             expected_start = datetime.strptime(start_date_str, "%Y-%m-%d")
 
             if gap_start >= expected_start:
-                print(f"      ✅ 开始日期在近3年范围内")
+                print("      ✅ 开始日期在近3年范围内")
             else:
-                print(f"      ⚠️ 开始日期早于近3年起始日期（可能是bug）")
+                print("      ⚠️ 开始日期早于近3年起始日期（可能是bug）")
 
     print()
     return result
@@ -103,7 +102,7 @@ def main():
         start_date_str, end_date_str = test_date_range_calculation()
 
         # 测试2: 缺口分析
-        result = test_gap_analysis_with_date_range()
+        test_gap_analysis_with_date_range()
 
         print("=" * 80)
         print("✅ 所有测试通过！日期范围修复验证成功。")
