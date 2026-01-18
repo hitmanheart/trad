@@ -67,7 +67,7 @@ def _coerce_eval_config(obj: Any) -> EvaluationConfig:
         slippage = default_slippage
 
     return EvaluationConfig(
-        evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+        evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=pick("symbol", None),
         start_date=pick("start_date", None),
@@ -86,12 +86,9 @@ class BacktestEngine:
 
     def __init__(self, config_manager: Any | None = None, config: Any | None = None):
         if config_manager is not None and callable(getattr(config_manager, "get_config", None)):
-            self._legacy_config = config_manager.get_config()
+            self._default_config = config_manager.get_config()
         else:
-            self._legacy_config = config if config is not None else {}
-
-        # 兼容旧调用方：部分代码会读取 backtest_engine.config
-        self.config = self._legacy_config
+            self._default_config = config if config is not None else {}
 
         self._engine = RealDailyBacktestEngine()
 
@@ -102,7 +99,7 @@ class BacktestEngine:
         strategy_instance: Any | None = None,
         market_data: Any | None = None,
     ) -> dict[str, Any]:
-        cfg_obj: Any = request_or_config if request_or_config is not None else self._legacy_config
+        cfg_obj: Any = request_or_config if request_or_config is not None else self._default_config
         cfg = _coerce_eval_config(cfg_obj)
         return self._engine.run_backtest(cfg, strategy_instance=strategy_instance, market_data=market_data)
 

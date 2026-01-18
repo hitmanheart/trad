@@ -142,7 +142,7 @@ class TestSupervisedEnhancedEvaluator:
     ):
         """Test supervised learning enhanced evaluation basic functionality"""
         config = EvaluationConfig(
-            evaluator_type=EvaluatorType.SUPERVISED_UNIFIED,
+            evaluator_type=EvaluatorType.UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="AAPL",
             start_date="2023-01-01",
@@ -156,7 +156,7 @@ class TestSupervisedEnhancedEvaluator:
         )
 
         assert isinstance(result, EvaluationResult)
-        assert result.evaluator_type == EvaluatorType.SUPERVISED_UNIFIED
+        assert result.evaluator_type == EvaluatorType.UNIFIED
         assert result.evaluation_mode == EvaluationMode.TRAINING
         assert result.performance_metrics is not None
         assert result.success is True
@@ -164,7 +164,7 @@ class TestSupervisedEnhancedEvaluator:
     def test_evaluate_supervised_enhanced_error_handling(self, test_data):
         """Test supervised learning enhanced evaluation error handling"""
         config = EvaluationConfig(
-            evaluator_type=EvaluatorType.SUPERVISED_UNIFIED,
+            evaluator_type=EvaluatorType.UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="AAPL",
             start_date="2023-01-01",
@@ -221,7 +221,7 @@ class TestUnifiedTrainingEvaluatorIntegration:
     def test_unified_evaluator_supervised_evaluation(self, unified_evaluator):
         """Test unified evaluator supervised learning evaluation functionality"""
         config = EvaluationConfig(
-            evaluator_type=EvaluatorType.SUPERVISED_UNIFIED,
+            evaluator_type=EvaluatorType.UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="AAPL",
             start_date="2023-01-01",
@@ -236,4 +236,4 @@ class TestUnifiedTrainingEvaluatorIntegration:
 
         # Check if result is EvaluationResult type
         assert isinstance(result, EvaluationResult)
-        assert result.evaluator_type == EvaluatorType.SUPERVISED_UNIFIED
+        assert result.evaluator_type == EvaluatorType.UNIFIED

@@ -718,7 +718,7 @@ class UnifiedTrainingEvaluator:
                     config,
                     enhanced_config=dict(kwargs.get("enhanced_config") or {}),
                 )
-            elif evaluator_type == EvaluatorType.SUPERVISED_UNIFIED:
+            elif evaluator_type == EvaluatorType.UNIFIED:
                 result = evaluate_supervised_enhanced(
                     model_or_engine,
                     test_data if isinstance(test_data, dict) else {"X": test_data, "y": None},

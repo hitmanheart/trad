@@ -44,7 +44,7 @@ class TestEvaluationConfig:
     def test_config_with_custom_values(self):
         """测试带自定义值的配置"""
         config = EvaluationConfig(
-            evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+            evaluator_type=EvaluatorType.BACKTEST,
             evaluation_mode=EvaluationMode.PRODUCTION,
             symbol="000002.SZ",
             start_date="2023-06-01",
@@ -99,7 +99,7 @@ class TestEvaluationResult:
     def test_nested_metrics_initialization(self):
         """测试嵌套指标初始化"""
         result = EvaluationResult(
-            evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+            evaluator_type=EvaluatorType.BACKTEST,
             evaluation_mode=EvaluationMode.PRODUCTION,
             symbol="000002.SZ",
             start_date="2023-01-01",
@@ -124,7 +124,7 @@ class TestEvaluationRequest:
     def test_datetime_serialization(self):
         """测试日期时间序列化"""
         config = EvaluationConfig(
-            evaluator_type=EvaluatorType.UNIFIED_EVALUATOR,
+            evaluator_type=EvaluatorType.UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
             symbol="000003.SZ",
             start_date="2023-01-01",
@@ -148,7 +148,7 @@ class TestEvaluationResponse:
     def test_basic_initialization(self):
         """测试基础初始化"""
         result = EvaluationResult(
-            evaluator_type=EvaluatorType.AUTOGEN_EVALUATOR,
+            evaluator_type=EvaluatorType.AUTOGEN,
             evaluation_mode=EvaluationMode.PRODUCTION,
         )
 
@@ -168,7 +168,7 @@ class TestEvaluationResponse:
         """测试成功检测"""
         # 成功的结果
         success_result = EvaluationResult(
-            evaluator_type=EvaluatorType.RL_UNIFIED_EVALUATOR,
+            evaluator_type=EvaluatorType.RL_UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
         )
         success_response = EvaluationResponse(
@@ -189,7 +189,7 @@ class TestEvaluationResponse:
 
         # 成功但有错误消息的结果
         mixed_result = EvaluationResult(
-            evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+            evaluator_type=EvaluatorType.BACKTEST,
             evaluation_mode=EvaluationMode.TRAINING,
             error_message="警告信息",
         )
@@ -245,7 +245,7 @@ class TestContractConsistency:
         """测试指标字段一致性"""
         # 创建完整的评估结果但不存储到变量中，因为我们只需要检查字段
         _ = EvaluationResult(
-            evaluator_type=EvaluatorType.UNIFIED_EVALUATOR,
+            evaluator_type=EvaluatorType.UNIFIED,
             evaluation_mode=EvaluationMode.TRAINING,
         )
 

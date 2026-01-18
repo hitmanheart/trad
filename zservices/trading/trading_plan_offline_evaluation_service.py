@@ -808,7 +808,7 @@ def generate_trading_plan_offline_evaluation_report(
                 continue
 
             cfg = EvaluationConfig(
-                evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+                evaluator_type=EvaluatorType.BACKTEST,
                 evaluation_mode=EvaluationMode.BACKTEST,
                 symbol=universe[0],
                 start_date=window_start,

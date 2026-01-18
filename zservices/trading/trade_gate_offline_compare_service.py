@@ -635,7 +635,7 @@ def generate_trade_gate_offline_compare_report(
     )
 
     cfg = EvaluationConfig(
-        evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+        evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=universe_list[0],
         start_date=str(eval_start),

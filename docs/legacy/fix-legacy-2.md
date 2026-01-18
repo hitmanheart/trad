@@ -2062,3 +2062,15 @@
     - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
     - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
+
+
+## Debt Batch (2026-01-18 Batch-164)
+
+- P0-SSOT-ENUM-1: remove EvaluatorType alias members from call sites (canonical only)
+  - Replaced `EvaluatorType.*_EVALUATOR`/`*_ENGINE` legacy alias usages with canonical members: BACKTEST/AUTOGEN/UNIFIED/RL_UNIFIED.
+  - BacktestEngine: drop unused `self.config` legacy attribute; keep only an internal default config snapshot.
+  - Verified:
+    - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
+    - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
+    - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
+    - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/contracts/test_evaluation_contracts.py tests/backtest/test_real_daily_backtest_engine.py tests/unit/test_enhanced_evaluators_new.py"`

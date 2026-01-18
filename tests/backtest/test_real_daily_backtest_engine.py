@@ -51,7 +51,7 @@ def test_real_daily_backtest_has_config_snapshot_and_t1_open_execution() -> None
     engine = RealDailyBacktestEngine()
     symbol = "000001.SZ"
     cfg = EvaluationConfig(
-        evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+        evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=symbol,
         initial_capital=100000.0,
@@ -94,7 +94,7 @@ def test_real_daily_backtest_updates_portfolio_positions_and_daily_returns() -> 
     engine = RealDailyBacktestEngine()
     symbol = "000001.SZ"
     cfg = EvaluationConfig(
-        evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+        evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=symbol,
         initial_capital=100000.0,
@@ -131,7 +131,7 @@ def test_real_daily_backtest_costs_reduce_final_portfolio_value() -> None:
     df = _make_market_data()
 
     cfg_no_cost = EvaluationConfig(
-        evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+        evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=symbol,
         initial_capital=100000.0,
@@ -141,7 +141,7 @@ def test_real_daily_backtest_costs_reduce_final_portfolio_value() -> None:
     out0 = engine.run_backtest(cfg_no_cost, strategy_instance=strat, market_data=df)
 
     cfg_cost = EvaluationConfig(
-        evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+        evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=symbol,
         initial_capital=100000.0,
@@ -157,7 +157,7 @@ def test_real_daily_backtest_requires_open_high_low_close_columns() -> None:
     engine = RealDailyBacktestEngine()
     symbol = "000001.SZ"
     cfg = EvaluationConfig(
-        evaluator_type=EvaluatorType.BACKTEST_ENGINE,
+        evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=symbol,
         initial_capital=100000.0,
