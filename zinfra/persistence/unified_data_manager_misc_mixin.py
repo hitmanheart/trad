@@ -33,7 +33,6 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
-_unified_data_manager_instance = None
 
 
 def _normalize_date_arg(value: str | datetime | None) -> str | None:

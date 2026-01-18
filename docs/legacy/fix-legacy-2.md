@@ -1824,6 +1824,50 @@
     - Run:
       - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
 
+## 清债批次 (2026-01-18 Batch-125 ~ Batch-134)
+
+- DONE P3-JOBS-FAKE-SVC-1: 清零删除未实现的 DataUpdateService（避免“假能力”）
+  - Delete (git rm):
+    - `zservices/jobs/data_update_service.py`
+  - Update:
+    - `zservices/jobs/__init__.py`: 移除对外导出（对外入口以 `DataUpdateScheduler` 为准）
+
+- DONE P3-ZINFRA-CONFIG-NAME-CLASH-1: 清零删除 zinfra.config.market_env_config（同名风险治理）
+  - Findings:
+    - `MarketEnvConfig` 同名实现同时存在于 `zinfra.config.*` 与 `zcore.market_state.*`，属于长期脑裂风险。
+  - Actions:
+    - Delete (git rm): `zinfra/config/market_env_config.py`
+    - Update: `zinfra/config/__init__.py` 移除 `MarketEnvConfig` 导出（canonical 以 `zcore.market_state.MarketEnvConfig` 为准）
+
+- DONE P3-UDM-API-CLEAN-1: UnifiedDataManager 去除无人消费的迁移期 API/全局变量（减少噪音与误用）
+  - Update:
+    - `zinfra/persistence/unified_data_manager.py`: 删除无人消费函数 `reset_unified_data_manager` / `get_enhanced_data_manager` 与 module-level `get_technical_indicators`
+    - `zinfra/persistence/unified_data_manager*.py`: 删除未被引用的 `_unified_data_manager_instance` 旧单例变量
+    - `zinfra/persistence/unified_data_manager_load_stock_mixin.py`: 统一 StockDataLoader 的 patch 点（runtime import `zinfra.persistence.unified_data_manager.StockDataLoader`）
+
+- DONE P3-ZINFRA-REGISTRY-API-CLEAN-1: 清零删除模块级 create_service_registry 兼容入口（只保留 classmethod）
+  - Update:
+    - `zinfra/registry/service_registry.py`: 删除 module-level `create_service_registry`
+    - `zinfra/registry/__init__.py`: 移除 export
+
+- DONE P3-TD-META-API-CLEAN-1: 清零删除 DataMetaManager `_initialize_with_data_type` 兼容入口（无人消费）
+  - Update:
+    - `trad_data/metadata/data_meta_manager.py`: 删除 `_initialize_with_data_type`
+
+- DONE P3-ZS-MARKET-ENV-DEAD-MOD-1: 清零删除未被任何业务链路消费的 MarketEnv backtest_adapter（死文件）
+  - Delete (git rm):
+    - `zservices/market_env/backtest_adapter.py`
+
+- DONE P3-MOE-PERSISTENCE-SSOT-1: MoE 持久化获取入口收敛（删除 compat alias）
+  - Update:
+    - `strategies/moe/moe_model_persistence_extension.py`: 删除 `get_moe_persistence`（canonical= `get_moe_persistence_extension`）
+    - `strategies/moe/moe_training_engine_build_mixin.py`: 调用点改为 canonical
+    - `tests/integration/test_moe_training_integration.py`: patch 点改为 canonical
+
+- Verification (executed):
+  - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+  - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/integration/test_moe_training_integration.py tests/core/test_unified_data_manager.py tests/core/test_unified_data_manager_factory.py tests/unit/test_imports.py tests/core/test_circular_import.py\
+
 ## 清债批次 (2026-01-18 Batch-117)
 
 - DONE P3-CONFIG-RELOAD-SHIM-REMOVE-1: 清零删除 unified_config_v2.reload_config 迁移期 shim

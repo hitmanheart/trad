@@ -4,9 +4,8 @@
 提供服务注册和依赖管理功能。
 """
 
-from .service_registry import ServiceRegistry, create_service_registry
+from .service_registry import ServiceRegistry
 
 __all__ = [
     "ServiceRegistry",
-    "create_service_registry",
 ]

@@ -29,7 +29,6 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
-_unified_data_manager_instance = None
 
 if TYPE_CHECKING:
     from .unified_data_manager import UnifiedDataManager
@@ -242,10 +241,17 @@ class UnifiedDataManagerLoadStockMixin:
 
             # 优先使用兼容性加载器（便于测试 patch）
             try:
+                # 说明：
+                # - 统一 patch 点：测试默认 patch `zinfra.persistence.unified_data_manager.StockDataLoader`；
+                # - 这里通过运行时导入避免 module import 期循环依赖风险。
+                from zinfra.persistence.unified_data_manager import (
+                    StockDataLoader as LegacyStockDataLoader,
+                )
+
                 loader = (
-                    StockDataLoader(self.data_loader)
+                    LegacyStockDataLoader(self.data_loader)
                     if self.data_loader is not None
-                    else StockDataLoader(None)
+                    else LegacyStockDataLoader(None)
                 )
                 data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
             except Exception:

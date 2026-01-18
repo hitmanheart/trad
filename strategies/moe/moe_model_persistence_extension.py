@@ -638,11 +638,3 @@ def get_moe_persistence_extension() -> MoEModelPersistenceExtension:
     if _global_moe_persistence_extension is None:
         _global_moe_persistence_extension = create_moe_persistence_extension()
     return _global_moe_persistence_extension
-
-
-def get_moe_persistence() -> MoEModelPersistenceExtension:
-    """兼容入口：历史调用方/测试 patch 的持久化获取函数。
-
-    真实 SSOT 为 :func:`get_moe_persistence_extension`，此函数仅做薄转发。
-    """
-    return get_moe_persistence_extension()

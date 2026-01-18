@@ -203,7 +203,7 @@ class TestMoETrainingIntegration:
 
         # 模拟持久化扩展
         with patch(
-            "strategies.moe.moe_model_persistence_extension.get_moe_persistence"
+            "strategies.moe.moe_model_persistence_extension.get_moe_persistence_extension"
         ) as mock_get_persistence:
             mock_persistence = Mock()
             mock_get_persistence.return_value = mock_persistence
@@ -243,7 +243,7 @@ class TestMoETrainingIntegration:
             patch.object(engine, "prepare_training_data") as mock_prepare,
             patch.object(engine, "create_model") as mock_create,
             patch.object(engine, "save_model") as mock_save,
-            patch("strategies.moe.moe_model_persistence_extension.get_moe_persistence"),
+            patch("strategies.moe.moe_model_persistence_extension.get_moe_persistence_extension"),
         ):
             # 设置模拟返回值
             mock_prepare.return_value = sample_training_data

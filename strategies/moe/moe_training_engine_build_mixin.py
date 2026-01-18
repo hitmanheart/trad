@@ -148,6 +148,6 @@ class MoETrainingEngineBuildMixin:
 
     def _create_persistence(self):
         """创建持久化组件"""
-        from .moe_model_persistence_extension import get_moe_persistence
+        from .moe_model_persistence_extension import get_moe_persistence_extension
 
-        return get_moe_persistence()
+        return get_moe_persistence_extension()

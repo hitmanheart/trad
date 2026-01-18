@@ -130,15 +130,6 @@ class DataMetaManager(UnifiedBaseManager):
 
         self._logger.info(f"{data_type}数据元信息管理器初始化完成")
 
-    def _initialize_with_data_type(self, data_type: str, **kwargs: Any) -> None:
-        """兼容入口：历史代码可能会直接调用 _initialize(data_type=...)。
-
-        说明：BaseManager.initialize() 不会走这里；新代码请在子类 _initialize() 中调用
-        _initialize_common(data_type)。
-        """
-        _ = kwargs
-        self._initialize_common(data_type)
-
     def get_data_directory(self) -> Path:
         """获取数据目录路径
 
