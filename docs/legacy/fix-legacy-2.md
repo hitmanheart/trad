@@ -1607,21 +1607,6 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
 
-## 清债批次 (2026-01-18 Batch-106)
-
-- DONE P3-ZS-DATA-BRM-DELETE-1: 清零删除未被业务链路消费的 BreakpointResumeManager 旧实现（同名风险治理）
-  - Findings:
-    - `zservices/data/breakpoint_resume_manager.py` 仅被其回归测试引用（仓内无真实业务消费者），属于“看起来有能力但实际未接入”的 legacy 模块。
-    - 仓内真实下载链路使用 `zservices/data/data_download_service_impl.py` 内部的 `BreakpointResumeManager`（MongoClient 直连实现）。
-  - Actions:
-    - Delete:
-      - `zservices/data/breakpoint_resume_manager.py`
-      - `tests/zservices/data/test_breakpoint_resume_manager_fallback_evidence.py`
-  - Verification (executed):
-    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
-    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
-    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
-
 ## 清债批次 (2026-01-17 Batch-85)
 
 - DONE P3-TEST-CLEAN-9: Delete dead/unused pytest perf plugin module
@@ -1752,5 +1737,30 @@
       - daily_workflow_smoke.py / date_range_smoke.py / gap_analysis_smoke.py
       - mongodb_connection_smoke.py / task_queue_smoke.py
       - app_startup_check.py / mongo_perf_check.py / page_load_performance_check.py / startup_comparison_check.py
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+
+## 清债批次 (2026-01-18 Batch-106)
+
+- DONE P3-ZS-DATA-BRM-DELETE-1: 清零删除未被业务链路消费的 BreakpointResumeManager 旧实现（同名风险治理）
+  - Findings:
+    - `zservices/data/breakpoint_resume_manager.py` 仅被其回归测试引用（仓内无真实业务消费者），属于“看起来有能力但实际未接入”的 legacy 模块。
+    - 仓内真实下载链路使用 `zservices/data/data_download_service_impl.py` 内部的 `BreakpointResumeManager`（MongoClient 直连实现）。
+  - Actions:
+    - Delete:
+      - `zservices/data/breakpoint_resume_manager.py`
+      - `tests/zservices/data/test_breakpoint_resume_manager_fallback_evidence.py`
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+    - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/unit/test_imports.py tests/core/test_circular_import.py\
+
+## 清债批次 (2026-01-18 Batch-107)
+
+- DONE P3-TD-INDEX-SSOT-1: 修正 trad_data/unified/index.json 的 SSOT 字段名与 IndexManager 读取口径一致
+  - Findings:
+    - `trad_data/index_manager.py` 读取 top-level key 为 `index`，但仓库内 `trad_data/unified/index.json` 使用 `index_data`，导致默认路径下 IndexManager 会“静默加载空索引”（业务能力被动失效且无证据）。
+  - Actions:
+    - Update:
+      - `trad_data/unified/index.json`: `index_data` -> `index`；`last_update` -> `last_updated`
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\

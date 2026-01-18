@@ -1,7 +1,7 @@
 {
   "version": "1.0",
-  "last_update": "2025-09-02T21:28:26.542130",
-  "index_data": {
+  "last_updated": "2025-09-02T21:28:26.542130",
+  "index": {
     "000001_daily": {
       "symbol": "000001",
       "data_type": "daily",
