@@ -428,3 +428,6 @@ trad_data/environment_partitions/
 !/Agents.md
 !/DESIGN.md
 !/fix-*.md
+
+# Personal notes (must never be tracked)
+/my/
