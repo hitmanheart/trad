@@ -2103,3 +2103,16 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-18 Batch-167)
+
+- P3-CODEX-PROBE-REMOVE-1: delete tracked Codex patch probe artifact directory
+  - Delete: __codex_patch_probe__/README.txt
+  - Why: probe artifacts are not part of business capability; keeping them in git increases repo noise and misleads maintainers.
+  - Evidence: only self-references (git grep __codex_patch_probe__ -> itself).
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
