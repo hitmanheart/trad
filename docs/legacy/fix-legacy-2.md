@@ -1719,3 +1719,24 @@
   - Verification (executed):
     - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
     - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/trading/test_trading_plan_generation_service_team_default.py tests/unit/zservices/test_trading_plan_generation_evidence.py tests/unit/zservices/test_trading_plan_generation_missing_inputs.py\
+
+## 清债批次 (2026-01-18 Batch-92 ~ Batch-104)
+
+- DONE P3-TOOLS-PYTEST-CLEAN-1: 清理 tools/pytest 下的“误导性 test_*/smoke_* 脚本命名与路径”（统一迁移到 tools/diagnostics）
+  - Goal:
+    - 这些脚本本质是“手工诊断/回归工具”，不应以 `test_*.py` 的形式长期滞留在 `tools/pytest/*` 下，避免误导（被当作 pytest 用例/或被错误发现执行）。
+  - Actions:
+    - Move (git mv): `tools/pytest/test_*.py` -> `tools/diagnostics/*_check.py`
+      - parallel_data_loading_check.py / business_modules_check.py / button_integration_check.py
+      - metadata_and_storage_check.py / datatype_fix_check.py / mode_b_data_types_check.py
+      - real_download_all_types_check.py / data_types_download_10_check.py / data_types_download_all_10_check.py
+      - opponent_price_analysis_check.py（并同步修订 `docs/OPPONENT_ANALYZER_BASIC_FUNCTIONS_IMPLEMENTATION_REPORT.md` 引用）
+    - Remove redundant tool:
+      - 删除 `tools/pytest/testing/validate_syntax.py`（改为统一使用 canonical 的 `tools/checks/no_pyc_syntax_gate.py`）
+      - 同步修订 `docs/lifecycle_hooks_migration_report.md` 内引用路径
+    - Move (git mv): `tools/pytest/testing/{smoke_*,test_*}.py` -> `tools/diagnostics/*.py`
+      - daily_workflow_smoke.py / date_range_smoke.py / gap_analysis_smoke.py
+      - mongodb_connection_smoke.py / task_queue_smoke.py
+      - app_startup_check.py / mongo_perf_check.py / page_load_performance_check.py / startup_comparison_check.py
+  - Verification (executed):
+    - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
