@@ -135,22 +135,6 @@ class ValidationServiceFactory:
         """创建默认验证服务实例（兼容入口）。"""
         return self.create_validation_service({})
 
-    def create_generic_service(self) -> IUnifiedDataValidationService:
-        """创建通用验证服务实例（兼容入口）。"""
-        return self.create_validation_service({})
-
-    def create_stock_service(self) -> IUnifiedDataValidationService:
-        """兼容入口：股票验证服务。"""
-        return self.create_validation_service({})
-
-    def create_fund_service(self) -> IUnifiedDataValidationService:
-        """兼容入口：资金/基金验证服务。"""
-        return self.create_validation_service({})
-
-    def create_index_service(self) -> IUnifiedDataValidationService:
-        """兼容入口：指数验证服务。"""
-        return self.create_validation_service({})
-
     def _register_default_rules(self, service: IUnifiedDataValidationService) -> None:
         """注册默认验证规则"""
         # 基础验证规则

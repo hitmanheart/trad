@@ -112,7 +112,7 @@ class StockDataHandler:
             self.logger.info(f"Starting stock data validation: {target_dir}")
             # Use unified validation service
             from zservices.validation.validation_service_factory import validation_service_factory
-            validation_service = validation_service_factory.create_stock_service()
+            validation_service = validation_service_factory.create_default_service()
             result = validation_service.validate_directory(str(target_dir), "stock")
             # Convert to dictionary format
             result_dict = {

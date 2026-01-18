@@ -134,7 +134,7 @@ class InstitutionalFlowHandler:
 
             # 使用统一验证服务
             from zservices.validation.validation_service_factory import validation_service_factory
-            validation_service = validation_service_factory.create_fund_service()  # 复用资金数据验证服务
+            validation_service = validation_service_factory.create_default_service()  # 复用资金数据验证服务
             result = validation_service.validate_directory(str(target_dir), "institutional_flow")
 
             # 转换为字典格式

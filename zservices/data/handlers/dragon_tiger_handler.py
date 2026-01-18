@@ -108,7 +108,7 @@ class DragonTigerListHandler:
 
             # 使用统一验证服务
             from zservices.validation.validation_service_factory import validation_service_factory
-            validation_service = validation_service_factory.create_generic_service()
+            validation_service = validation_service_factory.create_default_service()
             result = validation_service.validate_directory(str(target_dir), "dragon_tiger")
 
             # 转换为字典格式

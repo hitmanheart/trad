@@ -1824,6 +1824,29 @@
     - Run:
       - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
 
+## 清债批次 (2026-01-18 Batch-136 ~ Batch-137)
+
+- DONE P3-ZS-VALIDATION-FACTORY-SSOT-1: ValidationServiceFactory 清零删除多余 compat factory 方法（单入口：create_default_service）
+  - Findings:
+    - `ValidationServiceFactory` 暴露 `create_generic_service/create_stock_service/create_fund_service/create_index_service` 多个等价入口，属于“迁移期多入口”噪音与 patch 漂移风险。
+    - 仓内消费者全部在 `zservices/data/handlers/*`，可闭环收敛为 `create_default_service()`。
+  - Actions:
+    - Delete:
+      - `zservices/validation/validation_service_factory.py`: 删除上述 4 个兼容方法
+    - Update call sites:
+      - `zservices/data/handlers/*_handler.py`: 统一改为 `validation_service_factory.create_default_service()`
+
+- DONE P3-ZS-DOWNLOAD-DRYRUN-1: UnifiedDataDownloadService.dry_run 语义补齐（避免 dry_run 触发目录全量扫描导致超时）
+  - Findings:
+    - `download_data(..., dry_run=True)` 之前仅作为 metadata 透传，仍会创建任务/进入 start_download/触发 validate_directory 扫描；测试与预演场景会超时。
+  - Actions:
+    - Update:
+      - `zservices/data/data_download_service_impl.py`: dry_run 提前返回（不创建任务、不下载、不做验证扫描），并显式标记 `status=dry_run, success=True, dry_run=True`（避免“像真的”下载结果）
+
+- Verification (executed):
+  - docker compose exec -T app sh -lc \ python tools/checks/no_pyc_syntax_gate.py\
+  - docker compose exec -T app sh -lc \TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/integration/test_async_download_handlers.py tests/unit/test_imports.py tests/core/test_circular_import.py\
+
 ## 清债批次 (2026-01-18 Batch-125 ~ Batch-134)
 
 - DONE P3-JOBS-FAKE-SVC-1: 清零删除未实现的 DataUpdateService（避免“假能力”）

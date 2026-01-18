@@ -450,6 +450,29 @@ class UnifiedDataDownloadService(UnifiedBaseManager):
             data_type_str = data_types[0]
             data_type = DataType(data_type_str)
 
+            # dry_run 约束（测试/预演路径）：
+            # - 仅做参数校验与返回格式适配；不创建任务、不触发下载、不做目录扫描验证；
+            # - 明确标记 dry_run=true，避免“像真的”下载结果。
+            if bool(kwargs.get("dry_run", False)):
+                return {
+                    "status": "dry_run",
+                    "success": True,
+                    "dry_run": True,
+                    "task_id": None,
+                    "symbols_count": len(symbols),
+                    "completed_count": 0,
+                    "downloaded_symbols": [],
+                    "errors": [],
+                    "download_results": {
+                        data_type_str: {
+                            "total": len(symbols),
+                            "completed": 0,
+                            "failed": 0,
+                        }
+                    },
+                    "message": "dry_run: no task created, no download executed, no validation scan executed",
+                }
+
             # 创建下载任务
             task_id = await self.create_download_task(
                 data_type=data_type,
