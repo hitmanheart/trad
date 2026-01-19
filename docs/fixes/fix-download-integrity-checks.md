@@ -195,7 +195,7 @@ for rec in failed:
 
 这些检查属于“业务级质量控制”，具体规则应根据消费方需求定义。这里不强行给出实现，只建议：
 
-- 插件式地放在 `scripts/` 或 `tests/e2e/` 中；
+- 插件式地放在 `tools/`（例如 `tools/checks/` / `tools/diagnostics/`） 或 `tests/e2e/` 中；
 - 不要与下载主链路耦合，避免为通过检查而修改真实业务逻辑。
 
 ---

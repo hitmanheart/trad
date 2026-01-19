@@ -1,5 +1,9 @@
 # 数据类型分类与下载策略（简化版）
 
+> NOTE (2026-01-19): 本文中历史提到的 `scripts/*` 初次下载脚本已清零删除；
+> 初次全量/补齐应统一走 canonical 入口：`zservices/jobs/unified_data_download_job.execute_daily_data_update()` 或 DataUpdateScheduler 任务。
+> 同时，`weekly_full_refresh_job.py` 在仓库内不存在；请以 DataUpdateScheduler 的调度/任务配置为准。
+
 **制定日期**: 2025-10-20
 **基于反馈**: 用户实际需求，摒弃过度设计
 **核心原则**: 简单、实用、可维护
@@ -84,7 +88,7 @@
 
 ```
 Step 1: 初次全量下载（一次性）
-├─ 脚本: scripts/download_initial_3year_data.py
+├─ 入口: zservices/jobs/unified_data_download_job.execute_daily_data_update()  # 近3年窗口
 ├─ 范围: 近3年数据
 └─ 频率: 仅首次执行
 
@@ -95,7 +99,7 @@ Step 2: 每日自动更新（智能调度）
 └─ 机制: 智能调度（已实现）
 
 Step 3: 每周全量刷新（容错机制）
-├─ 任务: zservices/jobs/weekly_full_refresh_job.py
+├─ 任务: （未实现）weekly_full_refresh_job.py；请以 DataUpdateScheduler 的调度配置为准
 ├─ 范围: 当周数据（过去7天）
 ├─ 频率: 每周日 00:00
 ├─ 作用: 覆盖重复文件 + 补全缺失文件
@@ -106,80 +110,18 @@ Step 3: 每周全量刷新（容错机制）
 
 ### 2.2 实施方案
 
-#### 方案1: 初次全量下载脚本
+#### 方案1: 初次全量下载（近3年，canonical）
 
-**文件**: `scripts/download_initial_3year_data.py`
+**入口模块**: `zservices/jobs/unified_data_download_job.py`（函数 `execute_daily_data_update`）
 
-```python
-#!/usr/bin/env python3
-"""
-初次全量下载类型B数据的近3年数据
-
-使用场景:
-- 系统首次部署
-- 数据类型首次启用
-- 数据清空后重建
-
-使用方法:
-    python scripts/download_initial_3year_data.py --data-types dragon_tiger_list,institutional_flow
-"""
-
-from datetime import datetime, timedelta
-from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
-from share.types import DataType
-
-# 类型B数据清单
-TYPE_B_DATA_TYPES = [
-    DataType.DRAGON_TIGER_LIST,
-    DataType.INSTITUTIONAL_FLOW,
-    DataType.STOCK_FUNDAMENTAL,
-    DataType.SHARE_CAPITAL,
-    DataType.NEWS,
-    DataType.POLICY,
-]
-
-def download_3year_data(data_types: list[DataType]):
-    """下载近3年全量数据"""
-
-    # 计算日期范围
-    end_date = datetime.now()
-    start_date = end_date - timedelta(days=3*365)
-
-    print(f"📥 开始下载近3年数据 ({start_date.date()} 至 {end_date.date()})")
-
-    download_core = UnifiedDataDownloadCore(name="initial_3year_download")
-    download_core.initialize()
-
-    for data_type in data_types:
-        print(f"\n🔄 处理数据类型: {data_type.value}")
-
-        # 获取标的列表（如果适用）
-        symbols = get_symbols_for_type(data_type)
-
-        # 全量下载
-        result = download_core.download_data(
-            data_type=data_type,
-            symbols=symbols,
-            date_range=(start_date, end_date),
-            force_download=True,  # 忽略已有数据
-        )
-
-        print(f"✅ {data_type.value} 下载完成: {result.completed_symbols} 成功")
-
-if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--data-types", help="逗号分隔的数据类型", default="all")
-    args = parser.parse_args()
-
-    if args.data_types == "all":
-        data_types = TYPE_B_DATA_TYPES
-    else:
-        data_types = [DataType(dt) for dt in args.data_types.split(",")]
-
-    download_3year_data(data_types)
+使用方法（容器内）：
+```sh
+docker compose exec -T app sh -lc "cd /app && python -c 'from zservices.jobs.unified_data_download_job import execute_daily_data_update; execute_daily_data_update(data_types=["dragon_tiger_list","institutional_flow"], force_refresh=False)'"
 ```
 
+说明：
+- 历史 `scripts/download_initial_3year_data.py` 已清零删除（避免 scripts 漂移入口）。
+- 该入口默认以“最近3年”作为窗口，内部会做缺口分析并在下载后刷新元数据。
 ---
 
 #### 方案2: 每日自动更新（已实现）
@@ -199,7 +141,7 @@ if __name__ == "__main__":
 
 #### 方案3: 每周全量刷新（新增）
 
-**文件**: `zservices/jobs/weekly_full_refresh_job.py`
+**文件**: `（未实现）weekly_full_refresh_job.py；请以 DataUpdateScheduler 的调度配置为准`
 
 ```python
 #!/usr/bin/env python3
@@ -310,7 +252,7 @@ rm trad_data/unified/metadata/stock_technical.meta.json
 # rm -rf trad_data/unified/raw/stock/technical/*
 
 # Step 4: 重新下载（触发元数据重建）
-python scripts/download_initial_3year_data.py --data-types stock,stock_technical
+python -c "from zservices.jobs.unified_data_download_job import execute_daily_data_update; execute_daily_data_update"  # use canonical entry --data-types stock,stock_technical
 ```
 
 **优势**:
@@ -440,13 +382,13 @@ start_date = "20100526"    # ❌ 错误
 **目标**: 为类型B数据下载近3年全量数据
 
 - [ ] **Day 1**: 编写初次全量下载脚本
-  - 创建 `scripts/download_initial_3year_data.py`
+  - 创建 `zservices/jobs/unified_data_download_job.py`
   - 支持参数化选择数据类型
 
 - [ ] **Day 2-3**: 执行全量下载
   ```bash
   # 下载龙虎榜
-  python scripts/download_initial_3year_data.py \
+  python -c "from zservices.jobs.unified_data_download_job import execute_daily_data_update; execute_daily_data_update"  # use canonical entry \
       --data-types dragon_tiger_list,institutional_flow,stock_fundamental
   ```
 
@@ -465,7 +407,7 @@ start_date = "20100526"    # ❌ 错误
 **目标**: 防止每日更新遗漏数据
 
 - [ ] **Day 1**: 编写每周刷新任务
-  - 创建 `zservices/jobs/weekly_full_refresh_job.py`
+  - 创建 `（未实现）weekly_full_refresh_job.py；请以 DataUpdateScheduler 的调度配置为准`
   - 下载过去7天数据，强制覆盖
 
 - [ ] **Day 2**: 配置定时任务

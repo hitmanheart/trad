@@ -45,7 +45,7 @@
 ### 任务1: 下载3个月真实数据样本 ✅
 
 **执行方式**:
-- 使用Docker执行 `scripts/download_3month_data_sample.py`
+- 使用 canonical 下载入口（无 scripts）：`zservices.data.data_operation_service.orchestrate_multi_type_data_download(...)`（或 UI 触发 DataUpdateScheduler 任务）
 - 日期范围: 2025-07-19 至 2025-10-19（3个月）
 - 数据类型: 全部10种
 

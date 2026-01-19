@@ -2394,3 +2394,18 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-183)
+
+- P1-DOCS-NO-SCRIPTS-REFS-3: update active docs to use canonical download/diagnostics entrypoints (no scripts/)
+  - Update:
+    - docs/DATA_TYPE_CLASSIFICATION_AND_DOWNLOAD_STRATEGY.md: replace deleted initial download script with canonical unified_data_download_job.execute_daily_data_update; mark weekly job as not present
+    - docs/WORK_SUMMARY_20251019.md: mark scripts/download_3month_data_sample.py as removed; point to canonical DataOperationService / scheduler
+    - docs/fixes/fix-download-integrity-checks.md: point extensions/tools to tools/* instead of scripts/
+    - docs/OPPONENT_ANALYZER_BASIC_FUNCTIONS_IMPLEMENTATION_REPORT.md: replace deleted scripts/backtest_opponent_analyzer.py with tools/diagnostics/opponent_price_analysis_check.py
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

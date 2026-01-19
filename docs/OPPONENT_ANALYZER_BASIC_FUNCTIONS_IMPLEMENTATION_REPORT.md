@@ -421,7 +421,7 @@ python -m py_compile strategies/opponent_analyzer.py
 docker compose exec app python tools/diagnostics/opponent_price_analysis_check.py
 
 # 3. 完整回测（需修复API限流问题后）
-docker-compose exec app python scripts/backtest_opponent_analyzer.py
+docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/opponent_price_analysis_check.py"  # 替代：仓库已清零删除 scripts/backtest_opponent_analyzer.py
 ```
 
 ---
