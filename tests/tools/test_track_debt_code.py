@@ -1,6 +1,6 @@
 """
-文件路径: tests/tools/test_track_legacy_code.py
-文件名: test_track_legacy_code.py
+文件路径: tests/tools/test_track_debt_code.py
+文件名: test_track_debt_code.py
 主要功能/职责: 对 legacy 扫描治理工具做最小契约测试（不扫描全仓，避免耗时与脆弱性）。
 """
 
@@ -10,9 +10,9 @@ import importlib.util
 from pathlib import Path
 
 
-def _load_track_legacy_module(repo_root: Path):
-    tool_path = repo_root / "tools" / "checks" / "track_legacy_code.py"
-    spec = importlib.util.spec_from_file_location("track_legacy_code", tool_path)
+def _load_track_debt_module(repo_root: Path):
+    tool_path = repo_root / "tools" / "checks" / "track_debt_code.py"
+    spec = importlib.util.spec_from_file_location("track_debt_code", tool_path)
     assert spec is not None
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -23,7 +23,7 @@ def _load_track_legacy_module(repo_root: Path):
 def test_iter_findings_classifies_expected_kinds(tmp_path: Path):
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
-    mod = _load_track_legacy_module(Path(".").resolve())
+    mod = _load_track_debt_module(Path(".").resolve())
 
     sample = repo_root / "sample.py"
     sample.write_text(
@@ -50,7 +50,7 @@ def test_iter_findings_classifies_expected_kinds(tmp_path: Path):
 def test_write_legacy_progress_json_writes_expected_schema(tmp_path: Path, monkeypatch):
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
-    mod = _load_track_legacy_module(Path(".").resolve())
+    mod = _load_track_debt_module(Path(".").resolve())
 
     sample = repo_root / "sample.py"
     sample.write_text("def legacy_fn():\n    return 1\n", encoding="utf-8")
@@ -68,7 +68,7 @@ def test_write_legacy_progress_json_writes_expected_schema(tmp_path: Path, monke
 def test_keyword_scan_report_classifies_bucket_hints(tmp_path: Path, monkeypatch):
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
-    mod = _load_track_legacy_module(Path(".").resolve())
+    mod = _load_track_debt_module(Path(".").resolve())
 
     sample_py = repo_root / "sample.py"
     sample_py.write_text(

@@ -5,7 +5,7 @@
 
 ## SSOT（事实来源）
 
-- 扫描器（可复现）：`tools/checks/track_legacy_code.py`
+- 扫描器（可复现）：`tools/checks/track_debt_code.py`
 - 进度报表（可提交）：`docs/legacy_code_progress.json`
 - 关键词扫描（运行态/不提交）：`runtime_data/legacy_keyword_scan_last.json`
 - 历史修复归档（已收口）：`docs/legacy/fix-legacy-2.md`（生成 2026-01-14，归档 2026-01-15）
@@ -51,13 +51,13 @@
 
 ```bash
 # 刷新进度报表（可提交）
-python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_progress.json
 
 # 生成关键词扫描（用于下一轮选题；默认不提交）
-python tools/checks/track_legacy_code.py --write-keyword-scan-json runtime_data/legacy_keyword_scan_last.json
+python tools/checks/track_debt_code.py --write-keyword-scan-json runtime_data/legacy_keyword_scan_last.json
 
 # 仅输出 summary（stdout）
-python tools/checks/track_legacy_code.py
+python tools/checks/track_debt_code.py
 ```
 
 ## 解读建议（避免“假治理”）

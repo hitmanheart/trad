@@ -1,7 +1,7 @@
 """
-文件路径: tools/checks/track_legacy_code.py
-文件名: track_legacy_code.py
-主要功能/职责: legacy 技术债扫描器（最小可用版本）。
+文件路径: tools/checks/track_debt_code.py
+文件名: track_debt_code.py
+主要功能/职责: 技术债扫描器（最小可用版本）。
 
 目标：
 - 以“可复现、可再生”的方式扫描仓库中与 legacy/兼容 相关的代码痕迹；

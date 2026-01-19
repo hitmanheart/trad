@@ -26,7 +26,7 @@
   - `zinfra/cache_compatibility_adapter.py` 的 **旧/新缓存签名兼容分支**（可长期保留，但应收敛调用口径与移除窗口）；
   - ✅ config/config_manager.py 旧版配置管理器已清零删除（提交 1641c7761）。
 - 发现至少一处“兼容层不够薄”的实现风险：`trad_data/data_mapper_legacy.py` 曾以 raw string 保留整段旧源码（即使不执行，也造成文件规模与维护噪音）；已在确认无引用后删除（走 Git 闭环）。
-- `tools/checks/track_legacy_code.py` 已补齐为最小可用扫描器，并可再生生成 `docs/legacy_code_progress.json`（避免“findings 与 progress 不一致”的假治理）。
+- `tools/checks/track_debt_code.py` 已补齐为最小可用扫描器，并可再生生成 `docs/legacy_code_progress.json`（避免“findings 与 progress 不一致”的假治理）。
 
 ## 本轮范围（写死，as-of 2026-01-13）
 
@@ -84,7 +84,7 @@
   - 证据落盘（不提交 Git）：
     - `runtime_data/legacy_fallback_counters.json`（module_key=`zservices.autogen.persistence.mongo_adapter.invalid_object_id_fallbacks`）
   - 测试条目：
-    - `tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py::test_invalid_generation_id_returns_empty_and_records_evidence`
+    - `tests/zservices/autogen/persistence/test_mongo_adapter_contract.py::test_invalid_generation_id_returns_empty_and_records_evidence`
 
 - ✅ P1-CLEAN-1 已完成：legacy_fallback_counters 写入逻辑去重复
   - 新增共享模块：
@@ -105,7 +105,7 @@
 - 产物（不入库）：`runtime_data/legacy_keyword_scan_last.json`
   - 说明：该文件位于 `runtime_data/`（已被 `.gitignore` 忽略），每次扫描覆盖写，不会在 Git 里累积；需要清理时可手动删除。
 - 生成命令（可复制即用）：
-  - `docker compose exec -T app sh -lc "python tools/checks/track_legacy_code.py --write-keyword-scan-json runtime_data/legacy_keyword_scan_last.json"`
+  - `docker compose exec -T app sh -lc "python tools/checks/track_debt_code.py --write-keyword-scan-json runtime_data/legacy_keyword_scan_last.json"`
   - 默认只输出高信号分桶（会丢弃 `bucket_hint=unknown`）；如需全量候选集，追加 `--keyword-scan-include-unknown`。
 - 候选关键词（可按需扩展，但必须写入本节）：
   - `legacy/compatibility/Backward-compatible/deprecate/deprecated`
@@ -170,7 +170,7 @@
 - 领域子集（按改动域至少选 1 个）：
   - API/导入面：`docker compose exec -T app sh -lc "pytest -q tests/api/test_endpoints.py"`
   - indicators/training：`docker compose exec -T app sh -lc "pytest -q tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py"`
-  - legacy 扫描器：`docker compose exec -T app sh -lc "python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json"`
+  - legacy 扫描器：`docker compose exec -T app sh -lc "python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_progress.json"`
 ## 复核记录（2026-01-14）
 
 - 目的：电脑重启后对齐“文档声明 vs 代码状态 vs 验证结果”，避免口径漂移。
@@ -179,8 +179,8 @@
   - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
   - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
   - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
-  - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/api/test_endpoints.py::test_api_endpoints_get_db_adapter_delegates_to_zapi tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py tests/tools/test_track_legacy_code.py"`
-  - `docker compose exec -T app sh -lc "cd /app && python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json"`
+  - `docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=1 -q tests/api/test_endpoints.py::test_api_endpoints_get_db_adapter_delegates_to_zapi tests/unit/test_training_utils.py tests/indicators/test_trend_consistency.py tests/zservices/autogen/persistence/test_mongo_adapter_contract.py tests/tools/test_track_debt_code.py"`
+  - `docker compose exec -T app sh -lc "cd /app && python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_progress.json"`
 
 
 ## 清债批次（2026-01-14 Batch-1）
@@ -309,7 +309,7 @@
     - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
     - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
     - `docker compose exec -T app sh -lc "mypy --strict ."`
-    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py tests/zservices/autogen/test_generator_seed_reproducibility.py tests/zservices/autogen/persistence/test_persistence_adapter_contracts.py tests/zservices/autogen/persistence/test_monitoring_persistence_integration.py tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py tests/unit/test_autogen_generated_strategy_shim.py"`
+    - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py tests/zservices/autogen/test_generator_seed_reproducibility.py tests/zservices/autogen/persistence/test_persistence_adapter_contracts.py tests/zservices/autogen/persistence/test_monitoring_persistence_integration.py tests/zservices/autogen/persistence/test_mongo_adapter_contract.py tests/unit/test_autogen_generated_strategy_shim.py"`
 ## 清债批次（2026-01-14 Batch-20）
 
 - ✅ P2-AU-5：generator 输出 class path 迁移到 canonical（zservices.*）
@@ -353,7 +353,7 @@
   - `docker compose exec -T app sh -lc "python tools/checks/no_pyc_syntax_gate.py"`
   - `docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."`
   - `docker compose exec -T app sh -lc "mypy --strict ."`
-  - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py tests/zservices/autogen/test_generator_seed_reproducibility.py tests/zservices/autogen/persistence/test_persistence_adapter_contracts.py tests/zservices/autogen/persistence/test_monitoring_persistence_integration.py tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py"`
+  - `docker compose exec -T app sh -lc "TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly -q tests/zservices/autogen/test_generator.py tests/zservices/autogen/test_generated_strategy.py tests/zservices/autogen/test_generator_seed_reproducibility.py tests/zservices/autogen/persistence/test_persistence_adapter_contracts.py tests/zservices/autogen/persistence/test_monitoring_persistence_integration.py tests/zservices/autogen/persistence/test_mongo_adapter_contract.py"`
 ## 清债批次（2026-01-14 Batch-23）
 
 - ✅ P2-SCR-2：删除 scripts/ai/run_autogen.py 迁移期 façade（清零 shim/双入口）
@@ -502,7 +502,7 @@
     - 为兼容参数名增加契约测试（避免“映射错但不崩”）
   - 处理进度（本轮已做治理增强）：
     - ✅ `db_name` 覆盖 `database_name` 时输出 warning（不改变默认选择）
-    - ✅ 契约测试覆盖：`tests/zservices/autogen/persistence/test_mongo_adapter_compatibility.py`
+    - ✅ 契约测试覆盖：`tests/zservices/autogen/persistence/test_mongo_adapter_contract.py`
 
 - `autogen/persistence/result_persistence.py`
   - 证据：`save_generation_results_legacy`；且存在 `print(...)` 调试输出
@@ -595,7 +595,7 @@
 
 ### I. legacy 治理工具（技术债：是；影响清理闭环可信度）
 
-- `tools/checks/track_legacy_code.py`
+- `tools/checks/track_debt_code.py`
   - 证据：已实现最小可用扫描器（可再生 JSON）
   - 技术债判定：是（治理工具不工作/无产出）
   - 风险点：无法提供“遗留项清单/阶段进度/回归守门”，会导致 legacy 清理缺少证据闭环
@@ -605,10 +605,10 @@
 
   - 处理进度（本轮已对齐实施）：
     - ✅ build_legacy_report/collect_legacy_files 可用
-    - ✅ 测试：tests/tools/test_track_legacy_code.py
+    - ✅ 测试：tests/tools/test_track_debt_code.py
 - `docs/legacy_code_progress.json`
   - 证据：2026-01-14 已再生生成并对齐 schema（total_findings 以该 JSON 为准）
-  - 约束：每次 `tools/checks/track_legacy_code.py` 规则更新后，必须重新再生生成该 JSON（避免进度口径漂移）
+  - 约束：每次 `tools/checks/track_debt_code.py` 规则更新后，必须重新再生生成该 JSON（避免进度口径漂移）
   - 技术债判定：是（治理度量不可用/不一致）
 
 ## “统一、干净”的优化设计建议（不写代码版）
@@ -1653,7 +1653,7 @@
   - Purpose:
     - Keep governance progress doc consistent with current code after multi-batch cleanup.
   - Actions:
-    - Run: docker compose exec -T app sh -lc  python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+    - Run: docker compose exec -T app sh -lc  python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_progress.json
 
 ## 清债批次 (2026-01-17 Batch-88)
 
@@ -1822,7 +1822,7 @@
 - DONE P3-DOC-PROGRESS-2: 刷新 docs/legacy_code_progress.json（facts-only）
   - Actions:
     - Run:
-      - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+      - docker compose exec -T app sh -lc \ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_progress.json
 
 ## 清债批次 (2026-01-18 Batch-136 ~ Batch-137)
 
@@ -1939,7 +1939,7 @@
 - DONE P3-DOC-PROGRESS-4: 再次刷新 docs/legacy_code_progress.json（反映 Batch-117/118 的清零状态）
   - Actions:
     - Run:
-      - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+      - docker compose exec -T app sh -lc \ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_progress.json
 
 ## 清债批次 (2026-01-18 Batch-113)
 
@@ -1980,7 +1980,7 @@
 - DONE P3-DOC-PROGRESS-3: 再次刷新 docs/legacy_code_progress.json（用于反映 config 入口清零后的现状）
   - Actions:
     - Run:
-      - docker compose exec -T app sh -lc \ python tools/checks/track_legacy_code.py --write-progress-json docs/legacy_code_progress.json
+      - docker compose exec -T app sh -lc \ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_progress.json
 
 ## 清债批次 (2026-01-18 Batch-140~148)
 
