@@ -198,7 +198,7 @@ def load_stock_basic(self) -> pd.DataFrame:
 
 #### 创建的工具脚本
 1. **`tools/dev/dev_start.sh`** - 开发环境启动脚本（带 Docker Watch）
-2. **`scripts/prod_start.sh`** - 生产环境启动脚本（标准模式）
+2. **`tools/dev/prod_start.sh`** - 生产环境启动脚本（标准模式）
 
 ---
 

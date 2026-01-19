@@ -2339,3 +2339,22 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-180)
+
+- P2-SCRIPTS-DEVTOOLS-MOVE-1: move dev/ops scripts from scripts/ to tools/dev/ (reduce scripts/ surface; prep for scripts/ directory removal)
+  - Move:
+    - scripts/rebuild_metadata.py -> tools/dev/rebuild_metadata.py
+    - scripts/prod_start.sh -> tools/dev/prod_start.sh
+  - Update:
+    - docs/数据存储和元数据管理分析报告.md: update command to python tools/dev/rebuild_metadata.py
+    - docs/DOCKER_UPDATE_GUIDE.md: update path to tools/dev/prod_start.sh
+    - docs/STOCK_BASIC_INFO_FIX_SUMMARY.md: update path to tools/dev/prod_start.sh
+  - Note:
+    - tools/dev/rebuild_metadata.py keeps explicit sys.path root insertion for direct execution.
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

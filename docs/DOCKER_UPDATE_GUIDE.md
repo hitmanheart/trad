@@ -225,7 +225,7 @@ echo "📊 访问 http://localhost:8501"
 echo "📝 日志查看：docker compose logs -f app"
 ```
 
-**创建生产启动脚本** `scripts/prod_start.sh`：
+**创建生产启动脚本** `tools/dev/prod_start.sh`：
 ```bash
 #!/bin/bash
 # 生产环境启动脚本
