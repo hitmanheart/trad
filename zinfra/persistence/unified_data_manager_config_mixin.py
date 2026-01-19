@@ -479,18 +479,6 @@ class UnifiedDataManagerConfigMixin:
             self._init_technical_indicators()
         return self._indicators
 
-    def set_data_loader(self, data_loader):
-        """设置数据加载器（向后兼容性方法）"""
-        self.data_loader = data_loader
-
-    def get_source_priority(self):
-        """获取数据优先级（向后兼容性方法）"""
-        return ["unified_source"]
-
-    def get_loader(self, source=None):
-        """获取数据加载器（向后兼容性方法）"""
-        return self.data_loader
-
     def _initialize_impl(self) -> None:
         """具体初始化实现"""
         pass
