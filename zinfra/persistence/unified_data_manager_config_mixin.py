@@ -232,7 +232,6 @@ class UnifiedDataManagerConfigMixin:
 
         # 初始化技术指标管理器（延迟加载）
         self._technical_indicators = None
-        self._indicators = None
 
         # 缓存管理
         from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
@@ -296,7 +295,6 @@ class UnifiedDataManagerConfigMixin:
         if "enable_indicators" in config_updates or "default_indicators" in config_updates:
             # 重置技术指标，下次访问时会重新初始化
             self._technical_indicators = None
-            self._indicators = None
             self.logger.info("技术指标配置已更新，将在下次使用时重新加载")
 
     def _perform_health_check(self) -> dict[str, Any]:
@@ -382,7 +380,6 @@ class UnifiedDataManagerConfigMixin:
                 self.logger.warning("technical_indicators_service 未注册，使用 DummyIndicators")
 
             self._technical_indicators = _TechnicalIndicatorsAdapter(indicators_service)
-            self._indicators = self._technical_indicators
 
         except Exception as e:
             self.logger.warning(f"技术指标初始化失败，使用 DummyIndicators: {e}")
@@ -401,7 +398,6 @@ class UnifiedDataManagerConfigMixin:
                     return {}
 
             self._technical_indicators = DummyIndicators()
-            self._indicators = self._technical_indicators
 
     @property
     def technical_indicators(self):
@@ -409,13 +405,6 @@ class UnifiedDataManagerConfigMixin:
         if self._technical_indicators is None:
             self._init_technical_indicators()
         return self._technical_indicators
-
-    @property
-    def indicators(self):
-        """指标管理器属性- 延迟加载（兼容别名）"""
-        if self._indicators is None:
-            self._init_technical_indicators()
-        return self._indicators
 
     def _initialize_impl(self) -> None:
         """具体初始化实现"""
