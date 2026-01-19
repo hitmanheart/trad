@@ -346,11 +346,11 @@ class MarketEnvAutoRollback:
         # Get latest accuracy report
         report = self.accuracy_monitor.generate_accuracy_report()
 
-        if not report or not report.accuracy_metrics:
+        if report is None:
             return None
 
         # Check accuracy threshold
-        overall_accuracy = report.accuracy_metrics.get("overall_accuracy", 1.0)
+        overall_accuracy = float(getattr(report, "overall_accuracy", 1.0))
         if overall_accuracy < self.config.accuracy_threshold:
             return (
                 AutoRollbackTrigger.ACCURACY_THRESHOLD,

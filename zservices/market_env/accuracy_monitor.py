@@ -117,19 +117,6 @@ class AccuracyReport:
     accuracy_trend: list[dict[str, Any]]
     confidence_distribution: dict[str, int]
 
-    @property
-    def accuracy_metrics(self) -> dict[str, float]:
-        """向后兼容别名：AutoRollback 等旧调用方使用 report.accuracy_metrics。"""
-        return {
-            "overall_accuracy": float(self.overall_accuracy),
-            "environment_accuracy": float(self.environment_accuracy),
-            "trend_accuracy": float(self.trend_accuracy),
-            "volatility_accuracy": float(self.volatility_accuracy),
-            "avg_confidence": float(self.avg_confidence),
-            "high_confidence_accuracy": float(self.high_confidence_accuracy),
-            "low_confidence_rate": float(self.low_confidence_rate),
-        }
-
 
 class MarketEnvAccuracyMonitor:
     """MarketEnvJudge 准确性监控器"""
