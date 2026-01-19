@@ -254,10 +254,6 @@ class DataGovernanceManager:
         """
         return self._tushare_registry.get(data_type)
 
-    def get_tushare_data_registry(self, data_type: DataType) -> DataRegistryEntry | None:
-        """向后兼容别名：历史调用方使用 get_tushare_data_registry。"""
-        return self.get_tushare_registry_entry(data_type)
-
     def get_consumers_by_data_type(self, data_type: DataType) -> list[DataConsumerMapping]:
         """Get all consumers using specified data type
 

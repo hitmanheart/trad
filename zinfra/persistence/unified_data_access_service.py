@@ -170,7 +170,7 @@ class UnifiedDataAccessService:
                 self._governance_manager = governance_manager
 
             # 获取注册信息
-            registry_entry = governance_manager.get_tushare_data_registry(dt)
+            registry_entry = governance_manager.get_tushare_registry_entry(dt)
             if registry_entry is None:
                 return {
                     "data_type": data_type,
