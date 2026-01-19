@@ -256,7 +256,3 @@ class SignalFuser:
             return 0.0
 
         return policy_contrib / total_contrib
-
-
-class NewsSignalFuser(SignalFuser):
-    """兼容别名：历史代码可能从 news.signal_fuser 导入 NewsSignalFuser。"""
