@@ -7,7 +7,7 @@
 3. 生成分析报告
 
 使用方法：
-在容器内执行: python trad_data/scripts/analyze_and_merge_stock_files.py
+在容器内执行: python trad_data/tools/analyze_and_merge_stock_files.py
 可选参数:
 --merge: 执行实际合并操作
 --type: 指定数据类型 (默认: daily)

@@ -4,7 +4,7 @@
 **执行人**: Claude
 **状态**: ✅ 全部完成
 
-> NOTE (2026-01-19): 本报告中提到的 scripts/fix_date_format.py 已清零删除；本报告仅作为历史修复记录保留。
+> NOTE (2026-01-19): 本报告中提到的 （已删除）fix_date_format.py 已清零删除；本报告仅作为历史修复记录保留。
 
 
 ---
@@ -36,7 +36,7 @@
 
 **问题**: 37.5% YYYYMMDD格式，62.5% YYYY-MM-DD格式混用
 
-**修复方法**: 使用`scripts/fix_date_format.py`批量转换
+**修复方法**: 使用`（已删除）fix_date_format.py`批量转换
 
 **修复结果**:
 
@@ -47,7 +47,7 @@
 | stock_technical.meta.json | 2867 | 33 | 2834 | 100% YYYY-MM-DD |
 | **总计** | **8132** | **2008** | **6124** | **100%统一** |
 
-**脚本**: `scripts/fix_date_format.py`
+**脚本**: `（已删除）fix_date_format.py`
 
 **核心逻辑**:
 ```python
@@ -235,7 +235,7 @@ def normalize_date_format(date_str):
 - 元数据管理器未统一日期格式标准
 
 **解决方案**:
-- ✅ 创建`scripts/fix_date_format.py`批量转换
+- ✅ 创建`（已删除）fix_date_format.py`批量转换
 - ✅ 建议在`data_meta_manager.py`中添加`_normalize_date_format()`方法
 
 ### 发现2: fund_data存储模式错误
@@ -289,7 +289,7 @@ def normalize_date_format(date_str):
 
 ```bash
 # 验证所有元数据文件日期格式
-python scripts/verify_date_format.py
+python tools/checks/verify_metadata_and_storage.py
 ```
 
 **结果**:
@@ -353,9 +353,9 @@ ls trad_data/unified/raw/fund/flow/*.csv | wc -l
 
 ### 脚本
 
-1. **`scripts/fix_date_format.py`**
+1. **`（已删除）fix_date_format.py`**
    - 日期格式批量转换工具
-   - 使用方法: `python scripts/fix_date_format.py`
+   - 使用方法: `python tools/dev/rebuild_metadata.py`
 
 ### 备份
 
@@ -459,7 +459,7 @@ streamlit run web_ui.py
 - MACRO（宏观数据）
 
 **实施方案**:
-1. 创建`scripts/download_3year_initial_data.py`
+1. 创建`（已删除）download_3year_initial_data.py`
 2. 支持命令行参数指定数据类型
 3. 下载逻辑：
    - 计算3年日期范围（today - 1095天）
@@ -506,10 +506,10 @@ if __name__ == "__main__":
 **执行示例**:
 ```bash
 # 下载单个类型
-python scripts/download_3year_initial_data.py --data-types dragon_tiger_list
+python （已删除）download_3year_initial_data.py --data-types dragon_tiger_list
 
 # 下载多个类型
-python scripts/download_3year_initial_data.py --data-types dragon_tiger_list institutional_flow news
+python （已删除）download_3year_initial_data.py --data-types dragon_tiger_list institutional_flow news
 ```
 
 ---
@@ -637,7 +637,7 @@ if __name__ == "__main__":
 2. 验证缺口分析功能是否恢复正常
 
 **P1 (近期执行)**:
-1. 实现Type B数据初始下载脚本（`scripts/download_3year_initial_data.py`）
+1. 实现Type B数据初始下载脚本（`（已删除）download_3year_initial_data.py`）
 2. 在Web UI（Streamlit）中添加"近3年数据下载"按钮
 
 **P2 (1-2周内)**:

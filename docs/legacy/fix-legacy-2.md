@@ -2409,3 +2409,18 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-184)
+
+- P1-DOCS-NO-SCRIPTS-REFS-4: fix stale scripts-based instructions and remove fake capabilities from active docs
+  - Update:
+    - docs/DATE_FORMAT_FIX_REPORT.md: remove scripts-based run commands; point to tools/dev/rebuild_metadata.py (canonical rebuild)
+    - docs/METADATA_FIX_SUMMARY.md: replace deleted scripts/* commands with tools/* and canonical job entrypoint notes
+    - docs/symbol_writer_operations.md: rewrite to match current code (unified_download_core writes/merges; no SymbolMerger/snapshot replay scripts)
+    - trad_data/tools/analyze_and_merge_stock_files.py: fix stale usage path (trad_data/tools/*)
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

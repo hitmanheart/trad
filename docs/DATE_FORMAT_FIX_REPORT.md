@@ -4,7 +4,7 @@
 **执行人**: Claude
 **状态**: ✅ 成功完成
 
-> NOTE (2026-01-19): 本报告中提到的 scripts/fix_date_format.py 已清零删除；日期/元数据修复应优先通过 canonical 	rad_data.metadata 管线完成。
+> NOTE (2026-01-19): 本报告中提到的 （已删除）fix_date_format.py 已清零删除；日期/元数据修复应优先通过 canonical 	rad_data.metadata 管线完成。
 
 
 ---
@@ -54,10 +54,10 @@ rm trad_data/unified/metadata/*.meta.json
 cp trad_data/unified/metadata_backup_20251020/*.meta.json trad_data/unified/metadata/
 
 # 运行格式修正脚本
-python scripts/fix_date_format.py
+python tools/dev/rebuild_metadata.py
 ```
 
-**脚本**: `scripts/fix_date_format.py`
+**脚本**: `（已删除）fix_date_format.py`
 
 **修正逻辑**:
 ```python
@@ -162,13 +162,13 @@ print(null_symbols)
 
 ## 📝 创建的脚本
 
-### scripts/fix_date_format.py
+### （已删除）fix_date_format.py（历史）
 
 **功能**: 统一元数据日期格式（YYYYMMDD → YYYY-MM-DD）
 
 **使用方法**:
 ```bash
-python scripts/fix_date_format.py
+python tools/dev/rebuild_metadata.py
 ```
 
 **特点**:
@@ -269,7 +269,7 @@ symbol_info = {
    - stock.meta.json (1.4MB)
    - stock_technical.meta.json (666KB)
 
-2. **脚本**: `scripts/fix_date_format.py`
+2. **脚本**: `（已删除）fix_date_format.py`
 
 3. **文档**:
    - `docs/DATE_FORMAT_UNIFICATION_PLAN.md`
