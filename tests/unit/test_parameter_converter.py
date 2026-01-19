@@ -10,7 +10,7 @@ from zcore.training.parameter_converter import (
     TrainingAlgorithm,
     TrainingConfig,
     convert_legacy_training_config,
-    extract_algorithm_specific_params,
+    extract_algorithm_params,
 )
 
 
@@ -143,7 +143,7 @@ class TestParameterConverterAdvanced:
             model_params={"hidden_size": 256, "num_layers": 3},
         )
 
-        params = ParameterConverter.extract_algorithm_specific_params(config)
+        params = ParameterConverter.extract_algorithm_params(config)
 
         # Verify basic parameters
         assert params["epochs"] == 100
@@ -308,7 +308,7 @@ class TestConvenienceFunctions:
             rl_params={"buffer_size": 50000, "epsilon": 0.1},
         )
 
-        params = extract_algorithm_specific_params(config)
+        params = extract_algorithm_params(config)
 
         # Verify parameter extraction
         assert params["epochs"] == 100
@@ -324,7 +324,7 @@ class TestConvenienceFunctions:
             legacy_params={"custom_param": "value"},
         )
 
-        params = extract_algorithm_specific_params(config, "ppo")
+        params = extract_algorithm_params(config, "ppo")
 
         # Verify parameter extraction
         assert params["epochs"] == 100

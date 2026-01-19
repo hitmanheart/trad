@@ -220,14 +220,6 @@ class ParameterConverter:
         return params
 
     @staticmethod
-    def extract_algorithm_specific_params(
-        config: TrainingConfig,
-        algorithm: str | None = None,
-    ) -> dict[str, Any]:
-        """迁移期兼容别名：历史调用方/测试期望的方法名。"""
-        return ParameterConverter.extract_algorithm_params(config, algorithm)
-
-    @staticmethod
     def _identify_algorithm(
         config: dict[str, Any],
         hint: str | None = None,
@@ -579,20 +571,11 @@ def convert_legacy_training_config(
     return config
 
 
-def extract_algorithm_specific_params(
+def extract_algorithm_params(
     config: TrainingConfig,
     algorithm: str | None = None,
 ) -> dict[str, Any]:
-    """便捷的算法参数提取函数
-
-    Args:
-        config: 统一配置
-        algorithm: 目标算法
-
-    Returns:
-        算法特定参数
-
-    """
+    """便捷的算法参数提取函数（canonical）。"""
     return ParameterConverter.extract_algorithm_params(config, algorithm)
 
 
@@ -600,5 +583,5 @@ def extract_algorithm_specific_params(
 __all__ = [
     "ParameterConverter",
     "convert_legacy_training_config",
-    "extract_algorithm_specific_params",
+    "extract_algorithm_params",
 ]
