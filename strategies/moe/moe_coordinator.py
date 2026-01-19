@@ -83,16 +83,6 @@ class MoEDecision:
     # 调试信息
     debug_info: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def action(self) -> int:
-        """向后兼容别名：旧调用方使用 decision.action。"""
-        return self.final_action
-
-    @property
-    def confidence(self) -> float:
-        """向后兼容别名：旧调用方使用 decision.confidence。"""
-        return self.final_confidence
-
 
 @dataclass
 class MoEPerformanceMetrics:

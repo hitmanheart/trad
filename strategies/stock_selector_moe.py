@@ -551,7 +551,7 @@ class StockSelector:
                         trace_id=f"{trace_id}_{stock_code}",
                     )
 
-                    score = float(moe_decision.expected_return) * float(moe_decision.confidence)
+                    score = float(moe_decision.expected_return) * float(moe_decision.final_confidence)
                     if not math.isfinite(score):
                         drop_reasons["non_finite_score"] = drop_reasons.get("non_finite_score", 0) + 1
                         continue
@@ -1072,7 +1072,7 @@ class StockSelector:
         """根据MoE决策判断是否选择股票"""
         # 基本条件：动作为买入且置信度足够高
         try:
-            action_int = int(getattr(moe_decision, "final_action", moe_decision.action))
+            action_int = int(moe_decision.final_action)
         except Exception:
             action_int = 0
         if action_int != 1:
@@ -1086,7 +1086,7 @@ class StockSelector:
         }
 
         threshold = confidence_thresholds.get(trader_type, 0.5)
-        return moe_decision.confidence >= threshold
+        return moe_decision.final_confidence >= threshold
 
     def _update_performance_stats(self, start_time: datetime, selection_count: int):
         """更新性能统计"""
