@@ -92,9 +92,8 @@ from share.types.contracts.field_contracts import FieldContract
 
 ### 3. zinfra/web_performance/contracts/ (基础设施契约层)
 
-**文件列表** (6个):
+**文件列表** (5个):
 ```
-i_cache_manager.py
 i_optimizer.py
 i_performance_monitor.py
 i_refresh_manager.py
@@ -109,13 +108,17 @@ i_web_performance_manager.py
 
 **典型导入**:
 ```python
-from zinfra.web_performance.contracts.i_cache_manager import ICacheManager
+from zinfra.web_performance.contracts.i_optimizer import IOptimizer
 ```
 
 **设计合理性**: ⭐⭐⭐⭐⭐
 - 模块内部接口，不应放在全局 `share/contracts`
 - 符合模块化设计原则
 - 降低耦合度
+
+**口径更新（2026-01-19）**:
+- 缓存管理契约 SSOT 已收敛到 `share/interfaces/i_cache_manager.py`；
+- `zinfra/web_performance/contracts/i_cache_manager.py` 迁移期重复定义已清零删除，避免脑裂。
 
 ---
 
@@ -235,7 +238,7 @@ share/contracts/ vs share/types/contracts/
 ### {module}/contracts/
 - 用途: 模块内部接口定义
 - 命名: i_{interface_name}.py (以 i_ 前缀表示接口)
-- 例子: zinfra/web_performance/contracts/i_cache_manager.py
+- 例子: zinfra/web_performance/contracts/i_optimizer.py
 
 ### tests/contracts/
 - 用途: 契约测试
@@ -266,7 +269,6 @@ share/contracts/ vs share/types/contracts/
 
 ## 基础设施契约
 ### Web性能 (zinfra/web_performance/contracts/)
-- 缓存管理: i_cache_manager.py
 - 性能优化: i_optimizer.py
 - ...
 ```
@@ -288,7 +290,10 @@ share/contracts/ vs share/types/contracts/
 from share.contracts.evaluation_contracts import IEvaluator
 
 # 模块契约
-from zinfra.web_performance.contracts.i_cache_manager import ICacheManager
+from zinfra.web_performance.contracts.i_optimizer import IOptimizer
+
+# 全局基础设施契约（SSOT）
+from share.interfaces.i_cache_manager import ICacheManager
 ```
 
 **优先级**: 🟡 中等
