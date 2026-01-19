@@ -15,7 +15,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
 _UNSUPPORTED_ROLLING_FUNCTIONS: Counter[str] = Counter()
@@ -182,7 +182,7 @@ class FeatureEngineering:
                             _UNSUPPORTED_ROLLING_FUNCTIONS[func] += 1
                             count = _UNSUPPORTED_ROLLING_FUNCTIONS[func]
                             if count == 1 or (count % 10 == 0):
-                                write_legacy_fallback_evidence(
+                                write_fallback_evidence(
                                     module_key="indicators.training_utils_adapter.unsupported_rolling_functions",
                                     counters=get_unsupported_rolling_function_counts(),
                                     runtime_dir=_runtime_dir_best_effort(),
@@ -224,7 +224,7 @@ class FeatureEngineering:
                             _UNSUPPORTED_ROLLING_FUNCTIONS[func] += 1
                             count = _UNSUPPORTED_ROLLING_FUNCTIONS[func]
                             if count == 1 or (count % 10 == 0):
-                                write_legacy_fallback_evidence(
+                                write_fallback_evidence(
                                     module_key="indicators.training_utils_adapter.unsupported_rolling_functions",
                                     counters=get_unsupported_rolling_function_counts(),
                                     runtime_dir=_runtime_dir_best_effort(),

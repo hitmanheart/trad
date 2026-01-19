@@ -14,7 +14,7 @@ import pandas as pd
 from bson.objectid import ObjectId
 from pymongo import MongoClient
 
-from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 from .base_adapter import BaseAdapter, PersistenceError
 
@@ -32,7 +32,7 @@ def _record_invalid_object_id(*, kind: str, raw_value: str, exc: Exception) -> N
     kind_count = _INVALID_OBJECT_ID_FALLBACKS[str(kind)]
 
     if kind_count == 1 or (kind_count % 10 == 0):
-        write_legacy_fallback_evidence(
+        write_fallback_evidence(
             module_key="zservices.autogen.persistence.mongo_adapter.invalid_object_id_fallbacks",
             counters=_invalid_object_id_counts(),
             runtime_dir=None,

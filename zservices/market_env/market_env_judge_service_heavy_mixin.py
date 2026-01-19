@@ -38,7 +38,7 @@ from zcore.market_env.feature_engineering import (
     UnifiedMarketFeatureEngineer,
 )
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig, ModelMetrics
-from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ def _record_fallback(counter_name: str) -> int:
     _FALLBACK_COUNTERS[counter_name] = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
     count = _FALLBACK_COUNTERS[counter_name]
     if _is_power_of_two(count):
-        write_legacy_fallback_evidence(
+        write_fallback_evidence(
             module_key="zservices.market_env.market_env_judge_service",
             counters=_FALLBACK_COUNTERS,
         )

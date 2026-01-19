@@ -28,7 +28,7 @@ from .exceptions import (
     TimeoutError,
     ValidationError,
 )
-from .utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+from .utils.fallback_evidence import write_fallback_evidence
 
 _SILENT_FALLBACK_COUNTERS: dict[str, int] = {}
 
@@ -43,7 +43,7 @@ def _record_silent_fallback(counter_name: str) -> None:
     if count & (count - 1) != 0:
         return
 
-    write_legacy_fallback_evidence(
+    write_fallback_evidence(
         module_key="zinfra.exception_handlers",
         counters=_SILENT_FALLBACK_COUNTERS,
     )

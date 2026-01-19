@@ -8,7 +8,7 @@ import logging
 import os
 
 from config.unified_config_v2 import get_data_source_config
-from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ def _record_fallback(counter_name: str) -> int:
 
     # 降低写入频率：仅在 count 为 2 的幂时写入（1/2/4/8/...），避免异常风暴下频繁 I/O。
     if count & (count - 1) == 0:
-        write_legacy_fallback_evidence(
+        write_fallback_evidence(
             module_key="zinfra.config.data_source_helper",
             counters=_FALLBACK_COUNTERS,
         )

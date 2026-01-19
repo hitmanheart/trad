@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from ..exceptions import ManagerError
-from ..utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+from ..utils.fallback_evidence import write_fallback_evidence
 from .lifecycle_hooks_mixin import LifecycleHooksMixin
 
 T = TypeVar("T")
@@ -32,7 +32,7 @@ def _record_config_manager_compat(counter_name: str) -> None:
     if count & (count - 1) != 0:
         return
 
-    write_legacy_fallback_evidence(
+    write_fallback_evidence(
         module_key="zinfra.base.unified_base_manager.config_manager_compat",
         counters=_CONFIG_MANAGER_COMPAT_COUNTERS,
     )

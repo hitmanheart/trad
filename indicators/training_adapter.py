@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 from .bb import BB
 from .roc import ROC
@@ -49,7 +49,7 @@ def _record_calculation_fallback(func_name: str, exc: Exception) -> None:
     count = _CALCULATION_FALLBACKS[func_name]
     # 证据化：把“静默降级/跳过”的计数落盘，供后续治理闭环消费（best-effort）。
     if count == 1 or (count % 10 == 0):
-        write_legacy_fallback_evidence(
+        write_fallback_evidence(
             module_key="indicators.training_adapter.calculation_fallbacks",
             counters=get_calculation_fallback_counts(),
             runtime_dir=_runtime_dir_best_effort(),

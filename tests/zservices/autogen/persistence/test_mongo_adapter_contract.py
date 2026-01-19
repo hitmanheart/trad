@@ -43,7 +43,7 @@ def test_invalid_generation_id_returns_empty_and_records_evidence(mock_client):
         collection_name="generations",
     )
 
-    with patch("zservices.autogen.persistence.mongo_adapter.write_legacy_fallback_evidence") as write_mock:
+    with patch("zservices.autogen.persistence.mongo_adapter.write_fallback_evidence") as write_mock:
         got = adapter.get_generation_results(generation_id="not-a-valid-objectid")
 
     assert got == []

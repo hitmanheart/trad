@@ -1,10 +1,10 @@
 """
-File: zinfra/utils/legacy_fallback_evidence.py
-Name: legacy_fallback_evidence.py
-Purpose: Best-effort runtime evidence writer for legacy/fallback counters (atomic write).
+File: zinfra/utils/fallback_evidence.py
+Name: fallback_evidence.py
+Purpose: Best-effort runtime evidence writer for fallback counters (atomic write).
 
-文件路径: zinfra/utils/legacy_fallback_evidence.py
-文件名: legacy_fallback_evidence.py
+文件路径: zinfra/utils/fallback_evidence.py
+文件名: fallback_evidence.py
 主要功能/职责: 以 best-effort 方式把“降级/兼容/错误输入”的计数快照落盘到 runtime_data（原子写入），用于治理证据闭环；不作为生产语义依赖。
 """
 
@@ -18,7 +18,7 @@ from typing import Any, Mapping
 from .atomic_file_writer import AtomicFileWriter
 
 
-def legacy_fallback_counters_path(*, runtime_dir: Path | None = None) -> Path:
+def fallback_counters_path(*, runtime_dir: Path | None = None) -> Path:
     """返回 legacy_fallback_counters.json 的落盘路径。
 
     约束：
@@ -30,7 +30,7 @@ def legacy_fallback_counters_path(*, runtime_dir: Path | None = None) -> Path:
     return base / "legacy_fallback_counters.json"
 
 
-def write_legacy_fallback_evidence(
+def write_fallback_evidence(
     *,
     module_key: str,
     counters: Mapping[str, int],
@@ -49,7 +49,7 @@ def write_legacy_fallback_evidence(
     """
 
     try:
-        path = legacy_fallback_counters_path(runtime_dir=runtime_dir)
+        path = fallback_counters_path(runtime_dir=runtime_dir)
 
         existing: dict[str, Any] = {}
         if path.exists():
@@ -81,4 +81,4 @@ def write_legacy_fallback_evidence(
         return
 
 
-__all__ = ["legacy_fallback_counters_path", "write_legacy_fallback_evidence"]
+__all__ = ["fallback_counters_path", "write_fallback_evidence"]

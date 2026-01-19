@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.utils.legacy_fallback_evidence import write_legacy_fallback_evidence
+from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 _FALLBACK_COUNTERS: dict[str, int] = {}
 
@@ -15,7 +15,7 @@ def _record_fallback(counter_name: str) -> int:
     """记录一次兼容/降级路径计数，并 best-effort 落盘证据。"""
 
     _FALLBACK_COUNTERS[counter_name] = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
-    write_legacy_fallback_evidence(
+    write_fallback_evidence(
         module_key="trad_data.index_manager",
         counters=_FALLBACK_COUNTERS,
     )
