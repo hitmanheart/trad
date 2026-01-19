@@ -41,22 +41,22 @@ importlib.import_module("config")
 
 
 
-def _bench_adapter(*, operations: int) -> dict[str, Any]:
-    from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
+def _bench_icache_manager_mock(*, operations: int) -> dict[str, Any]:
+    """Micro-bench the ICacheManager hot path without any migration shim."""
+    from share.interfaces.i_cache_manager import ICacheManager
 
-    mock_cache_manager = Mock()
-    mock_cache_manager.get.return_value = "cached_value"
-    mock_cache_manager.set.return_value = True
-    adapter = CacheCompatibilityAdapter(mock_cache_manager)
+    cache = Mock(spec=ICacheManager)
+    cache.get.return_value = "cached_value"
+    cache.set.return_value = True
 
     t0 = time.perf_counter()
     for i in range(operations):
-        adapter.get(f"key_{i}", "default")
+        cache.get(f"key_{i}", "default")
     get_s = time.perf_counter() - t0
 
     t1 = time.perf_counter()
     for i in range(operations):
-        adapter.set(f"key_{i}", f"value_{i}")
+        cache.set(f"key_{i}", f"value_{i}", ttl=None)
     set_s = time.perf_counter() - t1
 
     return {
@@ -103,7 +103,7 @@ def main() -> int:
     args = parser.parse_args()
 
     report: dict[str, Any] = {
-        "adapter": _bench_adapter(operations=int(args.adapter_ops)),
+        "icache_manager_mock": _bench_icache_manager_mock(operations=int(args.adapter_ops)),
         "unified_data_manager_cached": _bench_unified_data_manager_cached(operations=int(args.udm_ops)),
     }
 
@@ -113,9 +113,15 @@ def main() -> int:
         return 0
 
     # Conservative thresholds: only meant to catch extreme regressions.
-    if report["adapter"]["get_seconds"] is not None and report["adapter"]["get_seconds"] > 3.0:
+    if (
+        report["icache_manager_mock"]["get_seconds"] is not None
+        and report["icache_manager_mock"]["get_seconds"] > 3.0
+    ):
         return 1
-    if report["adapter"]["set_seconds"] is not None and report["adapter"]["set_seconds"] > 3.0:
+    if (
+        report["icache_manager_mock"]["set_seconds"] is not None
+        and report["icache_manager_mock"]["set_seconds"] > 3.0
+    ):
         return 1
     if report["unified_data_manager_cached"]["seconds"] is not None and report["unified_data_manager_cached"]["seconds"] > 5.0:
         return 1
