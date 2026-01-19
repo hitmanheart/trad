@@ -2301,3 +2301,21 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-178)
+
+- P1-SCRIPTS-ENTRYPOINT-REMOVE-1: move DataUpdateScheduler container entrypoint into canonical package (remove scripts/ drift risk)
+  - Add:
+    - zservices/jobs/data_update_scheduler/__main__.py (new stable entrypoint: `python -m zservices.jobs.data_update_scheduler`)
+  - Update:
+    - docker-compose.yml: switch command from scripts/start_data_update_scheduler.py to module entrypoint
+  - Delete:
+    - scripts/start_data_update_scheduler.py
+  - Evidence:
+    - git grep scripts/start_data_update_scheduler.py -> docker-compose.yml only
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

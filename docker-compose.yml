@@ -66,7 +66,8 @@ services:
 
   scheduler:
     build: .
-    command: ['python', 'scripts/start_data_update_scheduler.py']
+    # Canonical entrypoint (avoid scripts/ as a second, drifting entrypoint)
+    command: ['python', '-m', 'zservices.jobs.data_update_scheduler']
     volumes:
       - .:/app
       - ./docker_data:/app/docker_data
