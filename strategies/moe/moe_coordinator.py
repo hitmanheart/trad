@@ -133,7 +133,6 @@ class MoECoordinator:
         gating_network: GatingNetwork | None = None,
         experts: dict[str, BaseExpert | IExpertModel] | None = None,
         enable_audit: bool = True,
-        config_manager: Any | None = None,
     ):
         """
         初始化MoE协调器
@@ -146,8 +145,6 @@ class MoECoordinator:
         """
         self.config = config or {}
         self.enable_audit = enable_audit
-
-        self.config_manager = config_manager
 
         # 加载MoE配置
         self._load_moe_config()
@@ -1000,7 +997,6 @@ def create_moe_coordinator(
         config,
         gating_network=gating_network,
         experts=experts,
-        config_manager=config_manager,
     )
 
 
