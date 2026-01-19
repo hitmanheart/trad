@@ -2253,3 +2253,29 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-176)
+
+- P3-SCRIPTS-LEGACY-REMOVE-3: delete legacy/one-off scripts referenced only by historical docs (reduce shim surface + avoid fake entrypoints)
+  - Delete:
+    - scripts/cli/quant_cli.py (mock CLI; not wired to real system)
+    - scripts/maintenance/batch_update_ui_pages.py
+    - scripts/maintenance/batch_update_services.py
+    - scripts/maintenance/batch_update_metadata.py
+    - scripts/fix_date_format.py
+    - scripts/fix_metadata_dates.py
+    - scripts/download_3month_data_sample.py
+    - scripts/healthcheck/quick_import_check.py
+  - Docs sync:
+    - docs/lifecycle_hooks_migration_report.md (add NOTE)
+    - docs/DATE_FORMAT_FIX_REPORT.md (add NOTE)
+    - docs/METADATA_FIX_SUMMARY.md (add NOTE)
+    - docs/reports/alias_followup_20251109.md (add NOTE)
+    - docs/WORK_SUMMARY_20251019.md (add NOTE)
+    - .smart_syntax_check.toml (drop quant_cli.py from critical_files)
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

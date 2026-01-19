@@ -20,14 +20,13 @@ core_directories = [
 core_directory_full_threshold = 5
 
 # Always run a full check when these files change
-critical_files = [
-    "requirements.txt",
-    "pyproject.toml",
-    "docker-compose.yml",
-    "Dockerfile",
-    "app.py",
-    "quant_cli.py"
-]
+  critical_files = [
+      "requirements.txt",
+      "pyproject.toml",
+      "docker-compose.yml",
+      "Dockerfile",
+      "app.py",
+  ]
 
 # Operations that should still force a full check
 trigger_operations = [

@@ -4,6 +4,9 @@
 **执行人**: Claude Code
 **状态**: ✅ 完成
 
+> NOTE (2026-01-19): 本报告中提到的 atch_update_ui_pages.py / atch_update_services.py / atch_update_metadata.py 已清零删除；该报告仅作为历史迁移凭证保留。
+
+
 ---
 
 ## 📋 执行摘要

@@ -4,6 +4,9 @@
 **工作性质**: 数据驱动的架构设计（Design First）
 **工作成果**: 6份设计文档 + 真实数据样本 + 实现路线图
 
+> NOTE (2026-01-19): 本文中提到的 scripts/download_3month_data_sample.py 已清零删除；数据下载请走 canonical zservices.data 入口。
+
+
 ---
 
 ## 一、工作概览

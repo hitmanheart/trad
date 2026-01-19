@@ -4,6 +4,9 @@
 **执行人**: Claude
 **状态**: ✅ 成功完成
 
+> NOTE (2026-01-19): 本报告中提到的 scripts/fix_date_format.py 已清零删除；日期/元数据修复应优先通过 canonical 	rad_data.metadata 管线完成。
+
+
 ---
 
 ## 📊 执行摘要

@@ -1,6 +1,9 @@
 # Stage H / Stage I Follow-up — 2025-11-09
 
 ## Summary
+
+> NOTE (2026-01-19): 本报告中提到的 scripts/fix_metadata_dates.py 已清零删除；后续维护应以 canonical SSOT 路径为准。
+
 - Stage H 侧重盘点仍可能触发 `fund_data` 的脚本/工具，并为迁移窗口准备隔离与回滚材料。
 - 阶段 I backlog 聚焦在彻底移除 alias（配置、接口、元数据文件），并给出可执行的下一步与阻塞项。
 - 所有条目均已在本地核对（见文件和行号引用），方便负责人直接接手。
