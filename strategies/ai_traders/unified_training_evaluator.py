@@ -519,7 +519,7 @@ class UnifiedTrainingEvaluator:
         # 路由优先级（最小入侵 + 可验证闭环）：
         # 1) 调用方显式传入的 model_or_engine（若提供 run_backtest）
         # 2) 兼容注入字段：_backtest_evaluator / _backtest_engine
-        # 3) 默认回退：BacktestEngine shim（委托逐日回测引擎；缺数据 fail-fast）
+        # 3) 默认回退：BacktestEngine wrapper（委托逐日回测引擎；缺数据 fail-fast）
         evaluator = kwargs.get("model_or_engine")
         if evaluator is None or not callable(getattr(evaluator, "run_backtest", None)):
             evaluator = getattr(self, "_backtest_evaluator", None) or getattr(

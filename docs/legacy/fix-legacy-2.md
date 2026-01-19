@@ -2424,3 +2424,20 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-185)
+
+- P2-BACKTEST-API-CLEANUP-1: remove BacktestEngine dict-based shim; require contract objects only (reduce backward-compat debt)
+  - Update:
+    - backtest/engine/backtest_engine.py: drop _coerce_eval_config + config_manager/default dict; accept EvaluationRequest/EvaluationConfig only
+    - strategies/ai_traders/unified_training_evaluator.py: adjust comment wording (wrapper not shim)
+  - Delete:
+    - tests/unit/test_backtest_engine_shim.py (obsolete: verified dict coerce)
+  - Evidence:
+    - in-repo BacktestEngine callers pass EvaluationRequest (no dict callers)
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
