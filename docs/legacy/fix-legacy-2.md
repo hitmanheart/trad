@@ -2232,3 +2232,24 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-175)
+
+- P3-SCRIPTS-LEGACY-REMOVE-2: delete unreferenced AI/data download scripts that are inconsistent with canonical SSOT pipeline
+  - Delete (no in-repo references; config hard-coded; print-based; bypasses canonical zservices entrypoints):
+    - scripts/ai/run_ai_framework.py
+    - scripts/ai/train_ai_traders.py
+    - scripts/ai/replay_stock_selection_history.py
+    - scripts/data/create_stock_basic.py
+    - scripts/data/run_data_validation.py
+    - scripts/download_initial_3month_data.py
+    - scripts/download_real_data_single_mode.py
+  - Note (business safety):
+    - These scripts were not part of the production chain; removal does not change trading behavior.
+    - If we still want these capabilities, we should re-introduce them via canonical zservices/jobs + SSOT artifacts (contract-first) instead of keeping legacy scripts.
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
