@@ -1,6 +1,6 @@
 # 文件路径: zservices/autogen/persistence/mongo_adapter.py
 # 文件名: mongo_adapter.py
-# 功能: canonical Mongo 持久化适配器（含迁移期兼容）。
+# 功能: canonical Mongo 持久化适配器（契约优先 + 证据化告警）。
 
 import json
 import logging
@@ -63,25 +63,13 @@ class MongoPersistenceAdapter(BaseAdapter):
         connection_string=None,
         database_name="autogen_results",
         collection_name="generations",
-        db_name=None,
     ):
         """初始化 MongoDB 连接。
         Args:
             connection_string (str, optional): MongoDB连接字符串，如果提供则使用此连接
-            database_name (str): 数据库名称（新参数名）
+            database_name (str): 数据库名称
             collection_name (str): 集合名称
-            db_name (str, optional): 数据库名称（向后兼容的旧参数名）
         """
-        # 向后兼容：如果提供了db_name，使用它作为database_name
-        if db_name is not None:
-            if database_name != db_name:
-                _logger.warning(
-                    "MongoPersistenceAdapter: db_name(legacy)=%r overrides database_name=%r",
-                    db_name,
-                    database_name,
-                )
-            database_name = db_name
-
         if connection_string:
             self.client = MongoClient(connection_string)
         else:
