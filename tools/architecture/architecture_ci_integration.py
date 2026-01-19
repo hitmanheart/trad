@@ -147,7 +147,7 @@ class ArchitectureCIIntegration:
         print("📊 Running complexity analysis...")
         try:
             result = subprocess.run(
-                [sys.executable, "scripts/complexity_analyzer.py"],
+                [sys.executable, "tools/checks/complexity_analyzer.py"],
                 check=False,
                 capture_output=True,
                 text=True,

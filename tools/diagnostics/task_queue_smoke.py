@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-文件路径：scripts/testing/smoke_task_queue.py
-文件名：smoke_task_queue.py
+文件路径：tools/diagnostics/task_queue_smoke.py
+文件名：task_queue_smoke.py
 主要职责：手工冒烟验证 MongoDB 任务队列的创建、查询、状态更新与最近任务列表。
 """
 

@@ -4,7 +4,7 @@
 防止类型脑裂：确保受保护的核心类型只在权威位置定义一次。
 
 Usage:
-    python scripts/check_type_authority.py
+    python tools/checks/check_type_authority.py
     或在 Makefile 中: make check-type-authority
 """
 

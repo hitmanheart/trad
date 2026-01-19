@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-文件路径：scripts/testing/smoke_mongodb_connection.py
-文件名：smoke_mongodb_connection.py
+文件路径：tools/diagnostics/mongodb_connection_smoke.py
+文件名：mongodb_connection_smoke.py
 主要职责：手工冒烟验证 MongoDB 连接、任务创建与任务查询流程。
 """
 

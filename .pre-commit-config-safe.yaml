@@ -9,7 +9,7 @@ repos:
   repo: https://github.com/pre-commit/pre-commit-hooks
   rev: v4.4.0
 - hooks:
-  - entry: python scripts/hooks/check_utf8_readonly.py
+  - entry: python tools/checks/check_utf8_readonly.py
     files: \.py$
     id: utf8-encoding-check-only
     language: system

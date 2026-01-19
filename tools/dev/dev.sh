@@ -10,7 +10,7 @@ set -e
 echo "=> 确保在Docker容器内运行..."
 if [ ! -f /.dockerenv ]; then
   echo "错误: 请在Docker容器内运行此脚本！"
-  echo "使用命令: docker compose exec app sh scripts/dev.sh"
+  echo "使用命令: docker compose exec app sh tools/dev/dev.sh"
   exit 1
 fi
 
@@ -36,4 +36,4 @@ pytest
 
 # 完成提示
 echo "\n✅ 所有代码质量检查已完成！"
-echo "建议: 提交前运行 'docker compose exec app sh scripts/dev.sh' 确保代码质量"
+echo "建议: 提交前运行 'docker compose exec app sh tools/dev/dev.sh' 确保代码质量"

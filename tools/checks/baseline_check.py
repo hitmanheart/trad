@@ -103,7 +103,7 @@ def main():
         print("  - Check test environment and dependencies")
         print("  - Fix failed test cases")
 
-    print("\nð Re-run after fix: python scripts/baseline_check.py")
+    print("\nð Re-run after fix: python tools/checks/baseline_check.py")
     return 1
 
 

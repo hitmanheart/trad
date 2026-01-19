@@ -349,8 +349,6 @@ vader_lexicon.zip
 !config/**
 !docs/
 !docs/**
-!scripts/
-!scripts/**
 !examples/
 !examples/**
 !trad_data/metadata/

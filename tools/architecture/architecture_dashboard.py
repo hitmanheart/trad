@@ -64,7 +64,7 @@ class ArchitectureDashboard:
         reports = self.load_reports(days)
         if not reports:
             st.warning("🔍 暂无架构报告数据")
-            st.info("请先运行 `python scripts/architecture_report.py` 生成报告")
+            st.info("请先运行 `python tools/architecture/architecture_report.py` 生成报告")
             return
 
         # 概览报告

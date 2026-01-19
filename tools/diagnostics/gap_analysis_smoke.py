@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-文件路径：scripts/testing/smoke_gap_analysis_fix.py
-文件名：smoke_gap_analysis_fix.py
+文件路径：tools/diagnostics/gap_analysis_smoke.py
+文件名：gap_analysis_smoke.py
 主要职责：手工冒烟验证缺口分析服务能否正确读取元数据中的已下载数据。
 """
 import json

@@ -2358,3 +2358,22 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-181)
+
+- P1-NO-SCRIPTS-REFS-1: remove stale scripts/ references after scripts/ directory removal (reduce confusion + avoid broken tooling)
+  - Update:
+    - .gitignore: drop explicit unignore of scripts/
+    - .pre-commit-config-safe.yaml: point UTF-8 check hook to tools/checks/check_utf8_readonly.py
+    - tools/architecture/architecture_ci_integration.py: use tools/checks/complexity_analyzer.py
+    - tools/architecture/architecture_dashboard.py: point report command to tools/architecture/architecture_report.py
+    - tools/checks/*.py: update help text/examples to tools/checks paths
+    - tools/dev/dev.sh: update docker exec hint to tools/dev/dev.sh
+    - tools/pytest/testing/*.sh: update header/usage paths; use tools/checks/verify_import_fixes.py instead of scripts/*
+    - tools/diagnostics/*.py: fix header file path/name from scripts/testing/* to tools/diagnostics/*
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

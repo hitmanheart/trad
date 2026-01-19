@@ -1,8 +1,8 @@
 #!/bin/bash
-# 文件路径：scripts/testing/verify_all_fixes.sh
+# 文件路径：tools/pytest/testing/verify_all_fixes.sh
 # 文件名：verify_all_fixes.sh
 # 主要职责：在 Docker/本地快速检查历史修复项是否回归（导入残留、MRO 冲突、容器健康、最近日志错误）。
-# 用法（宿主机）：bash scripts/testing/verify_all_fixes.sh
+# 用法（宿主机）：bash tools/pytest/testing/verify_all_fixes.sh
 # 备注：包含 docker-compose/docker compose 检查；如在容器内运行，将自动跳过第 4/5 步。
 
 

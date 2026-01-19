@@ -1,6 +1,6 @@
 """
-文件路径：scripts/testing/smoke_daily_workflow.py
-文件名：smoke_daily_workflow.py
+文件路径：tools/diagnostics/daily_workflow_smoke.py
+文件名：daily_workflow_smoke.py
 主要职责：手工冒烟验证“每日工作流DAG”的任务链创建、依赖关系与自动触发逻辑。
 
 验证：

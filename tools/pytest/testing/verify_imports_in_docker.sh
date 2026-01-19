@@ -1,8 +1,8 @@
 #!/bin/bash
-# 文件路径：scripts/testing/verify_imports_in_docker.sh
+# 文件路径：tools/pytest/testing/verify_imports_in_docker.sh
 # 文件名：verify_imports_in_docker.sh
 # 主要职责：在 Docker 容器内验证关键模块导入链与导入修复结果（可选运行契约测试）。
-# 用法: docker-compose exec app bash scripts/testing/verify_imports_in_docker.sh
+# 用法: docker compose exec -T app sh -lc "bash tools/pytest/testing/verify_imports_in_docker.sh"
 
 set -e  # 遇到错误立即退出
 
@@ -47,8 +47,8 @@ echo ""
 
 # 2. 运行验证脚本
 echo "2️⃣ 运行导入验证脚本..."
-if [ -f "scripts/verify_import_fixes.py" ]; then
-    python scripts/verify_import_fixes.py
+if [ -f "tools/checks/verify_import_fixes.py" ]; then
+    python tools/checks/verify_import_fixes.py
 else
     echo -e "${YELLOW}⚠ 验证脚本不存在,跳过${NC}"
 fi
