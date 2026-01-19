@@ -199,20 +199,6 @@ def _iter_findings_for_file(repo_root: Path, path: Path) -> Iterable[LegacyFindi
             break
 
 
-def collect_legacy_files(
-    root_dir: Path | None = None,
-    phases: list[int] | None = None,
-) -> dict[str, Any]:
-    """兼容旧入口：返回一个包含 report 的 dict。
-
-    说明：phases 当前仅保留参数，不做分期归类（统一记为 phase_0），避免拍脑袋分类。
-    """
-    root = (root_dir or Path(".")).resolve()
-    _ = phases or []
-    report = build_legacy_report(root)
-    return {"report": report}
-
-
 def build_legacy_report(repo_root: Path) -> LegacyReport:
     findings: list[LegacyFinding] = []
     for path in _git_ls_files(repo_root):
