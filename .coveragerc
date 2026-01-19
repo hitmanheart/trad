@@ -7,8 +7,6 @@ omit =
     */migrations/*
     */site-packages/*
     setup.py
-    scripts/dependency_upgrade_plan.py
-    scripts/phase1_environment_stabilization.py
 
 [report]
 # 排除已知问题行

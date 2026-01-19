@@ -2377,3 +2377,20 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-182)
+
+- P1-DOCS-NO-SCRIPTS-REFS-2: remove stale scripts/ references in active docs/tools after scripts directory removal (fail-fast docs)
+  - Update:
+    - .coveragerc: drop stale omit entries under scripts/ (files deleted)
+    - docs/implementation/CRITICAL_PLAN_REVIEW_FINDINGS.md: replace scripts/ops/query_download_progress.py with canonical UI/service + tools/checks monitoring
+    - docs/implementation/redis_task_queue_implementation_checklist.md: mark scripts/ops items as removed; avoid creating new scripts/ops monitors
+  - Replacement:
+    - UI/service: zui/services/unified_status_query_service.query_download_progress
+    - Task monitor: tools/checks/check_recent_tasks.py + tools/checks/check_task_detail.py
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

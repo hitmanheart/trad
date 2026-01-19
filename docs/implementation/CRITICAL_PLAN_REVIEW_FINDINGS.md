@@ -399,15 +399,17 @@ def render_download_progress():
 ### 问题4: 遗漏现有脚本
 
 **规划中标记删除：**
-- `scripts/ops/query_download_progress.py`
+- （已清零删除）历史脚本：`scripts/ops/query_download_progress.py`
+  - 替代：`zui/services/unified_status_query_service.query_download_progress()`（UI/服务端查询下载进度）
+  - 任务队列侧监控：`tools/checks/check_recent_tasks.py` / `tools/checks/check_task_detail.py`
 
 **实际情况：**
-- 该脚本使用 `TaskQueueManager`
-- 如果保持MongoDB方案，此脚本**应保留并增强**
+- （历史记录）旧脚本曾使用 `TaskQueueManager`；当前已收敛到 UI/服务接口与 tools/checks。
+- （已修订）选择 MongoDB 方案后：无需保留 scripts/ops 脚本；监控入口统一收敛。
 
 **修订：**
-- ✅ 保留并增强现有MongoDB监控脚本
-- ❌ 不需要创建新的Redis监控脚本
+- ✅ 保持 MongoDB 方案：监控入口收敛到 `zui/services/unified_status_query_service.py` + `tools/checks/*`
+- ❌ 不创建 Redis 监控脚本（已选择 MongoDB；避免假入口/脚本漂移）
 
 ---
 
