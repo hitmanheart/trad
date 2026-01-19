@@ -2196,3 +2196,21 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-18 Batch-173)
+
+- P3-SCRIPTS-MIGRATION-REMOVE-1: delete one-off migration/patcher scripts (reduce legacy surface; avoid accidental repo-wide rewrites)
+  - Delete (no in-repo references; dangerous as mass rewrite tools):
+    - scripts/fix_data_types_imports.py
+    - scripts/update_data_baseline_service_imports.py
+    - scripts/data/update_perf_test_fields.py
+    - scripts/data/update_perf_test_func.py
+    - scripts/run_optimization.py (incomplete placeholder/TODO-heavy)
+  - Replacement:
+    - Prefer canonical refactors in code + tests; keep tools/checks for reusable, container-safe verification only.
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
