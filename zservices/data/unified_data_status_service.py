@@ -109,32 +109,6 @@ class GapAnalysisResult:
     trace_id: str
     bucket_stats: GapBucketStats | None = None  # 统计信息
 
-    # 向后兼容属性，供UI代码使用
-    @property
-    def status_level(self) -> DataStatusLevel:
-        """向后兼容: 返回状态级别"""
-        return self.status_info.status_level
-
-    @property
-    def total_gaps(self) -> int:
-        """向后兼容: 返回总缺口数"""
-        return len(self.gaps)
-
-    @property
-    def gap_details(self) -> list[DataGapInfo]:
-        """向后兼容: 返回缺口详情对象列表, 保持属性"""
-        gap_objects = []
-        for gap_dict in self.gaps:
-            gap_obj = DataGapInfo(
-                symbol=gap_dict.get("symbol", ""),
-                start_date=gap_dict.get("start_date", ""),
-                end_date=gap_dict.get("end_date", ""),
-                missing_days=gap_dict.get("missing_days", 0),
-                priority=gap_dict.get("priority", "medium"),
-            )
-            gap_objects.append(gap_obj)
-        return gap_objects
-
     def to_dict(self) -> dict[str, Any]:
         """转换为字典格式"""
         result = {

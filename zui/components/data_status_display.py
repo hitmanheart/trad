@@ -162,35 +162,6 @@ class DataStatusDisplay:
                     analysis_result.bucket_stats.total_gaps,
                 )
 
-        elif hasattr(analysis_result, "total_gaps") and analysis_result.total_gaps > 0:
-            # 兼容版本：没有分桶统计时的显示方式
-            st.markdown("#### 📈 缺口统计")
-
-            col1, col2, col3 = st.columns(3)
-
-            with col1:
-                # 使用真实的total_gaps，不是len(gaps)
-                st.metric("总缺口数", analysis_result.total_gaps)
-
-            with col2:
-                # 计算涉及的股票数量（基于实际gaps列表）
-                if hasattr(analysis_result, "gaps") and analysis_result.gaps:
-                    symbols_with_gaps = len(set(gap["symbol"] for gap in analysis_result.gaps))
-                else:
-                    symbols_with_gaps = 0
-                st.metric("涉及股票", symbols_with_gaps)
-
-            with col3:
-                st.metric("分析时间", analysis_result.analysis_time.strftime("%H:%M:%S"))
-
-            # 缺口详情
-            if show_gap_details and hasattr(analysis_result, "gaps") and analysis_result.gaps:
-                self._render_gap_details(
-                    analysis_result.gaps,
-                    sample_size,
-                    analysis_result.total_gaps,
-                )
-
         elif analysis_result.gaps:  # 兼容版本
             st.markdown("#### 📈 缺口统计")
 
@@ -208,7 +179,11 @@ class DataStatusDisplay:
 
             # 缺口详情
             if show_gap_details:
-                self._render_gap_details(analysis_result.gaps, sample_size)
+                self._render_gap_details(
+                    analysis_result.gaps,
+                    sample_size,
+                    len(analysis_result.gaps),
+                )
         else:
             # 无缺口情况
             st.info("✅ 未发现数据缺口，数据完整良好")
