@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """
-Test unified data type manager enum compatibility
-Specialized testing for infra.int_data.DataTypeEnum support
+Test unified_data_type_manager.normalize_type contract
+
+Purpose:
+- Accept multiple input shapes (DataTypeEnum / DataType / string) and normalize to share.types.DataType.
+- Keep this as a stable contract test; naming avoids migration-era wording.
 """
 
 from unittest.mock import Mock
@@ -12,8 +15,8 @@ from share.types import DataType
 from zinfra.config.unified_data_type_manager import unified_data_type_manager
 
 
-class TestUnifiedDataTypeManagerEnumCompatibility:
-    """Test unified data type manager enum compatibility"""
+class TestUnifiedDataTypeManagerEnumContract:
+    """Contract: normalize infra DataTypeEnum to share.types.DataType"""
 
     def test_normalize_infra_data_type_enum_stock(self):
         """Test recognizing infra.int_data.DataTypeEnum.STOCK"""
@@ -92,15 +95,15 @@ class TestUnifiedDataTypeManagerEnumCompatibility:
 
         assert result is None
 
-    def test_normalize_backward_compatibility_string(self):
-        """Test backward compatible string input still works"""
+    def test_normalize_string_input(self):
+        """String input normalization contract"""
         # Test string input
         assert unified_data_type_manager.normalize_type("stock") == DataType.STOCK
         assert unified_data_type_manager.normalize_type("fund") == DataType.FUND_DATA
         assert unified_data_type_manager.normalize_type("index") == DataType.INDEX_DAILY
 
-    def test_normalize_backward_compatibility_data_type(self):
-        """Test backward compatible DataType input still works"""
+    def test_normalize_data_type_input(self):
+        """DataType input normalization contract"""
         # Test DataType enum input
         assert unified_data_type_manager.normalize_type(DataType.STOCK) == DataType.STOCK
         assert unified_data_type_manager.normalize_type(DataType.FUND_DATA) == DataType.FUND_DATA
