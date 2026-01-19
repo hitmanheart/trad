@@ -2214,3 +2214,21 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-174)
+
+- P3-SCRIPTS-DANGEROUS-REMOVE-1: delete dangerous/unportable maintenance scripts (legacy noise)
+  - Delete (no in-repo references; high risk of accidental repo-wide rewrites / env mutation / container misuse):
+    - scripts/maintenance/complete_rebuild.py (regex mass rewrite of zinfra/persistence)
+    - scripts/prevent_backup_files.py (.env overwrite; env mutation side effects)
+    - scripts/monitor_download_progress.py (calls docker-compose from inside container + print-based)
+    - scripts/run_opponent_backtest.py (importlib + hardcoded /app paths; print-based)
+    - scripts/archive/check_actual_data.py (print-only, ad-hoc data inspection)
+  - Replacement:
+    - Prefer tools/checks/* for reusable container-safe verification (e.g. verify_metadata_and_storage.py / verify_opponent_accuracy.py).
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
