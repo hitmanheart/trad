@@ -262,10 +262,6 @@ class PathManager:
         """
         return self.get_data_dir(sub_path)
 
-    def get_unified_data_root(self) -> Path:
-        """获取统一数据根目录（向后兼容辅助方法）"""
-        return self.get_data_dir()
-
     def get_metadata_dir(self, subdir: str | None = None) -> Path:
         """获取元数据目录路径
 
