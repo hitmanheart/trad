@@ -378,22 +378,9 @@ class DataManagementPage(BasePage, DownloadMixin):
             st.error(f"页面渲染失败: {e!s}")
 
 
-# ===== 以下为兼容旧入口的辅助方法（废弃，仅保留用于向后兼容）=====
-# 实际渲染逻辑已迁移到 data_management_page_modules/ 目录
-
-
-# 兼容旧入口的数据管理渲染函数
-def render_data_management() -> None:
-    """兼容旧入口的数据管理渲染函数"""
-    page = DataManagementPage()
-    page.render()
-
-
-# 导出
 __all__ = [
     "DataManagementPage",
     "get_data_adapter",
-    "render_data_management",
     "submit_task",
 ]
 
