@@ -21,7 +21,7 @@ if ! docker compose ps | grep -q "app.*running"; then
 fi
 
 # 执行提交
-docker compose exec app sh -lc "python scripts/ai/aicommit.py $*"
+docker compose exec app sh -lc "python -m aicommit $*"
 
 exit_code=$?
 

@@ -2319,3 +2319,23 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-179)
+
+- P2-SCRIPTS-AICOMMIT-REMOVE-1: move AI commit CLI to canonical package entrypoint (remove scripts/ drift risk)
+  - Add:
+    - aicommit/cli.py
+    - aicommit/__main__.py (entrypoint: `python -m aicommit`)
+  - Update:
+    - tools/dev/commit.ps1
+    - tools/dev/commit.sh
+  - Delete:
+    - scripts/ai/aicommit.py
+  - Evidence:
+    - git grep scripts/ai/aicommit.py -> tools/dev/commit.ps1 + tools/dev/commit.sh only
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

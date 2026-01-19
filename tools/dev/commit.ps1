@@ -22,7 +22,7 @@ if (-not $containerStatus) {
 
 # 构建命令参数
 $arguments = $args -join " "
-$command = "python scripts/ai/aicommit.py $arguments"
+$command = "python -m aicommit $arguments"
 
 Write-Host "执行命令: $command" -ForegroundColor Gray
 Write-Host ""
