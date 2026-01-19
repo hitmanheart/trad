@@ -1,6 +1,6 @@
 # 数据类型分类与下载策略（简化版）
 
-> NOTE (2026-01-19): 本文中历史提到的 `scripts/*` 初次下载脚本已清零删除；
+> NOTE (2026-01-19): 本文中历史提到的“初次下载脚本入口”已清零删除；
 > 初次全量/补齐应统一走 canonical 入口：`zservices/jobs/unified_data_download_job.execute_daily_data_update()` 或 DataUpdateScheduler 任务。
 > 同时，`weekly_full_refresh_job.py` 在仓库内不存在；请以 DataUpdateScheduler 的调度/任务配置为准。
 
@@ -120,7 +120,7 @@ docker compose exec -T app sh -lc "cd /app && python -c 'from zservices.jobs.uni
 ```
 
 说明：
-- 历史 `scripts/download_initial_3year_data.py` 已清零删除（避免 scripts 漂移入口）。
+- 历史 （已删除）初次下载脚本 已清零删除（避免脚本 漂移入口）。
 - 该入口默认以“最近3年”作为窗口，内部会做缺口分析并在下载后刷新元数据。
 ---
 

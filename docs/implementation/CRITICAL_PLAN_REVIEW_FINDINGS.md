@@ -124,7 +124,7 @@ if mongodb_task:
 **使用位置3：** 监控/排障脚本（已收敛到 `tools/checks/`）
 - `tools/checks/check_recent_tasks.py`
 - `tools/checks/check_task_detail.py`
-- 注：历史 `scripts/*` 监控脚本（如 `scripts/execute_mongodb_task.py` / `scripts/monitor_simple.py` / `scripts/cleanup_zombie_tasks.py`）已清零删除，避免脚本漂移与假入口。
+- 注：历史监控脚本入口已清零删除；监控入口统一收敛到 `tools/checks/*` 与 UI/服务接口，避免脚本漂移与假入口。
 
 
 **结论：** TaskQueueManager **已被广泛使用**，不是废弃代码！
@@ -399,13 +399,13 @@ def render_download_progress():
 ### 问题4: 遗漏现有脚本
 
 **规划中标记删除：**
-- （已清零删除）历史脚本：`scripts/ops/query_download_progress.py`
+- （已清零删除）历史脚本：历史 query_download_progress 脚本
   - 替代：`zui/services/unified_status_query_service.query_download_progress()`（UI/服务端查询下载进度）
   - 任务队列侧监控：`tools/checks/check_recent_tasks.py` / `tools/checks/check_task_detail.py`
 
 **实际情况：**
 - （历史记录）旧脚本曾使用 `TaskQueueManager`；当前已收敛到 UI/服务接口与 tools/checks。
-- （已修订）选择 MongoDB 方案后：无需保留 scripts/ops 脚本；监控入口统一收敛。
+- （已修订）选择 MongoDB 方案后：无需保留历史 ops 脚本；监控入口统一收敛。
 
 **修订：**
 - ✅ 保持 MongoDB 方案：监控入口收敛到 `zui/services/unified_status_query_service.py` + `tools/checks/*`

@@ -1,6 +1,6 @@
 # Symbol-based 写盘与文件布局指南（更新版）
 
-> NOTE (2026-01-19): 本文曾引用 `scripts/rebuild_symbols_from_dates.py` / `SymbolMerger` 等能力；
+> NOTE (2026-01-19): 本文曾引用 `SymbolMerger`（历史/不存在） 等能力；
 > 这些入口在仓库内不存在或已清零删除。为避免“假能力/假入口”，本文已按当前代码现状重写。
 
 ## 1. 当前真实落盘语义（以代码为准）

@@ -538,7 +538,7 @@
 **删除无用脚本：**
 - [ ] 删除 `tools/dev/monitor_download_status.py`
 - [ ] 删除 `tools/analysis/snapshot_download_status.py`
-- [x] （已清零删除）历史脚本：`scripts/ops/query_download_progress.py`
+- [x] （已清零删除）历史下载进度查询脚本
   - 替代：`zui/services/unified_status_query_service.query_download_progress()`（UI/服务）
   - 任务队列监控：`tools/checks/check_recent_tasks.py` / `tools/checks/check_task_detail.py`
 
@@ -577,7 +577,7 @@
 
 ### 6.3 创建新工具
 
-- [x] 不再创建 `scripts/ops/redis_task_queue_monitor.py`（已选择 MongoDB；避免引入 scripts/ 假入口）
+- [x] 不再创建历史 Redis 任务队列监控脚本（已选择 MongoDB；避免引入脚本假入口）
   - [ ] 查看任务队列状态
   - [ ] 查看运行中任务
   - [ ] 查看历史任务

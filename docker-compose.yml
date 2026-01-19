@@ -66,7 +66,7 @@ services:
 
   scheduler:
     build: .
-    # Canonical entrypoint (avoid scripts/ as a second, drifting entrypoint)
+    # Canonical entrypoint (avoid a second, drifting entrypoint)
     command: ['python', '-m', 'zservices.jobs.data_update_scheduler']
     volumes:
       - .:/app

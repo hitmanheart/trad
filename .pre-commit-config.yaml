@@ -15,7 +15,7 @@ repos:
   #     # 编码和 U+FFFD 检查 - DISABLED: 可能引起问题
   #     # - id: utf8-encoding-and-replacement-check
   #     #   name: Block non-UTF-8 files and U+FFFD replacement chars
-  #     #   entry: python scripts/hooks/check_utf8_no_replacement.py
+  #     #   entry: python tools/checks/check_utf8_readonly.py  # historical
   #     #   language: system
   #     #   types: [text]
   #     #   stages: [pre-commit]

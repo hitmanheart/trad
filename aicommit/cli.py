@@ -4,8 +4,8 @@
 主要功能/职责：AI 提交工具的命令行入口（分析变更 / 生成提交信息 / 安全提交）。
 
 说明：
-- 这是对历史 `scripts/ai/aicommit.py` 的 canonical 收敛替代；
-- 通过 `python -m aicommit ...` 作为统一入口，避免 `scripts/` 目录成为第二入口。
+- 这是对历史 CLI 入口的 canonical 收敛替代（原 scripts 入口已清零删除）；
+- 通过 `python -m aicommit ...` 作为统一入口，避免出现第二入口与脚本漂移。
 """
 
 from __future__ import annotations

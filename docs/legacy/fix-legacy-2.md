@@ -2441,3 +2441,18 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-186)
+
+- P3-DOCS-REMOVE-LITERAL-SCRIPTS-1: remove lingering literal scripts/ path mentions from active docs/comments (keep only DESIGN.md + legacy archive)
+  - Update:
+    - .pre-commit-config.yaml: adjust commented example path
+    - docker-compose.yml: neutralize comment wording
+    - aicommit/cli.py and zservices/jobs/data_update_scheduler/__main__.py: remove literal scripts paths in docstrings
+    - docs/*: replace removed script paths with neutral "历史脚本入口已删除" wording
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
