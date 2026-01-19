@@ -273,7 +273,7 @@ class TestUnifiedDataManager(unittest.TestCase):
             manager._set_cache(cache_key, {"data": i})
 
         # Check that cache size is managed
-        cache_size = len(manager._cache)
+        cache_size = len(manager.cache_metadata)
         self.assertLessEqual(cache_size, self.test_config["max_cache_size"])
 
     def test_concurrent_access(self):

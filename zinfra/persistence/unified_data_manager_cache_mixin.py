@@ -97,8 +97,9 @@ class FundDataLoader:
 
 class UnifiedDataManagerCacheMixin:
     if TYPE_CHECKING:
-        cache: dict[str, Any]
-        _cache: dict[str, Any]
+        from share.interfaces.i_cache_manager import ICacheManager
+
+        cache: ICacheManager
         cache_metadata: dict[str, dict[str, Any]]
         cache_dir: str
         logger: Any
@@ -113,15 +114,13 @@ class UnifiedDataManagerCacheMixin:
         if not cache_enabled:
             return None
 
-        if key in self.cache:
+        if self.cache.exists(key):
             # 检查缓存是否过期
             metadata = self.cache_metadata.get(key, {})
             if self._is_cache_valid(metadata):
-                return self.cache[key]
+                return self.cache.get(key)
             # 清理过期缓存
-            del self.cache[key]
-            if key in self._cache:
-                del self._cache[key]
+            self.cache.delete(key)
             if key in self.cache_metadata:
                 del self.cache_metadata[key]
 
@@ -138,8 +137,7 @@ class UnifiedDataManagerCacheMixin:
         # 检查缓存大小限制
         self._check_cache_size()
 
-        self.cache[key] = data
-        self._cache[key] = data
+        self.cache.set(key, data)
         self.cache_metadata[key] = {
             "timestamp": datetime.now().timestamp(),
             "size": self._estimate_size(data),
@@ -186,8 +184,7 @@ class UnifiedDataManagerCacheMixin:
                         self.cache_metadata.keys(),
                         key=lambda k: self.cache_metadata[k].get("timestamp", 0),
                     )[0]
-                    del self.cache[oldest_key]
-                    self._cache.pop(oldest_key, None)
+                    self.cache.delete(oldest_key)
                     if oldest_key in self.cache_metadata:
                         del self.cache_metadata[oldest_key]
                 else:
@@ -209,9 +206,8 @@ class UnifiedDataManagerCacheMixin:
             # 删除一半的缓存
             keys_to_remove = sorted_keys[: len(sorted_keys) // 2]
             for key in keys_to_remove:
-                if key in self.cache:
-                    del self.cache[key]
-                self._cache.pop(key, None)
+                if self.cache.exists(key):
+                    self.cache.delete(key)
                 if key in self.cache_metadata:
                     del self.cache_metadata[key]
 
@@ -274,10 +270,9 @@ class UnifiedDataManagerCacheMixin:
         说明：当前实现为全量清空；pattern 保留为将来的精细化清理入口。
         """
         _ = pattern
-        cleared = len(self.cache)
+        cleared = self.cache.get_size()
         self.cache.clear()
         self.cache_metadata.clear()
-        self._cache.clear()
         self._save_cache_metadata()
         self.logger.info("缓存已清空")
         return cleared
@@ -289,7 +284,7 @@ class UnifiedDataManagerCacheMixin:
         )
 
         return {
-            "cache_count": len(self.cache),
+            "cache_count": self.cache.get_size(),
             "total_size_mb": round(total_size_mb, 2),
             "max_size_mb": self.get_config_value("max_cache_size_mb", 1000),
             "expiry_days": self.get_config_value("cache_expiry_days", 7),

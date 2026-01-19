@@ -297,19 +297,20 @@ class UnifiedDataManagerConfigMixin:
         self._indicators = None
 
         # 缓存管理
-        from zinfra.cache_compatibility_adapter import CacheCompatibilityAdapter
         from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 
         cache_strategy_manager = get_cache_strategy_manager()
 
-        # 为缓存统一契约测试提供兼容性适配器
+        # SSOT: 生产链路直接依赖 ICacheManager（share.interfaces.i_cache_manager）
+        # 迁移原则：不再通过 dict-like shim 扩大导入面/兼容面；缺失时 fail-fast 暴露问题。
         cache_manager = cache_strategy_manager.get_cache_manager("data")
-        metadata_cache_manager = cache_strategy_manager.get_cache_manager("metadata")
+        if cache_manager is None:
+            raise RuntimeError("cache strategy manager returned None for 'data' cache manager")
+        self.cache = cache_manager
 
-        self.cache = CacheCompatibilityAdapter(cache_manager)
-        self.cache_metadata = CacheCompatibilityAdapter(metadata_cache_manager)
-        # 兼容 tests 对 _cache 的直接访问（使用简单 dict 记录条目数）
-        self._cache: dict[str, Any] = {}
+        # cache_metadata 保持为本地 dict + cache_metadata.json 落盘，不与 ICacheManager 混用。
+        # 原因：避免“缓存实现 + 元数据落盘”双重入口叠加带来的脑裂与隐式行为。
+        self.cache_metadata: dict[str, dict[str, Any]] = {}
 
         # 回测相关目录
         self.data_cache_dir = os.path.join(self.cache_dir, "backtest")
