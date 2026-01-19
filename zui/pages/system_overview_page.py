@@ -674,12 +674,12 @@ class SystemOverviewPage(ZBasePage):
                 st.metric("total_findings", str(total) if total is not None else "N/A")
             st.caption(f"SSOT: `{scan_path.as_posix()}`")
 
-        st.subheader("🧹 Legacy shim / scripts 依赖审计（只读事实）")
+        st.subheader("🧹 Import surface / scripts 依赖审计（只读事实）")
         st.caption(
-            "说明：只读扫描生产链路代码中的 scripts 依赖与 migration shims 依赖；"
+            "说明：只读扫描生产链路代码中的 scripts 依赖与迁移期导入面依赖；"
             "用于去债与反脑裂治理，不改变交易行为。"
         )
-        audit_path = Path("runtime_data") / "legacy_shim_audit_last.json"
+        audit_path = Path("runtime_data") / "import_surface_audit_last.json"
         audit = _try_read_json_dict(audit_path) or {}
         if not audit:
             st.info(f"暂无审计报告：{audit_path.as_posix()}")

@@ -19,14 +19,14 @@ def _as_int(v: Any) -> int:
 
 def main() -> int:
     try:
-        from zservices.preflight.legacy_shim_audit_service import (
-            generate_legacy_shim_audit_report,
+        from zservices.preflight.import_surface_audit_service import (
+            generate_import_surface_audit_report,
         )
     except Exception as exc:
         print(f"[no_scripts_imports_gate] IMPORT_ERROR: {exc}")
         return 2
 
-    report = generate_legacy_shim_audit_report(write=False)
+    report = generate_import_surface_audit_report(write=False)
     if not isinstance(report, dict):
         print("[no_scripts_imports_gate] INVALID_REPORT: not a dict")
         return 2

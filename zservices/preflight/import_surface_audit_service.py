@@ -1,7 +1,7 @@
 """
-文件路径: zservices/preflight/legacy_shim_audit_service.py
-文件名: legacy_shim_audit_service.py
-主要功能/职责: 只读扫描“生产链路代码”中的 scripts 依赖与 migration shim 依赖，生成 facts-only SSOT 报告用于反脑裂与去债治理。
+文件路径: zservices/preflight/import_surface_audit_service.py
+文件名: import_surface_audit_service.py
+主要功能/职责: 只读扫描“生产链路代码”中的 scripts 依赖与迁移期导入面（migrate shims）依赖，生成 facts-only SSOT 报告用于反脑裂与去债治理。
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ from typing import Any
 
 
 RUNTIME_DIR = Path("runtime_data")
-OUT_LAST = RUNTIME_DIR / "legacy_shim_audit_last.json"
-OUT_HIST_DIR = RUNTIME_DIR / "legacy_shim_audit_history"
+OUT_LAST = RUNTIME_DIR / "import_surface_audit_last.json"
+OUT_HIST_DIR = RUNTIME_DIR / "import_surface_audit_history"
 
 
 # A minimal, explicit shim allowlist. Keep this list small and removable.
@@ -117,7 +117,7 @@ def _scan_imports_in_file(*, path: Path) -> list[ImportFinding]:
     return findings
 
 
-def generate_legacy_shim_audit_report(
+def generate_import_surface_audit_report(
     *,
     repo_root: Path | None = None,
     include_paths: list[str] | None = None,
@@ -175,7 +175,7 @@ def generate_legacy_shim_audit_report(
 
     run_id = uuid.uuid4().hex[:12]
     out: dict[str, Any] = {
-        "run_id": f"legacy_shim_audit_{run_id}",
+        "run_id": f"import_surface_audit_{run_id}",
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "facts_only": True,
         "inputs": {
@@ -200,7 +200,7 @@ def generate_legacy_shim_audit_report(
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
         OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
         _safe_write_json(OUT_LAST, out)
-        _safe_write_json(OUT_HIST_DIR / f"{out['run_id']}_legacy_shim_audit.json", out)
+        _safe_write_json(OUT_HIST_DIR / f"{out['run_id']}_import_surface_audit.json", out)
         out.setdefault("artifacts", {})
         if isinstance(out["artifacts"], dict):
             out["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
@@ -209,4 +209,4 @@ def generate_legacy_shim_audit_report(
     return out
 
 
-__all__ = ["OUT_LAST", "OUT_HIST_DIR", "generate_legacy_shim_audit_report"]
+__all__ = ["OUT_LAST", "OUT_HIST_DIR", "generate_import_surface_audit_report"]
