@@ -2279,3 +2279,25 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-19 Batch-177)
+
+- P3-SCRIPTS-TASKMON-REMOVE-1: delete legacy task monitor/ops scripts under scripts/ (reduce shim surface; avoid drift)
+  - Delete (no in-repo references; only mentioned by historical docs):
+    - scripts/execute_mongodb_task.py
+    - scripts/monitor_simple.py
+    - scripts/cleanup_zombie_tasks.py
+  - Replacement:
+    - Use tools/checks/check_recent_tasks.py + tools/checks/check_task_detail.py for monitoring/inspection.
+  - Evidence:
+    - git grep scripts/execute_mongodb_task.py -> docs/implementation/CRITICAL_PLAN_REVIEW_FINDINGS.md only
+    - git grep scripts/monitor_simple.py -> docs/implementation/CRITICAL_PLAN_REVIEW_FINDINGS.md only
+    - git grep scripts/cleanup_zombie_tasks.py -> docs/implementation/CRITICAL_PLAN_REVIEW_FINDINGS.md only
+  - Docs sync:
+    - docs/implementation/CRITICAL_PLAN_REVIEW_FINDINGS.md update "使用位置3" to point to tools/checks and mark scripts as removed
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD

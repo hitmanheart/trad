@@ -121,12 +121,11 @@ if mongodb_task:
     task_manager.update_task_status(...)
 ```
 
-**使用位置3：** 多个监控脚本
-- `scripts/check_recent_tasks.py`
-- `scripts/check_task_detail.py`
-- `scripts/execute_mongodb_task.py`
-- `scripts/monitor_simple.py`
-- `scripts/cleanup_zombie_tasks.py`
+**使用位置3：** 监控/排障脚本（已收敛到 `tools/checks/`）
+- `tools/checks/check_recent_tasks.py`
+- `tools/checks/check_task_detail.py`
+- 注：历史 `scripts/*` 监控脚本（如 `scripts/execute_mongodb_task.py` / `scripts/monitor_simple.py` / `scripts/cleanup_zombie_tasks.py`）已清零删除，避免脚本漂移与假入口。
+
 
 **结论：** TaskQueueManager **已被广泛使用**，不是废弃代码！
 
