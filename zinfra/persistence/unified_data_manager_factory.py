@@ -117,16 +117,6 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
             cls._managers[instance_key] = manager
             return manager
 
-    @classmethod
-    def get_instance_static(
-        cls,
-        instance_key: str = "default",
-        force_new: bool = False,
-        **kwargs,
-    ) -> IUnifiedDataManager:
-        """静态方法获取实例（兼容别名）"""
-        return cls.get_instance(instance_key=instance_key, force_new=force_new, **kwargs)
-
     def create_instance(
         self,
         base_path: str | None = None,
