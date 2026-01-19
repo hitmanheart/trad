@@ -2181,3 +2181,18 @@
     - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
   - Rollback:
     - git revert HEAD
+
+## Debt Batch (2026-01-18 Batch-172)
+
+- P3-SCRIPTS-NOISE-REMOVE-1: delete tracked environment snapshot / upgrade plan artifacts (legacy noise)
+  - Delete:
+    - scripts/environment_snapshot.txt
+    - scripts/upgrade_plan.json
+  - Evidence:
+    - no in-repo references (git grep environment_snapshot.txt / upgrade_plan.json -> empty)
+  - Verified:
+    - docker compose exec -T app sh -lc (cd /app && python tools/checks/no_pyc_syntax_gate.py)
+    - docker compose exec -T app sh -lc (cd /app && ruff check --select E,F,B,I,UP .)
+    - docker compose exec -T app sh -lc (cd /app && mypy --strict .)
+  - Rollback:
+    - git revert HEAD
