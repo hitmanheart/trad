@@ -34,67 +34,6 @@ if TYPE_CHECKING:
     from .unified_data_manager import UnifiedDataManager
 
 
-def _normalize_date_arg(value: str | datetime | None) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d")
-    return value
-
-
-class StockDataLoader:
-    """兼容性加载器（测试 patch 点）：统一股票数据加载入口。
-
-    约束：薄封装，仅做委托，禁止引入新业务规则。
-    """
-
-    def __init__(self, data_loader):
-        self._data_loader = data_loader
-
-    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
-        return self._data_loader.load_stock_data(
-            symbol=symbol, start_date=start_date, end_date=end_date
-        )
-
-
-class IndexDataLoader:
-    """兼容性加载器（测试 patch 点）：统一指数数据加载入口。"""
-
-    def __init__(self, data_loader):
-        self._data_loader = data_loader
-
-    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
-        return self._data_loader.load_index_data(
-            symbol=symbol, start_date=start_date, end_date=end_date
-        )
-
-
-class FundDataLoader:
-    """兼容性加载器（测试 patch 点）：向后兼容的资金数据 DataFrame 入口。
-
-    说明：系统内部更推荐通过 `get_fund_data()` 获取分类型字典；该类仅用于
-    支撑 legacy 测试/调用方期望的 “load_data -> DataFrame” 模式。
-    """
-
-    def __init__(self, manager: "UnifiedDataManager"):
-        self._manager = manager
-
-    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
-        fund_data = self._manager.get_fund_data(
-            symbol=symbol, start_date=start_date, end_date=end_date
-        )
-        if not fund_data:
-            return pd.DataFrame()
-
-        for value in fund_data.values():
-            if isinstance(value, pd.DataFrame) and not value.empty:
-                return value
-
-        return pd.DataFrame()
-
-
-
-
 class UnifiedDataManagerCacheMixin:
     if TYPE_CHECKING:
         from share.interfaces.i_cache_manager import ICacheManager
