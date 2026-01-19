@@ -200,10 +200,3 @@ class BacktestTrainingPage(UnifiedBaseManager):
             log_message="停止模型训练",
             state_updates={"training_in_progress": False},
         )
-
-
-# Backward compatibility entry point
-def render_backtest_training() -> None:
-    """Backward compatible entry point for page factory"""
-    page = BacktestTrainingPage()
-    page.render()

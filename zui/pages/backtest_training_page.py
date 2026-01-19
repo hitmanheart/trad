@@ -12,8 +12,7 @@
 # 导入重构后的组件
 from zui.pages.backtest_training.btp_main import (
     BacktestTrainingPage,
-    render_backtest_training,
 )
 
 # 重新导出以保持向后兼容
-__all__ = ["BacktestTrainingPage", "render_backtest_training"]
+__all__ = ["BacktestTrainingPage"]
