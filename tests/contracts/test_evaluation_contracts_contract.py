@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""评估契约兼容性测试"""
+"""评估契约稳定性测试（Contract-First）。
+
+说明：
+- 本测试用于固化 `EvaluationResult` / `PerformanceMetrics` 的稳定字段与访问模式；
+- 迁移期的薄包装/别名应在证据闭环后清零删除，避免长期扩大导入面与维护噪音。
+"""
 
 from datetime import datetime
 
@@ -13,8 +18,8 @@ from share.contracts.evaluation_contracts import (
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 
-class TestEvaluationResultCompatibilityFields:
-    """EvaluationResult兼容性字段测试"""
+class TestEvaluationResultContractFields:
+    """EvaluationResult 字段契约测试"""
 
     def setup_method(self):
         """测试数据准备 - 使用统一工厂"""
@@ -56,8 +61,8 @@ class TestEvaluationResultCompatibilityFields:
             overall_fitness=0.72,
         )
 
-    def test_flat_field_access_compatibility(self):
-        """测试扁平化字段访问兼容性 - 直接通过performance_metrics访问"""
+    def test_flat_field_access_contract(self):
+        """测试扁平化字段访问契约 - 直接通过 performance_metrics 访问"""
         result = self.evaluation_result
 
         # 验证通过performance_metrics直接访问字段
@@ -74,8 +79,8 @@ class TestEvaluationResultCompatibilityFields:
         assert isinstance(result.performance_metrics.win_rate, float)
         assert isinstance(result.overall_fitness, float)
 
-    def test_trader_fitness_compatibility(self):
-        """测试trader_fitness数据访问模式 - 使用统一PerformanceMetrics"""
+    def test_trader_fitness_access_contract(self):
+        """测试 trader_fitness 数据访问模式 - 使用统一 PerformanceMetrics"""
         result = self.evaluation_result
 
         # 业务系统通过performance_metrics访问所需数据
@@ -104,8 +109,8 @@ class TestEvaluationResultCompatibilityFields:
         assert isinstance(trader_fitness, dict)
         assert all(isinstance(v, (int, float)) for v in trader_fitness.values())
 
-    def test_general_performance_compatibility(self):
-        """测试general_performance数据访问模式 - 使用统一PerformanceMetrics"""
+    def test_general_performance_access_contract(self):
+        """测试 general_performance 数据访问模式 - 使用统一 PerformanceMetrics"""
         result = self.evaluation_result
 
         # 业务系统通过performance_metrics访问通用性能数据
@@ -140,8 +145,8 @@ class TestEvaluationResultCompatibilityFields:
         assert isinstance(general_performance, dict)
         assert all(isinstance(v, (int, float)) for v in general_performance.values())
 
-    def test_contextual_performance_compatibility(self):
-        """测试contextual_performance数据访问模式 - 使用统一PerformanceMetrics"""
+    def test_contextual_performance_access_contract(self):
+        """测试 contextual_performance 数据访问模式 - 使用统一 PerformanceMetrics"""
         result = self.evaluation_result
 
         # 业务系统通过performance_metrics访问上下文性能数据
@@ -218,12 +223,11 @@ class TestEvaluationResultCompatibilityFields:
         assert selection_criteria["alpha"] == 0.03
         assert selection_criteria["beta"] == 1.1
 
-    def test_backward_compatibility_with_original_structure(self):
-        """测试与原始结构的向后兼容性 - 验证新结构能提供相同数据"""
+    def test_contract_fields_present(self):
+        """测试契约字段存在性 - 验证关键数据可被稳定访问"""
         result = self.evaluation_result
 
         # 验证新结构能提供原始结构的所有关键数据
-        # 验证向后兼容性 - 原有结构仍可访问
         assert result.performance_metrics.total_return == 0.15
         assert result.performance_metrics.sharpe_ratio == 1.2
         assert result.performance_metrics.max_drawdown == -0.08
