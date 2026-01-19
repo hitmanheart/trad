@@ -1,7 +1,7 @@
 """
-文件路径: tests/zinfra/test_unified_base_manager_config_compat_evidence.py
-文件名: test_unified_base_manager_config_compat_evidence.py
-主要功能/职责: 验证 UnifiedManager 在兼容旧 config_manager.get_config 签名时保持行为不变，并 best-effort 写入证据计数。
+文件路径: tests/zinfra/test_unified_base_manager_config_evidence.py
+文件名: test_unified_base_manager_config_evidence.py
+主要功能/职责: 验证 UnifiedManager 对历史 config_manager.get_config 签名的降级路径保持行为不变，并 best-effort 写入证据计数。
 """
 
 from __future__ import annotations
