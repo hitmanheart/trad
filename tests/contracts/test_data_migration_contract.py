@@ -73,7 +73,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_training_manager_contract(self):
         """测试TrainingManager契约"""
         try:
-            from zservices.training.training_manager import TrainingManager
+            from strategies.training_manager import TrainingManager
 
             # 验证类存在性
             assert TrainingManager is not None
