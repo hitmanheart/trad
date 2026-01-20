@@ -181,20 +181,6 @@ class AppConfig:
             logger.error(f"通过service_bootstrap注册服务失败: {e}")
             raise
 
-    def _register_business_services(self, config: dict) -> None:
-        """注册业务服务（legacy 测试/迁移期入口）。
-
-        说明：
-        - 该方法主要用于兼容旧测试与旧初始化流程中的调用点；
-        - 真实业务服务注册由 `_register_services_via_bootstrap()` 统一完成；
-        - 此处仅负责将 AppConfig 注入到 ServiceLocator，避免测试依赖的契约断裂。
-        """
-        _ = config  # 迁移期保留签名，避免旧调用方/测试传参报错
-        from zinfra.di.service_locator import ServiceLocator
-
-        locator = ServiceLocator.get_instance()
-        locator.set_config(self)
-
     def _ensure_orchestration_layer_initialized(self) -> None:
         """确保编排层已初始化"""
         try:

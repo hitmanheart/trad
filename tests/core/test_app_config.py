@@ -167,27 +167,9 @@ class TestAppConfig(unittest.TestCase):
         # 默认语义：AppConfig 使用全局共享的 DI Container 单例（SSOT）。
         self.assertIs(config1.get_container(), config2.get_container())
 
-    @patch("zinfra.di.service_locator.ServiceLocator")
-    def test_service_locator_integration(self, mock_service_locator):
-        """Test service locator integration"""
-        mock_locator_instance = Mock()
-        mock_service_locator.get_instance.return_value = mock_locator_instance
-
-        config = {"services": {"timeout": 30}}
-
-        try:
-            # Check if AppConfig has _register_business_services method
-            if hasattr(self.app_config, "_register_business_services"):
-                self.app_config._register_business_services(config)
-                # Verify service locator was called
-                mock_service_locator.get_instance.assert_called()
-                mock_locator_instance.set_config.assert_called_with(self.app_config)
-            else:
-                # Skip test if method doesn't exist
-                self.skipTest("_register_business_services method not found in AppConfig")
-        except Exception as e:
-            # Skip when dependencies don't exist
-            self.assertIsInstance(e, (ImportError, AttributeError))
+    def test_service_locator_integration(self):
+        """ServiceLocator no longer receives AppConfig injection via a legacy helper."""
+        self.assertFalse(hasattr(self.app_config, "_register_business_services"))
 
     def test_container_registration_methods(self):
         """Test container registration methods"""
