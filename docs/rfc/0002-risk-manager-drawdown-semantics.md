@@ -38,9 +38,9 @@
   - 业务语义：今天从日初到当前“亏了多少”（权益口径，含浮盈浮亏）
 
 - `daily_drawdown`（对应阈值 `max_daily_drawdown`）
-  - 定义优先级：
-    - 若提供 `day_peak`：`(day_peak - cur) / day_peak`
-    - 否则回退为：`(day0 - cur) / day0`（迁移期兼容）
+  - 定义（强约束）：
+    - 仅当提供 `day_peak` 时：`(day_peak - cur) / day_peak`
+    - 若缺失 `day_peak`：`daily_drawdown` 口径不可用（不得回退为 `(day0 - cur) / day0`），并且 `max_daily_drawdown` 的硬线不启用
   - 业务语义：今天从日内最高点回撤了多少（比 daily_loss 更“敏感”，可用来限制高波动回撤）
 
 ## 4. fail-fast 约束（生产语义优先）
@@ -50,7 +50,7 @@
   - `peak_portfolio_value`
   - `day_start_portfolio_value`
 
-（说明：`intraday_peak_portfolio_value` 缺失不阻断，只影响 daily_drawdown 的口径回退。）
+（说明：`intraday_peak_portfolio_value` 缺失不阻断，但会导致 daily_drawdown 口径不可用；此时应在输出 evidence 中标注来源为 `no_data`，并且不启用 `max_daily_drawdown` 硬线。）
 
 ## 5. 阈值策略建议（不改行为的长期演进方向）
 

@@ -111,3 +111,32 @@ def test_risk_manager_daily_drawdown_uses_intraday_peak_when_available() -> None
     assert out.get("status") == "risk_blocked"
     reasons = list(out.get("reasons") or [])
     assert any(str(r).startswith("daily_drawdown_breached:") for r in reasons)
+
+
+def test_risk_manager_daily_drawdown_does_not_fallback_to_day_start_when_intraday_peak_missing() -> None:
+    """缺失 intraday_peak 时：
+
+    - daily_drawdown 口径不可用，不应回退为 day_start（否则会与 daily_loss 混为一谈）。
+    - max_daily_drawdown 的硬线不应触发。
+    """
+    rm = RiskManager(
+        config={
+            "max_peak_drawdown": 0.9,
+            "max_daily_drawdown": 0.01,  # very strict, but should not apply without intraday_peak
+            "max_daily_loss": 0.9,  # keep permissive to isolate daily_drawdown behavior
+            "max_position_size": 0.3,
+            "max_consecutive_losses": 3,
+        }
+    )
+    out = rm.get_hard_risk_limits(
+        {
+            "peak_portfolio_value": 1000.0,
+            "current_portfolio_value": 500.0,
+            "day_start_portfolio_value": 1000.0,
+            # intentionally missing intraday_peak_portfolio_value
+            "consecutive_losses": 0,
+        }
+    )
+    assert out.get("status") == "ok"
+    assert not any(str(r).startswith("daily_drawdown_breached:") for r in (out.get("reasons") or []))
+    assert (out.get("evidence") or {}).get("daily_drawdown_source") == "no_data"

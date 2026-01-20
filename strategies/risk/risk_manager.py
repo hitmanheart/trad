@@ -498,7 +498,9 @@ class RiskManager:
         输入口径（market_data 最小契约）：
         - current_portfolio_value: 当前权益/组合价值（float）
         - peak_portfolio_value: 近期/全程 peak 权益（float，用于 peak-to-current 回撤）
-        - day_start_portfolio_value: 当日开盘/日切权益（float，用于日内回撤/日亏损）
+        - day_start_portfolio_value: 当日开盘/日切权益（float，用于日内亏损）
+        - intraday_peak_portfolio_value: 日内 peak 权益（float，可选；仅在提供时启用
+          daily_drawdown 口径）
         - consecutive_losses: 连续亏损计数（int，可选）
         """
         try:
@@ -532,7 +534,14 @@ class RiskManager:
             if peak_drawdown >= cfg_peak_dd:
                 status = "risk_blocked"
                 reasons.append(f"peak_drawdown_breached:{peak_drawdown:.6f}>={cfg_peak_dd:.6f}")
-            if daily_drawdown >= cfg_daily_dd:
+
+            # daily_drawdown 的正确口径依赖 intraday_peak；缺失时不应“伪造”，
+            # 更不应触发硬线（否则会把 daily_loss 与 daily_drawdown 混为一谈）。
+            has_intraday_peak = (
+                self._to_float_or_none((market_data or {}).get("intraday_peak_portfolio_value"))
+                is not None
+            )
+            if has_intraday_peak and daily_drawdown >= cfg_daily_dd:
                 status = "risk_blocked"
                 reasons.append(f"daily_drawdown_breached:{daily_drawdown:.6f}>={cfg_daily_dd:.6f}")
             if daily_loss >= cfg_daily_loss:
@@ -548,6 +557,7 @@ class RiskManager:
                 max_daily_drawdown=cfg_daily_dd,
                 max_daily_loss=cfg_daily_loss,
                 max_consecutive_losses=cfg_consec,
+                has_intraday_peak=has_intraday_peak,
             )
 
             effective_limit = float(max(0.0, cfg_max_pos * (1.0 - risk_score)))
@@ -569,6 +579,7 @@ class RiskManager:
                 "evidence": {
                     "peak_drawdown": float(peak_drawdown),
                     "daily_drawdown": float(daily_drawdown),
+                    "daily_drawdown_source": "intraday_peak" if has_intraday_peak else "no_data",
                     "daily_loss": float(daily_loss),
                     "consecutive_losses": int(consecutive_losses),
                     "thresholds": {
@@ -623,10 +634,15 @@ class RiskManager:
         loss_ratio = float((day0 - cur) / day0) if day0 and cur else 0.0
         daily_loss = float(max(0.0, loss_ratio))
 
-        # daily_drawdown: intraday_peak -> current when available; otherwise fallback to
-        # day_start -> current for backward compatibility.
-        ref = day_peak if day_peak is not None else day0
-        daily_dd = float((ref - cur) / ref) if ref and cur else 0.0
+        # daily_drawdown: intraday_peak -> current when available.
+        #
+        # 业务口径（强约束）：daily_drawdown 与 daily_loss 不是一个概念。
+        # 缺失 intraday_peak 时，不应使用 day_start 伪造 daily_drawdown（否则会
+        # 与 daily_loss 混为一谈并被重复计入风险评分）。
+        if day_peak is None:
+            daily_dd = 0.0
+        else:
+            daily_dd = float((day_peak - cur) / day_peak) if day_peak and cur else 0.0
 
         return float(max(0.0, peak_dd)), float(max(0.0, daily_dd)), float(max(0.0, daily_loss)), []
 
@@ -641,19 +657,28 @@ class RiskManager:
         max_daily_drawdown: float,
         max_daily_loss: float,
         max_consecutive_losses: int,
+        has_intraday_peak: bool,
     ) -> float:
         """计算风险评分（0~1）。"""
         try:
             # Keep it simple + deterministic: combine the most relevant ratios.
             dd_peak_score = min(1.0, peak_drawdown / max(1e-9, float(max_peak_drawdown)))
-            dd_daily_score = min(1.0, daily_drawdown / max(1e-9, float(max_daily_drawdown)))
+            # daily_drawdown 只有在提供 intraday_peak 口径时才可用。
+            dd_daily_score = (
+                min(1.0, daily_drawdown / max(1e-9, float(max_daily_drawdown)))
+                if has_intraday_peak
+                else 0.0
+            )
             loss_score = min(1.0, daily_loss / max(1e-9, float(max_daily_loss)))
             consec_score = min(
                 1.0, float(consecutive_losses) / max(1, int(max_consecutive_losses))
             )
 
             # Weighting: prioritize drawdowns, then daily loss, then streak.
-            score = 0.45 * max(dd_peak_score, dd_daily_score) + 0.35 * loss_score + 0.20 * consec_score
+            # 注意：缺失 intraday_peak 时，不应把 daily_drawdown 当作“0”参与 max() 竞争。
+            # 否则会在未来引入“看起来正常但其实没数据”的误导（尤其是当 dd_peak 也接近 0 时）。
+            drawdown_component = max(dd_peak_score, dd_daily_score) if has_intraday_peak else dd_peak_score
+            score = 0.45 * drawdown_component + 0.35 * loss_score + 0.20 * consec_score
             return float(max(0.0, min(1.0, score)))
         except Exception:
             return 1.0

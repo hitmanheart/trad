@@ -170,7 +170,7 @@ class RiskManagementConfig:
 
     # 说明（长期口径，避免“名不副实”与隐含默认值漂移）：
     # - max_peak_drawdown: peak-to-current 最大回撤阈值（跨窗口/跨 episode 口径）
-    # - max_daily_drawdown: 日内最大回撤阈值（需要 day_start_portfolio_value）
+    # - max_daily_drawdown: 日内最大回撤阈值（需要 intraday_peak_portfolio_value；缺失时不启用该硬线）
     # - max_daily_loss: 日内亏损阈值（权益口径，含浮盈浮亏）
     # - max_position_size: 单票最大目标仓位权重（0~1）
     max_peak_drawdown: float = 0.1
