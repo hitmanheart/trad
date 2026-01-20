@@ -113,19 +113,13 @@ class ZServicesRegistration:
 
         def create_market_env_judge():
             try:
-                from zservices.market_env.market_env_factory import create_market_env_judge
+                from zservices.market_env.market_env_judge_service import (
+                    MarketEnvJudgeService,
+                    ServiceConfig,
+                )
 
-                config_manager = None
-                try:
-                    candidate = self.container.resolve("IConfigManager")
-                    if hasattr(candidate, "get_config"):
-                        config_manager = candidate
-                except Exception:
-                    config_manager = None
-
-                if config_manager is None:
-                    return create_market_env_judge()
-                return create_market_env_judge(config_manager=config_manager)
+                # Canonical: service class (no extra factory/shim surface).
+                return MarketEnvJudgeService(config=ServiceConfig())
             except Exception:
                 return None
 
