@@ -80,7 +80,6 @@ data_cache/
 runtime_data/
 evaluation_results/
 .reports/
-.qoder/
 
 # Local caches
 .syntax_check_cache.json
