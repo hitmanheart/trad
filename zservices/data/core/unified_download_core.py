@@ -252,6 +252,25 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             df = self.tushare_handler.download(data_type=data_type)
             if df is None or getattr(df, "empty", True):
+                # Keep a stable on-disk contract: even when the provider returns
+                # an empty DataFrame, we still create the target file so that
+                # downstream "is data present?" checks don't silently diverge
+                # from the recorded status (fail-fast for real write errors).
+                try:
+                    full_path.parent.mkdir(parents=True, exist_ok=True)
+                    if df is not None:
+                        df.to_csv(full_path, index=False, encoding="utf-8")
+                    else:
+                        full_path.write_text("", encoding="utf-8")
+                except Exception as e:
+                    return DownloadResult(
+                        status=DownloadStatus.FAILED,
+                        data_type=data_type.value,
+                        total_symbols=1,
+                        completed_symbols=0,
+                        duration_seconds=(datetime.now() - start_time).total_seconds(),
+                        error_message=f"failed to write empty snapshot file: {e}",
+                    )
                 return DownloadResult(
                     status=DownloadStatus.COMPLETED,
                     data_type=data_type.value,
@@ -335,6 +354,24 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             df_raw = self.tushare_handler.download(data_type=data_type, trade_date=trade_date_yyyymmdd)
             if df_raw is None or getattr(df_raw, "empty", True):
+                # Keep a stable on-disk contract: a completed download attempt
+                # must leave an observable file fact (even if it is empty).
+                # This avoids "success recorded but file missing" drift.
+                try:
+                    full_path.parent.mkdir(parents=True, exist_ok=True)
+                    if df_raw is not None:
+                        df_raw.to_csv(full_path, index=False, encoding="utf-8")
+                    else:
+                        full_path.write_text("", encoding="utf-8")
+                except Exception as e:
+                    return DownloadResult(
+                        status=DownloadStatus.FAILED,
+                        data_type=data_type.value,
+                        total_symbols=1,
+                        completed_symbols=0,
+                        duration_seconds=(datetime.now() - start_time).total_seconds(),
+                        error_message=f"failed to write empty snapshot file: {e}",
+                    )
                 return DownloadResult(
                     status=DownloadStatus.COMPLETED,
                     data_type=data_type.value,

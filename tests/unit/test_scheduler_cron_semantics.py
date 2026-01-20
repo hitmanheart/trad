@@ -1,0 +1,68 @@
+'''
+File: tests/unit/test_scheduler_cron_semantics.py
+Purpose: Regression test for APScheduler CronTrigger day_of_week semantics.
+
+Background:
+- APScheduler's CronTrigger interprets numeric day_of_week differently from classic crontab.
+- Using numeric ranges like 1-5 can cause Monday/weekend misfires and real missing trading-day data.
+- To avoid ambiguity, the project standard is to use named days (mon-fri/sat/sun).
+'''
+
+from __future__ import annotations
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from apscheduler.triggers.cron import CronTrigger
+
+
+def _next_fire_time(expr: str, base: datetime) -> datetime:
+    tz = ZoneInfo('Asia/Shanghai')
+    trigger = CronTrigger.from_crontab(expr, timezone=tz)
+    nxt = trigger.get_next_fire_time(None, base)
+    assert nxt is not None
+    return nxt
+
+
+def test_default_schedule_config_day_of_week_semantics() -> None:
+    from zservices.jobs.data_update_scheduler.defaults import DEFAULT_SCHEDULE_CONFIG
+
+    tz = ZoneInfo('Asia/Shanghai')
+
+    # Monday: daily_workflow should run on the same day.
+    base_mon = datetime(2026, 1, 19, 16, 0, 0, tzinfo=tz)
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['daily_workflow'], base_mon) == datetime(
+        2026, 1, 19, 17, 30, 0, tzinfo=tz
+    )
+
+    # Saturday: daily_workflow should NOT run on weekend; next is Monday.
+    base_sat = datetime(2026, 1, 17, 16, 0, 0, tzinfo=tz)
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['daily_workflow'], base_sat) == datetime(
+        2026, 1, 19, 17, 30, 0, tzinfo=tz
+    )
+
+    base_fri = datetime(2026, 1, 16, 16, 0, 0, tzinfo=tz)
+
+    # Weekly jobs should be pinned to sat/sun explicitly.
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['weekly_redownload'], base_fri) == datetime(
+        2026, 1, 17, 3, 0, 0, tzinfo=tz
+    )
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['stock_basic_refresh'], base_fri) == datetime(
+        2026, 1, 17, 10, 0, 0, tzinfo=tz
+    )
+
+    assert _next_fire_time(
+        DEFAULT_SCHEDULE_CONFIG['weekly_trading_calendar_update'], base_fri
+    ) == datetime(2026, 1, 18, 3, 50, 0, tzinfo=tz)
+
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['market_env_training'], base_fri) == datetime(
+        2026, 1, 18, 3, 40, 0, tzinfo=tz
+    )
+
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['trading_plan_offline_eval'], base_fri) == datetime(
+        2026, 1, 18, 4, 10, 0, tzinfo=tz
+    )
+
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['trade_gate_offline_compare'], base_fri) == datetime(
+        2026, 1, 17, 4, 30, 0, tzinfo=tz
+    )
