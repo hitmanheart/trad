@@ -4,7 +4,7 @@
 功能：生成架构报告（import-linter 汇总 + 可选复杂度/大文件统计）。
 
 变更说明：
-- 默认输出目录调整为 `reports/governance/`（避免再生成旧的 `reports/architecture/`）。
+- 默认输出目录调整为 `temp/reports/governance/`（临时产物集中到 temp/，避免在根目录生成杂散目录）。
 - 新增 `--no-write`：不落盘，仅输出 JSON（stdout），
   日志输出到 stderr，便于被治理运行器汇总到单文件。
 """
@@ -29,12 +29,14 @@ class ArchitectureReporter:
 
     def __init__(self, project_root: str = ".", *, output_dir: str | None = None):
         self.project_root = Path(project_root)
+        if not self.project_root.exists() or not self.project_root.is_dir():
+            # Fail-fast: never create new directories for invalid project_root (e.g. "--help").
+            raise ValueError(f"invalid project_root: {project_root!r} (must be an existing directory)")
         self.reports_dir = (
             Path(output_dir)
             if output_dir is not None
-            else (self.project_root / "reports" / "governance")
+            else (self.project_root / "temp" / "reports" / "governance")
         )
-        self.reports_dir.mkdir(parents=True, exist_ok=True)
 
     def generate_report(self, *, quick: bool = False) -> dict[str, Any]:
         report: dict[str, Any] = {
@@ -54,6 +56,7 @@ class ArchitectureReporter:
         return report
 
     def write_report(self, report: dict[str, Any]) -> Path:
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
         report_file = (
             self.reports_dir
             / f"architecture_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
@@ -323,7 +326,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         default=None,
-        help="报告输出目录（默认：<project_root>/reports/governance）",
+        help="报告输出目录（默认：<project_root>/temp/reports/governance）",
     )
     parser.add_argument("--fail-threshold", type=int, default=70, help="失败阈值")
     parser.add_argument(

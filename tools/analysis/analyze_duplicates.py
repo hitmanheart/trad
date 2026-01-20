@@ -23,8 +23,15 @@ logger = logging.getLogger(__name__)
 
 
 def _find_latest_report(repo_root: Path) -> Path | None:
-    root = repo_root / "reports" / "complexity"
-    candidates = sorted(root.glob("complexity_report_*.json"))
+    # Prefer the current default output location (temp/), but keep legacy fallbacks.
+    roots = [
+        repo_root / "temp" / "reports" / "governance",
+        repo_root / "reports" / "governance",
+        repo_root / "reports" / "complexity",  # legacy
+    ]
+    candidates: list[Path] = []
+    for root in roots:
+        candidates.extend(sorted(root.glob("complexity_report_*.json")))
     if not candidates:
         return None
     return max(candidates, key=lambda p: (p.stat().st_mtime, str(p)))
@@ -50,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         "--report",
         type=str,
         default="",
-        help="复杂度报告路径；为空则自动选择 reports/complexity 下最新的 complexity_report_*.json",
+        help="复杂度报告路径；为空则自动选择 temp/reports/governance（其次 reports/governance / reports/complexity）下最新的 complexity_report_*.json",
     )
     parser.add_argument("--top", type=int, default=10, help="输出 top-N 重复模式组")
     parser.add_argument("--examples", type=int, default=5, help="每组输出示例位置数量")

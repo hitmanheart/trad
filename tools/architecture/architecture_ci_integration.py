@@ -156,16 +156,25 @@ class ArchitectureCIIntegration:
 
             # Try to load complexity report
             complexity_data = None
-            complexity_dir = self.reports_dir / "complexity"
-            if complexity_dir.exists():
+            # Prefer current default output (temp/), keep legacy fallbacks.
+            candidate_dirs = [
+                self.project_root / "temp" / "reports" / "governance",
+                self.project_root / "reports" / "governance",
+                self.reports_dir / "complexity",  # legacy
+            ]
+            for complexity_dir in candidate_dirs:
+                if not complexity_dir.exists():
+                    continue
                 reports = list(complexity_dir.glob("complexity_report_*.json"))
-                if reports:
-                    latest_report = max(reports, key=lambda x: x.stat().st_mtime)
-                    try:
-                        with open(latest_report, encoding="utf-8") as f:
-                            complexity_data = json.load(f)
-                    except Exception:
-                        pass
+                if not reports:
+                    continue
+                latest_report = max(reports, key=lambda x: x.stat().st_mtime)
+                try:
+                    with open(latest_report, encoding="utf-8") as f:
+                        complexity_data = json.load(f)
+                except Exception:
+                    complexity_data = None
+                break
 
             check_result = {
                 "exit_code": result.returncode,

@@ -5,7 +5,7 @@
 
 设计要点：
 - 支持 `--no-write`：不落盘，只输出 JSON 到 stdout（用于被治理运行器汇总）。
-- 默认输出目录：<project_root>/reports/governance（避免再生成旧的 reports/complexity 目录）。
+- 默认输出目录：<project_root>/temp/reports/governance（临时产物集中到 temp/，避免在根目录生成杂散目录）。
 - 性能：仅遍历一次 Python 文件列表，并对明显非源码目录做剪枝。
 """
 
@@ -54,12 +54,14 @@ _SKIP_DIR_NAMES = {
 class ComplexityAnalyzer:
     def __init__(self, project_root: str = ".", *, output_dir: str | None = None):
         self.project_root = Path(project_root)
+        if not self.project_root.exists() or not self.project_root.is_dir():
+            # Fail-fast: never create new directories for invalid project_root (e.g. "--help").
+            raise ValueError(f"invalid project_root: {project_root!r} (must be an existing directory)")
         self.report_dir = (
             Path(output_dir)
             if output_dir is not None
-            else (self.project_root / "reports" / "governance")
+            else (self.project_root / "temp" / "reports" / "governance")
         )
-        self.report_dir.mkdir(parents=True, exist_ok=True)
 
     def _iter_python_files(self) -> list[Path]:
         files: list[Path] = []
@@ -94,6 +96,7 @@ class ComplexityAnalyzer:
     def write_report(self, report: dict[str, Any]) -> Path:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         report_file = self.report_dir / f"complexity_report_{timestamp}.json"
+        self.report_dir.mkdir(parents=True, exist_ok=True)
         report_file.write_text(
             json.dumps(report, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -380,13 +383,13 @@ class ComplexityAnalyzer:
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="复杂度/重复度分析（默认输出到 reports/governance；支持 --no-write）",
+        description="复杂度/重复度分析（默认输出到 temp/reports/governance；支持 --no-write）",
     )
     parser.add_argument("project_root", nargs="?", default=".", help="项目根目录（默认：.）")
     parser.add_argument(
         "--output-dir",
         default=None,
-        help="报告输出目录（默认：<project_root>/reports/governance）",
+        help="报告输出目录（默认：<project_root>/temp/reports/governance）",
     )
     parser.add_argument(
         "--no-write",
