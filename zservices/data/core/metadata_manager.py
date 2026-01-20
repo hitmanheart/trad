@@ -322,7 +322,10 @@ class MetadataManager:
             DataType.STOCK_FUNDAMENTAL,
         ]
         date_based = [DataType.FUND_DATA, DataType.DRAGON_TIGER_LIST]
-        global_versioned = [DataType.STOCK_BASIC]
+        # SSOT (historical): macro is stored as date-versioned snapshots under
+        # trad_data/unified/raw/macro/{YYYYMMDD}_macro.csv and tracked via
+        # metadata version_index, i.e. global_versioned semantics.
+        global_versioned = [DataType.STOCK_BASIC, DataType.MACRO]
         event_based = [
             DataType.INSTITUTIONAL_FLOW,
             DataType.SHARE_CAPITAL,

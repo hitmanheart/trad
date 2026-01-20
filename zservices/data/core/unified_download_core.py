@@ -251,38 +251,25 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 )
 
             df = self.tushare_handler.download(data_type=data_type)
+            # Fail-fast (business semantics): for global_versioned data, an empty
+            # provider result is NOT a successful download. This prevents "success
+            # recorded but file is 0 bytes / unreadable" false capabilities.
             if df is None or getattr(df, "empty", True):
-                # Keep a stable on-disk contract: even when the provider returns
-                # an empty DataFrame, we still create the target file so that
-                # downstream "is data present?" checks don't silently diverge
-                # from the recorded status (fail-fast for real write errors).
+                # Best-effort cleanup: remove 0-byte artifacts from previous runs.
                 try:
-                    full_path.parent.mkdir(parents=True, exist_ok=True)
-                    if df is not None:
-                        df.to_csv(full_path, index=False, encoding="utf-8")
-                    else:
-                        full_path.write_text("", encoding="utf-8")
-                except Exception as e:
-                    return DownloadResult(
-                        status=DownloadStatus.FAILED,
-                        data_type=data_type.value,
-                        total_symbols=1,
-                        completed_symbols=0,
-                        duration_seconds=(datetime.now() - start_time).total_seconds(),
-                        error_message=f"failed to write empty snapshot file: {e}",
-                    )
+                    if full_path.exists() and full_path.stat().st_size == 0:
+                        full_path.unlink()
+                except Exception:
+                    pass
                 return DownloadResult(
-                    status=DownloadStatus.COMPLETED,
+                    status=DownloadStatus.FAILED,
                     data_type=data_type.value,
                     total_symbols=1,
-                    completed_symbols=1,
+                    completed_symbols=0,
                     duration_seconds=(datetime.now() - start_time).total_seconds(),
-                    metadata={
-                        "relative_path": rel_path,
-                        "file_path": str(full_path),
-                        "record_count": 0,
-                        "empty": True,
-                    },
+                    error_message=(
+                        f"empty provider result for global_versioned: {data_type.value}"
+                    ),
                 )
 
             full_path.parent.mkdir(parents=True, exist_ok=True)
@@ -352,38 +339,30 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     },
                 )
 
-            df_raw = self.tushare_handler.download(data_type=data_type, trade_date=trade_date_yyyymmdd)
+            df_raw = self.tushare_handler.download(
+                data_type=data_type, trade_date=trade_date_yyyymmdd
+            )
+            # Fail-fast (business semantics): for trade-date snapshots that are
+            # expected on every trading day (e.g. stock_fundamental), an empty
+            # provider result should be a FAILED download (not a "completed"
+            # empty file). This avoids downstream parse errors like
+            # "No columns to parse from file" and prevents fake success.
             if df_raw is None or getattr(df_raw, "empty", True):
-                # Keep a stable on-disk contract: a completed download attempt
-                # must leave an observable file fact (even if it is empty).
-                # This avoids "success recorded but file missing" drift.
                 try:
-                    full_path.parent.mkdir(parents=True, exist_ok=True)
-                    if df_raw is not None:
-                        df_raw.to_csv(full_path, index=False, encoding="utf-8")
-                    else:
-                        full_path.write_text("", encoding="utf-8")
-                except Exception as e:
-                    return DownloadResult(
-                        status=DownloadStatus.FAILED,
-                        data_type=data_type.value,
-                        total_symbols=1,
-                        completed_symbols=0,
-                        duration_seconds=(datetime.now() - start_time).total_seconds(),
-                        error_message=f"failed to write empty snapshot file: {e}",
-                    )
+                    if full_path.exists() and full_path.stat().st_size == 0:
+                        full_path.unlink()
+                except Exception:
+                    pass
                 return DownloadResult(
-                    status=DownloadStatus.COMPLETED,
+                    status=DownloadStatus.FAILED,
                     data_type=data_type.value,
                     total_symbols=1,
-                    completed_symbols=1,
+                    completed_symbols=0,
                     duration_seconds=(datetime.now() - start_time).total_seconds(),
-                    metadata={
-                        "relative_path": rel_path,
-                        "file_path": str(full_path),
-                        "record_count": 0,
-                        "empty": True,
-                    },
+                    error_message=(
+                        "empty provider result for trade_date snapshot: "
+                        f"{data_type.value}/{trade_date_yyyymmdd}"
+                    ),
                 )
 
             df = self._normalize_snapshot_df(
@@ -391,6 +370,25 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 df=df_raw,
                 trade_date_yyyymmdd=trade_date_yyyymmdd,
             )
+            if df is None or getattr(df, "empty", True) or len(getattr(df, "columns", [])) == 0:
+                # Normalization yielding no columns/rows is treated as a hard
+                # failure for snapshot SSOT types.
+                try:
+                    if full_path.exists() and full_path.stat().st_size == 0:
+                        full_path.unlink()
+                except Exception:
+                    pass
+                return DownloadResult(
+                    status=DownloadStatus.FAILED,
+                    data_type=data_type.value,
+                    total_symbols=1,
+                    completed_symbols=0,
+                    duration_seconds=(datetime.now() - start_time).total_seconds(),
+                    error_message=(
+                        "normalized snapshot is empty/invalid: "
+                        f"{data_type.value}/{trade_date_yyyymmdd}"
+                    ),
+                )
             full_path.parent.mkdir(parents=True, exist_ok=True)
             df.to_csv(full_path, index=False, encoding="utf-8")
 
@@ -564,6 +562,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
         snapshot_path = self.data_root / snapshot_rel_path
         if not snapshot_path.exists():
             raise FileNotFoundError(f"snapshot file not found: {snapshot_path}")
+        if snapshot_path.stat().st_size == 0:
+            raise ValueError(f"snapshot file is empty (0 bytes): {snapshot_path}")
 
         df = pd.read_csv(snapshot_path)
         if df.empty:
@@ -664,11 +664,17 @@ class UnifiedDataDownloadCore(UnifiedManager):
             batch = trade_dates[i : i + batch_size]
             dfs: list[pd.DataFrame] = []
             batch_date_values: set[str] = set()
+            missing_snapshots: list[str] = []
+            empty_snapshots: list[str] = []
 
             for td in batch:
                 snapshot_rel_path = spec["snapshot_rel_path"](td)
                 snapshot_path = self.data_root / snapshot_rel_path
                 if not snapshot_path.exists():
+                    missing_snapshots.append(str(snapshot_path))
+                    continue
+                if snapshot_path.stat().st_size == 0:
+                    empty_snapshots.append(str(snapshot_path))
                     continue
 
                 df = pd.read_csv(snapshot_path)
@@ -686,6 +692,18 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     batch_date_values.add(str(date_value_fn(td)))
                 except Exception:
                     pass
+
+            # Fail-fast: missing/empty snapshot files indicate a broken SSOT chain
+            # (either download failure or bad artifacts). Do not silently skip,
+            # otherwise the derived symbol store becomes a fake success.
+            if missing_snapshots or empty_snapshots:
+                sample_missing = missing_snapshots[:5]
+                sample_empty = empty_snapshots[:5]
+                raise RuntimeError(
+                    "convert_date_snapshots_to_symbol_store: snapshot integrity check failed: "
+                    f"missing={len(missing_snapshots)} empty={len(empty_snapshots)} "
+                    f"missing_sample={sample_missing} empty_sample={sample_empty}"
+                )
 
             if not dfs:
                 continue
@@ -776,7 +794,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
         if data_type == DataType.STOCK_BASIC:
             return f"stock/basic/stock_basic_{version}.csv"
         if data_type == DataType.MACRO:
-            return f"macro/macro_{version}.csv"
+            # Historical SSOT: macro snapshots are stored as
+            # trad_data/unified/raw/macro/{YYYYMMDD}_macro.csv
+            return f"macro/{version}_macro.csv"
         return f"{data_type.value}/{data_type.value}_{version}.csv"
 
     @staticmethod

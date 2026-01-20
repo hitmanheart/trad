@@ -6,8 +6,6 @@
 """
 
 import logging
-from datetime import datetime
-from typing import Optional
 
 import pandas as pd
 
@@ -30,7 +28,7 @@ class TushareDownloadHandler:
 
     def __init__(self):
         """初始化Tushare下载处理器"""
-        self.tushare_loader: Optional[TushareLoader] = None
+        self.tushare_loader: TushareLoader | None = None
         self._init_tushare_loader()
 
     def _init_tushare_loader(self):
@@ -54,11 +52,11 @@ class TushareDownloadHandler:
     def download(
         self,
         data_type: DataType,
-        symbol: Optional[str] = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-        trade_date: Optional[str] = None,
-    ) -> Optional[pd.DataFrame]:
+        symbol: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        trade_date: str | None = None,
+    ) -> pd.DataFrame | None:
         """统一下载接口
 
         Args:
@@ -109,17 +107,19 @@ class TushareDownloadHandler:
                 return self._download_stock_basic()
             elif data_type == DataType.SHARE_CAPITAL:
                 return self._download_share_capital(symbol, start_date, end_date)
+            elif data_type == DataType.MACRO:
+                return self._download_macro()
             else:
-                logger.warning(f"Unknown data type: {data_type}")
-                return None
+                raise ValueError(f"Unknown data type: {data_type}")
 
         except Exception as e:
             # ===== 临时调试日志 START =====
             logger.error(
-                f"❌ [DOWNLOAD] 下载失败: {data_type.value}/{symbol or trade_date}: {e}"
+                f"❌ [DOWNLOAD] 下载失败: {data_type.value}/{symbol or trade_date}: {e}",
+                exc_info=True,
             )
             # ===== 临时调试日志 END =====
-            return None
+            raise
 
         finally:
             # ===== 临时调试日志 START =====
@@ -133,7 +133,7 @@ class TushareDownloadHandler:
         *,
         data_type: DataType,
         trade_date: str,
-    ) -> Optional[pd.DataFrame]:
+    ) -> pd.DataFrame | None:
         """按 trade_date 批量下载（全市场/全量接口）。"""
         loader = self.tushare_loader
         if loader is None:
@@ -178,18 +178,22 @@ class TushareDownloadHandler:
             else:
                 return None
 
-            if isinstance(df, pd.DataFrame) and not df.empty:
+            # Keep the raw provider contract: return a DataFrame even if it is empty,
+            # so the caller can decide fail-fast vs allow-empty semantics.
+            if isinstance(df, pd.DataFrame):
                 return df
-            return None
+            return pd.DataFrame()
         except Exception as e:
-            logger.warning(f"download_by_trade_date failed: {data_type.value}/{trade_date}: {e}")
-            return None
+            # Fail-fast: bubble up for explicit status tracking upstream.
+            raise RuntimeError(
+                f"download_by_trade_date failed: {data_type.value}/{trade_date}: {e}"
+            ) from e
 
     # ========== 具体下载方法 ==========
 
     def _download_stock_daily(
-        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
-    ) -> Optional[pd.DataFrame]:
+        self, symbol: str | None, start_date: str | None, end_date: str | None
+    ) -> pd.DataFrame | None:
         """下载股票日线数据"""
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
@@ -197,15 +201,15 @@ class TushareDownloadHandler:
         return loader.load_stock_daily(symbol=symbol, start_date=start_date, end_date=end_date)
 
     def _download_index_daily(
-        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
-    ) -> Optional[pd.DataFrame]:
+        self, symbol: str | None, start_date: str | None, end_date: str | None
+    ) -> pd.DataFrame | None:
         """下载指数日线数据"""
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
             return None
         return loader.load_index_daily(symbol=symbol, start_date=start_date, end_date=end_date)
 
-    def _download_fund_flow(self, trade_date: Optional[str]) -> Optional[pd.DataFrame]:
+    def _download_fund_flow(self, trade_date: str | None) -> pd.DataFrame | None:
         """下载资金流数据"""
         loader = self.tushare_loader
         if loader is None or not trade_date:
@@ -218,8 +222,8 @@ class TushareDownloadHandler:
             return None
 
     def _download_stock_technical(
-        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
-    ) -> Optional[pd.DataFrame]:
+        self, symbol: str | None, start_date: str | None, end_date: str | None
+    ) -> pd.DataFrame | None:
         """下载技术指标数据"""
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
@@ -231,7 +235,7 @@ class TushareDownloadHandler:
             logger.warning(f"Download stock technical failed for {symbol}: {e}")
             return None
 
-    def _download_dragon_tiger(self, trade_date: Optional[str]) -> Optional[pd.DataFrame]:
+    def _download_dragon_tiger(self, trade_date: str | None) -> pd.DataFrame | None:
         """下载龙虎榜数据"""
         loader = self.tushare_loader
         if loader is None or not trade_date:
@@ -244,8 +248,8 @@ class TushareDownloadHandler:
             return None
 
     def _download_institutional_flow(
-        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
-    ) -> Optional[pd.DataFrame]:
+        self, symbol: str | None, start_date: str | None, end_date: str | None
+    ) -> pd.DataFrame | None:
         """下载机构资金流数据（大股东增减持）"""
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
@@ -258,8 +262,8 @@ class TushareDownloadHandler:
             return None
 
     def _download_stock_fundamental(
-        self, symbol: Optional[str], start_date: Optional[str], end_date: Optional[str]
-    ) -> Optional[pd.DataFrame]:
+        self, symbol: str | None, start_date: str | None, end_date: str | None
+    ) -> pd.DataFrame | None:
         """下载基本面指标数据"""
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
@@ -271,19 +275,86 @@ class TushareDownloadHandler:
             logger.warning(f"Download stock fundamental failed for {symbol}: {e}")
             return None
 
-    def _download_stock_basic(self) -> Optional[pd.DataFrame]:
+    def _download_stock_basic(self) -> pd.DataFrame | None:
         """下载股票基本信息"""
         loader = self.tushare_loader
         if loader is None:
             return None
         return loader.load_stock_basic()
 
+    @staticmethod
+    def _download_macro() -> pd.DataFrame:
+        """下载宏观数据（当前：CPI 最新月快照）并归一到历史 SSOT 列结构。
+
+        说明：
+        - 本项目的 macro SSOT 事实文件是按“运行日版本”落盘：
+          trad_data/unified/raw/macro/{YYYYMMDD}_macro.csv
+        - 单文件内容为“最新月”的 1 行快照（降低体积，便于每日闭环引用）。
+        """
+        import re
+
+        import akshare as ak
+
+        df = ak.macro_china_cpi()
+        if df is None or df.empty:
+            return pd.DataFrame()
+
+        # Akshare 部分列名可能带前后空格，先清理。
+        df = df.rename(columns=lambda c: c.strip() if isinstance(c, str) else c).copy()
+
+        if "月份" not in df.columns:
+            raise ValueError("macro_china_cpi returned unexpected schema: missing column '月份'")
+
+        def to_yyyymm(v: object) -> str | None:
+            if not isinstance(v, str):
+                return None
+            m = re.match(r"^(\d{4})年(\d{1,2})月", v.strip())
+            if not m:
+                return None
+            year = int(m.group(1))
+            month = int(m.group(2))
+            return f"{year}{month:02d}"
+
+        df["_yyyymm"] = df["月份"].map(to_yyyymm)
+        df = df[df["_yyyymm"].notna()].copy()
+        if df.empty:
+            return pd.DataFrame()
+
+        # 最新月：排序后取最后一行（更稳健，不依赖上游排序）。
+        df = df.sort_values(by=["_yyyymm"], ascending=True, kind="mergesort")
+        latest = df.iloc[-1]
+
+        out = pd.DataFrame(
+            [
+                {
+                    "month": latest["_yyyymm"],
+                    "nt_val": latest.get("全国-当月"),
+                    "nt_yoy": latest.get("全国-同比增长"),
+                    "nt_mom": latest.get("全国-环比增长"),
+                    "nt_accu": latest.get("全国-累计"),
+                    "town_val": latest.get("城市-当月"),
+                    "town_yoy": latest.get("城市-同比增长"),
+                    "town_mom": latest.get("城市-环比增长"),
+                    "town_accu": latest.get("城市-累计"),
+                    "cnt_val": latest.get("农村-当月"),
+                    "cnt_yoy": latest.get("农村-同比增长"),
+                    "cnt_mom": latest.get("农村-环比增长"),
+                    "cnt_accu": latest.get("农村-累计"),
+                }
+            ]
+        )
+        for c in out.columns:
+            if c == "month":
+                continue
+            out[c] = pd.to_numeric(out[c], errors="coerce")
+        return out
+
     def _download_share_capital(
         self,
-        symbol: Optional[str],
-        start_date: Optional[str],
-        end_date: Optional[str],
-    ) -> Optional[pd.DataFrame]:
+        symbol: str | None,
+        start_date: str | None,
+        end_date: str | None,
+    ) -> pd.DataFrame | None:
         """下载股本/估值/市值数据（daily_basic）。
 
         注意：
