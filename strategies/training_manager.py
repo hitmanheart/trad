@@ -36,7 +36,7 @@ from strategies.ai_traders.unified_training_coordinator import (
 from strategies.risk.risk_manager import RiskManager
 from strategies.training_orchestrator import TrainingOrchestrator
 from trad_data.stock_pool_manager import StockPoolManager
-from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from zinfra.config.data_source_helper import DataSourceHelper
 from zinfra.logging.log_config import get_logger
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory

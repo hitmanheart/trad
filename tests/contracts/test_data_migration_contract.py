@@ -90,7 +90,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_trader_opportunistic_contract(self):
         """测试OpportunisticTrader契约"""
         try:
-            from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+            from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             # 验证类存在性
             assert OpportunisticTrader is not None
@@ -114,7 +114,7 @@ class TestDataMigrationContract(BaseTestCase):
             mock_get_manager.return_value = mock_manager
 
             try:
-                from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+                from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
                 config = {"trader_id": "test", "version": "1.0"}
                 trader = OpportunisticTrader(config=config)
@@ -145,7 +145,7 @@ class TestDataMigrationContract(BaseTestCase):
                 mock_get_factory.return_value = mock_factory
 
                 try:
-                    from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+                    from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
                     config = {"trader_id": "test", "version": "1.0"}
                     trader = OpportunisticTrader(config=config)
@@ -187,7 +187,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_configuration_injection_contract(self):
         """测试配置注入契约"""
         try:
-            from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+            from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             # 测试配置注入
             config = {
@@ -210,7 +210,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_error_handling_contract(self):
         """测试错误处理契约"""
         try:
-            from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+            from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             # 测试错误处理
             trader = OpportunisticTrader(config=None)
@@ -225,7 +225,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_metadata_persistence_contract(self):
         """测试元数据持久性契约"""
         try:
-            from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+            from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
@@ -241,7 +241,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_service_dependency_injection_contract(self):
         """测试服务依赖注入契约"""
         try:
-            from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+            from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
@@ -257,7 +257,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_backward_compatibility_interface(self):
         """测试向后兼容性接口"""
         try:
-            from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+            from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
@@ -277,7 +277,7 @@ class TestDataMigrationContract(BaseTestCase):
     def test_performance_monitoring_interface(self):
         """测试性能监控接口"""
         try:
-            from zcore.strategies.ai_traders.trader_opportunistic import OpportunisticTrader
+            from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
