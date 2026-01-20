@@ -30,7 +30,7 @@ def _make_price_frame(*, start: float, returns: list[float]) -> object:
 
 
 def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
-    from zcore.domain.market_env_judge import MarketEnvJudge
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
     bull_df = _make_price_frame(
         start=100.0,
@@ -52,7 +52,7 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
             return None
 
     page = TradingPlanPage()
-    page._market_env_judge = MarketEnvJudge()
+    page._market_env_judge = MarketEnvJudgeService()
 
     with patch("zinfra.persistence.unified_data_manager.get_unified_data_manager", return_value=_StubUDM()):
         envs = page._get_market_environment_multi()
@@ -61,8 +61,26 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
 
     e1 = envs[0][1]
     e2 = envs[1][1]
-    assert e1.get("environment") in {"牛市", "熊市", "震荡市", "高波动", "低波动"}
-    assert e2.get("environment") in {"牛市", "熊市", "震荡市", "高波动", "低波动"}
+    assert e1.get("environment") in {
+        "牛市",
+        "熊市",
+        "上升趋势",
+        "下降趋势",
+        "震荡市",
+        "高波动",
+        "低波动",
+        "中性",
+    }
+    assert e2.get("environment") in {
+        "牛市",
+        "熊市",
+        "上升趋势",
+        "下降趋势",
+        "震荡市",
+        "高波动",
+        "低波动",
+        "中性",
+    }
     assert e1.get("volatility") in {"高", "中等", "低"}
     assert e2.get("volatility") in {"高", "中等", "低"}
     assert "confidence" not in e1

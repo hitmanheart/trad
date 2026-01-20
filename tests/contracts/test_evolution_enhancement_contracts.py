@@ -22,9 +22,11 @@ from share.contracts.evolution_monitoring_contracts import (
     EvolutionTimeRange,
     EvolutionVisualizationType,
 )
+from share.contracts.market_env_contracts import TraderAdaptationContract
 from share.types.business_types import TraderType
+from share.types.market_environment_types import MarketEnvTraderStyle, MarketEnvironment
 from tests.base.base_test_case import BaseTestCase
-from zcore.domain.market_env_judge import MarketEnvironment, MarketEnvJudge
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
 
 
@@ -113,7 +115,7 @@ class TestMarketEnvJudgeEnhancedContracts(BaseTestCase):
     def setup_method(self, method=None) -> None:
         """测试前设置"""
         super().setup_method(method)
-        self.judge = MarketEnvJudge()
+        self.judge = MarketEnvJudgeService()
 
     def test_enhanced_methods_exist(self):
         """测试增强方法存在"""
@@ -121,7 +123,8 @@ class TestMarketEnvJudgeEnhancedContracts(BaseTestCase):
         assert hasattr(self.judge, "identify_market_environment")
         assert hasattr(self.judge, "get_trader_environment_score")
 
-        # 验证方法可调用        assert callable(self.judge.identify_market_environment)
+        # 验证方法可调用
+        assert callable(self.judge.identify_market_environment)
         assert callable(self.judge.get_trader_environment_score)
 
     def test_identify_market_environment_contract(self):
@@ -138,8 +141,8 @@ class TestMarketEnvJudgeEnhancedContracts(BaseTestCase):
         params = list(sig.parameters.keys())
 
         assert "trader_type" in params
-        assert "data" in params
-        assert "window" in params
+        assert "environment" in params
+        assert "timestamp" in params
 
     def test_output_type_contract(self):
         """测试输出类型契约"""
@@ -161,13 +164,22 @@ class TestMarketEnvJudgeEnhancedContracts(BaseTestCase):
         )
 
         # 测试get_trader_environment_score返回类型
-        for trader_type in TraderType:
-            for environment in MarketEnvironment:
-                score = self.judge.get_trader_environment_score(trader_type, environment)
-                assert isinstance(score, float), (
-                    f"get_trader_environment_score应该返回float类型，实际返回{type(score)}"
+        for trader_type in MarketEnvTraderStyle:
+            for environment in (
+                MarketEnvironment.BULL_MARKET,
+                MarketEnvironment.BEAR_MARKET,
+                MarketEnvironment.NEUTRAL,
+            ):
+                adaptation = self.judge.get_trader_environment_score(
+                    trader_type=trader_type,
+                    environment=environment,
                 )
-                assert 0.0 <= score <= 1.0, f"评分应该在0.0-1.0范围内，实际{score}"
+                assert isinstance(adaptation, TraderAdaptationContract), (
+                    "get_trader_environment_score 应该返回 TraderAdaptationContract"
+                )
+                assert adaptation.trader_type == trader_type
+                assert adaptation.environment == environment
+                assert 0.0 <= adaptation.adaptation_score <= 1.0
 
 
 class TestZonedEvolutionRunnerContracts(BaseTestCase):
@@ -509,7 +521,7 @@ class TestErrorHandlingContracts(BaseTestCase):
 
     def test_market_env_judge_error_contract(self):
         """测试市场环境识别器错误契约"""
-        judge = MarketEnvJudge()
+        judge = MarketEnvJudgeService()
 
         # 测试空DataFrame
         with pytest.raises(ValueError):

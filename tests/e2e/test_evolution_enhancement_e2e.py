@@ -21,8 +21,9 @@ from share.contracts.evolution_monitoring_contracts import (
     EvolutionTimeRange,
 )
 from share.types.business_types import TraderType
+from share.contracts.market_env_contracts import TraderAdaptationContract
+from share.types.market_environment_types import MarketEnvTraderStyle, MarketEnvironment
 from tests.base.base_test_case import BaseTestCase
-from zcore.domain.market_env_judge import MarketEnvironment
 from zinfra.di.service_locator import ServiceLocator
 from zinfra.logging import get_logger
 from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
@@ -64,7 +65,20 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
         self.market_env_judge.identify_market_environment.return_value = (
             MarketEnvironment.BULL_MARKET
         )
-        self.market_env_judge.get_trader_environment_score.return_value = 0.85
+        def _adaptation(trader_type, environment, *args, **kwargs):  # noqa: ANN001
+            _ = args
+            _ = kwargs
+            return TraderAdaptationContract(
+                trader_type=trader_type,
+                environment=environment,
+                adaptation_score=0.85,
+                performance_expectation=0.1,
+                risk_level="medium",
+                recommended_position_size=0.5,
+                timestamp=datetime.now(),
+            )
+
+        self.market_env_judge.get_trader_environment_score.side_effect = _adaptation
 
         # Create test trader types and market environment
         self.test_trader_type = TraderType.STABLE
@@ -214,11 +228,11 @@ class TestEvolutionEnhancementE2E(BaseTestCase):
 
         # Step 2: Verify environment adaptability scores for each trader type
         trader_scores = {}
-        for trader_type in TraderType:
-            score = self.market_env_judge.get_trader_environment_score(trader_type, market_env)
-            assert isinstance(score, float)
-            assert 0.0 <= score <= 1.0
-            trader_scores[trader_type] = score
+        for trader_style in MarketEnvTraderStyle:
+            adaptation = self.market_env_judge.get_trader_environment_score(trader_style, market_env)
+            assert isinstance(adaptation, TraderAdaptationContract)
+            assert 0.0 <= adaptation.adaptation_score <= 1.0
+            trader_scores[trader_style] = adaptation.adaptation_score
 
         # Step 3: Simulate zoned evolution execution
         try:

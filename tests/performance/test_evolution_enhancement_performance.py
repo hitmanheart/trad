@@ -15,7 +15,6 @@ from config.unified_config_v2 import get_evolution_enhancement_config
 from share.contracts.evolution_monitoring_contracts import EvolutionTimeRange
 from share.types.business_types import TraderType
 from tests.base.base_test_case import BaseTestCase
-from zcore.domain.market_env_judge import MarketEnvJudge
 from zinfra.logging import get_logger
 from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
 
@@ -46,7 +45,6 @@ class TestEvolutionEnhancementPerformance(BaseTestCase):
 
         # Initialize components
         self.mock_evolution_monitor = Mock()
-        self.market_env_judge = MarketEnvJudge()
 
         # Configure performance test environment
         self.config = get_evolution_enhancement_config()

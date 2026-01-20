@@ -23,9 +23,11 @@ from share.contracts.evolution_monitoring_contracts import (
     EvolutionTimeRange,
     EvolutionVisualizationType,
 )
+from share.contracts.market_env_contracts import TraderAdaptationContract
 from share.types.business_types import TraderType
+from share.types.market_environment_types import MarketEnvTraderStyle, MarketEnvironment
 from tests.base.base_test_case import BaseTestCase
-from zcore.domain.market_env_judge import MarketEnvironment, MarketEnvJudge
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 from zinfra.di.service_locator import ServiceLocator
 from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
 
@@ -120,7 +122,7 @@ class TestZonedEvolutionEndToEndIntegration(BaseTestCase):
     def setup_method(self, method=None) -> None:
         """测试前设置"""
         super().setup_method(method)
-        self.market_judge = MarketEnvJudge()
+        self.market_judge = MarketEnvJudgeService()
 
     def test_zoned_evolution_end_to_end(self):
         """测试分区进化端到端流程"""
@@ -151,10 +153,13 @@ class TestZonedEvolutionEndToEndIntegration(BaseTestCase):
         assert isinstance(market_env, MarketEnvironment)
 
         # 2. 测试交易员环境评估
-        for trader_type in TraderType:
-            score = self.market_judge.get_trader_environment_score(trader_type, market_env)
-            assert isinstance(score, float)
-            assert 0.0 <= score <= 1.0
+        for trader_style in MarketEnvTraderStyle:
+            adaptation = self.market_judge.get_trader_environment_score(
+                trader_type=trader_style,
+                environment=market_env,
+            )
+            assert isinstance(adaptation, TraderAdaptationContract)
+            assert 0.0 <= adaptation.adaptation_score <= 1.0
 
     def test_zoned_evolution_runner_integration(self):
         """测试分区进化运行器集成"""
@@ -176,7 +181,7 @@ class TestZonedEvolutionEndToEndIntegration(BaseTestCase):
         try:
             from zcore.domain.environment_data_partitioner import EnvironmentDataPartitioner
 
-            partitioner = EnvironmentDataPartitioner()
+            partitioner = EnvironmentDataPartitioner(market_judge=MarketEnvJudgeService())
 
             # 准备测试数据
             test_data = pd.DataFrame(
@@ -425,7 +430,7 @@ class TestEndToEndIntegration(BaseTestCase):
         assert isinstance(config, dict)
 
         # 2. 市场环境识别
-        judge = MarketEnvJudge()
+        judge = MarketEnvJudgeService()
         test_data = pd.DataFrame(
             {
                 "close": [100, 101, 102, 103, 104],
@@ -446,12 +451,16 @@ class TestEndToEndIntegration(BaseTestCase):
 
         # 4. 验证组件间协作
         for trader_type in TraderType:
-            score = judge.get_trader_environment_score(trader_type, market_env)
-            assert isinstance(score, float)
-            assert 0.0 <= score <= 1.0
-
             # 验证可视化组件有对应的颜色映射
             assert trader_type in visualization.color_palette
+
+        for trader_style in MarketEnvTraderStyle:
+            adaptation = judge.get_trader_environment_score(
+                trader_type=trader_style,
+                environment=market_env,
+            )
+            assert isinstance(adaptation, TraderAdaptationContract)
+            assert 0.0 <= adaptation.adaptation_score <= 1.0
 
     def test_error_recovery_integration(self):
         """测试错误恢复集成"""
@@ -478,7 +487,7 @@ class TestEndToEndIntegration(BaseTestCase):
         assert load_time < 1.0, f"配置加载时间过长: {load_time}秒"
 
         # 测试市场环境识别性能
-        judge = MarketEnvJudge()
+        judge = MarketEnvJudgeService()
         test_data = pd.DataFrame(
             {
                 "close": list(range(100, 200)),

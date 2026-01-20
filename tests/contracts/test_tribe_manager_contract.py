@@ -4,7 +4,7 @@
 """
 
 from share.types.business_types import TraderType
-from zcore.domain.market_env_judge import MarketEnvironment
+from share.types.market_environment_types import MarketEnvironment
 from zcore.rules.governance.tribe_manager import TribeManager
 
 
