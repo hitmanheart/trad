@@ -2006,123 +2006,6 @@ def _build_team_signals_from_trader_models(
     return signals, diagnostics
 
 
-def _build_team_signals_from_stock_selection_snapshot(
-    snapshot: dict[str, Any],
-    *,
-    cfg: TradingPlanGenerationConfig,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    """Phase B1 deterministic baseline: derive a fused team signal set from a stock_selection snapshot."""
-    by_trader = snapshot.get("stock_selection_by_trader") or {}
-    if not isinstance(by_trader, dict) or not by_trader:
-        return {}, {"reason": "missing_stock_selection_by_trader"}
-
-    per_trader_top: dict[str, list[str]] = {}
-    per_trader_scores: dict[str, dict[str, float]] = {}
-
-    for tr in sorted(str(k) for k in by_trader.keys()):
-        symbols = _extract_candidate_symbols_from_stock_selection_snapshot(
-            snapshot,
-            trader_type=tr,
-        )
-        scores = _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=tr)
-        top = _rank_and_cap_symbols_for_orders(
-            symbols,
-            scores,
-            max_orders=int(cfg.max_orders_per_trader),
-        )
-        if top:
-            per_trader_top[tr] = list(top)
-            per_trader_scores[tr] = dict(scores)
-
-    if not per_trader_top:
-        return {}, {"reason": "no_trader_candidates"}
-
-    trader_types = sorted(per_trader_top.keys())
-    weights_by_trader, weights_diag = _load_trader_weights_from_offline_eval(
-        cfg=cfg,
-        trader_types=trader_types,
-    )
-
-    contribs: dict[str, list[tuple[str, float, float]]] = {}
-    for tr, syms in per_trader_top.items():
-        sc_map = per_trader_scores.get(tr) or {}
-        tw = float(weights_by_trader.get(tr, 1.0))
-        for sym in syms:
-            try:
-                sc = float(sc_map.get(sym, 0.0) or 0.0)
-            except Exception:
-                sc = 0.0
-            contribs.setdefault(sym, []).append((tr, sc, tw))
-
-    ranked: list[tuple[str, float, int, float]] = []
-    for sym, items in contribs.items():
-        if not items:
-            continue
-        weighted_vals = [float(max(0.0, s) * w) for _t, s, w in items]
-        max_score = max(weighted_vals) if weighted_vals else 0.0
-        sum_score = float(sum(weighted_vals)) if weighted_vals else 0.0
-        ranked.append((sym, float(max_score), int(len(items)), float(sum_score)))
-
-    ranked.sort(key=lambda x: (x[1], x[2], x[3]), reverse=True)
-    cap = int(max(0, cfg.max_orders_per_trader))
-    chosen = [sym for sym, _mx, _cnt, _sum in ranked[:cap] if sym]
-    if not chosen:
-        return {}, {"reason": "no_team_candidates_after_ranking"}
-
-    max_pos = float(cfg.max_position_size)
-    target = float(cfg.target_gross_exposure)
-    weights: list[float] = []
-    for sym in chosen:
-        items = contribs.get(sym) or []
-        ss = 0.0
-        for _tr, sc, tw in items:
-            try:
-                ss += max(0.0, float(sc)) * float(tw)
-            except Exception:
-                continue
-        weights.append(float(ss))
-
-    total_w = float(sum(weights))
-    if total_w <= 0.0:
-        return {}, {"reason": "no_positive_scores"}
-
-    signals: dict[str, dict[str, Any]] = {}
-    for sym, w in zip(chosen, weights, strict=False):
-        weight = float(w) / total_w if total_w > 0 else 0.0
-        pos = min(max_pos, target * weight)
-        items = contribs.get(sym) or []
-        src = [t for t, _sc, _tw in items]
-        score_by_trader = {t: float(sc) for t, sc, _tw in items}
-        trader_weights_used = {t: float(tw) for t, _sc, tw in items}
-        signals[sym] = {
-            "target_position": float(max(0.0, pos)),
-            "signal_strength": float(weight),
-            "confidence": float(min(1.0, max(0.0, weight))),
-            "source_traders": src,
-            "team_score": float(
-                max([float(max(0.0, sc) * tw) for _t, sc, tw in items]) if items else 0.0
-            ),
-            "score_by_trader": score_by_trader,
-            "trader_weights": trader_weights_used,
-            "rank_reason": "rank_by(max_weighted,consensus,sum_weighted)",
-        }
-
-    diagnostics = {
-        "per_trader_top": per_trader_top,
-        "arbitration_weights": weights_diag,
-        "ranked": [
-            {
-                "symbol": sym,
-                "max_score": mx,
-                "consensus_count": cnt,
-                "sum_score": sm,
-            }
-            for sym, mx, cnt, sm in ranked
-        ],
-    }
-    return signals, diagnostics
-
-
 def _try_load_json(path: str) -> dict[str, Any] | None:
     try:
         if not path:
@@ -2863,8 +2746,8 @@ class TeamDecisionCoordinator:
 
     Notes:
     - Primary path (B3-2): derive per-trader signals from local OHLCV, then fuse with evidence-driven weights.
-    - Observable fallback: if local market data is missing, fall back to B1 score-derived signals,
-      and record `fallback_mode` in diagnostics.
+    - Fail-fast: if local market data is missing and no trader signals can be derived,
+      return `no_trader_signals` (do not synthesize tradable-looking signals from scores).
     - It MUST NOT read any remote data sources and must remain deterministic for replay/verification.
     """
 
