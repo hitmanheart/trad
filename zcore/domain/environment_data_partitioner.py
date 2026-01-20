@@ -17,9 +17,7 @@ from config.unified_config_v2 import UnifiedConfigManagerV2
 from share.di import get_global_registry
 from share.interfaces import IDataManager
 from share.types.business_types import TraderType
-
-# 延迟导入避免循环依赖
-from zcore.domain.market_env_judge import MarketEnvironment, MarketEnvJudge
+from share.types.market_environment_types import MarketEnvironment
 
 
 class EnvironmentDataPartitioner:
@@ -91,19 +89,16 @@ class EnvironmentDataPartitioner:
 
     def _create_market_judge(self):
         """创建市场环境判断器实例，使用服务注册机制避免循环依赖"""
-        try:
-            from share.di import get_global_registry
+        registry = get_global_registry()
+        if registry.has_service("market_env_judge_service"):
+            return registry.get_service("market_env_judge_service")
 
-            registry = get_global_registry()
-
-            # 避免 get_service 抛异常导致重复 WARN：先检查再取
-            if registry.has_service("market_env_judge_service"):
-                return registry.get_service("market_env_judge_service")
-
-            return MarketEnvJudge()
-        except Exception as e:
-            self.logger.warning(f"无法获取MarketEnvJudge服务: {e}")
-            return MarketEnvJudge()
+        # Canonical registration lives in the composition root (bootstrap_app_services).
+        # zcore must not import zservices directly.
+        raise RuntimeError(
+            "market_env_judge_service 未注册：请在 composition root 调用 "
+            "bootstrap_app_services.register_market_env_judge_service()"
+        )
 
     def create_environment_partitions(
         self,
@@ -160,7 +155,7 @@ class EnvironmentDataPartitioner:
         except Exception as e:
             self.logger.error(f"创建环境分区失败: {e}")
             # 返回原始数据作为单一分区
-            return {MarketEnvironment.SIDEWAYS_MARKET: data}
+            return {MarketEnvironment.NEUTRAL: data}
 
     def merge_partitions(
         self,
@@ -223,7 +218,15 @@ class EnvironmentDataPartitioner:
             if isinstance(label, MarketEnvironment):
                 normalized_envs.append(label)
             else:
-                normalized_envs.append(MarketEnvironment.from_string(str(label)))
+                raw = str(label).strip().lower()
+                matched = None
+                for env in MarketEnvironment:
+                    if env.value == raw:
+                        matched = env
+                        break
+                if matched is None:
+                    raise ValueError(f"未知的市场环境标签: {label!r}")
+                normalized_envs.append(matched)
 
         df = data.copy()
         df["environment"] = normalized_envs
@@ -396,28 +399,35 @@ class EnvironmentDataPartitioner:
                 return {}
 
             # 加载分区数据
-            partitions = {}
+            partitions: dict[MarketEnvironment, pd.DataFrame] = {}
             for file_path in target_files:
                 # 从文件名提取环境类型
                 env_name = file_path.stem.split("_")[0]
                 try:
-                    env_type = MarketEnvironment.from_string(env_name)
+                    raw = str(env_name).strip().lower()
+                    env_type: MarketEnvironment | None = None
+                    for env in MarketEnvironment:
+                        if env.value == raw:
+                            env_type = env
+                            break
+                    if env_type is None:
+                        raise ValueError(f"Unknown market environment: {env_name}")
 
-                    # 加载数据
-                    if self.data_manager:
-                        try:
-                            df = pd.read_parquet(file_path)
-                        except Exception as e:
-                            self.logger.warning(f"数据管理器加载失败，使用直接加载: {e}")
-                            df = pd.read_parquet(file_path)
-                    else:
-                        df = pd.read_parquet(file_path)
-
+                    df = pd.read_parquet(file_path)
                     partitions[env_type] = df
-                    self.logger.info(f"加载环境分区: {env_type.value}, 样本数: {len(df)}")
+                    self.logger.info(
+                        f"加载环境分区: {env_type.value}, 样本数: {len(df)}"
+                    )
 
                 except ValueError as e:
-                    self.logger.warning(f"跳过无效环境类型文件: {file_path.name}, 错误: {e}")
+                    self.logger.warning(
+                        f"跳过无效环境类型文件: {file_path.name}, 错误: {e}"
+                    )
+                    continue
+                except Exception as e:
+                    self.logger.warning(
+                        f"分区文件加载失败: {file_path.name}, 错误: {e}"
+                    )
                     continue
 
             # 更新缓存
