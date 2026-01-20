@@ -53,7 +53,7 @@ def render_news_policy_training() -> None:
 
 def render_backtest_training() -> None:
     """渲染回测训练中心页面"""
-    from zui.pages.backtest_training_page import BacktestTrainingPage
+    from zui.pages.backtest_training.btp_main import BacktestTrainingPage
 
     cache_key = "page_instance_backtest_training"
     if cache_key not in st.session_state:
