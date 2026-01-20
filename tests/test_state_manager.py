@@ -152,24 +152,6 @@ class TestStateManager:
             self.logger.debug(f"Failed to reset PathConfig: {e}")
 
         try:
-            # Reset AppBootstrap
-            # Using dynamic import to avoid basedpyright issues
-            try:
-                import importlib
-
-                app_bootstrap_module = importlib.import_module("zservices.bootstrap.app_bootstrap")
-                reset_app_func = app_bootstrap_module.reset_app
-                reset_app_func()
-                reset_list.append("AppBootstrap")
-            except (ImportError, AttributeError) as e:
-                # Fallback if the import or function access fails
-                self.logger.debug(
-                    f"Failed to dynamically import reset_app from zservices.bootstrap.app_bootstrap: {e}"
-                )
-        except Exception as e:
-            self.logger.debug(f"Failed to reset AppBootstrap: {e}")
-
-        try:
             # Reset ServiceLocator
             from zinfra.di.service_locator import reset_service_locator
 
