@@ -1663,7 +1663,7 @@ def _normalize_trader_prediction(pred: Any) -> dict[str, Any]:
             "raw": pred,
         }
 
-    # Legacy/stub trader may return an int action (-1/0/1)
+    # Non-contract trader may return an int action (-1/0/1).
     if isinstance(pred, (int, float)):
         try:
             a = int(pred)
@@ -1687,16 +1687,14 @@ def _predict_trader_decision(*, trader: Any, trader_type: str, ohlcv: Any) -> di
     try:
         if hasattr(trader, "generate_signals"):
             pred = trader.generate_signals(ohlcv)
-        elif hasattr(trader, "generate_trading_signals"):
-            pred = trader.generate_trading_signals(ohlcv)
-        elif hasattr(trader, "predict"):
-            pred = trader.predict(data=ohlcv)
         else:
+            # Canonical contract: production traders used by the team pipeline expose
+            # `generate_signals(ohlcv) -> dict`. Missing this method means "no data".
             pred = {}
     except Exception as exc:
         return {"action": "hold", "position": 0.0, "confidence": 0.0, "error": str(exc)}
 
-    # Legacy/stub trader may return an int action (-1/0/1). For CN A-stock long-only:
+    # Int actions (-1/0/1) are treated as a non-contract adapter input. For CN A-stock long-only:
     # - negative actions do not translate to "short" and should not imply a sell signal here;
     #   we treat them as hold and let other parts of the system handle exit/portfolio rules.
     if isinstance(pred, (int, float)):
@@ -1711,10 +1709,10 @@ def _predict_trader_decision(*, trader: Any, trader_type: str, ohlcv: Any) -> di
         pos_size = float(max(0.0, min(1.0, pos_size)))
         if a > 0:
             return _normalize_trader_prediction(
-                {"action": "buy", "position": pos_size, "confidence": 0.5, "raw": pred, "source": f"legacy_int:{t}"}
+                {"action": "buy", "position": pos_size, "confidence": 0.5, "raw": pred, "source": f"int_action:{t}"}
             )
         return _normalize_trader_prediction(
-            {"action": "hold", "position": 0.0, "confidence": 0.5, "raw": pred, "source": f"legacy_int:{t}"}
+            {"action": "hold", "position": 0.0, "confidence": 0.5, "raw": pred, "source": f"int_action:{t}"}
         )
 
     return _normalize_trader_prediction(pred)
