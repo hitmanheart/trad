@@ -100,11 +100,6 @@ class ServiceLocator:
         """清除缓存"""
         self._cache.clear()
 
-    # 兼容口径：部分调用方会在初始化时注入 AppConfig
-    def set_config(self, config: object) -> None:
-        """注入配置（兼容旧接口，无副作用）"""
-        self._config = config
-
     @staticmethod
     def get_instance():
         """兼容旧口径，返回全局 ServiceLocator 实例。"""
