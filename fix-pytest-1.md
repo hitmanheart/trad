@@ -8,7 +8,7 @@
 ## 最新进展（2025-12-29 Stage ZS 覆盖率）
 - 命令：`docker compose exec -T app sh -lc "cd /app && TS_OFFLINE=1 pytest -c pytest.safe.ini -p no:randomly --maxfail=0 -q tests/zservices --cov=zservices --cov-report=term-missing --cov-report=xml:/tmp/coverage.zservices.xml"`。
 - 结果：243 passed / 1 skipped / 1 warning，覆盖率 21%，报告 `/tmp/coverage.zservices.xml`。
-- 新增补测：背景服务依赖检查（依赖缺失/未运行）、可视化配置合并与 config_manager 回退、符号服务缺字段回退与 ST 过滤；gap_analysis fallback 测试改为直 patch mixin 的 get_calendar_service。
+- 新增补测：背景服务依赖检查（依赖缺失/未运行）、可视化配置合并与 IConfigManager（SSOT: config.unified_config_v2.config_manager）路径、符号服务缺字段回退与 ST 过滤；gap_analysis fallback 测试改为直 patch mixin 的 get_calendar_service。（注：仓库内不存在 `config/config_manager.py`）
 - Top 未覆盖（高 ROI，可优先补最小测试）：
   - `zservices/services/background_service_manager.py`：service start/stop/restart 异常/状态分支。
   - `zservices/visualization/visualization_manager.py`：默认配置合并、健康检查、缓存分支。

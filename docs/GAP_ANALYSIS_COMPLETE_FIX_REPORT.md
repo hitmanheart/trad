@@ -4,6 +4,10 @@
 **问题状态**: ✅ **已完全修复**
 **影响范围**: 数据管理页面 - 缺口分析与数据下载功能
 
+**现状澄清（2026-01-20 更新）**
+- 本报告中提到的 `config_manager` 指 `IConfigManager`/`UnifiedConfigManagerV2`（SSOT: `config.unified_config_v2.config_manager`）的注入/传递问题；仓库内不存在 `config/config_manager.py`。
+- 若本报告与当前代码行为不一致，以代码与测试为准（避免文档脑裂）。
+
 ---
 
 ## 📋 问题概述
@@ -341,7 +345,7 @@ for gap in gaps:
 修复过程中发现的次要问题（不影响核心功能）：
 
 1. **UniverseResolver初始化失败**
-   - 原因: `config_manager` 未正确传递
+   - 原因: `IConfigManager`（UnifiedConfigManagerV2）未正确注入/传递（非 config/config_manager.py）
    - 影响: 降级到其他方法获取标的列表
    - 状态: 已添加容错，功能正常
 

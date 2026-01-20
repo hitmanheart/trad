@@ -5,6 +5,7 @@
 - 本文件用于说明本仓库内 legacy / shim / 向后兼容 技术债的扫描口径与操作方式（以可复现工具输出为准）。
 - 注意：本项目里 adapter 是常见架构命名；不能将所有 adapter 一概视为技术债。
 - 目标：SSOT 收敛 + 删除迁移入口；以“删除才算完成”为度量。
+- 配置管理 SSOT：`config.unified_config_v2`；仓库内不存在 `config/config_manager.py`，请勿以该路径记录/跟踪工作项。
 
 ## SSOT（事实来源）
 
