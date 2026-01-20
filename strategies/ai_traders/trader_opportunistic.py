@@ -83,6 +83,38 @@ class OpportunisticTrader:
             action = int(np.sign(diff))
         return action
 
+    # Production-facing signals (used by trading_plan_generation_service).
+    # Keep it deterministic and long-only.
+    def generate_signals(self, ohlcv: pd.DataFrame) -> dict[str, Any]:
+        a_raw = self.predict(data=ohlcv)
+        try:
+            a = int(a_raw)
+        except Exception:
+            a = 0
+
+        try:
+            pos_size = float(getattr(self, "position_size", 0.0) or 0.0)
+        except Exception:
+            pos_size = 0.0
+        pos_size = float(max(0.0, min(1.0, pos_size)))
+
+        if a > 0:
+            return {
+                "action": "buy",
+                "position": float(pos_size),
+                "confidence": 0.5,
+                "raw": a_raw,
+                "source": "opportunistic.generate_signals",
+            }
+        # CN A-stock long-only: negative/zero -> hold (do not emit short/sell here).
+        return {
+            "action": "hold",
+            "position": 0.0,
+            "confidence": 0.5,
+            "raw": a_raw,
+            "source": "opportunistic.generate_signals",
+        }
+
     # 兼容旧接口名
     def generate_trading_signals(self, data: pd.DataFrame | None = None, **kwargs: Any):
         return self.predict(data=data, **kwargs)

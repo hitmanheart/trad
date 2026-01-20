@@ -788,6 +788,10 @@ class StableTrader(BaseEnvTrader):
         self.is_trained = False
         self.stock_limit = 10
 
+    # Alias for the production-facing contract used by trading_plan_generation_service.
+    def generate_signals(self, ohlcv: pd.DataFrame) -> dict[str, Any]:
+        return self.generate_trading_signals(ohlcv)
+
     def generate_trading_signals(self, data: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         """生成交易信号（生产可用：纯本地 OHLCV、确定性、A股 long-only）。
 
