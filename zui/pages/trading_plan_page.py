@@ -600,9 +600,8 @@ class TradingPlanPage(ZBasePage):
             return {}
 
         try:
-            # 支持两类实现（避免 MarketEnvironment 枚举 brainsplit）：
-            # - legacy: zcore.domain.market_env_judge.MarketEnvJudge（identify_market_environment）
-            # - zservices 注入: market_env_factory.MarketEnvJudge（judge_market_state / get_environment_features）
+            # 支持两类实现（兼容 judge_market_state / identify_market_environment）：
+            # - canonical: zservices.market_env.market_env_judge_service.MarketEnvJudgeService
             if hasattr(self._market_env_judge, "judge_market_state"):
                 score = self._market_env_judge.judge_market_state(  # type: ignore[attr-defined]
                     index_data=index_data,
