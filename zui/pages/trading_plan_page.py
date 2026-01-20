@@ -407,14 +407,7 @@ class TradingPlanPage(ZBasePage):
             "不展示非事实性的“建议/置信度”。"
         )
 
-        # 若未注入 market_env_judge，则使用轻量规则版 judge（不引入模型/训练依赖）。
-        if self._market_env_judge is None:
-            try:
-                from zcore.domain.market_env_judge import MarketEnvJudge
-
-                self._market_env_judge = MarketEnvJudge()
-            except Exception:
-                self._market_env_judge = None
+        # 若未注入 market_env_judge，则保持空态（不生成"看起来像真的"结果）。
 
         envs = self._get_market_environment_multi()
         if not envs:
