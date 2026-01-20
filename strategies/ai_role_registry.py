@@ -420,16 +420,16 @@ class AIRoleRegistry:
                     tags=["双层", "仲裁", "team_pipeline"],
                 ),
                 # 管理器角色
-                AIRoleMetadata(
-                    name="MarketEnvJudge",
-                    role_type=AIRoleType.MANAGER,
-                    description="市场环境判断器，识别当前市场状态和环境",
-                    implementation_file="zservices/market_env/market_env_factory.py",
-                    class_name="MarketEnvJudge",
-                    capabilities=["市场状态识别", "环境分析", "趋势判断"],
-                    data_requirements=["市场数据", "宏观数据", "情绪指标"],
-                    evolution_support=True,
-                    ml_enabled=True,
+                  AIRoleMetadata(
+                      name="MarketEnvJudge",
+                      role_type=AIRoleType.MANAGER,
+                      description="市场环境判断器，识别当前市场状态和环境",
+                      implementation_file="zservices/market_env/market_env_judge_service.py",
+                      class_name="MarketEnvJudgeService",
+                      capabilities=["市场状态识别", "环境分析", "趋势判断"],
+                      data_requirements=["市场数据", "宏观数据", "情绪指标"],
+                      evolution_support=True,
+                      ml_enabled=True,
                     tags=["市场环境", "状态识别", "趋势"],
                 ),
                 AIRoleMetadata(
