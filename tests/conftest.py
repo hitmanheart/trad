@@ -23,6 +23,21 @@ from _pytest.warning_types import PytestReturnNotNoneWarning, PytestUnknownMarkW
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+# Default test data root (disposable, non-SSOT).
+#
+# Goal: keep pytest/toolchain downloads and generated artifacts out of /app/trad_data
+# by default, so they can be cleaned up centrally via temp/.
+#
+# Policy:
+# - Respect explicit user/env settings (TRAD_DATA_DIR / TEST_DATA_DIR / DATA_DIR).
+# - Otherwise route to temp/trad_data (container: /app/temp/trad_data; local: <repo>/temp/trad_data).
+if not any(os.getenv(name) for name in ("TRAD_DATA_DIR", "TEST_DATA_DIR", "DATA_DIR")):
+    in_docker = os.path.exists("/.dockerenv") or os.getenv("IN_DOCKER") == "1"
+    if in_docker:
+        os.environ["TEST_DATA_DIR"] = "/app/temp/trad_data"
+    else:
+        os.environ["TEST_DATA_DIR"] = str(PROJECT_ROOT / "temp" / "trad_data")
+
 # Import test managers - need to import after path setup
 # ruff: noqa: E402
 from typing import TYPE_CHECKING
