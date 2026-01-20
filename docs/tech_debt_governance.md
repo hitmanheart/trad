@@ -1,4 +1,4 @@
-# Legacy 清债治理说明（SSOT）
+# 技术债清债治理说明（SSOT）
 
 ## 结论小结
 
@@ -12,7 +12,7 @@
 - 关键词扫描（运行态/不提交）：runtime_data/legacy_keyword_scan_last.json
 - 导入面审计（运行态/不提交）：runtime_data/import_surface_audit_last.json
 
-说明：历史过程文档 docs/legacy/fix-legacy-2.md 已在清零收口后移除；如需追溯过程，以 git log 为准。
+说明：过程文档 docs/legacy/fix-legacy-2.md 将在本轮清零里程碑完成后评估是否删除；如需追溯过程，以 git log 为准。
 
 ## 已完成里程碑（示例，避免口径被忽视）
 
