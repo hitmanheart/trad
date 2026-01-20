@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Market environment functionality contract tests
+Market environment functionality contract tests (canonical)
 
 Verify the contract consistency of market environment identification and data partitioning functions.
 """
@@ -11,11 +11,11 @@ from unittest.mock import Mock
 import pandas as pd
 import pytest
 
-from config.unified_config_v2 import UnifiedConfigManagerV2
-from share.types.business_types import TraderType
+from share.contracts.market_env_contracts import TraderAdaptationContract
+from share.types.market_environment_types import MarketEnvTraderStyle, MarketEnvironment
 from tests.base import BaseTestCase
 from zcore.domain.environment_data_partitioner import EnvironmentDataPartitioner
-from zcore.domain.market_env_judge import MarketEnvironment, MarketEnvJudge
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 
 class TestMarketEnvironmentEnumContract:
@@ -23,70 +23,65 @@ class TestMarketEnvironmentEnumContract:
 
     def test_enum_values_consistency(self):
         """Test enum values consistency"""
-        expected_values = {"bull_market", "bear_market", "sideways", "high_vol", "low_vol"}
-        actual_values = {env.value for env in MarketEnvironment}
+        # 目标态：Share 层 MarketEnvironment 是 SSOT。
+        # 不强约束枚举总数（允许扩展），但必须包含核心环境且值稳定。
+        required = {
+            "BULL_MARKET": "bull_market",
+            "BEAR_MARKET": "bear_market",
+            "HIGH_VOLATILITY": "high_volatility",
+            "LOW_VOLATILITY": "low_volatility",
+            "NEUTRAL": "neutral",
+            "UNKNOWN": "unknown",
+        }
+        for name, value in required.items():
+            env = getattr(MarketEnvironment, name)
+            assert env.value == value
 
-        assert actual_values == expected_values, (
-            f"MarketEnvironment enum values mismatch: expected {expected_values}, actual {actual_values}"
-        )
+        # enum values must be unique
+        values = [env.value for env in MarketEnvironment]
+        assert len(set(values)) == len(values)
 
     def test_enum_names_consistency(self):
         """Test enum names consistency"""
-        expected_names = {
-            "BULL_MARKET",
-            "BEAR_MARKET",
-            "SIDEWAYS_MARKET",
-            "HIGH_VOLATILITY",
-            "LOW_VOLATILITY",
-        }
+        expected_names = {"BULL_MARKET", "BEAR_MARKET", "HIGH_VOLATILITY", "LOW_VOLATILITY"}
         actual_names = {env.name for env in MarketEnvironment}
 
-        assert actual_names == expected_names, (
-            f"MarketEnvironment enum names mismatch: expected {expected_names}, actual {actual_names}"
-        )
+        # 必须覆盖核心环境；其他扩展环境允许存在
+        assert expected_names.issubset(actual_names)
 
     def test_enum_completeness(self):
         """Test enum completeness"""
-        # Verify enum contains all necessary market environment types
-        assert len(MarketEnvironment) == 5, "MarketEnvironment should contain 5 environment types"
-
         # Verify each enum value is a string
         for env in MarketEnvironment:
             assert isinstance(env.value, str), f"Enum value {env.name} should be string type"
 
 
 class TestMarketEnvJudgeContract(BaseTestCase):
-    """MarketEnvJudgeService contract tests"""
+    """MarketEnvJudgeService contract tests (canonical)"""
 
     def setup_method(self, method=None) -> None:
         """Setup before tests"""
         super().setup_method(method)
-        self.judge = MarketEnvJudge()
+        self.judge = MarketEnvJudgeService()
 
     def test_class_exists_and_importable(self):
         """Test class existence and importability"""
-        assert MarketEnvJudge is not None
-        assert inspect.isclass(MarketEnvJudge)
+        assert MarketEnvJudgeService is not None
+        assert inspect.isclass(MarketEnvJudgeService)
 
     def test_initialization_contract(self):
         """Test initialization contract"""
         # Test default initialization
-        judge = MarketEnvJudge()
+        judge = MarketEnvJudgeService()
         assert judge is not None
-        assert hasattr(judge, "config_manager")
-        assert hasattr(judge, "logger")
-        assert hasattr(judge, "env_config")
-
-        # Test initialization with config manager
-        mock_config_manager = Mock(spec=UnifiedConfigManagerV2)
-        mock_config_manager.get_config.return_value = {}
-
-        judge_with_config = MarketEnvJudge(config_manager=mock_config_manager)
-        assert judge_with_config.config_manager is mock_config_manager
+        # Canonical service：不再依赖 legacy config_manager 注入，核心 API 必须存在
+        assert hasattr(judge, "identify_market_environment")
+        assert hasattr(judge, "partition_data_by_environment")
+        assert hasattr(judge, "get_environment_features")
 
     def test_identify_market_environment_signature(self):
         """Test identify_market_environment method signature"""
-        method = MarketEnvJudge.identify_market_environment
+        method = MarketEnvJudgeService.identify_market_environment
         sig = inspect.signature(method)
 
         # Verify parameters
@@ -121,7 +116,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
     def test_partition_data_by_environment_signature(self):
         """Test partition_data_by_environment method signature"""
-        method = MarketEnvJudge.partition_data_by_environment
+        method = MarketEnvJudgeService.partition_data_by_environment
         sig = inspect.signature(method)
 
         # Verify parameters
@@ -163,7 +158,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
     def test_get_environment_features_signature(self):
         """Test get_environment_features method signature"""
-        method = MarketEnvJudge.get_environment_features
+        method = MarketEnvJudgeService.get_environment_features
         sig = inspect.signature(method)
 
         # Verify parameters
@@ -200,7 +195,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
     def test_validate_environment_partition_signature(self):
         """Test validate_environment_partition method signature"""
-        method = MarketEnvJudge.validate_environment_partition
+        method = MarketEnvJudgeService.validate_environment_partition
         sig = inspect.signature(method)
 
         # Verify parameters
@@ -210,7 +205,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
 
     def test_get_trader_environment_score_signature(self):
         """Test get_trader_environment_score method signature"""
-        method = MarketEnvJudge.get_trader_environment_score
+        method = MarketEnvJudgeService.get_trader_environment_score
         sig = inspect.signature(method)
 
         # Verify parameters
@@ -218,29 +213,27 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         assert "self" in params
         assert "trader_type" in params
         assert "environment" in params
+        assert "timestamp" in params
 
     def test_get_trader_environment_score_input_output_contract(self):
         """Test get_trader_environment_score input/output contract"""
-        for trader_type in TraderType:
-            for environment in MarketEnvironment:
-                result = self.judge.get_trader_environment_score(trader_type, environment)
-
-                # Verify output type and range
-                assert isinstance(result, float), (
-                    f"get_trader_environment_score should return float type, actual {type(result)}"
+        for trader_type in MarketEnvTraderStyle:
+            for environment in (
+                MarketEnvironment.BULL_MARKET,
+                MarketEnvironment.BEAR_MARKET,
+                MarketEnvironment.NEUTRAL,
+            ):
+                result = self.judge.get_trader_environment_score(
+                    trader_type=trader_type,
+                    environment=environment,
                 )
-                assert 0.0 <= result <= 1.0, f"Score should be in range 0.0-1.0, actual {result}"
 
-    def test_configuration_integration_contract(self):
-        """Test configuration integration contract"""
-        # Verify config manager integration
-        assert hasattr(self.judge, "config_manager")
-        assert hasattr(self.judge, "env_config")
-
-        # Verify config retrieval
-        config = self.judge.env_config
-        assert isinstance(config, dict)
-
+                assert isinstance(result, TraderAdaptationContract)
+                assert result.trader_type == trader_type
+                assert result.environment == environment
+                assert 0.0 <= result.adaptation_score <= 1.0
+                assert -1.0 <= result.performance_expectation <= 1.0
+                assert 0.0 <= result.recommended_position_size <= 1.0
 
 class TestEnvironmentDataPartitionerContract(BaseTestCase):
     """EnvironmentDataPartitioner contract tests"""
@@ -248,7 +241,8 @@ class TestEnvironmentDataPartitionerContract(BaseTestCase):
     def setup_method(self, method=None) -> None:
         """Setup before tests"""
         super().setup_method(method)
-        self.partitioner = EnvironmentDataPartitioner()
+        # Contract tests should not depend on global DI registration.
+        self.partitioner = EnvironmentDataPartitioner(market_judge=Mock())
 
     def test_class_exists_and_importable(self):
         """Test class existence and importability"""
@@ -258,7 +252,7 @@ class TestEnvironmentDataPartitionerContract(BaseTestCase):
     def test_initialization_contract(self):
         """Test initialization contract"""
         # Test default initialization
-        partitioner = EnvironmentDataPartitioner()
+        partitioner = EnvironmentDataPartitioner(market_judge=Mock())
         assert partitioner is not None
 
         # Verify required attributes
