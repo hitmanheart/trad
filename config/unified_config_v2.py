@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from share.exceptions.core_exceptions import ConfigurationError
+
 try:
     # Optional dependency: absence should not break import-time usage (e.g. pre-commit hooks).
     from dotenv import load_dotenv
@@ -278,6 +280,19 @@ class UnifiedConfigManagerV2:
     _config_data: dict[str, Any] | None = None
     _main_config_data: dict[str, Any] | None = None
     _main_config_path: Path | None = None
+    # Tracks keys updated via set_config/delete_config that cannot be persisted by
+    # save_config() (because save_config only writes the main SSOT: config.json).
+    _dirty_non_persistable_paths: set[str] = set()
+
+    # Subtrees that are merged from overlays (YAML/JSON) and must not be written
+    # back into config.json. These are effective-only by design.
+    _overlay_managed_prefixes: tuple[str, ...] = (
+        "strategies.definitions",
+        "strategies.configs",
+        "visualization",
+        "evolution_enhancement",
+        "hpo",
+    )
 
     def __new__(cls) -> "UnifiedConfigManagerV2":
         if cls._instance is None:
@@ -285,8 +300,29 @@ class UnifiedConfigManagerV2:
         return cls._instance
 
     def __init__(self):
-        if self._config is None:
+        # Intentionally lazy-load on first access (get_unified_config/get_config/etc).
+        #
+        # Rationale:
+        # - Avoid import-time disk IO (.env + config files)
+        # - Reduce init-order coupling (helps prevent subtle circular-init issues)
+        return
+
+    def _is_persistable_path(self, key_path: str) -> bool:
+        """Return True if key_path is eligible to be persisted to main config.json."""
+        if self._main_config_data is None:
             self._load_config()
+        assert self._main_config_data is not None
+
+        for prefix in self._overlay_managed_prefixes:
+            if key_path == prefix or key_path.startswith(prefix + "."):
+                return False
+
+        root = key_path.split(".", 1)[0]
+        if root in self._main_config_data:
+            return True
+        # Allow writeback for keys that belong to the canonical default config shape,
+        # even if the current config.json is missing that subtree.
+        return root in self._get_default_config()
 
     @staticmethod
     def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
@@ -829,33 +865,87 @@ class UnifiedConfigManagerV2:
         return self.get_value(key, default)
 
     def set_config(self, key: str, value: Any) -> None:
-        # In-memory only; persistence requires an explicit save_config().
+        # IConfigManager contract: set_config updates the effective config view.
+        # Persistence is opt-in via save_config(), and only supported for main-SSOT keys.
         self.set_value(key, value)
 
+        # Keep main config.json in sync when the key belongs to the main SSOT,
+        # so that a subsequent save_config() will persist the change.
+        if self._is_persistable_path(key):
+            if self._main_config_data is None:
+                self._load_config()
+            assert self._main_config_data is not None
+            self._set_path_value(self._main_config_data, key, value)
+            return
+
+        # Mark as non-persistable to enable fail-fast on save_config().
+        self._dirty_non_persistable_paths.add(key)
+
     def save_config(self) -> None:
+        # Fail-fast: do not silently "succeed" when the caller has staged
+        # non-persistable changes via set_config/delete_config.
+        if self._dirty_non_persistable_paths:
+            raise ConfigurationError(
+                "save_config() refuses to persist because some keys are not part of the main SSOT "
+                "(they come from overlays and/or are not eligible for writeback). "
+                "Either remove these updates, call reload_config() to reset, or edit the owning "
+                "overlay file directly.",
+                context={
+                    "non_persistable_keys": sorted(self._dirty_non_persistable_paths),
+                    "overlay_managed_prefixes": list(self._overlay_managed_prefixes),
+                },
+            )
+
         # Persist main config.json only (avoid writing merged overlays).
         self.save_main_config()
+        self._dirty_non_persistable_paths = set()
 
     def has_config(self, key: str) -> bool:
         sentinel = object()
         return self.get_value(key, sentinel) is not sentinel
 
     def delete_config(self, key: str) -> bool:
-        # In-memory only; persistence requires an explicit save_config().
+        # In-memory by default; persistence requires an explicit save_config().
         if self._config_data is None:
             self._load_config()
         assert self._config_data is not None
-        keys = key.split(".")
-        current: Any = self._config_data
-        for part in keys[:-1]:
-            if not isinstance(current, dict) or part not in current:
+
+        def _delete_path(target: dict[str, Any], key_path: str) -> bool:
+            parts = key_path.split(".")
+            cur: Any = target
+            for part in parts[:-1]:
+                if not isinstance(cur, dict) or part not in cur:
+                    return False
+                cur = cur[part]
+            if not isinstance(cur, dict) or parts[-1] not in cur:
                 return False
-            current = current[part]
-        if not isinstance(current, dict) or keys[-1] not in current:
+            del cur[parts[-1]]
+            return True
+
+        deleted = _delete_path(self._config_data, key)
+        if not deleted:
             return False
-        del current[keys[-1]]
+
+        # Sync main config.json when applicable.
+        if self._is_persistable_path(key):
+            if self._main_config_data is None:
+                self._load_config()
+            assert self._main_config_data is not None
+            _delete_path(self._main_config_data, key)
+        else:
+            self._dirty_non_persistable_paths.add(key)
+
         self._config = self._create_config_object(self._config_data)
         return True
+
+    def get_config_diagnostics(self) -> dict[str, Any]:
+        """Monitoring-only diagnostics for config SSOT/writeback behavior."""
+        main_path = str(self._main_config_path) if self._main_config_path else None
+        return {
+            "main_config_path": main_path,
+            "overlay_managed_prefixes": list(self._overlay_managed_prefixes),
+            "dirty_non_persistable_keys": sorted(self._dirty_non_persistable_paths),
+        }
 
     def get_all_configs(self) -> dict[str, Any]:
         cfg = self.get_config()
@@ -1034,6 +1124,7 @@ class UnifiedConfigManagerV2:
         self._config_data = None
         self._main_config_data = None
         self._main_config_path = None
+        self._dirty_non_persistable_paths = set()
         self._load_config()
 
     @staticmethod
