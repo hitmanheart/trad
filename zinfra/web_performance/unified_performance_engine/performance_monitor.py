@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
-from ..contracts.i_cache_manager import ICacheManager
+from share.interfaces.i_cache_manager import ICacheManager
 from ..contracts.i_optimizer import IOptimizer
 
 

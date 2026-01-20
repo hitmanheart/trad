@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .i_cache_manager import ICacheManager
+    from share.interfaces.i_cache_manager import ICacheManager
     from .i_optimizer import IOptimizer
     from .i_performance_monitor import IPerformanceMonitor
     from .i_refresh_manager import IRefreshManager
@@ -24,7 +24,7 @@ __all__ = [
 
 def __getattr__(name: str) -> Any:
     if name == "ICacheManager":
-        from .i_cache_manager import ICacheManager as _t
+        from share.interfaces.i_cache_manager import ICacheManager as _t
         return _t
     if name == "IOptimizer":
         from .i_optimizer import IOptimizer as _t

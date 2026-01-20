@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from ..contracts.i_cache_manager import ICacheManager
+from share.interfaces.i_cache_manager import ICacheManager
 from ..contracts.i_optimizer import IOptimizer, OptimizationType
 from ..contracts.i_performance_monitor import IPerformanceMonitor
 from ..contracts.i_refresh_manager import IRefreshManager
