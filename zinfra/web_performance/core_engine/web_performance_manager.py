@@ -34,7 +34,10 @@ class PerformanceReport:
     cache_stats: dict[str, Any]
     optimization_stats: dict[str, Any]
     monitor_stats: dict[str, Any]
-    overall_score: float
+    # facts-only status: "ok" | "no_data" | "error" | "busy"
+    status: str = "ok"
+    reason: str | None = None
+    overall_score: float | None = None
     recommendations: list[str] = field(default_factory=list)
 
 
@@ -253,7 +256,7 @@ class WebPerformanceManager(IWebPerformanceManager):
         if self._performance_history:
             latest_report = self._performance_history[-1]
             performance_threshold = getattr(self.config.optimization, "performance_threshold", 0.7)
-            if latest_report.overall_score < performance_threshold:
+            if latest_report.overall_score is not None and latest_report.overall_score < performance_threshold:
                 return True
 
         return False
@@ -265,7 +268,7 @@ class WebPerformanceManager(IWebPerformanceManager):
 
         # 检查整体性能分数
         alert_threshold = getattr(self.config.monitoring, "alert_threshold", 0.7)
-        if report.overall_score < alert_threshold:
+        if report.overall_score is not None and report.overall_score < alert_threshold:
             # 不再尝试调用record_counter方法，因为接口中没有定义
             pass
 
@@ -347,8 +350,15 @@ class WebPerformanceManager(IWebPerformanceManager):
             # 如果有运行中的事件循环，创建任务
             loop = asyncio.get_event_loop()
             if loop.is_running():
-                # 在运行中的事件循环中，我们不能等待，返回默认报告
-                return {"status": "monitoring", "score": 0.8}
+                # 事件循环运行中：避免阻塞；返回最近一次事实报告（若无则显式 no_data）
+                if self._performance_history:
+                    latest = self._performance_history[-1]
+                    return latest.__dict__
+                return {
+                    "status": "busy",
+                    "reason": "event_loop_running",
+                    "overall_score": None,
+                }
             # 如果没有运行的事件循环，直接运行
             report = loop.run_until_complete(self._generate_performance_report_sync())
             return report.__dict__ if report else {"status": "unavailable"}
@@ -369,29 +379,94 @@ class WebPerformanceManager(IWebPerformanceManager):
         """生成性能报告"""
         timestamp = datetime.now()
 
-        # 收集各组件统计数据
-        refresh_stats = {}
-        cache_stats = {}
-        optimization_stats = {}
-        monitor_stats = {}
+        # 收集各组件统计数据（facts-only；禁止 placeholder/mock）
+        refresh_stats: dict[str, Any] = {"status": "no_data"}
+        cache_stats: dict[str, Any] = {"status": "no_data"}
+        optimization_stats: dict[str, Any] = {"status": "no_data"}
+        monitor_stats: dict[str, Any] = {"status": "no_data"}
+
+        def _merge_status(payload: dict[str, Any], *, status: str, reason: str | None = None) -> dict[str, Any]:
+            out = dict(payload)
+            out["status"] = status
+            if reason is not None:
+                out["reason"] = reason
+            return out
+
+        any_ok = False
 
         if self._refresh_manager:
-            # TODO: 实现刷新统计收集
-            refresh_stats = {"placeholder": "refresh_stats"}
+            try:
+                refresh_stats = _merge_status(
+                    self._refresh_manager.get_refresh_status(),
+                    status="ok",
+                )
+                any_ok = True
+            except Exception as e:
+                refresh_stats = _merge_status({}, status="error", reason=str(e))
 
         if self._cache_manager:
-            # TODO: 实现缓存统计收集
-            cache_stats = {"placeholder": "cache_stats"}
+            try:
+                # UnifiedCacheEngine provides get_cache_info/get_hit_rate; legacy ICacheManager provides get_stats.
+                if hasattr(self._cache_manager, "get_stats"):
+                    cache_stats = _merge_status(self._cache_manager.get_stats(), status="ok")
+                else:
+                    info: dict[str, Any] = {}
+                    if hasattr(self._cache_manager, "get_cache_info"):
+                        info["cache_info"] = self._cache_manager.get_cache_info()
+                    if hasattr(self._cache_manager, "get_hit_rate"):
+                        info["hit_rate"] = self._cache_manager.get_hit_rate()
+                    cache_stats = _merge_status(
+                        info,
+                        status="ok" if info else "no_data",
+                        reason=None if info else "cache_manager_has_no_stats",
+                    )
+                any_ok = any_ok or cache_stats.get("status") == "ok"
+            except Exception as e:
+                cache_stats = _merge_status({}, status="error", reason=str(e))
 
         if self._optimizer:
-            # TODO: 实现优化统计收集
-            optimization_stats = {"placeholder": "optimization_stats"}
+            try:
+                available = []
+                if hasattr(self._optimizer, "get_available_optimizations"):
+                    available = list(self._optimizer.get_available_optimizations())
+                history_len = 0
+                if hasattr(self._optimizer, "get_optimization_history"):
+                    history_len = len(self._optimizer.get_optimization_history())
+                suggestions_len = 0
+                if hasattr(self._optimizer, "get_optimization_suggestions"):
+                    suggestions_len = len(self._optimizer.get_optimization_suggestions())
+                optimization_stats = _merge_status(
+                    {
+                        "available_optimizations": [getattr(x, "value", str(x)) for x in available],
+                        "history_count": history_len,
+                        "suggestions_count": suggestions_len,
+                    },
+                    status="ok",
+                )
+                any_ok = True
+            except Exception as e:
+                optimization_stats = _merge_status({}, status="error", reason=str(e))
 
         if self._performance_monitor:
-            # TODO: 实现监控统计收集
-            monitor_stats = {"placeholder": "monitor_stats"}
+            try:
+                # Generate a facts-only summary (may be async).
+                report_obj = self._performance_monitor.generate_report()
+                if asyncio.iscoroutine(report_obj):
+                    report_any = await report_obj
+                else:
+                    report_any = report_obj
+                if isinstance(report_any, dict):
+                    monitor_stats = _merge_status(report_any, status="ok")
+                else:
+                    monitor_stats = _merge_status(
+                        {"report_type": type(report_any).__name__},
+                        status="ok",
+                    )
+                any_ok = True
+            except Exception as e:
+                monitor_stats = _merge_status({}, status="error", reason=str(e))
 
-        # 计算整体性能分数（简化版本）
+        # 计算整体性能分数（facts-only；无数据则返回 None，避免误触发优化/告警）
         overall_score = self._calculate_overall_score(
             refresh_stats,
             cache_stats,
@@ -399,7 +474,7 @@ class WebPerformanceManager(IWebPerformanceManager):
             monitor_stats,
         )
 
-        # 生成优化建议
+        status = "ok" if any_ok and overall_score is not None else ("no_data" if overall_score is None else "ok")
         recommendations = self._generate_recommendations(overall_score)
 
         return PerformanceReport(
@@ -408,25 +483,39 @@ class WebPerformanceManager(IWebPerformanceManager):
             cache_stats=cache_stats,
             optimization_stats=optimization_stats,
             monitor_stats=monitor_stats,
+            status=status,
+            reason=None if status == "ok" else "insufficient_metrics_for_score",
             overall_score=overall_score,
             recommendations=recommendations,
         )
 
     def _calculate_overall_score(
-        self, refresh_stats: dict, cache_stats: dict, optimization_stats: dict, monitor_stats: dict
-    ) -> float:
-        """计算整体性能分数"""
-        # 简化的评分算法，后续可以根据实际需求优化
-        base_score = 0.8  # 基础分数
+        self,
+        refresh_stats: dict[str, Any],
+        cache_stats: dict[str, Any],
+        optimization_stats: dict[str, Any],
+        monitor_stats: dict[str, Any],
+    ) -> float | None:
+        """计算整体性能分数（facts-only）。
 
-        # TODO: 根据各组件的实际统计数据计算分数
-        # 这里先返回基础分数
-        return base_score
+        约束：缺少可量化的核心指标时返回 None（fail-fast），避免误导与误触发。
+        """
+        # Start with cache hit rate when available.
+        hit_rate = cache_stats.get("hit_rate")
+        if isinstance(hit_rate, (int, float)):
+            hr = float(hit_rate)
+            if hr > 1.0:
+                hr = hr / 100.0
+            hr = max(0.0, min(1.0, hr))
+            return hr
+        return None
 
-    def _generate_recommendations(self, overall_score: float) -> list[str]:
+    def _generate_recommendations(self, overall_score: float | None) -> list[str]:
         """生成优化建议"""
         recommendations = []
 
+        if overall_score is None:
+            return recommendations
         if overall_score < 0.6:
             recommendations.append("整体性能较低，建议执行全面优化")
         elif overall_score < 0.8:

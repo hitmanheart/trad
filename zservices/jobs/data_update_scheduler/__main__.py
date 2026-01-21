@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import socket
 import time
@@ -20,6 +21,8 @@ from pathlib import Path
 from . import DataUpdateScheduler, DataUpdateSchedulerConfig
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
+
+logger = logging.getLogger(__name__)
 
 
 def _iso_utc_now() -> str:
@@ -73,7 +76,42 @@ def _emit_service_probe_alerts(*, day: str) -> None:
             message=f"host={host}; port={port}; status=connect_failed",
             dedupe_key=f"probe_error:{host}:{day}",
             evidence={"host": host, "port": port, "probe": "tcp_connect"},
-        )
+          )
+
+
+def _purge_workspace_artifacts(*, retention_days: int) -> None:
+    """Best-effort workspace artifact cleanup (non-business, facts-only).
+
+    Targets:
+    - logs/app.log.* (RotatingFileHandler backups)
+    - reports/governance/governance_report_*.json (regeneratable reports)
+    """
+    if retention_days <= 0:
+        return
+    cutoff = time.time() - float(retention_days) * 86400.0
+    targets: list[tuple[Path, str]] = [
+        (Path("/app/logs"), "app.log.*"),
+        (Path("/app/reports/governance"), "governance_report_*.json"),
+    ]
+    removed = 0
+    for root, pattern in targets:
+        try:
+            if not root.exists():
+                continue
+            for p in root.glob(pattern):
+                try:
+                    if not p.is_file():
+                        continue
+                    if p.stat().st_mtime >= cutoff:
+                        continue
+                    p.unlink()
+                    removed += 1
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    if removed:
+        logger.info("workspace artifacts purged: removed=%d retention_days=%d", removed, retention_days)
 
 
 def main() -> int:
@@ -94,13 +132,18 @@ def main() -> int:
                 pass
             # Plan B: emit probe alerts + purge old alert SSOT (best-effort; must not block).
             try:
-                day = _iso_utc_now()[:10]
-                _emit_service_probe_alerts(day=day)
-                if day != last_purge_day:
-                    purge_alerts_older_than(retention_days=90)
-                    last_purge_day = day
+                  day = _iso_utc_now()[:10]
+                  _emit_service_probe_alerts(day=day)
+                  if day != last_purge_day:
+                      purge_alerts_older_than(retention_days=90)
+                      _purge_workspace_artifacts(
+                          retention_days=int(
+                              os.getenv("ZSERVICES_ARTIFACT_RETENTION_DAYS", "7")
+                          )
+                      )
+                      last_purge_day = day
             except Exception:
-                pass
+                  pass
 
             time.sleep(20)
     except KeyboardInterrupt:
