@@ -224,6 +224,70 @@ class DataDownloadWebService:
         Returns:
             下载结果
         """
+        def _format_ymd_dash(yyyymmdd: str) -> str | None:
+            s = str(yyyymmdd).strip()
+            if len(s) != 8 or not s.isdigit():
+                return None
+            return f"{s[0:4]}-{s[4:6]}-{s[6:8]}"
+
+        def _extract_global_version_date_from_rel_path(rel_path: str) -> str | None:
+            """从 global_versioned 相对路径提取版本日期（用于写入 download_status.db）。"""
+            import re
+
+            p = str(rel_path).strip()
+            m = re.search(r"stock_basic_(\d{8})\.csv$", p)
+            if m:
+                return _format_ymd_dash(m.group(1))
+            m = re.search(r"/(\d{8})_macro\.csv$", p)
+            if m:
+                return _format_ymd_dash(m.group(1))
+            return None
+
+        def _record_global_result(
+            *,
+            dt: DataType,
+            r: object,
+            status: str,
+            error: str | None = None,
+        ) -> None:
+            """把 global_versioned 的结果写入 download_status.db（解决 UI 看不见 macro/stock_basic）。"""
+            try:
+                from pathlib import Path
+
+                meta = getattr(r, "metadata", None) or {}
+                if not isinstance(meta, dict):
+                    meta = {}
+                rel_path = str(meta.get("relative_path") or "")
+                date_s = (
+                    _extract_global_version_date_from_rel_path(rel_path)
+                    or datetime.now().strftime("%Y-%m-%d")
+                )
+                file_path = meta.get("file_path")
+                file_size_kb = None
+                if isinstance(file_path, str) and file_path:
+                    try:
+                        p = Path(file_path)
+                        if p.exists():
+                            file_size_kb = p.stat().st_size / 1024.0
+                    except Exception:
+                        file_size_kb = None
+                record_count = meta.get("record_count")
+                if not isinstance(record_count, int):
+                    record_count = None
+
+                self.status_manager.record_download_attempt(
+                    date=date_s,
+                    data_type=dt,
+                    status=status,
+                    error_msg=error,
+                    record_count=record_count,
+                    file_size_kb=file_size_kb,
+                    download_duration=getattr(r, "duration_seconds", None),
+                )
+            except Exception:
+                # 记录失败不影响主流程（只影响可观测性）；保持 best-effort。
+                logger.debug("record global_versioned status failed", exc_info=True)
+
         if data_types is None:
             data_types = DAILY_UPDATE_DATA_TYPES + MONTHLY_UPDATE_DATA_TYPES + QUARTERLY_UPDATE_DATA_TYPES
 
@@ -251,16 +315,21 @@ class DataDownloadWebService:
                         data_type=dt,
                         force=True,
                     )
-                    global_results.append(
-                        {
-                            "data_type": dt.value,
-                            "status": getattr(getattr(r, "status", None), "value", "completed"),
-                        }
+                    raw_status = getattr(getattr(r, "status", None), "value", "completed")
+                    norm_status = "success" if str(raw_status) == "completed" else "failed"
+                    err = getattr(r, "error_message", None)
+                    if norm_status != "success" and not err:
+                        err = f"global_versioned failed: {dt.value}"
+                    global_results.append({"data_type": dt.value, "status": norm_status, "error": err})
+                    _record_global_result(
+                        dt=dt,
+                        r=r,
+                        status=norm_status,
+                        error=err if norm_status != "success" else None,
                     )
                 except Exception as e:
-                    global_results.append(
-                        {"data_type": dt.value, "status": "failed", "error": str(e)}
-                    )
+                    global_results.append({"data_type": dt.value, "status": "failed", "error": str(e)})
+                    _record_global_result(dt=dt, r={}, status="failed", error=str(e))
 
             # 2) daily（含 date_based / snapshot_first）：按交易日逐日下载
             daily_types = [dt for dt in data_types if dt not in global_types]

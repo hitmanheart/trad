@@ -104,6 +104,9 @@ class DataUpdateSchedulerHandlersMixin:
                         "total_days": result.get("total_days"),
                         "success_days": result.get("success_days"),
                         "failed_days": result.get("failed_days"),
+                        # global_versioned（例如 stock_basic/macro）只会下载一次，
+                        # 但属于关键 SSOT 能力；把结果显式挂在任务 metadata 便于 UI 展示。
+                        "global_results": result.get("global_results"),
                         "trace_id": trace_id,
                     }
                 )

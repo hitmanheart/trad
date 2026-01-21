@@ -81,6 +81,75 @@ def _render_download_batch_summary(*, title: str, summary: dict, show_window_anc
         if rows:
             st.table(rows)
 
+
+def _render_global_versioned_ssot_status() -> None:
+    """展示 global_versioned 类型的 SSOT 版本状态（不依赖任务/状态 DB，避免“看不见 macro”）。"""
+    try:
+        import json
+        from pathlib import Path
+
+        targets = [
+            ("stock_basic", Path("trad_data/unified/metadata/stock_basic.meta.json")),
+            ("macro", Path("trad_data/unified/metadata/macro.meta.json")),
+        ]
+        rows = []
+        for name, meta_path in targets:
+            if not meta_path.exists():
+                rows.append(
+                    {
+                        "data_type": name,
+                        "meta_exists": False,
+                        "latest_version_date": None,
+                        "total_versions": None,
+                        "latest_file_exists": False,
+                        "latest_file_size_kb": None,
+                    }
+                )
+                continue
+
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            stats = meta.get("statistics") or {}
+            if not isinstance(stats, dict):
+                stats = {}
+            latest = stats.get("latest_version_date")
+            total_versions = stats.get("total_versions")
+
+            latest_file = None
+            vi = meta.get("version_index") or {}
+            if isinstance(vi, dict) and isinstance(latest, str) and latest in vi:
+                entry = vi.get(latest) or {}
+                if isinstance(entry, dict):
+                    latest_file = entry.get("file_path")
+
+            latest_exists = False
+            latest_kb = None
+            if isinstance(latest_file, str) and latest_file:
+                try:
+                    p = Path(latest_file)
+                    latest_exists = p.exists()
+                    if latest_exists:
+                        latest_kb = round(p.stat().st_size / 1024.0, 2)
+                except Exception:
+                    latest_exists = False
+                    latest_kb = None
+
+            rows.append(
+                {
+                    "data_type": name,
+                    "meta_exists": True,
+                    "latest_version_date": latest,
+                    "total_versions": total_versions,
+                    "latest_file_exists": latest_exists,
+                    "latest_file_size_kb": latest_kb,
+                }
+            )
+
+        st.markdown("#### 🌍 Global 版本数据（SSOT 视角）")
+        st.table(rows)
+        st.caption("说明：这块是读取本地 SSOT（meta.json + raw 文件）得出的事实，不依赖任务状态。")
+    except Exception as e:
+        st.caption(f"⚠️ Global SSOT 状态展示失败（不影响下载功能本身）：{e}")
+
 def _render_initial_download_progress_and_completion(web_service) -> None:
     """在“数据下载”页展示初始下载的进度/完成态（刷新后也可见）。"""
     try:
@@ -88,6 +157,10 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
 
         from share.types.business.data_types import DataUpdateTaskType
         from zservices.jobs.data_update_scheduler import ensure_data_update_scheduler_started
+
+        # Streamlit 页面不会自动刷新；提供显式刷新按钮，避免用户误以为“卡住/不更新”。
+        if st.button("🔄 刷新初始下载状态", key="refresh_initial_download_status"):
+            st.rerun()
 
         scheduler = ensure_data_update_scheduler_started(wait_seconds=1.0)
         tasks = scheduler.list_tasks(task_type=DataUpdateTaskType.STOCK_PRICE, limit=200)
@@ -116,6 +189,7 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
         task = candidates[0]
         md = task.get("metadata") or {}
         prog = md.get("initial_download") or {}
+        data_collection = md.get("data_collection") or {}
 
         st.markdown("#### 🧾 初始下载任务状态（后台）")
         st.write(
@@ -128,6 +202,8 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
                 "error_message": task.get("error_message"),
             }
         )
+        if str(task.get("status") or "").lower() == "completed":
+            st.success("✅ 初始下载后台任务已完成（如仍看到“下载中”，请点击上方刷新按钮）")
 
         cur = int(prog.get("current") or 0)
         total = int(prog.get("total") or 0)
@@ -139,6 +215,24 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
             )
         else:
             st.info("等待任务开始执行（如刚点击按钮，可能需要数秒入队）")
+
+        # global_versioned（例如 stock_basic/macro）：不按交易日循环，单独展示结果更直观。
+        global_results = data_collection.get("global_results")
+        if isinstance(global_results, list) and global_results:
+            st.markdown("#### 🌍 Global 版本数据（只下载一次）")
+            rows = []
+            for r in global_results:
+                if not isinstance(r, dict):
+                    continue
+                rows.append(
+                    {
+                        "data_type": r.get("data_type"),
+                        "status": r.get("status"),
+                        "error": r.get("error"),
+                    }
+                )
+            if rows:
+                st.table(rows)
 
         # 完成态摘要：基于 download_status.db 时间窗口聚合（无需依赖 session_state）
         started_at = task.get("started_at") or task.get("created_at")
@@ -267,6 +361,7 @@ def render_simplified_download_tab() -> None:
 
             # 无论是否刷新页面，都尽力展示后台任务进度/完成态（避免“看不到是否完成”）
             _render_initial_download_progress_and_completion(web_service)
+            _render_global_versioned_ssot_status()
 
             # 检查是否需要初始下载
             need_check = web_service.check_need_initial_download()
@@ -379,6 +474,9 @@ def render_simplified_download_tab() -> None:
                         ensure_data_update_scheduler_started,
                     )
 
+                    if st.button("🔄 刷新后台任务快照", key="refresh_task_snapshot"):
+                        st.rerun()
+
                     scheduler = ensure_data_update_scheduler_started(wait_seconds=3.0)
                     info = scheduler.get_task_snapshot(str(task_id))
                     if not info:
@@ -395,6 +493,39 @@ def render_simplified_download_tab() -> None:
                                 "error_message": info.get("error_message"),
                             }
                         )
+                        status_v = str(info.get("status") or "").lower()
+                        if status_v == "completed":
+                            st.success("✅ 后台任务已完成")
+                        elif status_v == "failed":
+                            st.error("❌ 后台任务失败（请展开下载历史/完成态摘要查看具体失败项）")
+
+                        data_collection = (info.get("metadata") or {}).get("data_collection") or {}
+                        if isinstance(data_collection, dict) and data_collection:
+                            st.markdown("#### 🧩 下载汇总（任务 metadata）")
+                            st.write(
+                                {
+                                    "mode": data_collection.get("mode"),
+                                    "years": data_collection.get("years"),
+                                    "total_days": data_collection.get("total_days"),
+                                    "success_days": data_collection.get("success_days"),
+                                    "failed_days": data_collection.get("failed_days"),
+                                }
+                            )
+                            global_results = data_collection.get("global_results")
+                            if isinstance(global_results, list) and global_results:
+                                st.markdown("#### 🌍 Global 版本数据（任务 metadata）")
+                                st.table(
+                                    [
+                                        {
+                                            "data_type": r.get("data_type"),
+                                            "status": r.get("status"),
+                                            "error": r.get("error"),
+                                        }
+                                        for r in global_results
+                                        if isinstance(r, dict)
+                                    ]
+                                )
+
                         prog = (info.get("metadata") or {}).get("initial_download") or {}
                         cur = int(prog.get("current") or 0)
                         total = int(prog.get("total") or 0)
