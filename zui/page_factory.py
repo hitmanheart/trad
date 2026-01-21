@@ -271,11 +271,11 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "trading_plan": {"title": "交易计划", "icon": "📋", "category": "交易"},
             # 数据
             "data_management": {"title": "数据管理", "icon": "📊", "category": "数据"},
-            "stock_pool_stats": {"title": "基础股票池（Universe）", "icon": "📈", "category": "数据"},
+            "stock_pool_stats": {"title": "基础股票池", "icon": "📈", "category": "数据"},
             # 训练 / 分析
+            "evolution_monitoring": {"title": "进化监控", "icon": "🧬", "category": "训练"},
             "news_policy_training": {"title": "新闻/政策训练", "icon": "📰", "category": "训练"},
             "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "训练"},
-            "evolution_monitoring": {"title": "进化监控", "icon": "🧬", "category": "训练"},
             # 人工介入（只提示是否有待审核的新事件/新报告）
             "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "系统工具"},
             # 系统工具

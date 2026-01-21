@@ -13,7 +13,6 @@ import pandas as pd
 import streamlit as st
 
 from zinfra.logging import get_logger
-from zservices.services.background_service_manager import get_service_manager
 from zui.base import BasePage
 from zui.services.system_tools_data_service import (
     get_background_services_status,
@@ -44,15 +43,14 @@ class BackgroundServicePage(BasePage):
         st.title(self.title)
         st.markdown("---")
 
-        tab_status, tab_ops, tab_system, tab_logs = st.tabs(
-            ["🔍 状态", "🧰 操作", "🖥️ 系统资源", "📄 日志"],
+        # 约束：本页只展示真实状态（SSOT/探活）；不提供“启动/停止/重启”等操作按钮，
+        # 避免对 docker 容器/调度器产生“可控幻觉”。
+        tab_status, tab_system, tab_logs = st.tabs(
+            ["🔍 状态", "🖥️ 系统资源", "📄 日志"],
         )
 
         with tab_status:
             self._render_status_tab()
-
-        with tab_ops:
-            self._render_ops_tab()
 
         with tab_system:
             self._render_system_tab()
@@ -86,55 +84,6 @@ class BackgroundServicePage(BasePage):
 
         if st.button("🔄 刷新状态"):
             st.rerun()
-
-    def _render_ops_tab(self) -> None:
-        st.subheader("🧰 服务操作")
-
-        try:
-            sm = get_service_manager()
-        except Exception as e:
-            st.error(f"后台服务管理器不可用：{e!s}")
-            st.caption("该页不会提供任何演示/模拟操作结果。")
-            return
-
-        rows = get_background_services_status()
-        service_ids = [r.get("service_id", "") for r in rows if r.get("service_id")]
-        service_ids = sorted(set(service_ids))
-
-        if not service_ids:
-            st.info("当前没有可操作的已注册服务。")
-            return
-
-        selected = st.selectbox("选择服务（service_id）", service_ids)
-
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            if st.button("▶️ 启动"):
-                ok = bool(sm.start_service(selected))
-                (st.success if ok else st.error)("启动成功" if ok else "启动失败")
-        with col2:
-            if st.button("⏹️ 停止"):
-                ok = bool(sm.stop_service(selected))
-                (st.success if ok else st.error)("停止成功" if ok else "停止失败")
-        with col3:
-            if st.button("🔄 重启"):
-                ok = bool(sm.restart_service(selected))
-                (st.success if ok else st.error)("重启成功" if ok else "重启失败")
-
-        st.divider()
-        col_a, col_b = st.columns(2)
-        with col_a:
-            if st.button("🚀 启动所有 auto_start 服务"):
-                results = sm.start_all_auto_services()
-                ok_count = sum(1 for v in results.values() if v)
-                st.success(f"已尝试启动 auto_start 服务：成功 {ok_count}/{len(results)}")
-        with col_b:
-            if st.button("🛑 停止所有服务"):
-                results = sm.stop_all_services()
-                ok_count = sum(1 for v in results.values() if v)
-                st.success(f"已尝试停止全部服务：成功 {ok_count}/{len(results)}")
-
-        st.caption("说明：按钮只调用真实服务管理器接口；不会产生伪成功提示。")
 
     def _render_system_tab(self) -> None:
         st.subheader("🖥️ 系统资源（实时快照）")

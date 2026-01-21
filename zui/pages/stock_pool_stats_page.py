@@ -23,13 +23,13 @@ class StockPoolStatsPage(BasePage):
     """基础股票池（Universe）页面（真实数据）"""
 
     def __init__(self, metadata: dict[str, Any] | None = None):
-        super().__init__(page_name="stock_pool_stats", title="基础股票池（Universe）")
+        super().__init__(page_name="stock_pool_stats", title="基础股票池")
         self.metadata = metadata or {}
 
     def _get_default_config(self) -> dict[str, Any]:
         return {
             "page_name": "stock_pool_stats",
-            "page_title": "基础股票池（Universe）",
+            "page_title": "基础股票池",
             "description": "展示 Universe 的来源/筛选口径，并展示当日 CandidateGeneration 落盘事实（仅真实数据）",
             "version": "2.0.0",
         }
@@ -243,7 +243,7 @@ class StockPoolStatsPage(BasePage):
 
     def render_content(self) -> None:
         st.markdown("---")
-        st.subheader("基础股票池（Universe）")
+        st.subheader("基础股票池")
         st.caption("口径：Universe ≠ 已下载行情集合；本页仅展示真实数据。")
         st.markdown("### 口径说明（面向业务）")
         st.markdown(("""

@@ -9,11 +9,14 @@ from __future__ import annotations
 import json
 import os
 import platform
+import socket
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypedDict, cast
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 
 class ServiceStatusRow(TypedDict, total=False):
@@ -175,38 +178,170 @@ def get_git_info(*, repo_root: Path | None = None) -> dict[str, str | None]:
 
 
 def get_background_services_status() -> list[ServiceStatusRow]:
-    """从 BackgroundServiceManager 获取服务状态（真实；不可用返回空列表）。"""
+    """后台服务状态（真实事实源优先；不可用时显式空态）。
+
+    设计目标（fail-fast/真能力）：
+    - 不依赖“占位线程服务”制造假运行态；
+    - 优先读取本地 SSOT（例如 scheduler 心跳文件）；
+    - 对 docker compose 内服务只做容器内探活（不触外网）。
+    """
+
+    def _probe_tcp(service: str, port: int, *, timeout_seconds: float = 1.0) -> tuple[bool, str | None]:
+        try:
+            with socket.create_connection((service, port), timeout=timeout_seconds):
+                return True, None
+        except Exception as e:
+            return False, f"{type(e).__name__}: {e}"
+
+    def _probe_http_health(
+        service: str,
+        port: int,
+        path: str,
+        *,
+        timeout_seconds: float = 1.5,
+    ) -> tuple[bool, str | None]:
+        url = f"http://{service}:{port}{path}"
+        try:
+            req = Request(url, method="GET")
+            with urlopen(req, timeout=timeout_seconds) as resp:
+                code = int(getattr(resp, "status", 0) or 0)
+                if 200 <= code < 300:
+                    return True, None
+                return False, f"HTTP {code}"
+        except URLError as e:
+            return False, f"URLError: {e}"
+        except Exception as e:
+            return False, f"{type(e).__name__}: {e}"
+
+    def _read_scheduler_heartbeat(*, stale_seconds: int = 120) -> ServiceStatusRow:
+        hb_path = Path("/app/runtime_data/background_services/scheduler.json")
+        if not hb_path.exists():
+            return {
+                "service_id": "scheduler",
+                "display_name": "调度器（scheduler 容器）",
+                "status": "error",
+                "service_type": "heartbeat",
+                "restart_count": 0,
+                "error_message": f"no_data: {hb_path.as_posix()} not found",
+            }
+        try:
+            raw = json.loads(hb_path.read_text(encoding="utf-8"))
+            last = str(raw.get("last_heartbeat_utc") or "")
+            started = str(raw.get("started_at_utc") or "")
+
+            status = "running"
+            err: str | None = None
+            if last:
+                try:
+                    ts = datetime.fromisoformat(last.replace("Z", "+00:00"))
+                    age = (
+                        datetime.now(tz=timezone.utc) - ts.astimezone(timezone.utc)
+                    ).total_seconds()
+                    if age > float(stale_seconds):
+                        status = "error"
+                        err = f"stale heartbeat: {int(age)}s > {stale_seconds}s"
+                except Exception:
+                    status = "error"
+                    err = f"invalid heartbeat timestamp: {last}"
+            else:
+                status = "error"
+                err = "missing last_heartbeat_utc"
+
+            return {
+                "service_id": str(raw.get("service_id") or "scheduler"),
+                "display_name": str(raw.get("display_name") or "调度器（scheduler 容器）"),
+                "status": status,
+                "service_type": "heartbeat",
+                "restart_count": 0,
+                "last_start_time": started or None,
+                "error_message": err,
+            }
+        except Exception as e:
+            return {
+                "service_id": "scheduler",
+                "display_name": "调度器（scheduler 容器）",
+                "status": "error",
+                "service_type": "heartbeat",
+                "restart_count": 0,
+                "error_message": f"invalid heartbeat json: {type(e).__name__}: {e}",
+            }
+
+    rows: list[ServiceStatusRow] = []
+
+    # A) 旧实现：BackgroundServiceManager（若可用则补充，但不强依赖）
     try:
         from zservices.services.background_service_manager import get_service_manager
 
         sm = get_service_manager()
         status_map = sm.get_all_services_status()
-        if not isinstance(status_map, dict):
-            return []
+        if isinstance(status_map, dict):
+            for service_id, raw in status_map.items():
+                if not isinstance(raw, dict):
+                    continue
+                info = cast(dict[str, Any], raw)
+                rows.append(
+                    {
+                        "service_id": str(info.get("service_id") or service_id),
+                        "display_name": str(info.get("display_name") or service_id),
+                        "status": str(info.get("status") or "unknown"),
+                        "service_type": str(info.get("service_type") or ""),
+                        "last_start_time": _iso_from_epoch_seconds(info.get("last_start_time")),
+                        "last_stop_time": _iso_from_epoch_seconds(info.get("last_stop_time")),
+                        "restart_count": int(info.get("restart_count") or 0),
+                        "error_message": cast(str | None, info.get("error_message")),
+                        "auto_start": bool(info.get("auto_start", False)),
+                        "restart_policy": str(info.get("restart_policy") or ""),
+                    }
+                )
     except Exception:
-        return []
+        pass
 
-    rows: list[ServiceStatusRow] = []
-    for service_id, raw in status_map.items():
-        if not isinstance(raw, dict):
+    # B) 新事实源：scheduler 心跳 SSOT
+    rows.append(_read_scheduler_heartbeat(stale_seconds=120))
+
+    # C) 新事实源：容器内探活（只探 compose 网络；不触外网）
+    ok, err = _probe_http_health("api", 8000, "/health")
+    rows.append(
+        {
+            "service_id": "api",
+            "display_name": "API（api 容器）",
+            "status": "running" if ok else "error",
+            "service_type": "docker_probe",
+            "restart_count": 0,
+            "error_message": err,
+        }
+    )
+    ok, err = _probe_tcp("mongo", 27017)
+    rows.append(
+        {
+            "service_id": "mongo",
+            "display_name": "MongoDB（mongo 容器）",
+            "status": "running" if ok else "error",
+            "service_type": "docker_probe",
+            "restart_count": 0,
+            "error_message": err,
+        }
+    )
+    ok, err = _probe_tcp("redis", 6379)
+    rows.append(
+        {
+            "service_id": "redis",
+            "display_name": "Redis（redis 容器）",
+            "status": "running" if ok else "error",
+            "service_type": "docker_probe",
+            "restart_count": 0,
+            "error_message": err,
+        }
+    )
+
+    # 去重：以 service_id 为 key，后来的覆盖前面的（优先保留更严格的事实源）
+    dedup: dict[str, ServiceStatusRow] = {}
+    for r in rows:
+        sid = str(r.get("service_id") or "").strip()
+        if not sid:
             continue
-        info = cast(dict[str, Any], raw)
-        rows.append(
-            {
-                "service_id": str(info.get("service_id") or service_id),
-                "display_name": str(info.get("display_name") or service_id),
-                "status": str(info.get("status") or "unknown"),
-                "service_type": str(info.get("service_type") or ""),
-                "last_start_time": _iso_from_epoch_seconds(info.get("last_start_time")),
-                "last_stop_time": _iso_from_epoch_seconds(info.get("last_stop_time")),
-                "restart_count": int(info.get("restart_count") or 0),
-                "error_message": cast(str | None, info.get("error_message")),
-                "auto_start": bool(info.get("auto_start", False)),
-                "restart_policy": str(info.get("restart_policy") or ""),
-            }
-        )
-
-    return rows
+        dedup[sid] = r
+    return list(dedup.values())
 
 
 def get_data_update_schedule_config() -> dict[str, str]:
