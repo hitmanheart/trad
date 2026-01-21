@@ -145,7 +145,7 @@ class MyPage(LifecycleHooksMixin, BasePage):
 ### 3. 自动化迁移流程
 
 #### 阶段 1: 手动模板 (1 文件)
-- 手动更新 `alert_center_page.py` 建立模式
+- 手动更新 `alert_center_page_v2.py` 建立模式
 - 验证语法和功能正常
 - 作为批处理脚本的参考
 
@@ -209,7 +209,7 @@ method_pattern = r'    def {method}\(self\) -> None:\n        """.*?"""\n       
 
 | 文件 | 路径 | 删除行数 |
 |------|------|----------|
-| AlertCenterPage | `zui/pages/alert_center_page.py` | 5 |
+| AlertCenterPage | `zui/pages/alert_center_page_v2.py` | 5 |
 | BackgroundServicePage | `zui/pages/background_service_page.py` | 5 |
 | DataManagementPage | `zui/pages/data_management_page.py` | 5 |
 | EvolutionMonitoringPage | `zui/pages/evolution_monitoring_page.py` | 5 |
@@ -481,7 +481,7 @@ python tools/checks/no_pyc_syntax_gate.py
 ✅ stock_pool_stats_page.py: Updated successfully
 ✅ system_overview_page.py: Updated successfully
 ✅ backtest_training/btp_main.py: Updated successfully
-⏭️ alert_center_page.py: Already compliant
+⏭️ alert_center_page_v2.py: Already compliant
 ⏭️ opponent_analyzer_dashboard.py: Already compliant
 ⏭️ system_introspection_page.py: Already compliant
 

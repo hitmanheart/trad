@@ -43,7 +43,7 @@
 | **交易日历** | `zservices/trading/calendar_service.py` | ✅ TuShare交易日历，本地缓存 |
 | **TuShare加载器** | `trad_data/sources/tushare/tushare_loader.py` | ✅ 480次/分钟限流，指数退避重试 |
 | **智能调度器** | `zservices/jobs/data_update_scheduler.py` | ✅ APScheduler，任务队列，重试机制 |
-| **告警中心** | `zui/pages/alert_center_page.py` | ✅ 独立告警页面 |
+| **告警中心** | `zui/pages/alert_center_page_v2.py` | ✅ 独立告警页面 |
 | **缺口分析** | `zservices/data/gap_analysis_service.py` | ✅ 但当前**扫描元数据**（需修改） |
 | **下载核心** | `zservices/data/unified_download_core.py` | ✅ 支持date_range下载 |
 | **数据管理页** | `zui/pages/data_management_page.py` | ✅ 数据管理UI |

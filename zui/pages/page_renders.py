@@ -92,12 +92,12 @@ def render_background_service() -> None:
 
 def render_alert_center() -> None:
     """渲染告警中心页面"""
-    from zui.pages.alert_center_page import AlertCenterPage
+    from zui.pages.alert_center_page_v2 import AlertCenterPageV2
 
     cache_key = "page_instance_alert_center"
     if cache_key not in st.session_state:
         logger.info("初始化告警中心页面实例")
-        st.session_state[cache_key] = AlertCenterPage()
+        st.session_state[cache_key] = AlertCenterPageV2()
 
     page = st.session_state[cache_key]
     page.render_content()

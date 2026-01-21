@@ -105,7 +105,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 | 10 | service_orchestrator.py | 1,081 | zservices/governance | ⚠️ 中 |
 | 11 | data_operation_service.py | 1,078 | zservices/data | ⚠️ 中 |
 | 12 | fund_data_training_engine.py | 1,044 | strategies/ai_traders | ⚠️ 中 |
-| 13 | alert_center_page.py | 1,036 | zui/pages | ⚠️ 中 |
+| 13 | alert_center_page_v2.py | 1,036 | zui/pages | ⚠️ 中 |
 | 14 | news_data_downloader.py（已删除） | — | zservices/data | ✅ 已清零 |
 | 15 | unified_data_status_service.py | 1,002 | zservices/data | ⚠️ 中 |
 
