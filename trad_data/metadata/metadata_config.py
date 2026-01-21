@@ -295,7 +295,7 @@ DATA_TYPE_CONFIGS = {
     "dragon_tiger_list": {
         "display_name": "龙虎榜数据",
         "description": "每日龙虎榜数据，包含机构和游资的交易明细",
-        "data_directory": "unified/raw/fund/dragon_tiger",  # 相对路径
+        "data_directory": "unified/raw/dragon_tiger",  # canonical SSOT dir (trade-date snapshots)
         "metadata_storage": "storage/dragon_tiger_list",
         "file_patterns": ["*dragon_tiger*.csv", "*龙虎榜*.csv", "*.csv"],
         "date_columns": ["date", "Date", "DATE", "trade_date", "日期", "交易日期"],

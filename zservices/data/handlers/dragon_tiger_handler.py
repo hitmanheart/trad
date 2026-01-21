@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""龙虎榜数据处理器
+"""龙虎榜数据处理器（legacy async surface）。
 
-负责龙虎榜数据的下载、验证、缺口分析等核心功能
+约束：
+- 禁止写入 placeholder/mock 数据到 SSOT；
+- 下载必须委托给核心下载器（UnifiedDataDownloadCore）写入 SSOT。
 """
 import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from share.types import DataType as GapDataType
-from zinfra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
-from zservices.data.data_download_service_impl import UnifiedDataDownloadService
+from share.types import DataType
 from zservices.data.gap_analysis_service import GapAnalysisService, GateDecision
+from zservices.trading.calendar_service import get_calendar_service
 
 
 class DragonTigerListHandler:
@@ -20,14 +21,17 @@ class DragonTigerListHandler:
     提供龙虎榜数据的下载、验证、缺口分析等核心功能
     """
 
-    def __init__(self, download_service: UnifiedDataDownloadService | None = None, gap_analysis_service: GapAnalysisService | None = None):
+    def __init__(
+        self,
+        download_service: Any | None = None,
+        gap_analysis_service: GapAnalysisService | None = None,
+    ):
         self.logger = logging.getLogger(__name__)
-        # 核心组件初始化
-        self.download_service = download_service or UnifiedDataDownloadService()
+        # legacy injection point kept for backward-compatible call sites
+        self.download_service = download_service
         self.gap_analysis_service = gap_analysis_service or GapAnalysisService()
-        self.validation_framework = DataValidationFramework(ValidationLevel.NORMAL)
-        # 数据目录位置 - 统一到fund子目录结构
-        self.dragon_tiger_data_dir = Path("/app/trad_data/unified/raw/fund/dragon_tiger_list/daily")
+        # Canonical SSOT directory (align with UnifiedDataDownloadCore)
+        self.dragon_tiger_data_dir = Path("trad_data/unified/raw/dragon_tiger")
         self.logger.info("龙虎榜数据处理器初始化完成")
 
     async def download_data(
@@ -44,52 +48,72 @@ class DragonTigerListHandler:
         Returns:
             Dict[str, Any]: 下载结果
         """
+        # dragon_tiger_list is a trade-date snapshot type.
+        # Business semantics: do NOT generate placeholder data.
         try:
-            self.logger.info(f"开始下载龙虎榜数据 {len(symbols)} 只股票 {start_date} 至 {end_date}")
+            self.logger.info(
+                "开始下载龙虎榜数据: symbols=%d start=%s end=%s",
+                len(symbols),
+                start_date,
+                end_date,
+            )
 
-            # 注意：统一下载服务会在任务执行阶段回调 handler.download_data。
-            # 若这里再反向调用 download_service.download_* 会形成递归（任务 -> handler -> service -> 任务...）。
-            # 迁移期策略：写入最小占位文件，保证端到端链路可验证；真实数据源接入应在新分层下载服务中完成。
-            self.dragon_tiger_data_dir.mkdir(parents=True, exist_ok=True)
-            downloaded: list[str] = []
-            failed: list[str] = []
-            for symbol in symbols:
-                try:
-                    file_path = self.dragon_tiger_data_dir / f"{symbol}.csv"
-                    payload = (
-                        "symbol,start_date,end_date\n"
-                        f"{symbol},{start_date:%Y-%m-%d},{end_date:%Y-%m-%d}\n"
-                    )
-                    file_path.write_text(payload, encoding="utf-8")
-                    downloaded.append(symbol)
-                except Exception:
-                    failed.append(symbol)
+            cal = get_calendar_service()
+            start_s = start_date.strftime("%Y-%m-%d")
+            end_s = end_date.strftime("%Y-%m-%d")
+            trading_days = cal.get_trading_dates(start_s, end_s)
+            if not trading_days:
+                return {
+                    "status": "failed",
+                    "success": False,
+                    "message": f"无交易日: {start_s} ~ {end_s}",
+                    "processed_trade_dates": [],
+                    "failed_trade_dates": [],
+                }
 
-            result = {
-                "success": len(failed) == 0,
-                "status": "completed" if len(failed) == 0 else "failed",
-                "message": "placeholder download (migration mode)",
-                "downloaded_symbols": downloaded,
-                "failed_symbols": failed,
+            # Local imports to avoid import-time side effects.
+            from zservices.data.core.download_types import DownloadStatus
+            from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+            core = UnifiedDataDownloadCore()
+            force = bool(kwargs.get("force", False))
+
+            processed: list[str] = []
+            failed_days: list[str] = []
+            for trade_date in trading_days:
+                dr = core.download_date_snapshot(
+                    data_type=DataType.DRAGON_TIGER_LIST,
+                    trade_date=str(trade_date),
+                    force=force,
+                )
+                if dr.status == DownloadStatus.COMPLETED:
+                    processed.append(str(trade_date))
+                else:
+                    failed_days.append(str(trade_date))
+
+            ok = len(failed_days) == 0
+            status = "completed" if ok else "failed"
+            msg = f"dragon_tiger_list snapshots: ok={len(processed)} failed={len(failed_days)}"
+            self.logger.info("龙虎榜数据下载完成: %s (%s)", status, msg)
+
+            return {
+                "status": status,
+                "success": ok,
+                "message": msg,
+                "processed_trade_dates": processed,
+                "failed_trade_dates": failed_days,
+                "data_root": str(self.dragon_tiger_data_dir),
             }
 
-            # 兼容旧格式：适配器返回success/message，这里统一为status字段
-            if "status" not in result:
-                result["status"] = "completed" if result.get("success") else "failed"
-
-            self.logger.info(f"龙虎榜数据下载完成: {result.get('status', 'unknown')}")
-            return result
-
         except Exception as e:
-            self.logger.error(f"龙虎榜数据下载失败: {e}")
-            # 返回失败结果而不是抛出异常，保持与其他处理器一致
+            self.logger.error("龙虎榜数据下载失败: %s", e)
             return {
                 "status": "failed",
                 "success": False,
                 "message": f"龙虎榜数据下载失败: {str(e)}",
-                "downloaded_symbols": [],
-                "failed_symbols": symbols,
-                "error": str(e)
+                "processed_trade_dates": [],
+                "failed_trade_dates": [],
+                "error": str(e),
             }
 
     def validate_data(self, data_path: str = "") -> dict[str, Any]:
@@ -180,7 +204,7 @@ class DragonTigerListHandler:
 
             # 使用GapAnalysisService分析缺口
             gap_result = self.gap_analysis_service.analyze_gaps(
-                symbols=symbols, data_type=GapDataType.DRAGON_TIGER_LIST
+                symbols=symbols, data_type=DataType.DRAGON_TIGER_LIST
             )
 
             # 转换为标准格式
@@ -248,7 +272,7 @@ class DragonTigerListHandler:
                 try:
                     # 使用GapAnalysisService获取覆盖状态
                     gap_result = self.gap_analysis_service.analyze_gaps(
-                        symbols=[symbol], data_type=GapDataType.DRAGON_TIGER_LIST
+                        symbols=[symbol], data_type=DataType.DRAGON_TIGER_LIST
                     )
 
                     # 从缺口分析结果获取缺口列表判断覆盖状态

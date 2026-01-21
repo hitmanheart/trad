@@ -28,7 +28,7 @@ class DragonTigerListMetaManager(DataMetaManager):
 
         # 龙虎榜数据特定配置
         self.data_root = Path(
-            config.get("data_directory", "/app/trad_data/unified/raw/fund/dragon_tiger")
+            config.get("data_directory", "/app/trad_data/unified/raw/dragon_tiger")
         )
 
         # 支持的文件模式
