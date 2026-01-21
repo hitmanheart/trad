@@ -333,6 +333,19 @@ class DataDownloadWebService:
 
             # 2) daily（含 date_based / snapshot_first）：按交易日逐日下载
             daily_types = [dt for dt in data_types if dt not in global_types]
+            # 若用户只选择了 global_versioned 类型（例如仅刷新 stock_basic/macro），
+            # 不应继续生成“看起来像成功”的按日结果（避免假能力）。
+            if not daily_types:
+                return {
+                    "status": "success",
+                    "total_days": 0,
+                    "downloaded_days": 0,
+                    "success_days": 0,
+                    "failed_days": 0,
+                    "success_rate": 0,
+                    "results": [],
+                    "global_results": global_results,
+                }
             total_days = len(trading_days)
             results: list[dict[str, Any]] = []
             success_count = 0
