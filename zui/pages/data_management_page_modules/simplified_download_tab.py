@@ -405,6 +405,36 @@ def render_simplified_download_tab() -> None:
                 st.metric("预估交易日", f"{days_count} 天")
                 st.metric("预估时间", f"{estimated_minutes} 分钟")
 
+            # 可选：限制下载的数据类型（避免“为补一个缺口，重下全量”）。
+            # 全选/不支持时：保持默认行为（下载全部初始类型）。
+            selected_type_values: list[str] | None = None
+            try:
+                from config.data_download_config import (
+                    DAILY_UPDATE_DATA_TYPES,
+                    MONTHLY_UPDATE_DATA_TYPES,
+                    QUARTERLY_UPDATE_DATA_TYPES,
+                )
+
+                all_types = (
+                    DAILY_UPDATE_DATA_TYPES
+                    + MONTHLY_UPDATE_DATA_TYPES
+                    + QUARTERLY_UPDATE_DATA_TYPES
+                )
+                all_type_values = [dt.value for dt in all_types]
+                selected_type_values = st.multiselect(
+                    "选择要下载的数据类型（可选）",
+                    options=all_type_values,
+                    default=all_type_values,
+                    help=(
+                        "用于精确补齐缺口（例如仅 fund_data）。"
+                        "monthly 的 global_versioned（如 stock_basic/macro）属于关键 SSOT，"
+                        "不需要按交易日循环下载。"
+                    ),
+                    key="initial_download_data_types",
+                )
+            except Exception:
+                selected_type_values = None
+
             # 下载按钮（后台任务）
             if st.button(
                 f"📥 开始下载近{years:.2f}年数据",
@@ -428,6 +458,7 @@ def render_simplified_download_tab() -> None:
                         metadata={
                             "download_mode": "initial_download",
                             "years": years,
+                            "data_types": selected_type_values,
                         },
                     )
                     st.session_state["initial_download_task_id"] = task_id

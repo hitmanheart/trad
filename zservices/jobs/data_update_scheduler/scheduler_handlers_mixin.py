@@ -75,6 +75,26 @@ class DataUpdateSchedulerHandlersMixin:
                 if years <= 0:
                     raise ValueError("years must be positive for initial_download")
 
+                # Optional: UI may pass a restricted set of data types to avoid
+                # re-downloading everything (e.g. backfill fund_data only).
+                data_types_raw = task.metadata.get("data_types")
+                selected_types = None
+                if isinstance(data_types_raw, list) and data_types_raw:
+                    from share.types import DataType
+
+                    parsed: list[DataType] = []
+                    for v in data_types_raw:
+                        if not isinstance(v, str) or not v.strip():
+                            continue
+                        try:
+                            parsed.append(DataType(v.strip()))
+                        except Exception as e:
+                            raise ValueError(
+                                f"unknown data type for initial_download: {v!r}"
+                            ) from e
+                    if parsed:
+                        selected_types = parsed
+
                 trace_id = None
                 try:
                     trace_id = getattr(context, "metadata", {}).get("trace_id")
@@ -94,12 +114,25 @@ class DataUpdateSchedulerHandlersMixin:
                         }
                     )
 
-                result = svc.download_initial_data(years=years, progress_callback=_progress)
+                if selected_types is not None:
+                    result = svc.download_initial_data(
+                        years=years,
+                        data_types=selected_types,
+                        progress_callback=_progress,
+                    )
+                else:
+                    result = svc.download_initial_data(
+                        years=years,
+                        progress_callback=_progress,
+                    )
                 task.metadata.setdefault("data_collection", {})
                 task.metadata["data_collection"].update(
                     {
                         "mode": mode,
                         "years": years,
+                        "selected_data_types": [dt.value for dt in selected_types]
+                        if selected_types
+                        else None,
                         "status": result.get("status"),
                         "total_days": result.get("total_days"),
                         "success_days": result.get("success_days"),
