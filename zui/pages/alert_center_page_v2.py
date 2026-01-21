@@ -14,7 +14,7 @@ import streamlit as st
 
 from zinfra.logging import get_logger
 from zui.base.base_page import BasePage
-from zui.services.alert_center_data_service import build_alert_center_snapshot
+from zui.services.alert_ssot_data_service import load_alert_facts
 
 logger = get_logger(__name__)
 
@@ -78,7 +78,7 @@ class AlertCenterPageV2(BasePage):
                 st.rerun()
 
         try:
-            snap = build_alert_center_snapshot(window_hours=window_hours)
+            snap = load_alert_facts(window_hours=window_hours)
         except Exception as e:  # noqa: BLE001
             st.error(f"\u274c \u544a\u8b66\u5feb\u7167\u751f\u6210\u5931\u8d25\uff1a{e!s}")
             logger.exception("alert_center_snapshot_failed")
@@ -139,45 +139,26 @@ class AlertCenterPageV2(BasePage):
         else:
             st.success("\u2705 \u5f53\u524d\u7a97\u53e3\u5185\u672a\u53d1\u73b0\u5931\u8d25/\u5f02\u5e38\u8bb0\u5f55\uff08\u4ee5\u73b0\u6709\u4e8b\u5b9e\u6765\u6e90\u4e3a\u51c6\uff09\u3002")
 
-        sections = snap.get("sections") if isinstance(snap, dict) else None
-        if not isinstance(sections, dict):
-            return
-
-        st.subheader("\ud83d\udccc \u539f\u59cb\u4e8b\u5b9e\uff08\u4fbf\u4e8e\u5b9a\u4f4d\uff09")
-        tab1, tab2, tab3 = st.tabs(
-            ["\ud83e\udde9 \u540e\u53f0\u670d\u52a1", "\u23f0 \u4efb\u52a1\u5386\u53f2", "\ud83d\udce5 \u4e0b\u8f7d\u72b6\u6001"]
-        )
-
-        with tab1:
-            rows = sections.get("background_services")
-            if isinstance(rows, list) and rows:
+        st.subheader("\ud83d\udccc \u539f\u59cb\u4e8b\u5b9e\uff08SSOT \u6587\u4ef6\uff09")
+        st.caption("\u8be5\u9875\u4ec5\u4ece runtime_data/alerts \u8bfb\u53d6\u4e8b\u5b9e\u6587\u4ef6\uff0c\u4e0d\u76f4\u63a5\u805a\u5408\u5176\u4ed6\u76ee\u5f55\u6216\u63a2\u6d3b\u3002")
+        if alerts:
+            rows = []
+            for a in alerts[:100]:
+                if not isinstance(a, dict):
+                    continue
+                rows.append(
+                    {
+                        "level": a.get("level"),
+                        "source": a.get("source"),
+                        "event_time_utc": a.get("event_time_utc"),
+                        "title": a.get("title"),
+                        "_ssot_path": a.get("_ssot_path"),
+                    }
+                )
+            if rows:
                 st.dataframe(rows, use_container_width=True)
-            else:
-                st.info("\u6682\u65e0\u540e\u53f0\u670d\u52a1\u72b6\u6001\u6570\u636e\u3002")
-
-        with tab2:
-            failed = sections.get("data_update_failed_recent")
-            if isinstance(failed, list) and failed:
-                st.markdown("#### \u6700\u8fd1\u7a97\u53e3\u5185\u5931\u8d25/\u5f02\u5e38\u4efb\u52a1\uff08data_update_history\uff09")
-                st.dataframe(failed, use_container_width=True)
-            hist = sections.get("data_update_history")
-            if isinstance(hist, list) and hist:
-                st.markdown("#### \u6700\u8fd1 50 \u6761\u4efb\u52a1\u843d\u76d8\u8bb0\u5f55\uff08data_update_history\uff09")
-                st.dataframe(hist, use_container_width=True)
-            if not (isinstance(failed, list) and failed) and not (isinstance(hist, list) and hist):
-                st.info("\u6682\u65e0\u4efb\u52a1\u5386\u53f2\u8bb0\u5f55\u3002")
-
-        with tab3:
-            summ = sections.get("download_status_summary")
-            if isinstance(summ, dict) and summ:
-                st.markdown("#### download_status.db \u6458\u8981")
-                st.json(summ)
-            rows = sections.get("download_status_failed_rows")
-            if isinstance(rows, list) and rows:
-                st.markdown("#### \u6700\u8fd1\u7a97\u53e3\u5185\u5931\u8d25\u884c\uff08download_history\uff09")
-                st.dataframe(rows, use_container_width=True)
-            if not (isinstance(summ, dict) and summ) and not (isinstance(rows, list) and rows):
-                st.info("download_status.db \u6682\u65e0\u53ef\u5c55\u793a\u6570\u636e\uff08\u6216\u5c1a\u672a\u751f\u6210\uff09\u3002")
+        else:
+            st.info("\u5f53\u524d\u7a97\u53e3\u5185 SSOT \u4e2d\u6ca1\u6709\u544a\u8b66\u6587\u4ef6\u3002")
 
 
 def render_alert_center_v2() -> None:

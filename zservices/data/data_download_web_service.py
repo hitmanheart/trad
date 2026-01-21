@@ -25,6 +25,7 @@ from zservices.trading.calendar_service import get_calendar_service
 from zservices.data.download_facade import DataDownloadFacade
 from zinfra.utils.offline_mode import is_offline_mode
 from zinfra.utils.fallback_evidence import write_fallback_evidence
+from zservices.governance.alerting.alert_ssot import write_alert_fact
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +193,33 @@ class DataDownloadWebService:
                 force=False
             )
 
+            # Plan B: write a facts-only alert SSOT record when daily download has failures.
+            # Best-effort only; must not affect the download path.
+            try:
+                failed_items = [
+                    r for r in result.get("results", []) if isinstance(r, dict) and r.get("status") == "failed"
+                ]
+                if failed_items:
+                    failed_types = sorted(
+                        {
+                            str(it.get("data_type") or it.get("type") or "").strip()
+                            for it in failed_items
+                        }
+                    )
+                    write_alert_fact(
+                        level="error",
+                        source="data_download.daily_update",
+                        title="\u5f53\u65e5\u6570\u636e\u4e0b\u8f7d\u5931\u8d25",
+                        message=(
+                            f"date={today}; failed={len(failed_items)}; "
+                            f"failed_types={failed_types}"
+                        ),
+                        dedupe_key=f"daily_update:{today}",
+                        evidence={"date": today, "failed_items": failed_items},
+                    )
+            except Exception:
+                logger.debug("emit_alert_daily_update_failed", exc_info=True)
+
             return {
                 "status": "success" if result['status'] == 'completed' else "error",
                 "date": today,
@@ -336,6 +364,22 @@ class DataDownloadWebService:
             # 若用户只选择了 global_versioned 类型（例如仅刷新 stock_basic/macro），
             # 不应继续生成“看起来像成功”的按日结果（避免假能力）。
             if not daily_types:
+                # Plan B: global-only initial download may still fail; emit an alert if needed.
+                try:
+                    failed_global = [
+                        r for r in global_results if isinstance(r, dict) and r.get("status") != "success"
+                    ]
+                    if failed_global:
+                        write_alert_fact(
+                            level="error",
+                            source="data_download.initial.global",
+                            title="\u521d\u59cb\u5168\u5c40\u6570\u636e\u4e0b\u8f7d\u5931\u8d25",
+                            message=f"failed_global={len(failed_global)}",
+                            dedupe_key=f"initial_global:{datetime.now().strftime('%Y-%m-%d')}",
+                            evidence={"failed_global": failed_global},
+                        )
+                except Exception:
+                    logger.debug("emit_alert_initial_global_failed", exc_info=True)
                 return {
                     "status": "success",
                     "total_days": 0,
@@ -386,6 +430,32 @@ class DataDownloadWebService:
                     )
 
             failed_count = total_days - success_count
+
+            # Plan B: emit a single alert for this initial download range if any failures exist.
+            try:
+                failed_global = [
+                    r for r in global_results if isinstance(r, dict) and r.get("status") != "success"
+                ]
+                if failed_count > 0 or failed_global:
+                    write_alert_fact(
+                        level="error",
+                        source="data_download.initial.range",
+                        title="\u521d\u59cb\u6570\u636e\u4e0b\u8f7d\u5b58\u5728\u5931\u8d25",
+                        message=(
+                            f"range={start_s}..{end_s}; total_days={total_days}; "
+                            f"failed_days={failed_count}; failed_global={len(failed_global)}"
+                        ),
+                        dedupe_key=f"initial_range:{start_s}:{end_s}",
+                        evidence={
+                            "range": {"start": start_s, "end": end_s},
+                            "total_days": total_days,
+                            "success_days": success_count,
+                            "failed_days": failed_count,
+                            "failed_global": failed_global,
+                        },
+                    )
+            except Exception:
+                logger.debug("emit_alert_initial_range_failed", exc_info=True)
 
             return {
                 "status": "success",

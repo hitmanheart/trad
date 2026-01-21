@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import DataUpdateScheduler, DataUpdateSchedulerConfig
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
 
 
 def _iso_utc_now() -> str:
@@ -45,6 +47,35 @@ def _write_scheduler_heartbeat(*, started_at_utc: str) -> None:
     )
 
 
+def _probe_tcp(*, host: str, port: int, timeout_seconds: float = 1.0) -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=float(timeout_seconds)):
+            return True
+    except Exception:
+        return False
+
+
+def _emit_service_probe_alerts(*, day: str) -> None:
+    # Note: this runs inside the scheduler container. Keep it lightweight and best-effort.
+    probes = [
+        ("api", 8000),
+        ("mongo", 27017),
+        ("redis", 6379),
+    ]
+    for host, port in probes:
+        ok = _probe_tcp(host=host, port=port, timeout_seconds=1.0)
+        if ok:
+            continue
+        write_alert_fact(
+            level="error",
+            source="background_services.probe",
+            title="\u540e\u53f0\u670d\u52a1\u63a2\u6d3b\u5931\u8d25",
+            message=f"host={host}; port={port}; status=connect_failed",
+            dedupe_key=f"probe_error:{host}:{day}",
+            evidence={"host": host, "port": port, "probe": "tcp_connect"},
+        )
+
+
 def main() -> int:
     scheduler = DataUpdateScheduler(config=DataUpdateSchedulerConfig())
     scheduler.initialize()
@@ -53,6 +84,7 @@ def main() -> int:
     # 这里保持主线程阻塞，避免容器进程退出。
     try:
         started = _iso_utc_now()
+        last_purge_day: str | None = None
         while True:
             # 心跳用于 UI “后台服务状态”页面；不代表任务执行成功，仅代表进程存活。
             try:
@@ -60,6 +92,16 @@ def main() -> int:
             except Exception:
                 # 只影响可观测性，不影响调度器主语义
                 pass
+            # Plan B: emit probe alerts + purge old alert SSOT (best-effort; must not block).
+            try:
+                day = _iso_utc_now()[:10]
+                _emit_service_probe_alerts(day=day)
+                if day != last_purge_day:
+                    purge_alerts_older_than(retention_days=90)
+                    last_purge_day = day
+            except Exception:
+                pass
+
             time.sleep(20)
     except KeyboardInterrupt:
         return 0
