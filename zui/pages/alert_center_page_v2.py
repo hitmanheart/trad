@@ -74,7 +74,8 @@ class AlertCenterPageV2(BasePage):
                 )
             )
         with col2:
-            if st.button("\ud83d\udd04 \u5237\u65b0", use_container_width=True):
+            # 避免使用 surrogate 形式的 emoji（在部分环境会触发 UnicodeEncodeError）。
+            if st.button("刷新", use_container_width=True):
                 st.rerun()
 
         try:
@@ -111,7 +112,7 @@ class AlertCenterPageV2(BasePage):
         st.markdown("---")
 
         if alerts:
-            st.subheader("\ud83d\udd14 \u5173\u952e\u544a\u8b66\uff08facts-only\uff09")
+            st.subheader("关键告警（facts-only）")
             for a in alerts[:50]:
                 if not isinstance(a, dict):
                     continue
@@ -139,7 +140,7 @@ class AlertCenterPageV2(BasePage):
         else:
             st.success("\u2705 \u5f53\u524d\u7a97\u53e3\u5185\u672a\u53d1\u73b0\u5931\u8d25/\u5f02\u5e38\u8bb0\u5f55\uff08\u4ee5\u73b0\u6709\u4e8b\u5b9e\u6765\u6e90\u4e3a\u51c6\uff09\u3002")
 
-        st.subheader("\ud83d\udccc \u539f\u59cb\u4e8b\u5b9e\uff08SSOT \u6587\u4ef6\uff09")
+        st.subheader("原始事实（SSOT 文件）")
         st.caption("\u8be5\u9875\u4ec5\u4ece runtime_data/alerts \u8bfb\u53d6\u4e8b\u5b9e\u6587\u4ef6\uff0c\u4e0d\u76f4\u63a5\u805a\u5408\u5176\u4ed6\u76ee\u5f55\u6216\u63a2\u6d3b\u3002")
         if alerts:
             rows = []

@@ -14,8 +14,6 @@ import streamlit as st
 
 from share.contracts.evolution_monitoring_contracts import (
     EvolutionTimeRange,
-    EvolutionVisualizationRequest,
-    EvolutionVisualizationType,
 )
 from share.types.business_types import TraderType
 from zinfra.logging import get_logger
@@ -229,18 +227,12 @@ class EvolutionMonitoringPage(ZBasePage):
             if selected_types:
                 trader_types = [TraderType.from_string(t) for t in selected_types]
                 time_range_enum = EvolutionTimeRange(time_range)
-
-                request = EvolutionVisualizationRequest(
-                    visualization_type=EvolutionVisualizationType.FITNESS_TREND,
-                    trader_types=trader_types,
+                # 组件采用“直渲染到 Streamlit”的接口；返回值为 Figure（仅用于复用），
+                # 不是 request/response 风格对象。
+                self.visualization_enhanced.render_fitness_trend(
                     time_range=time_range_enum,
+                    trader_types=trader_types,
                 )
-
-                response = self.visualization_enhanced.render_fitness_trend(request)
-                if response.success and response.chart_data:
-                    st.plotly_chart(response.chart_data, use_container_width=True)
-                else:
-                    st.error(f"适应度趋势渲染失败: {response.error_message}")
             else:
                 st.info("请选择至少一个交易员类型")
 
@@ -266,17 +258,10 @@ class EvolutionMonitoringPage(ZBasePage):
             with col2:
                 end_gen = st.number_input("结束代数", min_value=start_gen, value=127)
 
-            # 渲染部落对比图
-            request = EvolutionVisualizationRequest(
-                visualization_type=EvolutionVisualizationType.TRIBE_COMPARISON,
-                generation_range=(start_gen, end_gen),
+            # 组件提供 tribe_performance 的直渲染入口。
+            self.visualization_enhanced.render_tribe_performance_comparison(
+                generation_range=(int(start_gen), int(end_gen)),
             )
-
-            response = self.visualization_enhanced.render_tribe_comparison(request)
-            if response.success and response.chart_data:
-                st.plotly_chart(response.chart_data, use_container_width=True)
-            else:
-                st.error(f"部落对比渲染失败: {response.error_message}")
 
         except Exception as e:
             logger.error(f"部落对比渲染失败: {e}")
@@ -300,17 +285,7 @@ class EvolutionMonitoringPage(ZBasePage):
 
             trader_type = TraderType.from_string(trader_type_str)
 
-            # 渲染收敛分析图
-            request = EvolutionVisualizationRequest(
-                visualization_type=EvolutionVisualizationType.CONVERGENCE_ANALYSIS,
-                trader_types=[trader_type],
-            )
-
-            response = self.visualization_enhanced.render_convergence_analysis(request)
-            if response.success and response.chart_data:
-                st.plotly_chart(response.chart_data, use_container_width=True)
-            else:
-                st.error(f"收敛分析渲染失败: {response.error_message}")
+            self.visualization_enhanced.render_convergence_analysis(trader_type=trader_type)
 
         except Exception as e:
             logger.error(f"收敛分析渲染失败: {e}")
@@ -328,17 +303,7 @@ class EvolutionMonitoringPage(ZBasePage):
             # 代数范围选择
             generations = st.slider("分析代数", min_value=10, max_value=200, value=50)
 
-            # 渲染多样性追踪图
-            request = EvolutionVisualizationRequest(
-                visualization_type=EvolutionVisualizationType.DIVERSITY_TRACKING,
-                generation_count=generations,
-            )
-
-            response = self.visualization_enhanced.render_diversity_tracking(request)
-            if response.success and response.chart_data:
-                st.plotly_chart(response.chart_data, use_container_width=True)
-            else:
-                st.error(f"多样性追踪渲染失败: {response.error_message}")
+            self.visualization_enhanced.render_diversity_tracking(generations=int(generations))
 
         except Exception as e:
             logger.error(f"多样性追踪渲染失败: {e}")

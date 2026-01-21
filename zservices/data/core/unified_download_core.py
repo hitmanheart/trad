@@ -236,6 +236,26 @@ class UnifiedDataDownloadCore(UnifiedManager):
             rel_path = self._get_global_versioned_rel_path(data_type=data_type)
             full_path = self.data_root / rel_path
             if full_path.exists() and not force:
+                # best-effort: keep global_versioned metadata in sync even on skip,
+                # so UI (SSOT view) can surface latest versions.
+                try:
+                    version = datetime.now().strftime("%Y%m%d")
+                    file_size_kb = (
+                        round(full_path.stat().st_size / 1024.0, 2) if full_path.exists() else 0.0
+                    )
+                    self.metadata_manager.update_metadata(
+                        data_type=data_type,
+                        key=version,
+                        file_path=rel_path,
+                        start_date=version,
+                        end_date=version,
+                        record_count=0,
+                        file_size_kb=file_size_kb,
+                        downloaded=True,
+                    )
+                    self.metadata_manager.save(data_type)
+                except Exception:
+                    pass
                 return DownloadResult(
                     status=DownloadStatus.COMPLETED,
                     data_type=data_type.value,
@@ -274,6 +294,25 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             full_path.parent.mkdir(parents=True, exist_ok=True)
             df.to_csv(full_path, index=False, encoding="utf-8")
+            # best-effort: refresh global_versioned metadata (macro/stock_basic) for UI and governance.
+            try:
+                version = datetime.now().strftime("%Y%m%d")
+                file_size_kb = (
+                    round(full_path.stat().st_size / 1024.0, 2) if full_path.exists() else 0.0
+                )
+                self.metadata_manager.update_metadata(
+                    data_type=data_type,
+                    key=version,
+                    file_path=rel_path,
+                    start_date=version,
+                    end_date=version,
+                    record_count=int(len(df)),
+                    file_size_kb=file_size_kb,
+                    downloaded=True,
+                )
+                self.metadata_manager.save(data_type)
+            except Exception:
+                pass
             return DownloadResult(
                 status=DownloadStatus.COMPLETED,
                 data_type=data_type.value,

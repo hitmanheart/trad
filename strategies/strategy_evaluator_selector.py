@@ -191,7 +191,8 @@ class StrategySelector:
             return {
                 "correlation_matrix": empty,
                 "diversification_ratio": 0.0,
-                "cluster_analysis": {},
+                # 明确 no_data：禁止用 placeholder 伪装“已做聚类分析”。
+                "cluster_analysis": {"status": "no_data", "reason": "empty_input", "clusters": []},
             }
 
         corr = strategy_returns.corr()
@@ -205,7 +206,8 @@ class StrategySelector:
         return {
             "correlation_matrix": corr,
             "diversification_ratio": diversification,
-            "cluster_analysis": {"method": "placeholder", "clusters": []},
+            # 当前未实现真实聚类：返回显式 no_data，避免误导下游与 UI。
+            "cluster_analysis": {"status": "no_data", "reason": "not_implemented", "clusters": []},
         }
 
     def detect_market_regime(self, market_data: pd.DataFrame) -> dict[str, Any]:

@@ -1,4 +1,13 @@
-import logging
+"""
+文件路径：strategies/capital/canary_manager.py
+文件名：canary_manager.py
+主要功能/职责：策略灰度/升降级（canary）决策引擎。
+
+约束（强制）：
+- 禁止在生产链路中使用 mock/模拟数据兜底；
+- 依赖缺失时应显式失败或返回 UNKNOWN/no_data，避免“看起来像真的”结果污染决策与回放。
+"""
+
 from datetime import datetime
 from typing import Any
 
@@ -6,38 +15,7 @@ import pandas as pd
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
-
-# Mock objects for standalone execution and testing
-class MockBaseCanaryPolicy:
-    """Mocks the BaseCanaryPolicy for testing purposes."""
-
-    def evaluate(
-        self,
-        champion_performance: pd.DataFrame,
-        challenger_performance: pd.DataFrame,
-        market_context: str | None = None,
-    ) -> dict[str, Any]:
-        # Simplified evaluation logic for mock
-        if challenger_performance["returns"].mean() > champion_performance["returns"].mean():
-            return {"decision": "PROMOTE", "reason": "Challenger outperforms champion."}
-        return {"decision": "MAINTAIN", "reason": "Champion performance is stable."}
-
-
-class MockMarketEnvJudge:
-    """Mocks the MarketEnvJudge for testing purposes."""
-
-    @staticmethod
-    def get_current_environment() -> str:
-        return "BULL"
-
-
-# Conditional import for actual implementation
-try:
-    from zcore.rules.governance.canary_policy import BaseCanaryPolicy
-except ImportError:
-    logging.warning("Could not import actual policy or market judge. Using mock objects.")
-    BaseCanaryPolicy = MockBaseCanaryPolicy
-    MarketEnvJudge = MockMarketEnvJudge
+from zcore.rules.governance.canary_policy import BaseCanaryPolicy
 
 
 class CanaryManager(UnifiedBaseManager):
@@ -86,13 +64,9 @@ class CanaryManager(UnifiedBaseManager):
         """Retrieves the current market environment.
         In a real implementation, this would call a service like MarketEnvJudge.
         """
-        try:
-            context = MarketEnvJudge.get_current_environment()
-            self.logger.info(f"Current market context: {context}")
-            return context
-        except Exception as e:
-            self.logger.error(f"Failed to get market context: {e}")
-            return "UNKNOWN"
+        # 当前未接入真实的 MarketEnvJudgeService（禁止用 mock 兜底）。
+        # 返回 UNKNOWN 允许 policy 自行决定是否使用 market_context（不污染决策）。
+        return "UNKNOWN"
 
     def run_evaluation(
         self,
@@ -154,63 +128,3 @@ class CanaryManager(UnifiedBaseManager):
         }
         self.history.append(record)
         self.logger.info(f"Decision recorded: {decision['decision']}")
-
-
-if __name__ == "__main__":
-    # Example usage and unit test for CanaryManager
-
-    # 1. Mock Data
-    champion_data = {
-        "timestamp": pd.to_datetime(["2023-01-01", "2023-01-02", "2023-01-03"]),
-        "returns": [0.01, -0.005, 0.012],
-        "sharpe_ratio": [1.5, 1.4, 1.6],
-    }
-    champion_perf = pd.DataFrame(champion_data)
-
-    challenger_data = {
-        "timestamp": pd.to_datetime(["2023-01-01", "2023-01-02", "2023-01-03"]),
-        "returns": [0.015, 0.002, 0.011],
-        "sharpe_ratio": [1.8, 1.9, 1.7],
-    }
-    challenger_perf = pd.DataFrame(challenger_data)
-
-    # 2. Initialize components
-    canary_policy = MockBaseCanaryPolicy()
-    canary_manager = CanaryManager(
-        champion_strategy_id="ChampionV1",
-        challenger_strategy_id="ChallengerV2",
-        policy=canary_policy,
-        config={"thresholds": {"min_sharpe_diff": 0.1}},
-    )
-
-    # 3. Run evaluation
-    print("--- Running First Evaluation (Challenger Expected to Win) ---")
-    decision_result = canary_manager.run_evaluation(champion_perf, challenger_perf)
-    print(f"Decision: {decision_result['decision']}")
-    print(f"Reason: {decision_result['reason']}")
-    assert decision_result["decision"] == "PROMOTE"
-    assert len(canary_manager.history) == 1
-    print("First evaluation successful.\n")
-
-    # 4. Test another scenario (Challenger underperforms)
-    challenger_perf_inferior = challenger_perf.copy()
-    challenger_perf_inferior["returns"] = [-0.01, -0.008, -0.005]
-
-    print("--- Running Second Evaluation (Challenger Expected to Lose) ---")
-    decision_result_2 = canary_manager.run_evaluation(champion_perf, challenger_perf_inferior)
-    print(f"Decision: {decision_result_2['decision']}")
-    print(f"Reason: {decision_result_2['reason']}")
-    assert decision_result_2["decision"] == "MAINTAIN"
-    assert len(canary_manager.history) == 2
-    print("Second evaluation successful.\n")
-
-    # 5. Verify history
-    print("--- Verifying Decision History ---")
-    print(f"Total decisions recorded: {len(canary_manager.history)}")
-    print("Last decision details:")
-    print(canary_manager.history[-1])
-    assert canary_manager.history[0]["decision"]["decision"] == "PROMOTE"
-    assert canary_manager.history[1]["decision"]["decision"] == "MAINTAIN"
-    print("History verification successful.")
-
-    print("\nAll tests passed!")

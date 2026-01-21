@@ -444,8 +444,9 @@ class ValuationDeviationDetector:
 
         for symbol in symbols:
             try:
-                # 这里需要根据实际情况获取数据
-                # 暂时使用模拟数据演示功能
+                # 约束：不在生产链路内生成任何模拟/随机数据。
+                # 调用方需显式传入所需数据（例如 valuation_data / fund_flow_data），
+                # 若缺失则 detect_valuation_deviation 内部应返回 no_data / error。
                 result = self.detect_valuation_deviation(symbol, **kwargs)
                 results[symbol] = result
             except Exception as e:
@@ -453,43 +454,3 @@ class ValuationDeviationDetector:
                 results[symbol] = {"error": str(e)}
 
         return results
-
-
-if __name__ == "__main__":
-    # 测试代码
-    detector = ValuationDeviationDetector()
-
-    # 模拟估值数据
-    dates = pd.date_range("2023-01-01", "2024-01-01", freq="D")
-    np.random.seed(42)
-
-    valuation_data = pd.DataFrame(
-        {
-            "pe_ratio": np.random.normal(15, 3, len(dates)),
-            "pb_ratio": np.random.normal(2.5, 0.5, len(dates)),
-            "ps_ratio": np.random.normal(3, 0.8, len(dates)),
-            "pcf_ratio": np.random.normal(8, 2, len(dates)),
-        },
-        index=dates,
-    )
-
-    # 模拟资金流数据
-    fund_flow_data = pd.DataFrame(
-        {
-            "net_inflow": np.random.normal(0, 1000000, len(dates)),
-            "total_volume": np.random.normal(10000000, 2000000, len(dates)),
-        },
-        index=dates,
-    )
-
-    # 测试估值偏差检测
-    result = detector.detect_valuation_deviation(
-        symbol="000001",
-        valuation_data=valuation_data,
-        fund_flow_data=fund_flow_data,
-    )
-
-    print("估值偏差检测结果")
-    print(f"偏差评分: {result.get('deviation_score', 'N/A')}")
-    print(f"投资建议: {result.get('investment_suggestion', {})}")
-    print(f"置信度: {result.get('confidence_level', 'N/A')}")
