@@ -6,8 +6,7 @@
 核心功能：
 1. 当日数据更新按钮（自动/手动触发）
 2. 近3年数据下载（可自定义年数）
-3. 补充缺失数据（最多10天）
-4. 下载历史记录
+3. 下载历史记录
 """
 
 import logging
@@ -571,92 +570,10 @@ def render_simplified_download_tab() -> None:
                 except Exception as e:
                     st.warning(f"⚠️ 获取后台任务状态失败：{e}")
 
-            st.caption("💡 首次运行建议下载近3年数据，后续通过当日更新维护")
-
-        st.markdown("---")
-
-        # ===== 补充缺失数据 =====
-        with st.expander("🔧 补充缺失数据"):
-            st.markdown("### 检测并补充缺失的交易日数据")
-
-            # 检查缺失数据
-            if st.button("🔍 检测缺失数据", key="check_missing"):
-                with st.spinner("正在检测缺失数据..."):
-                    missing_check = web_service.check_missing_data()
-
-                    missing_count = missing_check.get("missing_count", 0)
-
-                    if missing_count == 0:
-                        st.success("✅ 没有检测到缺失数据！")
-                    elif missing_count > 10:
-                        st.error(
-                            f"❌ 检测到 {missing_count} 天缺失数据，超过限制（最多10天）\n\n"
-                            "建议使用「初始数据下载」功能重新下载近3年数据"
-                        )
-                    else:
-                        st.warning(f"⚠️ 检测到 {missing_count} 天缺失数据")
-
-                        # 显示缺失日期
-                        missing_dates = missing_check.get("missing_dates", [])
-                        st.write("**缺失日期：**")
-                        st.write(", ".join(missing_dates[:10]))
-
-                        # 预估时间
-                        estimated_minutes = missing_check.get("estimated_time_minutes", 0)
-                        st.info(f"预估补充时间: {estimated_minutes} 分钟")
-
-                        # 存储到session_state供下载使用
-                        st.session_state["missing_data_info"] = missing_check
-
-            # 补充按钮
-            if "missing_data_info" in st.session_state:
-                missing_info = st.session_state["missing_data_info"]
-                missing_count = missing_info.get("missing_count", 0)
-
-                if missing_count > 0 and missing_count <= 10:
-                    st.markdown("---")
-
-                    st.radio(
-                        "补充模式",
-                        ["missing_only", "redownload_all"],
-                        format_func=lambda x: "仅缺失数据" if x == "missing_only" else "全部重下",
-                        key="补充_mode",
-                    )
-
-                    if st.button(
-                        f"🚀 开始补充 ({missing_count} 天)",
-                        type="primary",
-                        use_container_width=True,
-                        key="start_补充",
-                    ):
-                        # 显示进度
-                        progress_bar = st.progress(0)
-                        status_placeholder = st.empty()
-
-                        def progress_callback(current, total, message):
-                            """进度回调"""
-                            progress = current / total if total > 0 else 0
-                            progress_bar.progress(progress)
-                            status_placeholder.text(f"{message} ({current}/{total})")
-
-                        with st.spinner("正在补充缺失数据..."):
-                            # 使用新的接口：fill_missing_data(missing_dates)
-                            missing_dates = missing_info.get("missing_dates", [])
-                            result = web_service.fill_missing_data(missing_dates)
-
-                            if result.get("status") == "success":
-                                st.success(
-                                    f"✅ 数据补充完成！\n\n"
-                                    f"补充天数: {result.get('filled_dates', 0)} 天\n"
-                                    f"成功: {result.get('success_count', 0)} 天"
-                                )
-                                # 清除缓存
-                                del st.session_state["missing_data_info"]
-                                st.rerun()
-                            elif result.get("status") == "error":
-                                st.error(f"❌ 补充失败: {result.get('error', '未知错误')}")
-
-            st.caption("💡 补充功能最多支持10天，超过请使用初始数据下载")
+            st.caption(
+                "💡 首次运行建议下载近3年数据，后续通过当日更新维护；"
+                "如发现少量缺口，建议用「初始数据下载」选择很小时间范围补齐（避免引入复杂缺口计算）。"
+            )
 
         st.markdown("---")
 

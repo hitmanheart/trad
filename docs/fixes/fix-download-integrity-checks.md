@@ -4,10 +4,11 @@
 > 具体支持的数据类型与实现细节，请以 `DataDownloadWebService`、各 MetadataManager
 > 与 gap 检测相关代码为准。如本文描述与代码有冲突，以代码为准。
 >
-> **重要更新（2026-01-13）：**
-> - `DataDownloadWebService.check_missing_data()` / `fill_missing_data(...)` 仍存在且可用：适合做“整体缺失日期”检查与小范围补齐（当前实现对缺失天数有上限保护）。
-> - 仓库内不存在 `zservices.data.storage_paths_provider`；本文后续示例改为使用 `UnifiedDataDownloadCore` 的快照路径映射来做文件覆盖检查。
-> - 如本文描述与代码有冲突，以代码为准；尤其以 `zservices/data/data_download_web_service.py` 与 `zservices/data/core/unified_download_core.py` 的实现为准。
+> **重要更新（2026-01-21）：**
+> - `DataDownloadWebService.check_missing_data()` / `fill_missing_data(...)` 已移除（避免引入第二套“缺口计算/补齐”语义导致复杂度与漂移风险）。
+> - 缺口检测/覆盖审计：优先使用 `tools/diagnostics/raw_snapshot_coverage_audit.py`（基于交易日历 + 本地 SSOT 文件存在性）。
+> - 缺口补齐：优先使用 UI 的「初始数据下载」选择很小时间范围；或使用 `tools/diagnostics/backfill_missing_date_snapshots.py` 做 missing-only 补齐（例如 `fund_data`）。
+> - 如本文描述与代码有冲突，以代码为准；尤其以 `zservices/data/core/unified_download_core.py` 与相关 tools 的实现为准。
 
 > 本说明用于指导后续 AI / 开发在 **不重新发起大规模下载任务** 的前提下，快速判断当前数据下载是否完整、哪些日期或数据类型存在缺失。
 > 所有检查都基于现有的服务与工具，不引入新的业务逻辑。
@@ -34,7 +35,7 @@
 
 ---
 
-## 二、整体缺失检测：`DataDownloadWebService.check_missing_data()`
+## 二、整体缺失检测：`DataDownloadWebService.check_missing_data()`（已移除）
 
 **入口：**
 

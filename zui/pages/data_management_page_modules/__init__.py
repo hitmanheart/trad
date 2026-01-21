@@ -8,7 +8,6 @@ from zui.pages.data_management_page_modules.config_tab_renderer import (
     render_config_tab,
 )
 from zui.pages.data_management_page_modules.download_business_logic import (
-    execute_fill_missing_data,
     execute_initial_data_download_3years,
     execute_today_data_update,
     execute_unified_data_download,
@@ -35,7 +34,6 @@ __all__ = [
     "execute_unified_data_download",
     "execute_initial_data_download_3years",
     "execute_today_data_update",
-    "execute_fill_missing_data",
     "get_stock_symbols_for_download",
     "get_index_symbols_for_download",
 ]
