@@ -9,7 +9,6 @@ from . import ai_traders
 # PEP 582: Lazy loading for submodules
 __all__ = [
     "AIEvolutionaryFramework",
-    "AdaptiveThresholdSystem",
     "BaseEnvTrader",
     "BaseTrader",
     "EvolutionManager",
@@ -31,7 +30,6 @@ _module_mapping = {
     "BaseTrader": "base_trader",
     "ExplorerTrader": "ai_traders.trader_explorer",
     "ParameterOptimizer": "evolutionary_optimizer",
-    "AdaptiveThresholdSystem": "adaptive_threshold_system",
 }
 
 

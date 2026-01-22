@@ -20,9 +20,6 @@ TimeSeriesValidationRule = None
 StockDataBusinessRule = None
 FundDataBusinessRule = None
 PriceConsistencyRule = None
-LegacyStockValidationRule = None
-LegacyFundValidationRule = None
-LegacyIndexValidationRule = None
 EnhancedStockValidationRule = None
 
 
@@ -45,8 +42,7 @@ class ValidationServiceFactory:
         global RequiredFieldsRule, DataTypeValidationRule, RangeValidationRule
         global NullValueRule, DataQualityRule, OutlierDetectionRule
         global TimeSeriesValidationRule, StockDataBusinessRule, FundDataBusinessRule
-        global PriceConsistencyRule, LegacyStockValidationRule, LegacyFundValidationRule
-        global LegacyIndexValidationRule, EnhancedStockValidationRule
+        global PriceConsistencyRule, EnhancedStockValidationRule
 
         try:
             from zinfra.persistence.validation_rules.basic_validation_rules import (
@@ -81,15 +77,6 @@ class ValidationServiceFactory:
             )
         except ImportError:
             self.logger.debug("无法导入业务验证规则（可选模块，测试环境允许缺失）")
-
-        try:
-            from zinfra.persistence.validation_rules.legacy_validation_rules import (
-                LegacyFundValidationRule,
-                LegacyIndexValidationRule,
-                LegacyStockValidationRule,
-            )
-        except ImportError:
-            self.logger.debug("无法导入遗留验证规则（可选模块，测试环境允许缺失）")
 
         try:
             from zinfra.persistence.validation_rules.enhanced_validation_rules import (
@@ -160,10 +147,6 @@ class ValidationServiceFactory:
                 priority=40,
             )
 
-        # 为指数数据遗留验证逻辑适配
-        if LegacyIndexValidationRule:
-            service.register_validation_rule(LegacyIndexValidationRule(), ["index"], priority=85)
-
         self.logger.debug("注册默认验证规则完成")
 
     def _register_stock_rules(self, service: IUnifiedDataValidationService) -> None:
@@ -226,10 +209,6 @@ class ValidationServiceFactory:
                 priority=80,
             )
 
-        # 集成遗留股票验证逻辑适配
-        if LegacyStockValidationRule:
-            service.register_validation_rule(LegacyStockValidationRule(), ["stock"], priority=85)
-
         # 增强股票验证规则（适用于DataFrame级别验证）
         if EnhancedStockValidationRule:
             service.register_validation_rule(EnhancedStockValidationRule(), ["stock"], priority=90)
@@ -277,14 +256,6 @@ class ValidationServiceFactory:
                 priority=80,
             )
 
-        # 集成遗留基金数据验证逻辑适配
-        if LegacyFundValidationRule:
-            service.register_validation_rule(
-                LegacyFundValidationRule(),
-                ["fund", "moneyflow", "margin", "block_trade"],
-                priority=85,
-            )
-
         self.logger.debug("注册基金数据专用规则完成")
 
     def _register_rules_from_config(
@@ -325,10 +296,6 @@ class ValidationServiceFactory:
             "stock_data_business": StockDataBusinessRule,
             "fund_data_business": FundDataBusinessRule,
             "price_consistency": PriceConsistencyRule,
-            # 遗留验证逻辑适配
-            "legacy_stock_validation": LegacyStockValidationRule,
-            "legacy_fund_validation": LegacyFundValidationRule,
-            "legacy_index_validation": LegacyIndexValidationRule,
             "enhanced_stock_validation": EnhancedStockValidationRule,
         }
 
