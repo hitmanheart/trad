@@ -35,48 +35,63 @@
 
 ---
 
-## 二、整体缺失检测：`DataDownloadWebService.check_missing_data()`（已移除）
+## 二、整体覆盖审计（推荐）：`tools/diagnostics/raw_snapshot_coverage_audit.py`
 
-**入口：**
+**入口（容器内执行，推荐 lookback=3 年）：**
 
-```python
-from zservices.data.data_download_web_service import DataDownloadWebService
-
-svc = DataDownloadWebService()
-print(svc.check_missing_data())
+```sh
+docker compose exec -T app sh -lc "python tools/diagnostics/raw_snapshot_coverage_audit.py --lookback-years 3 --write"
 ```
 
-**实现概要：**
+**审计口径（facts-only）：**
 
-- 使用 `DownloadStatusManager` + `TradingCalendarService`：
-  - 找出对 `DAILY_UPDATE_DATA_TYPES`（不含停服类型）的 **最后一个“所有 daily 类型均成功”的日期**；
-  - 基于交易日历计算从该日期到今天之间应有的交易日；
-  - 对比 SQLite 中已标记成功的日期，返回缺失日期列表。
+- 交易日历：`trad_data/unified/trading_calendar.csv`（默认审计到“昨天”，避免把“今天未收盘/未落盘”误判为缺口）；
+- 本地 SSOT：仅检查落盘文件是否存在，不触发任何下载、不依赖数据库；
+- 快照类型：对“交易日应有快照”的类型，按交易日窗口统计缺口；对 `macro`（global_versioned）只看最近版本与滞后天数；
+- 产物：可写入 `runtime_data/raw_snapshot_coverage_last.json`，便于 UI/人工复核复用。
 
 **返回结构示例：**
 
-```python
+```json
 {
   "status": "success",
-  "missing_count": 0,
-  "missing_dates": []
+  "facts_only": true,
+  "inputs": {
+    "end_day": "20260121",
+    "lookback_years": 3.0,
+    "start_day": "20230122",
+    "calendar_path": "trad_data/unified/trading_calendar.csv"
+  },
+  "datasets": [
+    {
+      "key": "fund_flow_snapshot",
+      "required_each_open_day": true,
+      "latest_present_day": "20260121",
+      "missing_in_window": 0,
+      "missing_sample": []
+    }
+  ],
+  "macro": {
+    "key": "macro_global_versioned",
+    "latest_version_day": "20260121",
+    "lag_days_vs_end_day": 0
+  }
 }
 ```
 
 **优点：**
 
-- 一行调用即可获得“整体缺失情况”的高层摘要；
-- 不需要直接遍历文件系统；
-- 已自动考虑了交易日历，而不是简单按自然日。
+- 一条命令输出每类数据的 `missing_in_window / latest_present_day` 摘要，便于快速定位缺口类型；
+- facts-only：不触发下载、不改写数据、不依赖 download_status.db，可在“链路异常/服务不全”时仍可审计；
+- 交易日口径统一：以交易日历为准，避免自然日误判。
 
 **局限与注意：**
 
-- 当前逻辑以“最后一个所有 daily 类型都成功的日期”为基准：
-  - 如果 **中间某天缺失，但后面又有完整成功的日期**，该中间日期不会被计为缺失；
-  - 例如：11 月 1 日全成功、11 月 2 日缺少 `fund_data`、11 月 3 日再次全成功，则 `check_missing_data()` 视为“正常”。
-- 只针对 daily 类型的组合视角，不提供 per-type 的细粒度结果。
+- 本工具仅检查“文件存在性”，不保证内容完整性/字段正确性；如需更严格校验，请另做 per-type 的 schema/行数 sanity check。
+- 部分类型并非“每个交易日都必然有数据”（例如龙虎榜/大宗交易类），在审计里即便显示缺失，也更可能是 `no_data` 而不是链路损坏；是否需要强制“交易日必有”，请以真实业务消费者为准。
+- `macro` 属于 `global_versioned`：仅看“最近版本日”与滞后天数，不做逐交易日覆盖统计。
 
-> 建议：将此方法作为 **“第一道宏观检测”** 使用。若 `missing_count > 0`，应优先排查这些日期的下载重试或手工补数。
+> 建议：将本工具作为 **“第一道宏观覆盖审计”** 使用。若 `datasets[*].missing_in_window > 0`，优先用 UI 的「初始数据下载」选择很小时间范围补齐，或用 `tools/diagnostics/backfill_missing_date_snapshots.py` 做 missing-only 补齐（默认不覆盖已有文件）。
 
 ---
 
@@ -182,7 +197,7 @@ for rec in failed:
 用途：
 
 - 快速发现特定 data_type 在某段时间内持续失败的模式（例如 `fund_data` 连续失败多日）；
-- 结合 `check_missing_data()` 的结果，可以定位“缺失是由于下载失败导致”，还是“压根没有触发行”。
+- 结合 `raw_snapshot_coverage_audit.py`（或 `runtime_data/raw_snapshot_coverage_last.json`）的覆盖审计结果，可以定位“缺失是由于下载失败导致”，还是“压根没有触发行/没有落盘”。
 
 ---
 
@@ -205,9 +220,9 @@ for rec in failed:
 
 当你需要评估下载完整性时，建议按以下顺序执行：
 
-1. **调用 `DataDownloadWebService.check_missing_data()`**
-   - 作为宏观检查，快速获知是否存在“整体缺失日期”；
-   - 如果 `missing_count > 0`，优先针对这些日期做补下载或进一步分析。
+1. **运行覆盖审计：`raw_snapshot_coverage_audit.py`（推荐）**
+   - 作为宏观检查，快速获知各类数据在近 N 年窗口内的 `missing_in_window / latest_present_day`；
+   - 若存在缺口：优先用 UI「初始数据下载」选择很小时间范围补齐，或用 `backfill_missing_date_snapshots.py` 做 missing-only 补齐（默认不覆盖已有文件）。
 
 2. **对关键 data_type 使用“按日期版本文件检查”**
    - 对核心 5 类日线：`stock`、`index_daily`、`stock_fundamental`、`institutional_flow`、`share_capital`；
