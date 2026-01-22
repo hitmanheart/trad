@@ -17,6 +17,7 @@ import docker
 from docker.errors import DockerException
 
 from zinfra.config.mongo_settings import mongo_uri_from_env
+from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
 
 # Optional imports - handle cases where these dependencies might not be available
 pymongo = None
@@ -109,12 +110,11 @@ class BaseTestContainerManager:
         """Get Redis client"""
         if self._redis_client is None:
             if HAS_REDIS and redis:
-                if self._is_in_container:
-                    # Use service name to connect when in container
-                    self._redis_client = redis.Redis(host="redis", port=6379, db=0)
-                else:
-                    # Use localhost to connect when outside container
-                    self._redis_client = redis.Redis(host="localhost", port=6379, db=0)
+                default_host = "redis" if self._is_in_container else "localhost"
+                host = resolve_redis_host(default=default_host)
+                port = resolve_redis_port(default=6379)
+                db = resolve_redis_db(default=0)
+                self._redis_client = redis.Redis(host=host, port=port, db=db)
             else:
                 raise RuntimeError("redis is not available")
         return self._redis_client

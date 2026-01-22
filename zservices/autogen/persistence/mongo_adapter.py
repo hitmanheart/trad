@@ -4,7 +4,6 @@
 
 import json
 import logging
-import os
 from collections import Counter
 from datetime import datetime
 from typing import Any
@@ -14,6 +13,7 @@ import pandas as pd
 from bson.objectid import ObjectId
 from pymongo import MongoClient
 
+from zinfra.config.mongo_settings import resolve_mongo_uri
 from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 from .base_adapter import BaseAdapter, PersistenceError
@@ -73,9 +73,8 @@ class MongoPersistenceAdapter(BaseAdapter):
         if connection_string:
             self.client = MongoClient(connection_string)
         else:
-            mongo_host = os.getenv("MONGO_HOST", "mongo")
-            mongo_port = int(os.getenv("MONGO_PORT", 27017))
-            self.client = MongoClient(mongo_host, mongo_port)
+            mongo_uri = resolve_mongo_uri()
+            self.client = MongoClient(mongo_uri)
 
         self.db = self.client[database_name]
         self.collection = self.db[collection_name]

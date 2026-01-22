@@ -10,11 +10,22 @@ from __future__ import annotations
 
 import os
 
-ENV_MONGO_URI_NAMES: tuple[str, ...] = ("TRAD_MONGO_URI", "MONGODB_URI", "MONGO_URI")
-ENV_MONGO_DB_NAME_NAMES: tuple[str, ...] = (
-    "TRAD_MONGO_DB_NAME",
+ENV_MONGO_URI_NAMES: tuple[str, ...] = ("TRAD_MONGO_URI",)
+ENV_MONGO_DB_NAME_NAMES: tuple[str, ...] = ("TRAD_MONGO_DB_NAME",)
+
+# Legacy keys removed (Option A): keep a single SSOT to avoid split-brain.
+LEGACY_MONGO_ENV_NAMES: tuple[str, ...] = (
+    "MONGO_HOST",
+    "MONGO_PORT",
+    "MONGO_DATABASE",
+    "MONGO_DB",
+    "MONGO_USERNAME",
+    "MONGO_PASSWORD",
+    "MONGO_URI",
+    "MONGODB_URI",
     "MONGODB_DATABASE",
     "MONGO_DB_NAME",
+    "TRAD_DB_HOST",
 )
 
 DEFAULT_MONGO_URI = "mongodb://mongo:27017"
@@ -34,16 +45,32 @@ def _get_first_env_non_empty(names: tuple[str, ...], *, label: str) -> str | Non
 
 
 def mongo_uri_from_env() -> str | None:
+    _fail_if_legacy_env_present()
     return _get_first_env_non_empty(ENV_MONGO_URI_NAMES, label="Mongo URI")
 
 
 def mongo_db_name_from_env() -> str | None:
+    _fail_if_legacy_env_present()
     return _get_first_env_non_empty(ENV_MONGO_DB_NAME_NAMES, label="Mongo DB name")
 
 
 def resolve_mongo_uri(*, default: str = DEFAULT_MONGO_URI) -> str:
+    _fail_if_legacy_env_present()
     return mongo_uri_from_env() or default
 
 
 def resolve_mongo_db_name(*, default: str) -> str:
+    _fail_if_legacy_env_present()
     return mongo_db_name_from_env() or default
+
+
+def _fail_if_legacy_env_present() -> None:
+    present = [name for name in LEGACY_MONGO_ENV_NAMES if os.getenv(name) is not None]
+    if not present:
+        return
+    present_sorted = ", ".join(sorted(present))
+    raise ValueError(
+        "Legacy Mongo env vars are no longer supported in this repo. "
+        f"Found: {present_sorted}. "
+        "Please migrate to: TRAD_MONGO_URI and TRAD_MONGO_DB_NAME."
+    )

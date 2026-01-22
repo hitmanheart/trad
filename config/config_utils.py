@@ -2,6 +2,10 @@ import json
 import logging
 import os
 from typing import Any
+from urllib.parse import urlparse
+
+from zinfra.config.mongo_settings import resolve_mongo_db_name, resolve_mongo_uri
+from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
 
 from .config_validator import ConfigValidator
 
@@ -9,6 +13,22 @@ from .config_validator import ConfigValidator
 from .unified_config_v2 import get_config_value, get_unified_config
 
 logger = logging.getLogger(__name__)
+
+
+def _mongo_host_port_from_uri(uri: str) -> tuple[str, int]:
+    """Best-effort parse for mongodb:// URIs (single-host)."""
+    parsed = urlparse(uri)
+    netloc = parsed.netloc or parsed.path
+    if "@" in netloc:
+        netloc = netloc.split("@", 1)[1]
+    hostport = netloc.split(",", 1)[0]
+    if ":" in hostport:
+        host, raw_port = hostport.rsplit(":", 1)
+        try:
+            return host, int(raw_port)
+        except ValueError:
+            return host, 27017
+    return hostport, 27017
 
 
 def load_env() -> dict[str, Any]:
@@ -22,7 +42,15 @@ def load_env() -> dict[str, Any]:
         # 从统一配置系统获取配置
         config = get_unified_config()
 
-        # 构建与原 env_loader 兼容的配置结构
+        # 构建与原 env_loader 兼容的配置结构（SSOT：TRAD_*）
+        mongo_uri = resolve_mongo_uri(
+            default=f"mongodb://{config.mongodb.host}:{int(config.mongodb.port)}"
+        )
+        mongo_db_name = resolve_mongo_db_name(default=str(config.mongodb.database))
+        redis_host = resolve_redis_host(default=str(config.redis.host))
+        redis_port = resolve_redis_port(default=int(config.redis.port))
+        redis_db = resolve_redis_db(default=int(config.redis.db))
+
         env_config = {
             # 系统配置
             "LOG_LEVEL": config.system.log_level,
@@ -32,17 +60,13 @@ def load_env() -> dict[str, Any]:
             # 数据源配置
             "TUSHARE_TOKEN": config.data_sources.tushare.get("token", ""),
             "TUSHARE_RATE_LIMIT": str(config.data_sources.tushare.get("rate_limit", 1000)),
-            # 数据库配置
-            "MONGO_HOST": config.mongodb.host,
-            "MONGO_PORT": str(config.mongodb.port),
-            "MONGO_DATABASE": config.mongodb.database,
-            "MONGO_USERNAME": config.mongodb.username or "",
-            "MONGO_PASSWORD": config.mongodb.password or "",
+            # 数据库配置（SSOT：URI + db_name）
+            "TRAD_MONGO_URI": mongo_uri,
+            "TRAD_MONGO_DB_NAME": mongo_db_name,
             # Redis配置
-            "REDIS_HOST": config.redis.host,
-            "REDIS_PORT": str(config.redis.port),
-            "REDIS_DB": str(config.redis.db),
-            "REDIS_PASSWORD": config.redis.password or "",
+            "TRAD_REDIS_HOST": redis_host,
+            "TRAD_REDIS_PORT": str(redis_port),
+            "TRAD_REDIS_DB": str(redis_db),
             # 路径配置
             "MODEL_SAVE_PATH": config.model_save_path,
             "DATA_CACHE_PATH": config.data_cache_path,
@@ -66,8 +90,9 @@ def load_env() -> dict[str, Any]:
         return env_config
 
     except Exception as e:
-        logger.error(f"从统一配置系统加载环境配置失败: {e}")
-        return {}
+        # Fail-fast: env/config must not silently degrade in runtime code.
+        logger.error("Failed to load env config from unified_config_v2: %s", e, exc_info=True)
+        raise
 
 
 def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
@@ -91,6 +116,13 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
         env_config = load_env()  # 使用新的 load_env 函数
 
         # 定义默认结构
+        mongo_uri = env_config.get("TRAD_MONGO_URI", "mongodb://localhost:27017")
+        mongo_host, mongo_port = _mongo_host_port_from_uri(str(mongo_uri))
+        mongo_db_name = env_config.get("TRAD_MONGO_DB_NAME", "trading_system")
+        redis_host = env_config.get("TRAD_REDIS_HOST", "localhost")
+        redis_port = int(env_config.get("TRAD_REDIS_PORT", "6379"))
+        redis_db = int(env_config.get("TRAD_REDIS_DB", "0"))
+
         default_config = {
             "global": {
                 "data_path": env_config.get("DATA_CACHE_PATH", "data_cache/"),
@@ -101,14 +133,14 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
             },
             "database": {
                 "mongodb": {
-                    "host": env_config.get("MONGO_HOST", "localhost"),
-                    "port": int(env_config.get("MONGO_PORT", "27017")),
-                    "database": env_config.get("MONGO_DATABASE", "trading_system"),
+                    "host": mongo_host,
+                    "port": mongo_port,
+                    "database": mongo_db_name,
                 },
                 "redis": {
-                    "host": env_config.get("REDIS_HOST", "localhost"),
-                    "port": int(env_config.get("REDIS_PORT", "6379")),
-                    "db": int(env_config.get("REDIS_DB", "0")),
+                    "host": redis_host,
+                    "port": redis_port,
+                    "db": redis_db,
                 },
             },
         }

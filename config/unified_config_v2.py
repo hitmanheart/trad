@@ -453,24 +453,45 @@ class UnifiedConfigManagerV2:
 
     def _apply_env_overrides(self, config_data: dict[str, Any]) -> None:
         """应用环境变量覆盖"""
+        legacy_env_keys = (
+            # Mongo (legacy host/port/db style; removed)
+            "MONGO_HOST",
+            "MONGO_PORT",
+            "MONGO_DATABASE",
+            "MONGO_DB",
+            "MONGO_USERNAME",
+            "MONGO_PASSWORD",
+            # Redis (legacy; removed)
+            "REDIS_HOST",
+            "REDIS_PORT",
+            "REDIS_DB",
+            "REDIS_PASSWORD",
+            # Historical intermediate key (removed)
+            "TRAD_DB_HOST",
+        )
+        legacy_present = [k for k in legacy_env_keys if os.getenv(k) is not None]
+        if legacy_present:
+            legacy_sorted = ", ".join(sorted(legacy_present))
+            raise ConfigurationError(
+                "Legacy env vars are no longer supported in this repo. "
+                f"Found: {legacy_sorted}. "
+                "Please migrate to: TRAD_MONGO_URI, TRAD_MONGO_DB_NAME, "
+                "TRAD_REDIS_HOST, TRAD_REDIS_PORT, TRAD_REDIS_DB."
+            )
+
         env_mappings = {
             # 数据源配置
             "TUSHARE_TOKEN": "data_sources.tushare.token",
             "TUSHARE_RATE_LIMIT": "data_sources.tushare.rate_limit",
             # 数据库配置
             # 兼容：TRAD_* 为本项目约定环境变量；MONGO_*/REDIS_* 为历史键
-            "TRAD_DB_HOST": "mongodb.host",
-            "MONGO_HOST": "mongodb.host",
-            "MONGO_PORT": "mongodb.port",
-            "MONGO_DATABASE": "mongodb.database",
-            "MONGO_USERNAME": "mongodb.username",
-            "MONGO_PASSWORD": "mongodb.password",
+            # NOTE: Mongo connection settings SSOT is env-only (TRAD_MONGO_URI/TRAD_MONGO_DB_NAME)
+            # and resolved via zinfra.config.mongo_settings (not via unified_config_v2).
+            # NOTE: Legacy MONGO_* / REDIS_* env keys are removed in this repo (fail-fast).
             # Redis配置
             "TRAD_REDIS_HOST": "redis.host",
-            "REDIS_HOST": "redis.host",
-            "REDIS_PORT": "redis.port",
-            "REDIS_DB": "redis.db",
-            "REDIS_PASSWORD": "redis.password",
+            "TRAD_REDIS_PORT": "redis.port",
+            "TRAD_REDIS_DB": "redis.db",
             # 系统配置
             "LOG_LEVEL": "system.log_level",
             "TZ": "system.timezone",
@@ -487,17 +508,7 @@ class UnifiedConfigManagerV2:
         for env_key, config_path in env_mappings.items():
             env_value = os.getenv(env_key)
             if env_value is not None:
-                if (
-                    env_key
-                    in {
-                        "TRAD_DB_HOST",
-                        "MONGO_HOST",
-                        "MONGO_DATABASE",
-                        "TRAD_REDIS_HOST",
-                        "REDIS_HOST",
-                    }
-                    and env_value.strip() == ""
-                ):
+                if env_key in {"TRAD_REDIS_HOST", "TRAD_REDIS_PORT", "TRAD_REDIS_DB"} and env_value.strip() == "":
                     raise ValueError(f"{env_key} must not be empty")
                 self._set_nested_value(config_data, config_path, self._convert_env_value(env_value))
 

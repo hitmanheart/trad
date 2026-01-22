@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
+from urllib.parse import urlparse
 
 import pytest
 from _pytest.warning_types import PytestReturnNotNoneWarning, PytestUnknownMarkWarning
@@ -44,6 +45,8 @@ from typing import TYPE_CHECKING
 
 from tests.test_container_manager import ContainerContext, get_test_container_manager
 from tests.test_state_manager import TestContext, get_test_state_manager
+from zinfra.config.mongo_settings import resolve_mongo_db_name, resolve_mongo_uri
+from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
 
 if TYPE_CHECKING:
     pass
@@ -106,20 +109,47 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 
+
+def _mongo_host_port_from_uri(uri: str) -> tuple[str, int]:
+    """Best-effort parse for mongodb:// URIs (single-host).
+
+    Tests keep a host/port-shaped config dict for legacy callers, but env SSOT is URI.
+    """
+    parsed = urlparse(uri)
+    netloc = parsed.netloc or parsed.path
+    if "@" in netloc:
+        netloc = netloc.split("@", 1)[1]
+    hostport = netloc.split(",", 1)[0]
+    if ":" in hostport:
+        host, raw_port = hostport.rsplit(":", 1)
+        try:
+            return host, int(raw_port)
+        except ValueError:
+            return host, 27017
+    return hostport, 27017
+
+
 # Test configuration
+_mongo_uri = resolve_mongo_uri(default="mongodb://mongo-test:27017")
+_mongo_host, _mongo_port = _mongo_host_port_from_uri(_mongo_uri)
+_mongo_db_name = resolve_mongo_db_name(default="trad_test")
+_redis_host = resolve_redis_host(default="redis-test")
+_redis_port = resolve_redis_port(default=6379)
+_redis_db = resolve_redis_db(default=1)
+
 TEST_CONFIG = {
     "cache": {"type": "memory", "ttl": 300},
     "data": {"source": "mock", "base_path": "test_data"},
     "services": {"mock_mode": True},
     "mongo": {
-        "host": os.getenv("MONGO_HOST", "mongo-test"),
-        "port": int(os.getenv("MONGO_PORT", "27017")),
-        "database": os.getenv("MONGO_DB", "trad_test"),
+        "host": _mongo_host,
+        "port": _mongo_port,
+        "database": _mongo_db_name,
     },
     "redis": {
-        "host": os.getenv("REDIS_HOST", "redis-test"),
-        "port": int(os.getenv("REDIS_PORT", "6379")),
-        "db": int(os.getenv("REDIS_DB", "1")),
+        "host": _redis_host,
+        "port": _redis_port,
+        "db": _redis_db,
     },
 }
 

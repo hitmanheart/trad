@@ -116,11 +116,17 @@ class EnvironmentConfig:
                     source=ConfigSource.DEFAULT,
                     description="临时目录",
                 ),
-                "TRAD_DB_HOST": ConfigItem(
-                    key="TRAD_DB_HOST",
-                    value="mongo",
+                "TRAD_MONGO_URI": ConfigItem(
+                    key="TRAD_MONGO_URI",
+                    value="mongodb://mongo:27017",
                     source=ConfigSource.DEFAULT,
                     description="数据库主机",
+                ),
+                "TRAD_MONGO_DB_NAME": ConfigItem(
+                    key="TRAD_MONGO_DB_NAME",
+                    value="trading_system",
+                    source=ConfigSource.DEFAULT,
+                    description="Mongo DB name",
                 ),
                 "TRAD_REDIS_HOST": ConfigItem(
                     key="TRAD_REDIS_HOST",
@@ -186,11 +192,17 @@ class EnvironmentConfig:
                     source=ConfigSource.DEFAULT,
                     description="临时目录",
                 ),
-                "TRAD_DB_HOST": ConfigItem(
-                    key="TRAD_DB_HOST",
-                    value="localhost",
+                "TRAD_MONGO_URI": ConfigItem(
+                    key="TRAD_MONGO_URI",
+                    value="mongodb://localhost:27017",
                     source=ConfigSource.DEFAULT,
                     description="数据库主机",
+                ),
+                "TRAD_MONGO_DB_NAME": ConfigItem(
+                    key="TRAD_MONGO_DB_NAME",
+                    value="trading_system",
+                    source=ConfigSource.DEFAULT,
+                    description="Mongo DB name",
                 ),
                 "TRAD_REDIS_HOST": ConfigItem(
                     key="TRAD_REDIS_HOST",
@@ -253,11 +265,17 @@ class EnvironmentConfig:
                     source=ConfigSource.DEFAULT,
                     description="测试临时目录",
                 ),
-                "TRAD_DB_HOST": ConfigItem(
-                    key="TRAD_DB_HOST",
-                    value="localhost",
+                "TRAD_MONGO_URI": ConfigItem(
+                    key="TRAD_MONGO_URI",
+                    value="mongodb://localhost:27017",
                     source=ConfigSource.DEFAULT,
                     description="测试数据库主机",
+                ),
+                "TRAD_MONGO_DB_NAME": ConfigItem(
+                    key="TRAD_MONGO_DB_NAME",
+                    value="trading_system",
+                    source=ConfigSource.DEFAULT,
+                    description="Mongo DB name",
                 ),
                 "TRAD_REDIS_HOST": ConfigItem(
                     key="TRAD_REDIS_HOST",

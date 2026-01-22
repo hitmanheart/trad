@@ -109,10 +109,9 @@
   ```
 - [ ] 更新 `.env.example`
   ```
-  REDIS_HOST=redis
-  REDIS_PORT=6379
-  REDIS_DB=0
-  REDIS_PASSWORD=
+  TRAD_REDIS_HOST=redis
+  TRAD_REDIS_PORT=6379
+  TRAD_REDIS_DB=0
   ```
 - [ ] 验证 docker-compose.yml 中 redis 服务已配置
 
