@@ -168,7 +168,6 @@ class VisualizationManager(UnifiedManager):
             self._logger.warning("配置验证失败，使用默认配置")
             self._config = self._get_default_config()
 
-        self._initialize_service_components()
         self._setup_performance_monitoring()
         self._setup_health_check()
         self._initialize_visualization_service()
@@ -211,40 +210,6 @@ class VisualizationManager(UnifiedManager):
         except Exception as e:
             self._logger.error(f"配置验证失败: {e}")
             return False
-
-    def _initialize_service_components(self) -> None:
-        """初始化服务组件
-
-        初始化可视化服务相关的组件，包括：
-        - 可视化服务工厂
-        - 图表渲染器
-        - 数据处理器
-        """
-        try:
-            # 兼容：仓库内存在多套 Factory 基类实现，visualization_service_factory 的实现
-            # 并不保证与 zinfra.base.factory_base 的契约一致；为避免初始化期直接失败，
-            # 这里使用最小可用的 shim，确保 get_service() 可工作。
-            from .visualization_service import VisualizationService
-
-            class _ServiceFactoryShim:
-                def __init__(self, config_manager: ConfigManagerProtocol | None):
-                    self._config_manager = config_manager
-
-                def get_instance(self, service_type: str, **kwargs: Any) -> Any:
-                    if service_type in ("visualization_service", "VisualizationService"):
-                        return VisualizationService(
-                            config=kwargs.get("config"),
-                            config_manager=kwargs.get("config_manager", self._config_manager),
-                        )
-                    raise ValueError(f"不支持的服务类型: {service_type}")
-
-            self._service_components["service_factory"] = _ServiceFactoryShim(self._config_manager)
-
-            self._logger.info("服务组件初始化完成")
-
-        except Exception as e:
-            self._logger.error(f"服务组件初始化失败: {e}")
-            raise
 
     def _setup_performance_monitoring(self) -> None:
         """设置性能监控
@@ -389,32 +354,7 @@ class VisualizationManager(UnifiedManager):
             "running" if initialized else "not_available"
         )
 
-    def get_service(self, service_type: str, **kwargs: Any) -> Any:
-        """获取可视化服务实例
-
-        Args:
-            service_type: 服务类型
-            **kwargs: 服务初始化参数
-
-        Returns:
-            可视化服务实例
-        """
-        try:
-            service_factory = self._service_components.get("service_factory")
-            if service_factory is None:
-                raise ValueError("服务工厂未初始化")
-
-            # 获取服务实例
-            service = service_factory.get_instance(service_type=service_type, **kwargs)
-
-            self._logger.info(f"获取服务成功: {service_type}")
-            return service
-
-        except Exception as e:
-            self._logger.error(f"获取服务失败: {service_type}, 错误: {e}")
-            raise
-
-    def render_chart(self, chart_type: str, data: Any, **kwargs: Any) -> Any:
+    def render_chart(self, chart_type: str, data: Any, **kwargs: Any) -> Any | None:
         """渲染图表
 
         Args:
@@ -425,19 +365,18 @@ class VisualizationManager(UnifiedManager):
         Returns:
             图表渲染结果
         """
+        service = self.get_visualization_service()
+        if service is None:
+            # UI/收集期：服务不可用时返回空态，避免 UI 直接崩溃；错误通过日志/状态暴露。
+            self._logger.error("图表渲染失败：可视化服务不可用")
+            return None
         try:
-            # 获取可视化服务
-            service = self.get_service("visualization_service")
-
-            # 渲染图表
             result = service.render_chart(chart_type=chart_type, data=data, **kwargs)
-
             self._logger.info(f"图表渲染成功: {chart_type}")
             return result
-
         except Exception as e:
             self._logger.error(f"图表渲染失败: {chart_type}, 错误: {e}")
-            raise
+            return None
 
     def cleanup(self) -> None:
         """清理资源

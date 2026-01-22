@@ -1,23 +1,8 @@
 """zservices package.
 
-Migration note:
-This package exposes a minimal legacy import surface for tests / transition code.
-Keep it import-light to avoid circular dependencies.
+约束：
+- 保持 `__init__.py` import-light，避免隐式导入导致循环依赖/分层污染；
+- 生产代码应显式导入具体模块（例如 `import zservices.trading.trading_plan_generation_service`）。
 """
 
 from __future__ import annotations
-
-from importlib import import_module
-
-__all__ = [
-    "cache_service",
-    "data_service_coordinator",
-    "data_service",
-    "validation_service",
-]
-
-
-def __getattr__(name: str):  # pragma: no cover
-    if name in {"data_service_coordinator", "data_service", "cache_service", "validation_service"}:
-        return import_module(f".{name}", __name__)
-    raise AttributeError(name)

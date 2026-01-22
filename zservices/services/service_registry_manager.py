@@ -28,7 +28,6 @@ from .service_registry_adapters import (
     DataServiceRegistryAdapter,
     ServiceRegistrationError,
     StrategyRegistryAdapter,
-    UIServiceRegistryAdapter,
 )
 
 logger = logging.getLogger(__name__)
@@ -114,7 +113,6 @@ class ServiceRegistryManager:
         try:
             # 尝试导入和初始化现有的服务注册表
             self._initialize_data_service_adapter()
-            self._initialize_ui_service_adapter()
             self._initialize_strategy_service_adapter()
 
             logger.info("服务注册表适配器初始化完成")
@@ -150,29 +148,6 @@ class ServiceRegistryManager:
             logger.warning(f"数据服务注册表不存在, 跳过适配器初始化: {e!s}")
         except Exception as e:
             logger.error(f"数据服务适配器初始化失败: {e!s}")
-
-    def _initialize_ui_service_adapter(self) -> None:
-        """初始化UI服务适配器"""
-        try:
-            # 延迟导入避免循环依赖
-            import importlib
-
-            # 尝试导入现有的UI服务注册表
-            # 获取全局UI服务注册表实例
-            ui_base_module = importlib.import_module("zui.base.ui_base")
-            service_registry = ui_base_module.service_registry
-
-            # 创建适配器
-            adapter = UIServiceRegistryAdapter(service_registry)
-            self._adapters[ServiceType.UI_SERVICE] = adapter
-            self._legacy_registries["ui_service"] = service_registry
-
-            logger.info("UI服务适配器初始化成功")
-
-        except ImportError as e:
-            logger.warning(f"UI服务注册表不存在, 跳过适配器初始化: {e!s}")
-        except Exception as e:
-            logger.error(f"UI服务适配器初始化失败: {e!s}")
 
     def _initialize_strategy_service_adapter(self) -> None:
         """初始化策略服务适配器"""
