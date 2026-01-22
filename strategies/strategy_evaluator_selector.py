@@ -620,14 +620,14 @@ class StrategySelector:
 def create_strategy_selector(
     evaluator: UnifiedTrainingEvaluator,
     market_judge: MarketEnvJudge | MarketEnvJudgeService,
-    evolutionary_framework: AIEvolutionaryFramework,
+    evolutionary_framework: AIEvolutionaryFramework | None = None,
 ) -> StrategySelector:
     """创建策略选择器实例
 
     Args:
         evaluator: UnifiedTrainingEvaluator统一评估器实例
         market_judge: 市场判断器实例
-        evolutionary_framework: AI进化框架实例
+        evolutionary_framework: AI进化框架实例（可选；若缺失则相关能力 fail-fast）
 
     Returns:
         StrategySelector实例

@@ -1,7 +1,7 @@
 import json
 import os
 from typing import Any
-from unittest.mock import MagicMock
+
 
 import numpy as np
 
@@ -18,7 +18,6 @@ from zcore.evaluation import (
     RewardFunctionFactory,
 )
 from zinfra.logging.log_config import get_logger
-from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
 
 logger = get_logger(__name__)
 
@@ -54,18 +53,9 @@ class TrainingEvaluatorSelector:
             config={"reward_mechanism": self.reward_mechanism},
         )
 
-        # Mock dependencies for AIEvolutionaryFramework, as they are not used
-        # in the selector directly
-        mock_backtest_engine = MagicMock()
-        mock_hyperparameter_optimizer = MagicMock()
-        mock_evolutionary_optimizer = MagicMock()
-
-        self.evolutionary_framework = AIEvolutionaryFramework(
-            backtest_engine=mock_backtest_engine,
-            evaluator=self.evaluator,
-            hyperparameter_optimizer=mock_hyperparameter_optimizer,
-            evolutionary_optimizer=mock_evolutionary_optimizer,
-        )
+        # NOTE: 禁止在生产链路中用 MagicMock 伪装依赖（会造成“假能力”与脑裂）。
+        # 若后续确需 AI 进化框架，请在 TrainingManager/DI 层注入真实实现。
+        self.evolutionary_framework = None
 
         # 使用工厂函数创建策略选择器
         self.selector = create_strategy_selector(
