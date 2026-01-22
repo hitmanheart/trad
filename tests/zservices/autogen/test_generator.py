@@ -71,7 +71,8 @@ class TestStrategyGenerator:
     @pytest.fixture
     def generator(self, mock_search_space):
         """创建生成器实例"""
-        return StrategyGenerator(search_space=mock_search_space)
+        # symbols 必须显式提供，避免生产链路默认使用演示 tickers 造成假能力。
+        return StrategyGenerator(search_space=mock_search_space, symbols=["AAPL", "GOOG"])
 
     @pytest.fixture
     def sample_market_data(self):

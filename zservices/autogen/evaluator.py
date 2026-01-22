@@ -1,9 +1,14 @@
+from __future__ import annotations
+
+import logging
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from backtest.engine.backtest_engine import BacktestEngine
+
+logger = logging.getLogger(__name__)
 
 
 class StrategyEvaluator:
@@ -27,9 +32,9 @@ class StrategyEvaluator:
         self.backtesting_engine = backtesting_engine
         self.fitness_weights = fitness_weights
 
-        # 调试信息:打印构造函数中fitness_weights
-        fitness_keys = list(fitness_weights.keys())
-        print(f"DEBUG: StrategyEvaluator.__init__ fitness_weights keys: {fitness_keys}")
+        logger.debug(
+            "StrategyEvaluator.__init__ fitness_weights keys=%s", list(fitness_weights.keys())
+        )
 
     def evaluate(
         self,
@@ -81,8 +86,7 @@ class StrategyEvaluator:
         general_performance["novelty_score"] = novelty_score
         # 6. 计算交易员适应度(包含新颖度)
         trader_fitness = self._calculate_trader_fitness(general_performance, contextual_performance)
-        # 调试信息:打印trader_fitness的键
-        print(f"DEBUG: trader_fitness keys: {list(trader_fitness.keys())}")
+        logger.debug("trader_fitness keys=%s", list(trader_fitness.keys()))
 
         return {
             "general_performance": general_performance,
@@ -117,7 +121,7 @@ class StrategyEvaluator:
             )
 
         except Exception as e:
-            print(f"回测失败: {e}")
+            logger.error("回测失败: %s", e)
             return None
 
     def _calculate_general_performance(
@@ -222,12 +226,11 @@ class StrategyEvaluator:
         fitness_scores = {}
         trader_types = ["stable", "trend", "opportunistic", "explorer"]
 
-        # 调试信息:打印fitness_weights的键
-        print(f"DEBUG: fitness_weights keys: {list(self.fitness_weights.keys())}")
+        logger.debug("fitness_weights keys=%s", list(self.fitness_weights.keys()))
         for trader in trader_types:
             score = 0.0
             weights = self.fitness_weights.get(trader, {})
-            print(f"DEBUG: trader={trader}, weights={weights}")
+            logger.debug("trader=%s weights=%s", trader, weights)
 
             for metric, weight in weights.items():
                 if metric.startswith("contextual"):

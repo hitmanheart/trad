@@ -16,13 +16,34 @@ class StrategyGenerator:
     负责根据预定义的组件,自动生成完整的交易策略配置
     """
 
-    def __init__(self, search_space: StrategySearchSpace, *, seed: int | None = None):
+    def __init__(
+        self,
+        search_space: StrategySearchSpace,
+        *,
+        symbols: list[str] | None = None,
+        seed: int | None = None,
+    ):
         """
         初始化生成器
         :param search_space: 一个定义了策略生成搜索空间的StrategySearchSpace对象
         """
         self._rng = random.Random(seed) if seed is not None else random.SystemRandom()
+        # NOTE: symbols 必须显式提供（或由上游注入到 search_space）；禁止默认使用美股符号
+        # 以免在 A 股业务链路中悄悄产出“看起来像真的”的假结果。
+        self._symbols = list(symbols) if symbols is not None else None
         self.search_space = self._convert_search_space(search_space)
+
+    def _get_symbols_or_raise(self) -> list[str]:
+        symbols = self.search_space.get("symbols")
+        if symbols is None:
+            symbols = []
+        if not isinstance(symbols, list) or not all(isinstance(s, str) and s for s in symbols):
+            raise ValueError("autogen StrategyGenerator requires symbols: list[str] (non-empty strings)")
+        if len(symbols) == 0:
+            raise ValueError(
+                "autogen StrategyGenerator requires explicit symbols (refusing to default to demo tickers)"
+            )
+        return symbols
 
     def _token_hex(self, nbytes: int = 4) -> str:
         bits = int(nbytes) * 8
@@ -58,7 +79,7 @@ class StrategyGenerator:
             "indicators": indicators,
             "buy_conditions": buy_conditions,
             "sell_conditions": sell_conditions,
-            "symbols": ["AAPL", "GOOG", "MSFT"],  # 默认标的
+            "symbols": list(self._symbols) if self._symbols is not None else [],
         }
 
     def _resolve_conditions(
@@ -134,7 +155,7 @@ class StrategyGenerator:
                 # 构建策略内容
                 strategy_content = {
                     "class": "zservices.autogen.generated_strategy.GeneratedStrategy",
-                    "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
+                    "symbols": self._get_symbols_or_raise(),
                     "params": {
                         "indicators": indicators_config,
                         "buy_logic": {"operator": "AND", "conditions": buy_conditions},
@@ -146,7 +167,7 @@ class StrategyGenerator:
                     content=strategy_content,
                     language="python",
                     parameters=strategy_content["params"],
-                    symbols=self.search_space.get("symbols", ["AAPL", "GOOG"]),
+                    symbols=self._get_symbols_or_raise(),
                 )
         # 如果尝试了最大次数仍未成功
         logger.warning(
@@ -159,7 +180,7 @@ class StrategyGenerator:
                 "buy_logic": {"operator": "AND", "conditions": []},
                 "sell_logic": {"operator": "AND", "conditions": []},
             },
-            symbols=self.search_space.get("symbols", ["AAPL", "GOOG"]),
+            symbols=self._get_symbols_or_raise(),
         )
 
     def mutate(self, strategy: GeneratedStrategy, max_retries: int = 10) -> GeneratedStrategy:
@@ -206,7 +227,7 @@ class StrategyGenerator:
                     # 更新内容
                     strategy_content = {
                         "class": "zservices.autogen.generated_strategy.GeneratedStrategy",
-                        "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
+                        "symbols": self._get_symbols_or_raise(),
                         "params": params,
                     }
                     mutated_strategy.content = strategy_content
@@ -215,7 +236,7 @@ class StrategyGenerator:
         # 变异失败,返回原始策略副本
         strategy_content = {
             "class": "zservices.autogen.generated_strategy.GeneratedStrategy",
-            "symbols": self.search_space.get("symbols", ["AAPL", "GOOG"]),
+            "symbols": self._get_symbols_or_raise(),
             "params": copy.deepcopy(strategy.parameters),
         }
         return GeneratedStrategy(

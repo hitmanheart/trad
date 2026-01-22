@@ -42,8 +42,9 @@ def zservices_search_space() -> StrategySearchSpace:
 def test_zservices_generator_reproducible_with_seed(
     zservices_search_space: StrategySearchSpace,
 ) -> None:
-    g1 = StrategyGenerator(search_space=zservices_search_space, seed=123)
-    g2 = StrategyGenerator(search_space=zservices_search_space, seed=123)
+    # symbols 必须显式提供，避免生产链路默认使用演示 tickers 造成假能力。
+    g1 = StrategyGenerator(search_space=zservices_search_space, symbols=["AAPL", "GOOG"], seed=123)
+    g2 = StrategyGenerator(search_space=zservices_search_space, symbols=["AAPL", "GOOG"], seed=123)
 
     s1 = g1.generate("seed_case_1")
     s2 = g2.generate("seed_case_1")

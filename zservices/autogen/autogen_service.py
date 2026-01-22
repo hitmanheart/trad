@@ -51,11 +51,11 @@ class AutogenService:
             for intervention in interventions:
                 action = intervention.get("action")
                 params = intervention.get("params", {})
-                print(f"[干预]: 为交易员[{trader_type.name}] 执行 '{action}'...")
+                logger.info("[干预] trader=%s action=%s params=%s", trader_type.name, action, params)
                 if action == "increase_mutation_rate":
                     factor = params.get("factor", 1.5)
                     self.mutation_rates[trader_type] *= factor
-                    print(f"  - 变异率已提升至{self.mutation_rates[trader_type]:.4f}")
+                    logger.info("  - mutation_rate=%0.4f", self.mutation_rates[trader_type])
                 elif action == "trigger_cataclysm":
                     survival_rate = params.get("survival_rate", 0.3)
                     population = self.populations[trader_type]
@@ -69,9 +69,10 @@ class AutogenService:
                         for i in range(new_individuals_count)
                     ]
                     self.populations[trader_type] = survivors + new_individuals
-                    print(
-                        f"  - 大灾难已触发，保留了 {survivor_count} 个幸存者，"
-                        f"并新增了 {new_individuals_count} 个新个体"
+                    logger.info(
+                        "  - cataclysm_triggered survivors=%s new=%s",
+                        survivor_count,
+                        new_individuals_count,
                     )
 
     def run_evolution(
@@ -90,10 +91,10 @@ class AutogenService:
         :param crossover_rate: 交叉概率
         :param mutation_rate: 变异概率
         """
-        print("--- 开始策略分区进化 ---")
+        logger.info("--- 开始策略分区进化 ---")
         self._initialize_populations(population_size)
         for gen in range(generations):
-            print(f"\n--- 第{gen + 1}/{generations}代 ---")
+            logger.info("--- 第 %s/%s 代 ---", gen + 1, generations)
             all_evaluated_populations = {}
             all_fitnesses_for_monitor = {}
             for trader_type in TraderType:
@@ -111,10 +112,10 @@ class AutogenService:
             self.monitor.observe(gen, self.populations, all_fitnesses_for_monitor)
             diagnoses = self.monitor.diagnose()
             if diagnoses:
-                print(f"[监控官诊断]: {diagnoses}")
+                logger.info("[监控官诊断]: %s", diagnoses)
                 recommendations = self.monitor.recommend_interventions(diagnoses)
                 if recommendations:
-                    print(f"[监控官建议]: {recommendations}")
+                    logger.info("[监控官建议]: %s", recommendations)
                     self._apply_interventions(recommendations)
 
             for trader_type, evaluated_pop in all_evaluated_populations.items():
@@ -132,22 +133,22 @@ class AutogenService:
                 "population_by_trader": self.populations,
             }
             self.persistence.save_generation_results(generation_data)
-            print(f"\n--- 第{gen + 1} 代完成 ---")
+            logger.info("--- 第 %s 代完成 ---", gen + 1)
             self._report_generation_results()
 
-        print("\n--- 策略进化结束 ---")
+        logger.info("--- 策略进化结束 ---")
         return self.best_strategies
 
     def _initialize_populations(self, population_size: int):
         """为每个交易员生成初始随机策略种群"""
-        print("正在初始化所有交易员的种群...")
+        logger.info("正在初始化所有交易员的种群...")
         for trader_type in TraderType:
             self.populations[trader_type] = [
                 self.generator.generate(strategy_id=f"{trader_type.value}_gen_0_pop_{idx + 1}")
                 for idx in range(population_size)
             ]
             self.mutation_rates[trader_type] = 0.1
-        print("种群初始化完成")
+        logger.info("种群初始化完成")
 
     def _evolve_one_generation(
         self,
@@ -161,7 +162,7 @@ class AutogenService:
         评估当前种群，然后通过选择、交叉、变异生成下一代种群
         返回对当前种群的评估结果
         """
-        print(f"   交易员[{trader_type.name}] 进化中...")
+        logger.info("交易员[%s] 进化中...", trader_type.name)
         current_population = self.populations[trader_type]
         population_with_eval = []
         # 暂时不使用并行化，直接串行评估以避免时序问题
@@ -179,10 +180,10 @@ class AutogenService:
                     eval_keys = ",".join(sorted([str(k) for k in evaluation.keys()]))
                 else:
                     eval_keys = "Not a dict"
-                print(f"DEBUG: evaluation keys: {eval_keys}")
+                logger.debug("evaluation keys=%s", eval_keys)
                 if isinstance(evaluation, dict) and "trader_fitness" in evaluation:
                     trader_fitness_keys = list(evaluation["trader_fitness"].keys())
-                    print(f"DEBUG: trader_fitness keys: {trader_fitness_keys}")
+                    logger.debug("trader_fitness keys=%s", trader_fitness_keys)
                 population_with_eval.append((strategy_config, evaluation))
             except Exception as e:
                 logger.error(f"策略评估失败: {getattr(strategy_config, 'id', 'N/A')}, 错误: {e}")
@@ -194,4 +195,4 @@ class AutogenService:
         for trader_type, strategies in self.best_strategies.items():
             if strategies:
                 best_fitness = strategies[0][1]["trader_fitness"][trader_type.value]
-                print(f"   交易员{trader_type.name}: 最佳适应度= {best_fitness:.4f}")
+                logger.info("交易员%s: 最佳适应度=%0.4f", trader_type.name, best_fitness)

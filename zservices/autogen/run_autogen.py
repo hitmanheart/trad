@@ -93,7 +93,8 @@ def main():
     }
     # 初始化组
     logging.debug("fitness_weights keys=%s", list(fitness_weights.keys()))
-    generator = StrategyGenerator(search_space)
+    # 使用真实股票池注入 symbols，避免 Generator 默认使用演示 tickers 造成假能力。
+    generator = StrategyGenerator(search_space, symbols=stock_pool)
     evaluator = StrategyEvaluator(backtesting_engine, fitness_weights)
     from zservices.autogen.persistence import MongoPersistenceAdapter
 
