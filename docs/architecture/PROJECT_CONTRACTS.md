@@ -7,7 +7,7 @@
 
 ---
 
-11\. TradeGate（门禁）边界（文档约束）
+1. TradeGate（门禁）边界（文档约束）
 
 TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允许/证据是什么”变为可回放事实，并可被离线对照验证。
 
@@ -35,7 +35,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 禁止静默降级：门禁依赖缺失/导入失败必须被健康检查与测试捕获；
   - 对生产链路的影响必须可被回归验证（单测/集成/容器健康检查至少其一）。
 
-11.2 日常闭环的“信号/计划”统一入口（强约束）
+2. 日常闭环的“信号/计划”统一入口（强约束）
 
 目标：把每日工作流的关键产物（signals / trading_plan）收敛到稳定契约与唯一入口，避免调度器
 硬依赖某个 `strategies/*` 或 `scripts/*` 的“临时实现文件”而导致闭环不可验证、不可演进。
@@ -88,7 +88,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 
 
-11.3 选股（CandidatePool）数据覆盖与降级规则（强约束）
+3. 选股（CandidatePool）数据覆盖与降级规则（强约束）
 
 目标：确保选股链路不会因“本地 SSOT 字段缺失”而产空，且禁止造假数据。
 
@@ -103,7 +103,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `StockPoolManager` = Universe 垃圾股过滤（字段少、可本地稳定覆盖），其结果与诊断以 `runtime_data/stock_pool_last.json` 为准；
     - `StockSelector` = 在 Universe 内做候选评分/排序（可更丰富，但必须遵守本节的 SSOT 覆盖/降级规则）。
 
-11.4 交易日历(TradingCalendar) SSOT(强约束)
+4. 交易日历(TradingCalendar) SSOT(强约束)
 
 目标: 避免"交易日历窗口回退/多真值源"导致评估与计划链路脑裂。
 
@@ -115,7 +115,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 非离线模式: 允许调用 tushare.trade_cal 补齐并覆盖写回 CSV (source=tushare.trade_cal)。
   - 离线模式: 必须 fail-fast 或返回空并由上游显式处理(不得静默回退为"工作日推断")。
 
-12\. 架构契约（Import Linter）
+5. 架构契约（Import Linter）
 
 分层与训练域边界以 Import Linter 合约为准（配置位置：`pyproject.toml` 的 `[tool.importlinter]`）。
 
@@ -126,7 +126,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 禁止静默降级：`lint-imports` 返回非 0 必须被健康检查或测试捕获（fail-fast）。
 
 
-13. 配置治理（运行时 SSOT，强约束）
+6. 配置治理（运行时 SSOT，强约束）
 
 目标：把环境差异相关的关键配置（Mongo/Redis/路径）收敛为“单一事实源”，避免硬编码散落与静默回退。
 
@@ -142,13 +142,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 必须检测 SSOT 漂移：除上述 SSOT 模块外，不得直接读取这些关键 env（`os.getenv` / `os.environ.get`）。
     - 必须有最小金丝雀：对“SSOT fail-fast”与关键指标计算做无外部依赖自检，捕获“算错但不崩/静默降级”。
 
-13.1 测试数据隔离（强约束）
+7. 测试数据隔离（强约束）
 
 - 测试/工具链路不得污染生产数据目录：当检测到测试环境（pytest/unittest/测试入口脚本）时，数据根必须写入 `test_unified/*`（例如 `/app/trad_data/test_unified/raw/...`），禁止写入 `/app/trad_data/unified/*`。
 - 目的：避免“跑测/调试脚本”在宿主机挂载目录下生成或复活错误的 `trad_data/unified/unified/*` 目录结构。
 
 
-14. 组合根（Composition Root）与跨层装配（强约束）
+8. 组合根（Composition Root）与跨层装配（强约束）
 
 目标：在不破坏 Import Linter 分层合约的前提下，允许“跨层依赖”的唯一合法位置，用于
 DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices 等层内导致反向依赖。
@@ -171,7 +171,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - `docker compose exec app sh -lc "cd /app && lint-imports --config pyproject.toml --debug"`
 
 
-15. 文件规模治理口径（强约束）
+9. 文件规模治理口径（强约束）
 
 目标：用简单且有效的方式控制超大文件带来的长期维护成本。
 
@@ -184,7 +184,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 任何拆分必须附带最小回归验证（至少跑一次 lint-imports + 关键路径 pytest 子集）。
 
 
-16. 选股官（监督学习 / MoE）边界（强约束）
+10. 选股官（监督学习 / MoE）边界（强约束）
 
 目标：让选股官逐步具备“可交易语义一致、可复现、可评估、可演进”的真实能力；同时严禁任何
 “模拟/假数据/硬编码兜底”混入训练、评估与生产选股决策。
@@ -204,9 +204,9 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 选股训练相关的“定时训练入口”必须位于 `zservices/training/*`，并写入可回放事实（history/manifest）。
   - 调度器只允许调用 canonical 入口；不得从 UI/脚本层发明训练规则绕开契约。
 
-17. TeamDecisionCoordinator (Phase B3, contract-first, strong constraint)
+11. TeamDecisionCoordinator (Phase B3, contract-first, strong constraint)
 
-18. Evolution monitor (UI-only, non-blocking)
+12. Evolution monitor (UI-only, non-blocking)
 
 Goal: provide replayable evolution monitoring facts for Web/UI without impacting the trading-plan production chain.
 
@@ -250,7 +250,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - Layer-2(微观): 基于 portfolio/执行可达性做冲突解决与订单生成(复用 Planner/SignalConverter/PositionSizer)
       - 说明: 允许复用历史 DoubleLayerArbitrator 的“分层仲裁思想”（legacy 代码已删除），但任何复用必须先对齐输入/输出契约并受测试保护。
 
-19. 训练/优化/回测验证（Phase C, 强约束）
+13. 训练/优化/回测验证（Phase C, 强约束）
 
 目标：补齐系统“自进化能力”的可落地闭环，但必须遵守：本地 SSOT、可回放证据、发布级晋升、
 不污染生产交易语义。
