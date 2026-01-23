@@ -18,8 +18,8 @@
 ## 引用清理清单（调研结果）
 - docs/readme_snapshots/README_20251111_1344.md：第22、25行引用 fix-1-1.md。
 - docs/temp/README_20251111_1200.md：第22、25行引用 fix-1-1.md。
-- docs/rfc/0002-ci-coverage-gate-scope-adjustment.md：第34行引用 fix-1-1.md。
-- docs/rfc/0003-mutmut-config-alignment.md：第36、45、57行引用 fix-1-1.md。
+- （已删除，避免误导）原 docs/rfc/0002-ci-coverage-gate-scope-adjustment.md 曾引用 fix-1-1.md
+- （已删除，避免误导）原 docs/rfc/0003-mutmut-config-alignment.md 曾引用 fix-1-1.md
 - my/daiban-0.md：第69行引用 fix-1-1.md。
 - my-1.md：多处引用 fix-1.md / fix-1-1.md（第36、46、55、74、81、124、147、220、266、369行）。
 - docs/fixes/fix-1.md：多处自引用与对 fix-1-1.md 的工作计划（第198、890、996、1034行）。
