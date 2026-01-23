@@ -818,14 +818,31 @@ class UnifiedTrainingEvaluator:
         }
 
     def evaluate_rl_model_enhanced(self, model: Any, env: Any, config: Any) -> dict[str, Any]:
-        """Enhanced RL evaluation API (contract alias).
+        """Enhanced RL evaluation API (contract alias, flattened dict).
 
-        Note: contract tests only require a stable dict shape; this method intentionally stays
-        runtime-light and avoids hard RL dependencies in the training domain.
+        Hard constraints (long-term):
+        - Do NOT return success=True with empty/fabricated metrics.
+        - Missing deps or missing env-provided evidence must fail-fast with a structured payload.
+
+        Implementation note:
+        - We delegate to `evaluate_rl_enhanced` which already enforces dependency checks.
         """
+        from share.contracts.evaluation_contracts import EvaluationConfig
+        from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+
         algorithm = getattr(config, "algorithm", None)
         training_mode = getattr(config, "training_mode", None)
         symbol = getattr(config, "symbol", None)
+        start_date = getattr(config, "start_date", None)
+        end_date = getattr(config, "end_date", None)
+
+        episodes = getattr(config, "n_eval_episodes", None)
+        if episodes is None:
+            episodes = getattr(config, "episodes", None)
+        try:
+            episodes_i = int(episodes) if episodes is not None else 10
+        except Exception:
+            episodes_i = 10
 
         if model is None or env is None:
             return {
@@ -841,17 +858,48 @@ class UnifiedTrainingEvaluator:
                 },
             }
 
-        return {
-            "success": True,
-            "evaluator_type": "rl_unified",
-            "evaluation_mode": "training",
-            "performance_metrics": {},
-            "metadata": {
+        eval_cfg = EvaluationConfig(
+            evaluator_type=EvaluatorType.RL_UNIFIED,
+            evaluation_mode=EvaluationMode.BACKTEST,
+            symbol=str(symbol) if symbol is not None else None,
+            start_date=str(start_date) if start_date is not None else None,
+            end_date=str(end_date) if end_date is not None else None,
+            evaluator_specific_config={"n_episodes": int(episodes_i)},
+            metadata={
                 "algorithm": str(algorithm) if algorithm is not None else None,
                 "training_mode": str(training_mode) if training_mode is not None else None,
-                "symbol": symbol,
             },
-        }
+        )
+
+        try:
+            res = evaluate_rl_enhanced(model, env, eval_cfg, {"n_episodes": int(episodes_i)})
+            payload = res.to_dict()
+            # Stabilize contract-facing keys.
+            payload.setdefault("success", bool(getattr(res, "success", False)))
+            payload.setdefault("evaluator_type", "rl_unified")
+            payload.setdefault("evaluation_mode", "training")
+            payload.setdefault("performance_metrics", {})
+            payload.setdefault("metadata", {})
+            if isinstance(payload.get("metadata"), dict):
+                payload["metadata"].setdefault(
+                    "adapter",
+                    "UnifiedTrainingEvaluator.evaluate_rl_model_enhanced",
+                )
+            return payload
+        except Exception as e:
+            return {
+                "success": False,
+                "evaluator_type": "rl_unified",
+                "evaluation_mode": "training",
+                "performance_metrics": {},
+                "metadata": {
+                    "reason": "rl_enhanced_exception",
+                    "error": str(e),
+                    "algorithm": str(algorithm) if algorithm is not None else None,
+                    "training_mode": str(training_mode) if training_mode is not None else None,
+                    "symbol": symbol,
+                },
+            }
 
 
 class _SimpleRewardMechanism:
@@ -946,13 +994,15 @@ class _SimpleRewardMechanism:
                 },
             }
 
-        # Minimal successful payload that satisfies contract tests.
+        # Training-domain stub: keep a structured payload but do not pretend it is a
+        # real evidence-backed evaluation.
         return {
-            "success": True,
+            "success": False,
             "evaluator_type": "rl_unified",
             "evaluation_mode": "training",
-            "performance_metrics": {"mean_reward": 0.0},
+            "performance_metrics": {},
             "metadata": {
+                "reason": "training_domain_stub_no_evidence",
                 "algorithm": str(algorithm) if algorithm is not None else None,
                 "training_mode": str(training_mode) if training_mode is not None else None,
                 "symbol": symbol,

@@ -191,6 +191,7 @@ def _collect_episode_data_enhanced(
 
     portfolio_values = []
     trades = []
+    missing_portfolio_value_count = 0
 
     try:
         for episode in range(n_episodes):
@@ -214,7 +215,19 @@ def _collect_episode_data_enhanced(
                 obs, reward, done, truncated, info = env.step(action)
 
                 # 记录投资组合数据
-                portfolio_value = info.get("portfolio_value", 10000 + step * 10)
+                if not isinstance(info, dict) or "portfolio_value" not in info:
+                    # Hard constraint: do not fabricate portfolio_value. Missing means
+                    # this environment cannot provide replayable trading evidence.
+                    missing_portfolio_value_count += 1
+                    logger.warning(
+                        "env.info missing portfolio_value (episode=%s, step=%s); "
+                        "stop collecting episode data (missing_count=%s)",
+                        episode,
+                        step,
+                        missing_portfolio_value_count,
+                    )
+                    raise RuntimeError("env_info_missing_portfolio_value")
+                portfolio_value = info.get("portfolio_value")
                 episode_portfolio.append(
                     {
                         "episode": episode,
@@ -227,14 +240,19 @@ def _collect_episode_data_enhanced(
 
                 # 记录交易数据
                 if info.get("trade_executed", False):
+                    # Best-effort: only record trades when fields are present; do not
+                    # fabricate prices/qty/types.
+                    if "price" not in info or "quantity" not in info or "trade_type" not in info:
+                        step += 1
+                        continue
                     episode_trades.append(
                         {
                             "episode": episode,
                             "step": step,
                             "action": action,
-                            "price": info.get("price", 100.0),
-                            "quantity": info.get("quantity", 1),
-                            "trade_type": info.get("trade_type", "buy"),
+                            "price": info.get("price"),
+                            "quantity": info.get("quantity"),
+                            "trade_type": info.get("trade_type"),
                         },
                     )
 

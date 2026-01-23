@@ -5,6 +5,7 @@
 """
 
 import logging
+import os
 from typing import Any
 
 import numpy as np
@@ -51,6 +52,21 @@ class RLEnvironmentFactory:
         if not HAS_GYM_SUPPORT:
             self.logger.warning("缺少gymnasium依赖，环境创建功能将受限")
 
+    @staticmethod
+    def _allow_mock_data(config: RLEnvironmentConfig) -> bool:
+        """Whether mock/synthetic RL env data is allowed.
+
+        Default: False (fail-fast). Evidence/production paths must opt-in explicitly.
+        """
+        try:
+            custom = getattr(config, "custom_params", None)
+            if isinstance(custom, dict) and bool(custom.get("allow_mock_data")):
+                return True
+        except Exception:
+            pass
+        v = str(os.getenv("ZCORE_ALLOW_MOCK_RL_ENV", "")).strip().lower()
+        return v in {"1", "true", "yes", "on"}
+
     def create_trading_env(self, config: RLEnvironmentConfig) -> Any:
         """创建标准化交易环境
 
@@ -64,7 +80,9 @@ class RLEnvironmentFactory:
         try:
             # 1. 数据准备
             if config.market_data.empty:
-                self.logger.warning("市场数据为空，将创建模拟环境")
+                if not self._allow_mock_data(config):
+                    raise ValueError("market_data_empty (mock env disabled)")
+                self.logger.warning("市场数据为空，将创建模拟环境（allow_mock_data=true）")
 
             # 2. 根据环境类型创建环境
             env = None
@@ -81,7 +99,9 @@ class RLEnvironmentFactory:
                 env = self._create_basic_trading_env(config)
 
             if env is None:
-                self.logger.error("环境创建失败，返回模拟环境")
+                if not self._allow_mock_data(config):
+                    raise RuntimeError("rl_env_create_failed (mock env disabled)")
+                self.logger.error("环境创建失败，返回模拟环境（allow_mock_data=true）")
                 env = self._create_mock_trading_env(config)
 
             # 3. 环境包装与向量化
@@ -100,8 +120,10 @@ class RLEnvironmentFactory:
 
         except Exception as e:
             self.logger.error(f"创建交易环境失败: {e}")
-            # 返回模拟环境作为后备
-            return self._create_mock_trading_env(config)
+            # Mock env must be explicit opt-in; otherwise fail-fast.
+            if self._allow_mock_data(config):
+                return self._create_mock_trading_env(config)
+            raise
 
     def _create_basic_trading_env(self, config: RLEnvironmentConfig) -> Any | None:
         """创建基础交易环境
@@ -114,7 +136,9 @@ class RLEnvironmentFactory:
 
         """
         if config.market_data.empty:
-            self.logger.warning("市场数据为空，创建模拟环境")
+            if not self._allow_mock_data(config):
+                raise ValueError("market_data_empty (mock env disabled)")
+            self.logger.warning("市场数据为空，创建模拟环境（allow_mock_data=true）")
             return self._create_mock_trading_env(config)
 
         # 尝试使用实际的TradingEnv
@@ -143,11 +167,18 @@ class RLEnvironmentFactory:
                 return env
 
             except Exception as e:
-                self.logger.warning(f"创建实际TradingEnv失败: {e}，使用模拟环境")
+                # Mock env must be explicit opt-in; otherwise fail-fast so the issue is fixed at the source.
+                if not self._allow_mock_data(config):
+                    raise
+                self.logger.warning(
+                    f"创建实际TradingEnv失败: {e}，使用模拟环境（allow_mock_data=true）"
+                )
                 return self._create_mock_trading_env(config)
         else:
-            # 使用模拟环境
-            self.logger.info("使用模拟交易环境")
+            # No TradingEnv implementation available. Fail-fast by default to avoid silent fake capability.
+            if not self._allow_mock_data(config):
+                raise RuntimeError("HAS_TRADING_ENV=false (mock env disabled)")
+            self.logger.info("使用模拟交易环境（allow_mock_data=true）")
             return self._create_mock_trading_env(config)
 
     def _prepare_market_data(self, config: RLEnvironmentConfig) -> pd.DataFrame:
@@ -167,8 +198,14 @@ class RLEnvironmentFactory:
         missing_columns = [col for col in required_columns if col not in market_data.columns]
 
         if missing_columns:
-            self.logger.warning(f"缺少必要列: {missing_columns}，将使用模拟数据")
-            # 创建模拟数据
+            if not self._allow_mock_data(config):
+                raise ValueError(
+                    f"missing_required_columns:{missing_columns} (mock data disabled)"
+                )
+            self.logger.warning(
+                f"缺少必要列: {missing_columns}，将使用模拟数据（allow_mock_data=true）"
+            )
+            # 创建模拟数据（training-only / tests-only）
             n_rows = len(market_data) if not market_data.empty else 100
             for col in missing_columns:
                 if col == "volume":

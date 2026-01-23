@@ -32,10 +32,15 @@ from .reward_functions import (
 )
 from .reward_registry import RewardFunctionRegistry
 from .ssot_evaluator import SSOTEvaluator
+from .fitness_policy import FitnessPolicyConfig, FitnessScoreResult, compute_trading_fitness
 
 __all__ = [
     # 原有接口
     "SSOTEvaluator",
+    # Fitness policy (B-line)
+    "FitnessPolicyConfig",
+    "FitnessScoreResult",
+    "compute_trading_fitness",
     # 奖励函数实现
     "BaseRewardFunction",
     "SharpeRatioReward",

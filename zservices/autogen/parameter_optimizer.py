@@ -45,11 +45,11 @@ class OptimizationConfig:
     )
 
 
-class RewardMechanism:
-    """奖励机制
+class OptimizationRewardMechanism:
+    """参数优化奖励机制（训练/优化链路专用）
 
-    提供灵活的奖励函数注册和复合奖励计算功能
-    支持动态权重调整和市场条件适应
+    注意：这是“遗传算法/超参搜索”的复合奖励聚合器，不是 RL step reward 的 RewardMechanism。
+    为避免同名不同义导致脑裂，本模块使用更明确的命名。
     """
 
     def __init__(self, config: dict[str, Any] | None = None):
@@ -240,7 +240,7 @@ class ParameterOptimizer:
         """
         self.ai_framework = ai_framework
         self.config = config or OptimizationConfig()
-        self.reward_mechanism = RewardMechanism()
+        self.reward_mechanism = OptimizationRewardMechanism()
         self.logger = get_logger(__name__)
 
         # 集成配置管理体系

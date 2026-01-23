@@ -15,7 +15,7 @@ from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework, RLEv
 from zservices.autogen.parameter_optimizer import (
     OptimizationConfig,
     ParameterOptimizer,
-    RewardMechanism,
+    OptimizationRewardMechanism,
 )
 
 
@@ -109,12 +109,12 @@ class TestOptimizationConfigContract:
         assert isinstance(eval_config["deterministic"], bool)
 
 
-class TestRewardMechanismContract:
-    """测试RewardMechanism的契约规范"""
+class TestOptimizationRewardMechanismContract:
+    """测试OptimizationRewardMechanism的契约规范"""
 
     def setup_method(self):
         """测试前置设置"""
-        self.reward_mechanism = RewardMechanism()
+        self.reward_mechanism = OptimizationRewardMechanism()
 
     def test_initialization_contract(self):
         """验证初始化契约"""

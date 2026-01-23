@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zcore.evaluation.fitness_policy import FitnessPolicyConfig, compute_trading_fitness
 
 
 RUNTIME_DIR = Path("runtime_data")
@@ -132,6 +133,13 @@ class TraderCompareRow:
     gov_minus_cand_ret: float | None
     gov_minus_eq_ret: float | None
     cand_minus_eq_ret: float | None
+    # B-line (monitoring-only): unified fitness score derived from evidence metrics.
+    cand_fitness: float | None
+    gov_fitness: float | None
+    eq_fitness: float | None
+    gov_minus_cand_fitness: float | None
+    gov_minus_eq_fitness: float | None
+    cand_minus_eq_fitness: float | None
     reason: str
 
 
@@ -647,6 +655,10 @@ def generate_promotion_evidence_report(
         else {}
     )
 
+    # B-line (monitoring-only): unified fitness policy snapshot for UI/governance.
+    # Phase-1: computed scores do NOT change recommendation logic.
+    fitness_policy = FitnessPolicyConfig()
+
     rows: list[TraderCompareRow] = []
     trader_types = ["stable", "trend", "opportunistic", "explorer"]
     for tt in trader_types:
@@ -664,6 +676,12 @@ def generate_promotion_evidence_report(
                     gov_minus_cand_ret=None,
                     gov_minus_eq_ret=None,
                     cand_minus_eq_ret=None,
+                    cand_fitness=None,
+                    gov_fitness=None,
+                    eq_fitness=None,
+                    gov_minus_cand_fitness=None,
+                    gov_minus_eq_fitness=None,
+                    cand_minus_eq_fitness=None,
                     reason="missing_result_item",
                 )
             )
@@ -680,6 +698,13 @@ def generate_promotion_evidence_report(
         cand_ret = _safe_float(m_cand.get("total_return") if m_cand else None)
         gov_ret = _safe_float(m_gov.get("total_return") if m_gov else None)
         eq_ret = _safe_float(m_eq.get("total_return") if m_eq else None)
+
+        cand_fit_res = compute_trading_fitness(m_cand, policy=fitness_policy)
+        gov_fit_res = compute_trading_fitness(m_gov, policy=fitness_policy)
+        eq_fit_res = compute_trading_fitness(m_eq, policy=fitness_policy)
+        cand_fitness = cand_fit_res.score if cand_fit_res.status == "ok" else None
+        gov_fitness = gov_fit_res.score if gov_fit_res.status == "ok" else None
+        eq_fitness = eq_fit_res.score if eq_fit_res.status == "ok" else None
 
         reason = ""
         if m_cand is None:
@@ -703,6 +728,16 @@ def generate_promotion_evidence_report(
         if eq_ret is not None and cand_ret is not None:
             cand_minus_eq = float(cand_ret - eq_ret)
 
+        gov_minus_cand_fitness = None
+        gov_minus_eq_fitness = None
+        cand_minus_eq_fitness = None
+        if cand_fitness is not None and gov_fitness is not None:
+            gov_minus_cand_fitness = float(gov_fitness - cand_fitness)
+        if eq_fitness is not None and gov_fitness is not None:
+            gov_minus_eq_fitness = float(gov_fitness - eq_fitness)
+        if eq_fitness is not None and cand_fitness is not None:
+            cand_minus_eq_fitness = float(cand_fitness - eq_fitness)
+
         rows.append(
             TraderCompareRow(
                 trader_type=tt,
@@ -713,6 +748,12 @@ def generate_promotion_evidence_report(
                 gov_minus_cand_ret=gov_minus_cand,
                 gov_minus_eq_ret=gov_minus_eq,
                 cand_minus_eq_ret=cand_minus_eq,
+                cand_fitness=cand_fitness,
+                gov_fitness=gov_fitness,
+                eq_fitness=eq_fitness,
+                gov_minus_cand_fitness=gov_minus_cand_fitness,
+                gov_minus_eq_fitness=gov_minus_eq_fitness,
+                cand_minus_eq_fitness=cand_minus_eq_fitness,
                 reason=reason,
             )
         )
@@ -721,6 +762,14 @@ def generate_promotion_evidence_report(
     avg_gov_minus_cand = (
         sum(float(r.gov_minus_cand_ret or 0.0) for r in valid) / float(len(valid))
         if valid
+        else None
+    )
+
+    valid_fit = [r for r in rows if r.gov_minus_cand_fitness is not None]
+    avg_gov_minus_cand_fitness = (
+        sum(float(r.gov_minus_cand_fitness or 0.0) for r in valid_fit)
+        / float(len(valid_fit))
+        if valid_fit
         else None
     )
 
@@ -814,6 +863,21 @@ def generate_promotion_evidence_report(
             "offline_eval_run_id": run_id,
             "offline_eval_window_end": window_end,
             "preferred_horizon": int(preferred_horizon),
+            "fitness_policy": {
+                "policy_version_id": str(fitness_policy.policy_version_id),
+                "weights": {
+                    "w_total_return": float(fitness_policy.w_total_return),
+                    "w_sharpe_ratio": float(fitness_policy.w_sharpe_ratio),
+                    "w_max_drawdown_abs": float(fitness_policy.w_max_drawdown_abs),
+                    "w_win_rate": float(fitness_policy.w_win_rate),
+                    "w_log_profit_factor": float(fitness_policy.w_log_profit_factor),
+                    "w_volatility": float(fitness_policy.w_volatility),
+                },
+                "data_quality_multiplier_enabled": bool(
+                    fitness_policy.use_data_quality_multiplier
+                ),
+                "mode": "monitoring_only",
+            },
             "profitability_gate": {
                 "min_weeks": int(profit_gate_min_weeks),
                 "horizons": list(gate_horizons),
@@ -829,6 +893,7 @@ def generate_promotion_evidence_report(
         "execution_sanity_calibration": execution_sanity_calibration,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
+            "avg_gov_minus_cand_fitness": avg_gov_minus_cand_fitness,
             "traders_with_governed": int(len(valid)),
             "traders_total": int(len(rows)),
         },

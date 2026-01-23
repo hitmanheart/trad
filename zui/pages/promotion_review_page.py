@@ -134,6 +134,51 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
                 st.caption(f"历史拒单分类（top）：{txt}")
 
 
+def _render_fitness_summary(payload: dict[str, Any]) -> None:
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    if not summary:
+        return
+
+    st.subheader("统一评分（FitnessPolicy，monitoring-only）")
+    avg_ret = summary.get("avg_gov_minus_cand_ret")
+    avg_fit = summary.get("avg_gov_minus_cand_fitness")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.metric("avg_gov_minus_cand_ret", _fmt_float(avg_ret))
+    with c2:
+        st.metric("avg_gov_minus_cand_fitness", _fmt_float(avg_fit))
+
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    fp = inputs.get("fitness_policy") if isinstance(inputs.get("fitness_policy"), dict) else {}
+    if fp:
+        st.caption(
+            "fitness_policy（只读快照）: "
+            f"version={fp.get('policy_version_id')}, mode={fp.get('mode')}"
+        )
+
+    rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
+    if not rows:
+        return
+
+    view: list[dict[str, Any]] = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        view.append(
+            {
+                "trader_type": r.get("trader_type"),
+                "horizon_used": r.get("horizon_used"),
+                "gov_minus_cand_ret": r.get("gov_minus_cand_ret"),
+                "gov_minus_cand_fitness": r.get("gov_minus_cand_fitness"),
+                "reason": r.get("reason"),
+            }
+        )
+    if view:
+        st.caption("分 Trader 对照（只读）")
+        st.dataframe(pd.DataFrame(view), use_container_width=True, hide_index=True)
+
+
 class PromotionReviewPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="promotion_review", title="晋升证据审核详情")

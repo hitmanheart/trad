@@ -1,6 +1,6 @@
 """
 参数优化器单元测试
-测试覆盖率：1. OptimizationConfig数据类 2. RewardMechanism奖励机制
+测试覆盖率：1. OptimizationConfig数据类 2. OptimizationRewardMechanism奖励机制
 3. ParameterOptimizer核心功能
 4. 遗传算法操作（选择、交叉、变异）
 5. 种群初始化和评估
@@ -19,7 +19,7 @@ from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
 from zservices.autogen.parameter_optimizer import (
     OptimizationConfig,
     ParameterOptimizer,
-    RewardMechanism,
+    OptimizationRewardMechanism,
 )
 
 
@@ -78,12 +78,12 @@ class TestOptimizationConfig:
         assert "evaluation_config" in config_dict
 
 
-class TestRewardMechanism:
-    """测试RewardMechanism奖励机制"""
+class TestOptimizationRewardMechanism:
+    """测试OptimizationRewardMechanism奖励机制"""
 
     def setup_method(self):
         """测试前置设置"""
-        self.reward_mechanism = RewardMechanism()
+        self.reward_mechanism = OptimizationRewardMechanism()
 
     def test_initialization(self):
         """测试初始化"""
@@ -218,7 +218,7 @@ class TestParameterOptimizer:
         """测试初始化"""
         assert self.optimizer.ai_framework == self.mock_ai_framework
         assert self.optimizer.config == self.config
-        assert isinstance(self.optimizer.reward_mechanism, RewardMechanism)
+        assert isinstance(self.optimizer.reward_mechanism, OptimizationRewardMechanism)
         assert self.optimizer._current_generation == 0
         assert self.optimizer._best_fitness == float("-inf")
         assert self.optimizer._best_individual is None
