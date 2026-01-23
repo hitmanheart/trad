@@ -934,6 +934,88 @@ def generate_paper_trading_last_report(
         out["reasons"].append("empty_universe")
         return out
 
+    # Optional pre-filter: drop symbols that do not fully cover the trading calendar
+    # for the evaluation window. This keeps the report usable in the presence of
+    # partial local data, while still being explicit (status=partial_data).
+    #
+    # Important: we do NOT silently fill gaps; dropped symbols are recorded in SSOT.
+    dropped: list[dict[str, Any]] = []
+    try:
+        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+        from zinfra.persistence.unified_data_manager import get_unified_data_manager
+
+        ctx = {"engine": "paper_trading_replay", "universe_size": int(len(universe))}
+        cal_days = ensure_trading_calendar_ready(
+            start_date=str(window_start),
+            end_date=str(window_end2),
+            context=ctx,
+        )
+        cal_set = set(str(x) for x in cal_days)
+
+        mgr = get_unified_data_manager()
+        kept: set[str] = set(str(s) for s in universe)
+        for sym in list(universe):
+            try:
+                df = mgr.get_stock_data(symbol=str(sym), start_date=str(window_start), end_date=str(window_end2))
+            except Exception:
+                df = None
+            if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+                kept.discard(str(sym))
+                dropped.append({"symbol": str(sym), "reason": "market_data_missing"})
+                continue
+
+            d = df.copy()
+            if "date" in d.columns:
+                d["date"] = pd.to_datetime(d["date"], errors="coerce")
+                d = d.dropna(subset=["date"]).set_index("date")
+            elif "trade_date" in d.columns:
+                d["trade_date"] = pd.to_datetime(d["trade_date"], errors="coerce")
+                d = d.dropna(subset=["trade_date"]).set_index("trade_date")
+            elif not isinstance(d.index, pd.DatetimeIndex):
+                kept.discard(str(sym))
+                dropped.append({"symbol": str(sym), "reason": "missing_date_index"})
+                continue
+
+            try:
+                d.index = pd.to_datetime(d.index, errors="coerce").normalize()
+                d = d[~d.index.isna()]
+            except Exception:
+                pass
+
+            available = {x.strftime("%Y-%m-%d") for x in d.index.to_list()}
+            missing = sorted([x for x in cal_set if x not in available])
+            if missing:
+                kept.discard(str(sym))
+                dropped.append(
+                    {
+                        "symbol": str(sym),
+                        "reason": "market_data_missing_trading_days",
+                        "missing_count": int(len(missing)),
+                        "missing_sample": missing[:10],
+                    }
+                )
+
+        if dropped:
+            out["universe_dropped"] = list(dropped)
+            out["universe_dropped_count"] = int(len(dropped))
+
+            # Filter signals and universe.
+            for k, sigs in list(signals_by_date.items()):
+                if not isinstance(sigs, list) or not sigs:
+                    continue
+                signals_by_date[k] = [row for row in sigs if str(row.get("symbol") or "") in kept]
+
+            universe = [s for s in universe if str(s) in kept]
+            out["universe"] = universe
+            out["universe_size"] = int(len(universe))
+            if not universe:
+                out["reasons"].append("universe_empty_after_drop_missing_data")
+                return out
+    except Exception as exc:
+        # Best-effort: do not block report generation due to filter issues;
+        # the engine will fail-fast later if needed.
+        out["universe_filter_error"] = str(exc)
+
     cfg = EvaluationConfig(
         evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.PAPER_TRADING,
@@ -964,7 +1046,22 @@ def generate_paper_trading_last_report(
             )
     except Exception as exc:
         out["status"] = "error"
-        out["reasons"].append(f"paper_trading_error:{exc}")
+        # Make data readiness errors actionable (facts-only).
+        try:
+            from zservices.preflight.data_readiness_service import DataReadinessError
+
+            if isinstance(exc, DataReadinessError):
+                out["reasons"].append(f"data_readiness:{exc.issue.code}")
+                out["data_readiness_issue"] = {
+                    "code": str(exc.issue.code),
+                    "message": str(exc.issue.message),
+                    "details": dict(exc.issue.details or {}),
+                }
+            else:
+                out["reasons"].append(f"paper_trading_error:{exc}")
+        except Exception:
+            out["reasons"].append(f"paper_trading_error:{exc}")
+
         out["result"] = {"metrics": {"success": False, "reason": str(exc)}}
         if write:
             _cleanup_paper_history(retention_days=int(retention_days))
@@ -979,7 +1076,7 @@ def generate_paper_trading_last_report(
     trade_history = th if isinstance(th, list) else []
     order_history = oh if isinstance(oh, list) else []
 
-    out["status"] = "ok"
+    out["status"] = "partial_data" if dropped else "ok"
     out["result"] = {
         "raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]} if isinstance(res, dict) else {},
         "metrics_basic": compute_basic_metrics(res if isinstance(res, dict) else {}),
