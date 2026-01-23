@@ -16,6 +16,7 @@ from strategies.training_manager import TrainingManager
 from zcore.evaluation import (
     EnhancedRewardMechanism,
     RewardFunctionFactory,
+    compute_trading_fitness,
 )
 from zinfra.logging.log_config import get_logger
 
@@ -224,11 +225,32 @@ class TrainingEvaluatorSelector:
 
         strategy_performance = {}
         for name, metrics in valid_results.items():
-            score = self.reward_mechanism.calculate_total_reward(metrics)
-            strategy_performance[name] = {"score": score, **metrics}
+            # B-line canonical scoring: FitnessPolicy (evidence-metrics -> scalar score).
+            # Keep legacy reward score for diagnostics during migration window.
+            fit = compute_trading_fitness(metrics)
+            legacy_reward_score = self.reward_mechanism.calculate_total_reward(metrics)
+
+            if fit.status != "ok":
+                logger.error(
+                    f"{name} fitness_score 不可用（status={fit.status}, reason={fit.reason}），"
+                    "已跳过该策略（fail-fast，禁止用不完整证据做晋升/选择）"
+                )
+                continue
+
+            strategy_performance[name] = {
+                "score": float(fit.score),
+                "scoring_method": "fitness_policy",
+                "fitness_status": str(fit.status),
+                "fitness_policy_version": str(fit.policy_version_id),
+                "fitness_missing_fields": list(
+                    (fit.breakdown or {}).get("missing_fields", [])
+                ),
+                "legacy_reward_score": float(legacy_reward_score),
+                **metrics,
+            }
 
         if not strategy_performance:
-            logger.error("无法计算策略得分")
+            logger.error("无法计算策略得分（fitness_policy 全部 no_data/error）")
             return {}
 
         sorted_strategies = sorted(
