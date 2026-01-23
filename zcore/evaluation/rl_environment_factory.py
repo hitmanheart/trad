@@ -206,13 +206,15 @@ class RLEnvironmentFactory:
                 f"缺少必要列: {missing_columns}，将使用模拟数据（allow_mock_data=true）"
             )
             # 创建模拟数据（training-only / tests-only）
+            # 约束：避免随机数污染（即使是 mock env，也应可重复、可回滚、可定位）。
             n_rows = len(market_data) if not market_data.empty else 100
+            base_price = 100.0
+            linear_price = np.linspace(base_price, base_price + 1.0, n_rows)
             for col in missing_columns:
                 if col == "volume":
-                    market_data[col] = np.random.randint(1000, 10000, n_rows)
+                    market_data[col] = np.full(n_rows, 1000, dtype=int)
                 else:
-                    base_price = 100.0
-                    market_data[col] = base_price + np.random.randn(n_rows) * 5
+                    market_data[col] = linear_price
 
         # 添加技术指标（如果配置中指定了特征）
         if config.features:
@@ -385,7 +387,7 @@ class MockTradingEnv:
     def reset(self):
         """重置环境"""
         self.current_step = 0
-        state = np.random.randn(self.config.lookback_window * 5).astype(np.float32)
+        state = np.zeros(self.config.lookback_window * 5, dtype=np.float32)
         info = {}
         return state, info
 
@@ -394,10 +396,11 @@ class MockTradingEnv:
         self.current_step += 1
 
         # 模拟状态转换
-        next_state = np.random.randn(self.config.lookback_window * 5).astype(np.float32)
+        next_state = np.zeros(self.config.lookback_window * 5, dtype=np.float32)
+        next_state[0] = float(self.current_step)
 
         # 模拟奖励
-        reward = np.random.randn() * self.config.reward_scaling
+        reward = 0.0
 
         # 检查是否结束
         terminated = self.current_step >= self.max_steps
@@ -405,7 +408,7 @@ class MockTradingEnv:
 
         info = {
             "step": self.current_step,
-            "portfolio_value": 100000 + np.random.randn() * 1000,
+            "portfolio_value": float(getattr(self.config, "initial_capital", 100000.0)),
         }
 
         return next_state, reward, terminated, truncated, info
@@ -413,7 +416,7 @@ class MockTradingEnv:
     def render(self, mode="human"):
         """渲染环境"""
         if self.config.render:
-            print(f"Step: {self.current_step}/{self.max_steps}")
+            self.logger.info(f"Step: {self.current_step}/{self.max_steps}")
 
     def close(self):
         """关闭环境"""

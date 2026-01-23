@@ -147,11 +147,13 @@ class TrainingEvaluatorSelector:
             logger.error("股票池为空，无法进行评估")
             return {}
 
-        test_stocks = np.random.choice(
-            stock_pool,
-            size=min(len(stock_pool), 20),
-            replace=False,
-        ).tolist()
+        # Deterministic evaluation universe to avoid unstable "random wins".
+        # Random sampling here would directly impact model evaluation/selection results.
+        try:
+            test_stocks = sorted(stock_pool)[: min(len(stock_pool), 20)]
+        except Exception:
+            # Best-effort fallback without randomness.
+            test_stocks = list(stock_pool)[: min(len(stock_pool), 20)]
 
         test_data = {}
         for symbol in test_stocks:

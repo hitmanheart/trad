@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """策略评估器选择器模块"""
 
+from __future__ import annotations
+
 from typing import Any
 
 import numpy as np
@@ -619,7 +621,7 @@ class StrategySelector:
 
 def create_strategy_selector(
     evaluator: UnifiedTrainingEvaluator,
-    market_judge: MarketEnvJudge | MarketEnvJudgeService,
+    market_judge: MarketEnvJudgeService,
     evolutionary_framework: AIEvolutionaryFramework | None = None,
 ) -> StrategySelector:
     """创建策略选择器实例
