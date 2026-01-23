@@ -36,7 +36,8 @@ class StockDailyDataMetaManager(DataMetaManager):
         # 股票日线数据特定配置
         data_directory = config.get("data_directory")
         if not isinstance(data_directory, str) or not data_directory:
-            data_directory = "/app/trad_data/unified/raw/stock/daily"
+            # SSOT: stock/stock_daily（date snapshot + per-symbol）。
+            data_directory = "/app/trad_data/unified/raw/stock/stock_daily"
         # 统一口径：metadata_config 中允许使用 unified/* 相对路径（由 PathManager 解析到 /app/trad_data/unified）
         if data_directory.startswith("unified/"):
             sub_path = data_directory.removeprefix("unified/")

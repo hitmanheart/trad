@@ -36,7 +36,11 @@ class LocalLoader(BaseDataLoader):
             data_root = project_root / "trad_data" / "unified" / "raw"
 
         self.data_root = Path(data_root)
-        self.stock_daily_dir = self.data_root / "stock" / "daily"
+        # SSOT: 股票日线已收敛到 stock/stock_daily（date snapshot + per-symbol）。
+        # - date snapshots: stock/stock_daily/daily/{YYYYMMDD}_stock_daily.csv
+        # - per-symbol:      stock/stock_daily/symbol/{SYMBOL}_stock_daily.csv
+        # legacy: stock/daily/{SYMBOL}_daily.csv（清零删除窗口）
+        self.stock_daily_dir = self.data_root / "stock" / "stock_daily" / "symbol"
 
         logger.info("LocalLoader initialized with data_root=%s", self.data_root)
 
@@ -66,12 +70,33 @@ class LocalLoader(BaseDataLoader):
                 logger.warning("Stock daily directory not found: %s", self.stock_daily_dir)
                 return None
 
-            csv_files = list(self.stock_daily_dir.glob(f"{symbol}_*_daily.csv"))
-            if not csv_files:
-                logger.warning("No data file found for symbol %s", symbol)
+            # Canonical filename: {SYMBOL}_stock_daily.csv (e.g. 000001.SZ_stock_daily.csv)
+            sym = str(symbol).strip()
+            candidates: list[Path] = []
+            if "." in sym:
+                p = self.stock_daily_dir / f"{sym}_stock_daily.csv"
+                if p.exists():
+                    candidates = [p]
+            else:
+                # Best-effort fallback: search both SH/SZ, but avoid ambiguity.
+                candidates = list(self.stock_daily_dir.glob(f"{sym}.*_stock_daily.csv"))
+
+            if not candidates:
+                logger.warning(
+                    "No local stock_daily file found for symbol %s (dir=%s)",
+                    sym,
+                    self.stock_daily_dir,
+                )
+                return None
+            if len(candidates) > 1:
+                logger.warning(
+                    "Ambiguous local stock_daily files for symbol %s: %s",
+                    sym,
+                    [p.name for p in candidates[:5]],
+                )
                 return None
 
-            csv_file = csv_files[0]
+            csv_file = candidates[0]
             df = pd.read_csv(csv_file)
 
             if "trade_date" in df.columns:
@@ -174,7 +199,8 @@ class LocalLoader(BaseDataLoader):
                 logger.error("Stock daily directory not found: %s", self.stock_daily_dir)
                 return pd.DataFrame()
 
-            csv_files = list(self.stock_daily_dir.glob("**/*.csv"))
+            # per-symbol SSOT: stock/stock_daily/symbol/*.csv
+            csv_files = list(self.stock_daily_dir.glob("*.csv"))
             if not csv_files:
                 logger.warning("No CSV files found in %s", self.stock_daily_dir)
                 return pd.DataFrame()

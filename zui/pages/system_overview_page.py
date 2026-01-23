@@ -470,6 +470,54 @@ class SystemOverviewPage(ZBasePage):
                     st.dataframe(pd.DataFrame(rows3), use_container_width=True)
 
         st.divider()
+        st.subheader("🧾 PaperTrading 虚拟组合摘要（只读事实）")
+        paper_last = _try_read_json_dict(Path("runtime_data") / "paper_trading_last.json") or {}
+        if not paper_last:
+            st.info("暂无 paper_trading 报告：runtime_data/paper_trading_last.json（由调度器监控产物生成）")
+        else:
+            st.caption(
+                f"generated_at(UTC): {paper_last.get('generated_at')}; "
+                f"window: {paper_last.get('window_start')} ~ {paper_last.get('window_end')}; "
+                f"status={paper_last.get('status')}"
+            )
+
+            result = paper_last.get("result") if isinstance(paper_last.get("result"), dict) else {}
+            m_basic = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
+            m_per = result.get("metrics_periodic") if isinstance(result.get("metrics_periodic"), dict) else {}
+
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                st.metric("总收益(total_return)", str(m_basic.get("total_return") if m_basic else "N/A"))
+            with c2:
+                st.metric("最大回撤(max_drawdown)", str(m_basic.get("max_drawdown") if m_basic else "N/A"))
+            with c3:
+                w = m_per.get("weekly") if isinstance(m_per.get("weekly"), dict) else {}
+                st.metric("周收益(最新)", str(w.get("latest_period_return") if w else "N/A"))
+            with c4:
+                m = m_per.get("monthly") if isinstance(m_per.get("monthly"), dict) else {}
+                st.metric("月收益(最新)", str(m.get("latest_period_return") if m else "N/A"))
+
+            d1, d2, d3 = st.columns(3)
+            with d1:
+                w = m_per.get("weekly") if isinstance(m_per.get("weekly"), dict) else {}
+                st.metric("WoW(周环比收益Δ)", str(w.get("wow_return_delta") if w else "N/A"))
+            with d2:
+                m = m_per.get("monthly") if isinstance(m_per.get("monthly"), dict) else {}
+                st.metric("MoM(月环比收益Δ)", str(m.get("mom_return_delta") if m else "N/A"))
+            with d3:
+                m = m_per.get("monthly") if isinstance(m_per.get("monthly"), dict) else {}
+                st.metric("YoY(月同比收益Δ)", str(m.get("yoy_return_delta") if m else "N/A"))
+
+            weekly_series = m_per.get("weekly_series") if isinstance(m_per.get("weekly_series"), list) else []
+            monthly_series = m_per.get("monthly_series") if isinstance(m_per.get("monthly_series"), list) else []
+            if weekly_series:
+                with st.expander("查看周度盈亏/收益序列"):
+                    st.dataframe(pd.DataFrame(list(weekly_series)), use_container_width=True)
+            if monthly_series:
+                with st.expander("查看月度盈亏/收益序列"):
+                    st.dataframe(pd.DataFrame(list(monthly_series)), use_container_width=True)
+
+        st.divider()
         st.subheader("🚦 TradeGate 离线对照摘要（只读事实）")
         st.caption("说明：仅展示 runtime_data 落盘事实；ack 仅用于记录人工已阅，不会自动切换/晋升。")
 

@@ -1154,7 +1154,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
         storage_mode = self.metadata_manager._get_storage_mode(data_type)
 
         if storage_mode == "symbol_based":
-            # Symbol-based: stock/daily/{symbol}_daily.csv
+            # Symbol-based: {subdir}/{symbol}_{suffix}.csv
+            # SSOT note: stock 日线已收敛到 stock/stock_daily/symbol/{SYMBOL}_stock_daily.csv
             subdir = self._get_subdir(data_type)
             file_name = f"{symbol}_{self._get_file_suffix(data_type)}.csv"
             rel_path = f"{subdir}/{file_name}"

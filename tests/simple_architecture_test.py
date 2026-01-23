@@ -45,7 +45,7 @@ def test_metadata_manager():
     metadata_manager.update_metadata(
         data_type=DataType.STOCK,
         key="000001.SZ",
-        file_path="stock/daily/000001.SZ_daily.csv",
+        file_path="stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
         start_date="20250719",
         end_date="20251018",
         record_count=59,
@@ -177,7 +177,7 @@ def test_end_to_end():
         metadata_manager.update_metadata(
             data_type=DataType.STOCK,
             key=symbol,
-            file_path=f"stock/daily/{symbol}_daily.csv",
+            file_path=f"stock/stock_daily/symbol/{symbol}_stock_daily.csv",
             start_date=actual_start,
             end_date=actual_end,
             record_count=len(df),

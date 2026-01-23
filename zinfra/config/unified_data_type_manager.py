@@ -742,7 +742,8 @@ class UnifiedDataTypeManager:
         if storage_key == "stock":
             base_path = path_manager.get_data_dir("raw/stock")
         elif storage_key == "stock_daily":
-            base_path = path_manager.get_data_dir("raw/stock/daily")
+            # SSOT: 股票日线已收敛到 raw/stock/stock_daily（daily/ + symbol/）。
+            base_path = path_manager.get_data_dir("raw/stock/stock_daily")
         elif storage_key == "fund_data":
             base_path = path_manager.get_data_dir("raw/fund")
         elif storage_key == "index_daily":

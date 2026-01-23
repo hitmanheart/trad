@@ -788,6 +788,50 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 if p not in plan_files:
                     plan_files.append(p)
 
+        # Monitoring-only: paper_trading replay summary (local SSOT only).
+        # - Does NOT affect plan generation or TradeGate decisions.
+        # - If data is missing, the artifact is written as status=no_data/error (fail-fast),
+        #   but we do not crash the scheduler task.
+        try:
+            from pathlib import Path
+
+            from zservices.trading.trading_plan_offline_evaluation_service import (
+                generate_paper_trading_last_report,
+            )
+
+            last_path = Path("runtime_data") / "paper_trading_last.json"
+            should_run = True
+            if last_path.exists():
+                try:
+                    import json
+
+                    payload = json.loads(last_path.read_text(encoding="utf-8"))
+                    if (
+                        isinstance(payload, dict)
+                        and str(payload.get("window_end") or "") == str(as_of_date)
+                        and str(payload.get("status") or "").lower() == "ok"
+                    ):
+                        should_run = False
+                except Exception:
+                    should_run = True
+
+            if should_run:
+                _ = generate_paper_trading_last_report(
+                    plan_root="reports/trader_plans",
+                    trader_type="default",
+                    # Aim to cover at least ~1y trading days so YoY is possible when data exists.
+                    horizon=260,
+                    retention_days=90,
+                    write=True,
+                )
+        except Exception as exc:  # pragma: no cover - best-effort only
+            logger.warning(
+                "[%s] paper_trading 监控产物生成失败（将忽略，不影响主流程）: %s",
+                trace_id,
+                exc,
+                exc_info=True,
+            )
+
         # 读取 full_plan 进行汇总
         if not plan_files:
             msg = f"计划文件不存在: {plan_dir} 下未找到任何 trading_plan_*.json"

@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
+PAPER_OUT_LAST = RUNTIME_DIR / "paper_trading_last.json"
+PAPER_OUT_HIST_DIR = RUNTIME_DIR / "paper_trading_history"
 
 
 def _get_ssot_default_cost_model() -> ResolvedCostModel:
@@ -616,6 +618,392 @@ def _cleanup_history(*, retention_days: int) -> None:
         return
 
 
+def _cleanup_paper_history(*, retention_days: int) -> None:
+    """Best-effort retention for paper_trading history artifacts."""
+    if retention_days <= 0:
+        return
+    try:
+        if not PAPER_OUT_HIST_DIR.exists():
+            return
+        cutoff = date.today() - timedelta(days=int(retention_days))
+        for p in PAPER_OUT_HIST_DIR.glob("*_paper_trading.json"):
+            # expected: YYYY-MM-DD_<runid>_paper_trading.json
+            parts = p.name.split("_", 2)
+            if not parts:
+                continue
+            d = _parse_day_dirname(parts[0])
+            if d is None:
+                continue
+            if d < cutoff:
+                try:
+                    p.unlink()
+                except Exception:
+                    continue
+    except Exception:
+        return
+
+
+def _compute_periodic_return_summaries_from_portfolio_history(
+    portfolio_history: list[dict[str, Any]],
+    *,
+    last_n_weeks: int = 12,
+    last_n_months: int = 18,
+) -> dict[str, Any]:
+    """Compute weekly/monthly PnL/return and WoW/MoM/YoY deltas from close-valued equity.
+
+    Policy:
+    - Facts-only: derived from portfolio_history only.
+    - Fail-fast: if the input is insufficient, return success=False + reason.
+    """
+    if not isinstance(portfolio_history, list) or len(portfolio_history) < 2:
+        return {"success": False, "reason": "insufficient_portfolio_history"}
+
+    rows: list[dict[str, Any]] = []
+    for item in portfolio_history:
+        if not isinstance(item, dict):
+            continue
+        d = str(item.get("date") or "").strip()
+        if not d:
+            continue
+        try:
+            v = float(item.get("portfolio_value") or 0.0)
+        except Exception:
+            continue
+        rows.append({"date": d, "portfolio_value": v})
+
+    if len(rows) < 2:
+        return {"success": False, "reason": "invalid_portfolio_history_rows"}
+
+    df = pd.DataFrame(rows)
+    df["_d"] = pd.to_datetime(df["date"], errors="coerce").dt.date
+    df = df.dropna(subset=["_d"]).sort_values("_d")
+    if df.empty or len(df) < 2:
+        return {"success": False, "reason": "invalid_dates"}
+
+    df["portfolio_value"] = pd.to_numeric(df["portfolio_value"], errors="coerce")
+    df = df.dropna(subset=["portfolio_value"])
+    if len(df) < 2:
+        return {"success": False, "reason": "invalid_portfolio_values"}
+
+    df["daily_pnl"] = df["portfolio_value"].diff()
+    df["daily_return"] = df["portfolio_value"].pct_change()
+
+    def _summarise_period_end_values(values_df: pd.DataFrame, *, period_key: str) -> pd.DataFrame:
+        values_df = values_df.copy()
+        # Keep the last equity value per period.
+        values_df = values_df.groupby(period_key, as_index=False).tail(1)
+        values_df = values_df.sort_values("_d")
+        values_df["period_pnl"] = values_df["portfolio_value"].diff()
+        values_df["period_return"] = values_df["portfolio_value"].pct_change()
+        return values_df
+
+    iso = pd.to_datetime(df["_d"]).dt.isocalendar()
+    df["_iso_year"] = iso.year.astype(int)
+    df["_iso_week"] = iso.week.astype(int)
+    df["_year_week"] = df["_iso_year"] * 100 + df["_iso_week"]
+    df["_year_month"] = pd.to_datetime(df["_d"]).dt.to_period("M").astype(str)
+
+    weekly = _summarise_period_end_values(df, period_key="_year_week")
+    monthly = _summarise_period_end_values(df, period_key="_year_month")
+
+    def _safe_float(v: Any) -> float | None:
+        try:
+            x = float(v)
+            if x != x:  # NaN
+                return None
+            return x
+        except Exception:
+            return None
+
+    def _safe_latest(series_df: pd.DataFrame, col: str) -> float | None:
+        if series_df.empty:
+            return None
+        return _safe_float(series_df.iloc[-1].get(col))
+
+    # WoW / MoM deltas use the last two period_return values.
+    wow_delta = None
+    mom_delta = None
+    if len(weekly) >= 2:
+        a = _safe_float(weekly.iloc[-1].get("period_return"))
+        b = _safe_float(weekly.iloc[-2].get("period_return"))
+        if a is not None and b is not None:
+            wow_delta = a - b
+    if len(monthly) >= 2:
+        a = _safe_float(monthly.iloc[-1].get("period_return"))
+        b = _safe_float(monthly.iloc[-2].get("period_return"))
+        if a is not None and b is not None:
+            mom_delta = a - b
+
+    # YoY (monthly): compare last month return with the same month last year.
+    yoy_delta = None
+    if not monthly.empty:
+        last_key = str(monthly.iloc[-1].get("_year_month") or "")
+        if len(last_key) == 7 and last_key[4] == "-":
+            try:
+                y = int(last_key[:4])
+                m = int(last_key[5:7])
+                prev_key = f"{y-1:04d}-{m:02d}"
+                prev_rows = monthly[monthly["_year_month"] == prev_key]
+                if not prev_rows.empty:
+                    a = _safe_float(monthly.iloc[-1].get("period_return"))
+                    b = _safe_float(prev_rows.iloc[-1].get("period_return"))
+                    if a is not None and b is not None:
+                        yoy_delta = a - b
+            except Exception:
+                yoy_delta = None
+
+    latest_day = df.iloc[-1]
+    daily_summary = {
+        "latest_date": str(latest_day.get("_d")),
+        "equity": _safe_float(latest_day.get("portfolio_value")),
+        "daily_pnl": _safe_float(latest_day.get("daily_pnl")),
+        "daily_return": _safe_float(latest_day.get("daily_return")),
+    }
+
+    weekly_rows = []
+    if not weekly.empty:
+        tail = weekly.tail(max(1, int(last_n_weeks)))
+        for _, r in tail.iterrows():
+            weekly_rows.append(
+                {
+                    "year_week": int(r.get("_year_week") or 0),
+                    "period_end": str(r.get("_d")),
+                    "equity": _safe_float(r.get("portfolio_value")),
+                    "pnl": _safe_float(r.get("period_pnl")),
+                    "return": _safe_float(r.get("period_return")),
+                }
+            )
+
+    monthly_rows = []
+    if not monthly.empty:
+        tail = monthly.tail(max(1, int(last_n_months)))
+        for _, r in tail.iterrows():
+            monthly_rows.append(
+                {
+                    "year_month": str(r.get("_year_month") or ""),
+                    "period_end": str(r.get("_d")),
+                    "equity": _safe_float(r.get("portfolio_value")),
+                    "pnl": _safe_float(r.get("period_pnl")),
+                    "return": _safe_float(r.get("period_return")),
+                }
+            )
+
+    return {
+        "success": True,
+        "daily": daily_summary,
+        "weekly": {
+            "latest_period_return": _safe_latest(weekly, "period_return"),
+            "latest_period_pnl": _safe_latest(weekly, "period_pnl"),
+            "wow_return_delta": wow_delta,
+        },
+        "monthly": {
+            "latest_period_return": _safe_latest(monthly, "period_return"),
+            "latest_period_pnl": _safe_latest(monthly, "period_pnl"),
+            "mom_return_delta": mom_delta,
+            "yoy_return_delta": yoy_delta,
+        },
+        "weekly_series": weekly_rows,
+        "monthly_series": monthly_rows,
+        "facts_only": True,
+    }
+
+
+def generate_paper_trading_last_report(
+    *,
+    plan_root: str = "reports/trader_plans",
+    trader_type: str = "default",
+    horizon: int = 60,
+    retention_days: int = 90,
+    write: bool = True,
+) -> dict[str, Any]:
+    """Generate paper_trading replay artifacts from trading plans (monitoring-only).
+
+    This is a *local SSOT only* replay:
+    - input: recorded trading_plan signals (per day)
+    - execution: RealDailyBacktestEngine (T+1 open) -> PaperTradingVenue
+    - valuation: close (stable default for UI metrics)
+
+    Output:
+    - runtime_data/paper_trading_last.json (+ history)
+    """
+    plan_root_path = Path(plan_root)
+    days = _list_plan_days(plan_root_path)
+    if not days:
+        return {
+            "generated_at": _utc_now_iso(),
+            "status": "no_data",
+            "reasons": ["no_plan_days"],
+            "inputs": {"plan_root": str(plan_root_path).replace("\\", "/")},
+        }
+
+    window_end_day = days[-1]
+    window_end = window_end_day.isoformat()
+
+    hz = int(horizon)
+    if hz <= 0:
+        hz = 60
+
+    # Resolve cost model and initial capital from SSOT config (consistent defaults).
+    from config.unified_config_v2 import get_backtest_config
+
+    bt = get_backtest_config()
+    cost = _resolve_cost_model_for_report(
+        plan_root=plan_root_path,
+        window_end_day=window_end_day,
+        commission=None,
+        slippage=None,
+    )
+
+    engine = RealDailyBacktestEngine()
+    run_id = uuid.uuid4().hex[:12]
+    generated_at = _utc_now_iso()
+
+    out: dict[str, Any] = {
+        "run_id": run_id,
+        "generated_at": generated_at,
+        "status": "no_data",
+        "reasons": [],
+        "window_end": window_end,
+        "inputs": {
+            "plan_root": str(plan_root_path).replace("\\", "/"),
+            "trader_type": str(trader_type),
+            "horizon": int(hz),
+            "initial_capital": float(getattr(bt, "initial_capital", 0.0) or 0.0),
+            "commission": float(cost.commission),
+            "slippage": float(cost.slippage),
+            "cost_model_source": str(cost.source),
+        },
+        "result": {},
+    }
+
+    # Use calendar service when possible to avoid weekend gaps; fallback to directories.
+    trading_days: list[str] = []
+    calendar_meta: dict[str, Any] = {}
+    try:
+        cal = get_calendar_service()
+        start_guess = (window_end_day - timedelta(days=400)).isoformat()
+        cal_result = cal.get_trading_days(start_date=start_guess, end_date=window_end)
+        calendar_meta = {
+            "source": getattr(cal_result.source, "value", str(cal_result.source)),
+            "cache_hit": bool(cal_result.cache_hit),
+            "error_message": cal_result.error_message,
+        }
+        if isinstance(cal_result.trading_days, list) and cal_result.trading_days:
+            trading_days = [str(x) for x in cal_result.trading_days if str(x)]
+    except Exception as exc:  # pragma: no cover
+        calendar_meta = {"error": str(exc)}
+        trading_days = []
+
+    if not trading_days:
+        trading_days = [d.isoformat() for d in days]
+        calendar_meta.setdefault("fallback", "directory_days")
+
+    out["calendar"] = calendar_meta
+
+    days2 = [d for d in trading_days if d <= window_end]
+    if not days2:
+        out["reasons"].append("calendar_empty_for_window_end")
+        return out
+    days2 = days2[-hz:] if len(days2) > hz else list(days2)
+    window_start = days2[0]
+    window_end2 = days2[-1]
+    out["window_start"] = window_start
+    out["window_end"] = window_end2
+
+    # Build signals_by_date and universe from recorded plan files.
+    signals_by_date: dict[str, list[dict[str, Any]]] = {}
+    uni_syms: list[str] = []
+    missing_days: list[str] = []
+    for d in days2:
+        p = _plan_path_for(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=str(trader_type))
+        payload = _try_read_json_dict(p)
+        if payload is None:
+            missing_days.append(d)
+            signals_by_date[d] = []
+            continue
+        sig_list = _extract_signals_list(payload)
+        s_engine = _signals_to_engine_format(sig_list)
+        signals_by_date[d] = s_engine
+        uni_syms.extend([str(x.get("symbol") or "") for x in s_engine])
+
+    universe = _dedup_keep_order([s for s in uni_syms if s])
+    out["missing_days"] = list(missing_days)
+    out["universe"] = universe
+    out["universe_size"] = int(len(universe))
+    if not universe:
+        out["reasons"].append("empty_universe")
+        return out
+
+    cfg = EvaluationConfig(
+        evaluator_type=EvaluatorType.BACKTEST,
+        evaluation_mode=EvaluationMode.PAPER_TRADING,
+        symbol=universe[0],
+        start_date=window_start,
+        end_date=window_end2,
+        initial_capital=float(getattr(bt, "initial_capital", 0.0) or 0.0),
+        commission=float(cost.commission),
+        slippage=float(cost.slippage),
+        evaluator_specific_config={"universe": universe},
+        metadata={
+            "source": "zservices.trading.trading_plan_offline_evaluation_service",
+            "purpose": "paper_trading_monitoring_only",
+            "trader_type": str(trader_type),
+            "horizon": int(hz),
+            "universe_size": int(len(universe)),
+            "valuation": "close",
+        },
+    )
+
+    try:
+        from zinfra.utils.offline_mode import enforce_offline_env
+
+        with enforce_offline_env(reason="paper_trading_replay", enabled=True):
+            res = engine.run_backtest(
+                cfg,
+                strategy_instance=ReplaySignalsStrategy(signals_by_date=signals_by_date, name="PaperTradingReplay"),
+            )
+    except Exception as exc:
+        out["status"] = "error"
+        out["reasons"].append(f"paper_trading_error:{exc}")
+        out["result"] = {"metrics": {"success": False, "reason": str(exc)}}
+        if write:
+            _cleanup_paper_history(retention_days=int(retention_days))
+            _safe_write_json(PAPER_OUT_LAST, out)
+        return out
+
+    ph = res.get("portfolio_history") if isinstance(res, dict) else None
+    th = res.get("trade_history") if isinstance(res, dict) else None
+    oh = res.get("order_history") if isinstance(res, dict) else None
+
+    portfolio_history = ph if isinstance(ph, list) else []
+    trade_history = th if isinstance(th, list) else []
+    order_history = oh if isinstance(oh, list) else []
+
+    out["status"] = "ok"
+    out["result"] = {
+        "raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]} if isinstance(res, dict) else {},
+        "metrics_basic": compute_basic_metrics(res if isinstance(res, dict) else {}),
+        "metrics_periodic": _compute_periodic_return_summaries_from_portfolio_history(portfolio_history),
+        "portfolio_history": portfolio_history,
+        "trade_history": trade_history,
+        "order_history": order_history,
+        "facts_only": True,
+    }
+
+    if write:
+        _cleanup_paper_history(retention_days=int(retention_days))
+        _safe_write_json(PAPER_OUT_LAST, out)
+        PAPER_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+        hist_path = PAPER_OUT_HIST_DIR / f"{window_end}_{run_id}_paper_trading.json"
+        _safe_write_json(hist_path, out)
+        out.setdefault("artifacts", {})
+        if isinstance(out["artifacts"], dict):
+            out["artifacts"]["last"] = str(PAPER_OUT_LAST).replace("\\", "/")
+            out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
+
+    return out
+
+
 def generate_trading_plan_offline_evaluation_report(
     *,
     plan_root: str = "reports/trader_plans",
@@ -907,6 +1295,7 @@ def generate_trading_plan_offline_evaluation_report(
 __all__ = [
     "EqualWeightConfig",
     "get_latest_plan_window_end",
+    "generate_paper_trading_last_report",
     "generate_trading_plan_offline_evaluation_report",
     "should_generate_new_offline_eval",
 ]

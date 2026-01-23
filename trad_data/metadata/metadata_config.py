@@ -39,7 +39,9 @@ DATA_TYPE_CONFIGS = {
     "stock": {
         "display_name": "股票日线数据",
         "description": "股票日线价格、成交量等OHLC数据",
-        "data_directory": "unified/raw/stock/daily",  # 相对路径，由PathManager解析
+        # SSOT: 股票日线已收敛到 stock/stock_daily（date snapshot + per-symbol）。
+        # 这里使用目录根以覆盖 daily/ 与 symbol/ 子目录。
+        "data_directory": "unified/raw/stock/stock_daily",
         "metadata_storage": "storage/stock",  # 相对metadata根
         "file_patterns": ["*daily*.csv", "*_daily.csv", "*.csv"],
         "date_columns": ["date", "Date", "DATE", "trade_date", "trading_date", "日期", "交易日期"],
