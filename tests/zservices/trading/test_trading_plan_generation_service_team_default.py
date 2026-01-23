@@ -241,6 +241,104 @@ def test_default_team_plan_uses_offline_eval_weights_when_present(
     assert "trader_weights" in row0
 
 
+def test_offline_eval_weights_penalize_missing_key_horizons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: missing 20/60 horizons must not be treated as neutral evidence."""
+    import pandas as pd
+    import zservices.trading.trading_plan_generation_service as tpg
+    import zinfra.persistence.unified_data_manager as udm
+
+    class _DummyDM:
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,  # noqa: FBT001
+        ) -> pd.DataFrame:
+            _ = (symbol, start_date, end_date, with_indicators)
+            n = 80
+            close = pd.Series(range(1, n + 1), dtype="float64")
+            return pd.DataFrame({"close": close, "volume": 1000.0})
+
+    def _fake_predict(*, trader, trader_type: str, ohlcv):  # noqa: ANN001
+        _ = (trader, trader_type, ohlcv)
+        return {"action": "buy", "position": 1.0, "confidence": 0.8}
+
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
+
+    snapshot_path = tmp_path / "stock_selection_snapshot.json"
+    _write_stock_selection_snapshot(
+        path=snapshot_path,
+        by_trader={
+            "stable": (["AAPL"], [1.0]),
+            "explorer": (["AAPL"], [1.0]),
+        },
+    )
+
+    # stable has 60d evidence; explorer has only 5d evidence and fails at 20/60.
+    offline_eval_path = tmp_path / "offline_eval.json"
+    offline_eval_path.write_text(
+        json.dumps(
+            {
+                "results": {
+                    "stable__60": {
+                        "candidate": {"metrics": {"success": True, "total_return": 0.10, "max_drawdown": -0.10}},
+                        "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.00, "max_drawdown": -0.10}}},
+                        "universe_drop_ratio": 0.0,
+                    },
+                    "explorer__5": {
+                        "candidate": {"metrics": {"success": True, "total_return": 0.02, "max_drawdown": -0.05}},
+                        "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.01, "max_drawdown": -0.05}}},
+                        "universe_drop_ratio": 0.0,
+                    },
+                    "explorer__20": {
+                        "candidate": {"metrics": {"success": False, "reason": "market_data_missing_trading_days"}},
+                        "baselines": {"equal_weight": {"metrics": {"success": False, "reason": "market_data_missing_trading_days"}}},
+                        "universe_drop_ratio": 0.5,
+                    },
+                    "explorer__60": {
+                        "candidate": {"metrics": {"success": False, "reason": "market_data_missing_trading_days"}},
+                        "baselines": {"equal_weight": {"metrics": {"success": False, "reason": "market_data_missing_trading_days"}}},
+                        "universe_drop_ratio": 0.5,
+                    },
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    plan_inputs = {
+        "default": {
+            "as_of_date": "2025-01-03",
+            "trader_type": "default",
+            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path)}},
+        }
+    }
+
+    cfg = TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_eval_path),
+        offline_eval_horizon=60,
+    )
+    out_dir = tmp_path / "plans"
+    generate_trading_plan_for_date(
+        as_of_date="2025-01-03",
+        trader_types=None,
+        account_config=None,
+        output_dir=str(out_dir),
+        plan_inputs=plan_inputs,
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    full_plan = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    w = ((full_plan.get("diagnostics") or {}).get("arbitration_weights") or {}).get("weights") or {}
+    assert float(w.get("stable") or 0.0) > float(w.get("explorer") or 0.0)
+
+
 def test_per_trader_plan_no_signals_when_scores_non_positive(tmp_path: Path) -> None:
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"

@@ -495,17 +495,17 @@ def _load_trader_weights_from_offline_eval(
         except Exception:
             return None
 
-    # Evidence-only: MarketEnv suggestions can be used as a multiplicative bias,
-    # but must be recorded in diagnostics to avoid hidden behavior changes.
+    # IMPORTANT (赚钱语义优先, 反硬编码):
+    # - MarketEnv 仍会进入 diagnostics/governed_artifacts，但它不应以“固定 multiplier”
+    #   直接改写生产权重（此前已被证据证明会抬高无评估数据的 trader，降低整体可控性）。
+    # - 若需要 MarketEnv→权重影响，必须通过“历史证据校准 SSOT”产出（monitoring-only
+    #   先验证，再逐步引入 governed artifacts / canonical）。
+    # - 此处仅记录 MarketEnv suggestions 的存在；默认不施加 multiplier。
     me_status = str((market_env_trader_suggestions or {}).get("status") or "").lower()
-    me_suggestions = (
-        (market_env_trader_suggestions or {}).get("suggestions")
-        if isinstance(market_env_trader_suggestions, dict)
-        else None
-    )
-    me_suggestions = me_suggestions if isinstance(me_suggestions, dict) else {}
     out_diag["market_env_bias"] = {
-        "status": me_status or "skipped",
+        "status": "disabled",
+        "reason": "market_env_multiplier_retired; use calibrated_policy_ssot",
+        "suggestions_status": me_status or "skipped",
         "mapping_version": (market_env_trader_suggestions or {}).get("mapping_version")
         if isinstance(market_env_trader_suggestions, dict)
         else None,
@@ -515,6 +515,10 @@ def _load_trader_weights_from_offline_eval(
         per_horizon: dict[str, Any] = {}
         score_sum = 0.0
         weight_sum = 0.0
+        attempted_weight_sum = 0.0
+        success_weight_sum = 0.0
+        data_quality_sum = 0.0
+        data_quality_weight_sum = 0.0
 
         for h in horizons_to_try:
             if int(h) not in horizon_weights:
@@ -542,12 +546,25 @@ def _load_trader_weights_from_offline_eval(
             cand_dd = _safe_metric(cand_metrics, "max_drawdown") if cand_ok else None
             eq_dd = _safe_metric(eq_metrics, "max_drawdown") if eq_ok else None
 
+            w_h = float(horizon_weights.get(int(h), 0.0))
+            attempted_weight_sum += w_h
+
+            # Do NOT synthesize "neutral" evidence when metrics are missing. Missing evidence
+            # must not silently boost a trader weight.
             if cand_ret is None or eq_ret is None:
-                raw = 0.5
-                delta_ret = None
-            else:
-                delta_ret = float(cand_ret - eq_ret)
-                raw = 0.5 + max(-0.5, min(0.5, delta_ret))
+                per_horizon[str(int(h))] = {
+                    "used_key": k,
+                    "included_in_weighting": False,
+                    "reason": "missing_metrics",
+                    "candidate_success": bool(cand_ok),
+                    "equal_weight_success": bool(eq_ok),
+                    "candidate_reason": cand_metrics.get("reason") if isinstance(cand_metrics, dict) else None,
+                    "equal_weight_reason": eq_metrics.get("reason") if isinstance(eq_metrics, dict) else None,
+                }
+                continue
+
+            delta_ret = float(cand_ret - eq_ret)
+            raw = 0.5 + max(-0.5, min(0.5, delta_ret))
 
             if cand_dd is not None and eq_dd is not None:
                 delta_dd = abs(float(cand_dd)) - abs(float(eq_dd))
@@ -556,39 +573,56 @@ def _load_trader_weights_from_offline_eval(
                 delta_dd = None
 
             raw = float(max(0.05, min(1.0, raw)))
-            w_h = float(horizon_weights.get(int(h), 0.0))
             score_sum += float(raw) * w_h
             weight_sum += w_h
+            success_weight_sum += w_h
+
+            # Prefer report-provided data quality (if present); otherwise assume 1.0.
+            try:
+                drop_ratio = float(per.get("universe_drop_ratio") or 0.0)
+            except Exception:
+                drop_ratio = 0.0
+            dq = float(max(0.0, min(1.0, 1.0 - drop_ratio)))
+            data_quality_sum += dq * w_h
+            data_quality_weight_sum += w_h
             per_horizon[str(int(h))] = {
                 "used_key": k,
+                "included_in_weighting": True,
                 "delta_return_vs_equal_weight": delta_ret,
                 "delta_drawdown_vs_equal_weight": delta_dd,
                 "candidate_success": bool(cand_ok),
                 "equal_weight_success": bool(eq_ok),
+                "universe_drop_ratio": float(drop_ratio),
             }
 
         if weight_sum <= 0.0:
             base_raw = 0.5
-            raw_meta[tr] = {"reason": "offline_eval_missing_trader_key", "per_horizon": {}}
+            raw_meta[tr] = {
+                "reason": "offline_eval_missing_trader_key" if not per_horizon else "offline_eval_no_successful_horizons",
+                "per_horizon": per_horizon,
+            }
         else:
             base_raw = float(score_sum) / float(weight_sum)
             raw_meta[tr] = {"reason": "ok", "per_horizon": per_horizon}
 
-        # Apply MarketEnv bias (evidence-only, deterministic).
-        multiplier = 1.0
-        if me_status == "success":
-            per = me_suggestions.get(str(tr))
-            if isinstance(per, dict):
-                try:
-                    adap = float(per.get("adaptation_score"))
-                except Exception:
-                    adap = None
-                if adap is not None:
-                    # Map [0,1] -> [0.5,1.5]
-                    multiplier = float(0.5 + max(0.0, min(1.0, adap)))
+        # Evidence quality penalty:
+        # - If only short horizons (e.g., 5d) succeed while 20/60 fail, shrink hard.
+        if attempted_weight_sum > 0.0:
+            evidence_quality = float(success_weight_sum) / float(attempted_weight_sum)
+        else:
+            evidence_quality = 0.0
 
-        raw_scores[tr] = float(max(0.01, base_raw * float(multiplier)))
-        raw_meta[tr]["market_env_multiplier"] = float(multiplier)
+        # Data quality penalty: reflect partial-data filtering ratio.
+        if data_quality_weight_sum > 0.0:
+            data_quality = float(data_quality_sum) / float(data_quality_weight_sum)
+        else:
+            data_quality = 1.0
+
+        final_raw = float(base_raw) * float(evidence_quality) * float(data_quality)
+        raw_scores[tr] = float(max(0.01, final_raw))
+        raw_meta[tr]["evidence_quality"] = float(evidence_quality)
+        raw_meta[tr]["data_quality"] = float(data_quality)
+        raw_meta[tr]["market_env_multiplier"] = 1.0
 
     missing = [
         t for t, meta in raw_meta.items() if (meta or {}).get("reason") == "offline_eval_missing_trader_key"

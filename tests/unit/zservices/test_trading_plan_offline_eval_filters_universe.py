@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+
+def _write_plan(*, path: Path, symbols: list[str]) -> None:
+    # Minimal plan artifact: offline eval service extracts `signals` list.
+    payload = {
+        "signals": [{"symbol": s, "target_position": 0.1} for s in symbols],
+        "trading_plan": {"orders": [], "total_value": 0.0, "status": "success"},
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def test_offline_eval_filters_missing_bar_symbol_to_avoid_full_window_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: one suspended/missing-bar symbol must not invalidate the whole window."""
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+    import backtest.engine.real_daily_backtest as engine_mod
+    import zservices.preflight.data_readiness_service as preflight
+
+    # Force report to use directory-based days (avoid dependence on real calendar SSOT).
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no_calendar")))
+
+    # Deterministic "trading days" for the engine.
+    monkeypatch.setattr(
+        engine_mod,
+        "ensure_trading_calendar_ready",
+        lambda *, start_date, end_date, context: ["2026-01-01", "2026-01-02", "2026-01-03"],
+    )
+    monkeypatch.setattr(
+        preflight,
+        "ensure_trading_calendar_ready",
+        lambda *, start_date, end_date, context: ["2026-01-01", "2026-01-02", "2026-01-03"],
+    )
+
+    class _DM:
+        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
+            _ = (start_date, end_date, with_indicators)
+            idx = pd.to_datetime(["2026-01-01", "2026-01-02", "2026-01-03"])
+            if symbol == "B":
+                # Missing the last trading day -> should be filtered out.
+                idx = pd.to_datetime(["2026-01-01", "2026-01-02"])
+            close = pd.Series([10.0 + i for i in range(len(idx))], index=idx, dtype="float64")
+            df = pd.DataFrame(
+                {
+                    "open": close,
+                    "high": close,
+                    "low": close,
+                    "close": close,
+                    "volume": 1000.0,
+                }
+            )
+            return df
+
+    dm = _DM()
+    # The engine's multi-asset readiness check uses preflight.ensure_market_data_ready_for_range,
+    # which references `get_unified_data_manager` imported inside that module.
+    monkeypatch.setattr(preflight, "get_unified_data_manager", lambda: dm)
+    # The backtest engine also imports `get_unified_data_manager` at module scope.
+    monkeypatch.setattr(engine_mod, "get_unified_data_manager", lambda: dm)
+    # Our universe alignment filter reads directly from the persistence layer.
+    import zinfra.persistence.unified_data_manager as udm_mod
+
+    monkeypatch.setattr(udm_mod, "get_unified_data_manager", lambda: dm)
+
+    # Create minimal plan_root with three days and signals containing two symbols (A, B).
+    plan_root = tmp_path / "plans_root"
+    for d in ["2026-01-01", "2026-01-02", "2026-01-03"]:
+        day_dir = plan_root / d
+        _write_plan(path=day_dir / "trading_plan_explorer.json", symbols=["A", "B"])
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["explorer"],
+        horizons=[3],
+        index_symbol=None,
+        write=False,
+    )
+    results = report.get("results") if isinstance(report.get("results"), dict) else {}
+    item = results.get("explorer__3") if isinstance(results.get("explorer__3"), dict) else {}
+
+    assert float(item.get("universe_drop_ratio") or 0.0) > 0.0
+    assert int(item.get("universe_dropped_count") or 0) == 1
+
+    cand = item.get("candidate") if isinstance(item.get("candidate"), dict) else {}
+    cm = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
+    assert cm.get("success") is True

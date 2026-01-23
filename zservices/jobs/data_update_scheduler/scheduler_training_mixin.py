@@ -856,6 +856,29 @@ class DataUpdateSchedulerTrainingMixin:
                     "error": str(exc),
                 }
 
+            # MarketEnv→Trader 权重影响校准策略（monitoring-only, facts-only）：
+            # - 基于 offline_eval_history × MarketEnv evidence 的证据闭环产出 SSOT；
+            # - 当前阶段不改写生产权重，仅用于审计/后续 governed artifacts；
+            # - 不依赖 enabled 开关：证据不足时策略自然退化为 multiplier=1.0。
+            try:
+                from zservices.trading.market_env_trader_weight_calibration_service import (
+                    OUT_LAST as POLICY_LAST,
+                    generate_market_env_trader_weight_policy_report,
+                )
+
+                pol = generate_market_env_trader_weight_policy_report(write=True)
+                task.metadata["market_env_trader_weight_policy"] = {
+                    "generated": True,
+                    "output_path": str(POLICY_LAST).replace("\\", "/"),
+                    "status": str(pol.get("status") or ""),
+                    "window_end_latest": pol.get("window_end_latest"),
+                }
+            except Exception as exc:  # pragma: no cover
+                task.metadata["market_env_trader_weight_policy"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
+
             # 周度证据进度（facts-only）：用于 Web 展示“距离 min_weeks 还差多少周”
             # 不阻塞生产链路。
             try:

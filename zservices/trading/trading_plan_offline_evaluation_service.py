@@ -534,6 +534,96 @@ def _dedup_keep_order(items: Iterable[str]) -> list[str]:
     return out
 
 
+def _filter_universe_for_calendar_alignment(
+    *,
+    universe: list[str],
+    window_start: str,
+    window_end: str,
+    context: dict[str, Any],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Filter symbols whose local OHLCV does not fully cover trading calendar.
+
+    Why:
+    - RealDailyBacktestEngine enforces strict calendar alignment for multi-asset runs.
+    - In real markets, some symbols may have missing bars within the window
+      (e.g., suspension / non-trading days / data gaps).
+    - For *evidence reports*, we prefer producing a truthful `partial_data`
+      result over failing the entire window.
+
+    Contract:
+    - facts-only: never fabricate bars.
+    - dropped symbols are recorded explicitly (missing_count/sample).
+    """
+    uni = _dedup_keep_order([str(s) for s in (universe or []) if str(s)])
+    if not uni:
+        return [], []
+
+    dropped: list[dict[str, Any]] = []
+    kept: set[str] = set(uni)
+
+    try:
+        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+        from zinfra.persistence.unified_data_manager import get_unified_data_manager
+
+        cal_days = ensure_trading_calendar_ready(
+            start_date=str(window_start),
+            end_date=str(window_end),
+            context=dict(context or {}),
+        )
+        cal_set = set(str(x) for x in cal_days)
+        mgr = get_unified_data_manager()
+
+        for sym in list(uni):
+            try:
+                df = mgr.get_stock_data(symbol=str(sym), start_date=str(window_start), end_date=str(window_end))
+            except Exception:
+                df = None
+
+            if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+                kept.discard(str(sym))
+                dropped.append({"symbol": str(sym), "reason": "market_data_missing"})
+                continue
+
+            d = df.copy()
+            if "date" in d.columns:
+                d["date"] = pd.to_datetime(d["date"], errors="coerce")
+                d = d.dropna(subset=["date"]).set_index("date")
+            elif "trade_date" in d.columns:
+                d["trade_date"] = pd.to_datetime(d["trade_date"], errors="coerce")
+                d = d.dropna(subset=["trade_date"]).set_index("trade_date")
+            elif not isinstance(d.index, pd.DatetimeIndex):
+                kept.discard(str(sym))
+                dropped.append({"symbol": str(sym), "reason": "missing_date_index"})
+                continue
+
+            try:
+                d.index = pd.to_datetime(d.index, errors="coerce").normalize()
+                d = d[~d.index.isna()]
+            except Exception:
+                pass
+
+            available = {x.strftime("%Y-%m-%d") for x in d.index.to_list()}
+            missing = sorted([x for x in cal_set if x not in available])
+            if missing:
+                kept.discard(str(sym))
+                dropped.append(
+                    {
+                        "symbol": str(sym),
+                        "reason": "market_data_missing_trading_days",
+                        "missing_count": int(len(missing)),
+                        "missing_sample": missing[:10],
+                    }
+                )
+    except Exception as exc:
+        # Best-effort: if filtering fails, keep universe unchanged and let the engine
+        # surface a fail-fast error (facts-only).
+        dropped = [{"reason": f"universe_filter_error:{exc}"}]
+        return uni, dropped
+
+    kept_list = [s for s in uni if s in kept]
+    return kept_list, dropped
+
+
 def _build_equal_weight_signals(
     *,
     universe: list[str],
@@ -1280,6 +1370,42 @@ def generate_trading_plan_offline_evaluation_report(
                 uni_syms.extend([str(x.get("symbol") or "") for x in gov_engine])
 
             universe = _dedup_keep_order([s for s in uni_syms if s])
+            per["universe_original"] = list(universe)
+
+            # Filter non-tradable symbols for strict calendar alignment.
+            # This avoids a single suspended/missing-bar symbol invalidating the whole window.
+            filtered_universe, dropped = _filter_universe_for_calendar_alignment(
+                universe=universe,
+                window_start=str(window_start),
+                window_end=str(window_end2),
+                context={
+                    "service": "trading_plan_offline_eval",
+                    "trader_type": str(trader_type),
+                    "horizon": int(horizon),
+                },
+            )
+            kept = set(str(s) for s in filtered_universe)
+            if dropped:
+                per["universe_dropped"] = list(dropped)
+                per["universe_dropped_count"] = int(len([x for x in dropped if isinstance(x, dict) and x.get("symbol")]))
+            else:
+                per["universe_dropped"] = []
+                per["universe_dropped_count"] = 0
+            base_n = int(len(universe))
+            drop_n = int(per.get("universe_dropped_count") or 0)
+            per["universe_drop_ratio"] = float(drop_n) / float(max(1, base_n))
+
+            if kept and (signals_by_date or signals_by_date_governed):
+                for k_day, sigs in list(signals_by_date.items()):
+                    if not isinstance(sigs, list) or not sigs:
+                        continue
+                    signals_by_date[k_day] = [row for row in sigs if str(row.get("symbol") or "") in kept]
+                for k_day, sigs in list(signals_by_date_governed.items()):
+                    if not isinstance(sigs, list) or not sigs:
+                        continue
+                    signals_by_date_governed[k_day] = [row for row in sigs if str(row.get("symbol") or "") in kept]
+
+            universe = list(filtered_universe)
             per["universe"] = universe
             per["universe_size"] = int(len(universe))
 

@@ -3,7 +3,10 @@
 - 结论小结
   - 本仓库的目标不是“预测”，而是把“能否交易/为何交易/证据是什么”固化为可回放事实（SSOT），并通过离线对照/回测驱动可验证的迭代。
   - 当前生产语义：只生成次日交易计划（落盘为 SSOT），不自动下单；任何会改变交易行为的升级必须走发布级（代码+git），禁止 UI/运行时开关自动 enforce。
-  - 文档优先级：`DESIGN.md` > `my/fix-wanshan.md` > 其他 README/脚本注释。
+  - 文档口径（按用途分层）：
+    - 工作规范（跨项目通用）：`DESIGN.md`
+    - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
+    - 当前阶段工作项总入口：`my/fix-wanshan.md`
 
 ## 1) 快速开始
 
@@ -32,6 +35,7 @@
   - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
   - `runtime_data/promotion_evidence_last.json`（+ history）
+  - `runtime_data/market_env_trader_weight_policy_last.json`（+ history，monitoring-only：MarketEnv→Trader 权重影响校准策略 SSOT）
   - `runtime_data/manual_review_ack.json`（KV 快照）
   - `runtime_data/promotion_ack_history.jsonl`（append-only）
 
@@ -51,10 +55,12 @@
 
 ## 6) 文档入口
 
-- 最高约束：`DESIGN.md`
+- 最高约束：`DESIGN.md`（仅工作规范）
+- 项目级契约/SSOT 索引：`docs/architecture/PROJECT_CONTRACTS.md`
 - 下一阶段工作总入口：`my/fix-wanshan.md`
 - 上一阶段闭环归档：`my/fix-liucheng.md`
 - 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/implementation/*）
+  - MarketEnv→Trader 权重影响（证据闭环校准，monitoring-only）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
 
 ## 7) 能力索引（按目录）
 
