@@ -475,11 +475,23 @@ class SystemOverviewPage(ZBasePage):
         if not paper_last:
             st.info("暂无 paper_trading 报告：runtime_data/paper_trading_last.json（由调度器监控产物生成）")
         else:
+            status = str(paper_last.get("status") or "").strip() or "N/A"
+            dropped_count = 0
+            try:
+                dropped_count = int(paper_last.get("universe_dropped_count") or 0)
+            except Exception:
+                dropped_count = 0
+
             st.caption(
                 f"generated_at(UTC): {paper_last.get('generated_at')}; "
                 f"window: {paper_last.get('window_start')} ~ {paper_last.get('window_end')}; "
-                f"status={paper_last.get('status')}"
+                f"status={status}"
             )
+            if status.lower() != "ok" and status != "N/A":
+                st.warning(
+                    f"PaperTrading 状态={status}；被剔除标的数={dropped_count}。"
+                    "（可在 runtime_data/paper_trading_last.json 查看缺口证据）"
+                )
 
             result = paper_last.get("result") if isinstance(paper_last.get("result"), dict) else {}
             m_basic = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
