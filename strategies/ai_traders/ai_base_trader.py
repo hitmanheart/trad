@@ -18,6 +18,7 @@ from strategies.moe.interfaces import (
     PerformanceFeedback,
     create_expert_prediction,
 )
+from zcore.evaluation import compute_trading_fitness
 
 logger = logging.getLogger(__name__)
 
@@ -569,12 +570,28 @@ class BaseEnvTrader(IExpertModel):
                         + evaluation.win_rate * 0.15
                     )
 
+                    # B-line diagnostics (monitoring-only): unified trading fitness score
+                    fitness = compute_trading_fitness(
+                        {
+                            "total_return": evaluation.total_return,
+                            "sharpe_ratio": evaluation.sharpe_ratio,
+                            "max_drawdown": evaluation.max_drawdown,
+                            "win_rate": evaluation.win_rate,
+                        }
+                    )
+
                     model_evaluations.append(
                         {
                             "index": i,
                             "model": model,
                             "evaluation": evaluation,
                             "composite_score": composite_score,
+                            "fitness_score": float(fitness.score),
+                            "fitness_status": str(fitness.status),
+                            "fitness_policy_version": str(fitness.policy_version_id),
+                            "fitness_missing_fields": list(
+                                (fitness.breakdown or {}).get("missing_fields", [])
+                            ),
                         }
                     )
 
@@ -588,6 +605,10 @@ class BaseEnvTrader(IExpertModel):
                             "model": model,
                             "evaluation": EvaluationMetrics(),
                             "composite_score": 0.0,
+                            "fitness_score": 0.0,
+                            "fitness_status": "no_data",
+                            "fitness_policy_version": "fitness_v1",
+                            "fitness_missing_fields": [],
                         }
                     )
 
@@ -601,7 +622,16 @@ class BaseEnvTrader(IExpertModel):
                 "total_candidates": len(models),
                 "best_score": best_evaluation["composite_score"],
                 "best_metrics": best_evaluation["evaluation"].__dict__,
-                "all_scores": [eval_data["composite_score"] for eval_data in model_evaluations],
+                "all_scores": [
+                    eval_data["composite_score"] for eval_data in model_evaluations
+                ],
+                "best_fitness_score": float(
+                    best_evaluation.get("fitness_score", 0.0) or 0.0
+                ),
+                "all_fitness_scores": [
+                    float(eval_data.get("fitness_score", 0.0) or 0.0)
+                    for eval_data in model_evaluations
+                ],
             }
 
             logger.info(

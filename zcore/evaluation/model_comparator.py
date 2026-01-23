@@ -11,6 +11,8 @@ import pandas as pd
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
+from zcore.evaluation import compute_trading_fitness
+
 logger = logging.getLogger(__name__)
 
 
@@ -105,7 +107,7 @@ class ModelComparator:
         """
         self.logger.info(f"生成{len(evaluation_results)}个模型的评估摘要")
 
-        summary_data = []
+        summary_data: list[dict[str, Any]] = []
 
         for model_name, result in evaluation_results.items():
             if result.success and result.performance_metrics:
@@ -164,6 +166,7 @@ class ModelComparator:
         for model_name, result in evaluation_results.items():
             if result.success and result.performance_metrics:
                 metrics = result.performance_metrics
+                fitness = compute_trading_fitness(metrics)
 
                 # 计算综合得分（基于多个关键指标）
                 # 使用加权平均，重点关注夏普比率、收益率和最大回撤
@@ -172,12 +175,18 @@ class ModelComparator:
                 drawdown_score = -(metrics.max_drawdown or 0.0) * 0.2  # 回撤越小越好
                 win_rate_score = (metrics.win_rate or 0.0) * 0.1
 
-                composite_score = sharpe_score + return_score + drawdown_score + win_rate_score
+                composite_score = (
+                    sharpe_score + return_score + drawdown_score + win_rate_score
+                )
 
                 ranking_data.append(
                     {
                         "model_name": model_name,
                         "composite_score": composite_score,
+                        # B-line (monitoring-only): unified fitness diagnostics
+                        "fitness_score": float(fitness.score),
+                        "fitness_status": str(fitness.status),
+                        "fitness_policy_version": str(fitness.policy_version_id),
                         "sharpe_ratio": metrics.sharpe_ratio or 0.0,
                         "total_return": metrics.total_return or 0.0,
                         "max_drawdown": metrics.max_drawdown or 0.0,
@@ -190,6 +199,9 @@ class ModelComparator:
                     {
                         "model_name": model_name,
                         "composite_score": -999.0,  # 最低分
+                        "fitness_score": 0.0,
+                        "fitness_status": "no_data",
+                        "fitness_policy_version": "fitness_v1",
                         "sharpe_ratio": 0.0,
                         "total_return": 0.0,
                         "max_drawdown": 0.0,

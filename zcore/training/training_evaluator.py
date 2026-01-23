@@ -17,6 +17,7 @@ from share.interfaces import IAuditService, ILogger
 
 # 向后兼容导入
 from share.types.performance_types import EvaluationMetric
+from zcore.evaluation import compute_trading_fitness
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 logger = get_global_registry().get_service(ILogger)
@@ -200,6 +201,23 @@ class TrainingEvaluator(UnifiedBaseManager):
             # 更新模型排名
             overall_score = self._calculate_overall_score(calculated_metrics)
             self._model_rankings[model_id] = overall_score
+            # Diagnostics-only (B-line): unified fitness scoring from evidence-like metrics.
+            # This does not change ranking/selection logic.
+            fitness = compute_trading_fitness(
+                {
+                    "total_return": calculated_metrics.get(EvaluationMetric.TOTAL_RETURN.value),
+                    "sharpe_ratio": calculated_metrics.get(EvaluationMetric.SHARPE_RATIO.value),
+                    "max_drawdown": calculated_metrics.get(EvaluationMetric.MAX_DRAWDOWN.value),
+                    "win_rate": calculated_metrics.get(EvaluationMetric.WIN_RATE.value),
+                }
+            )
+            evaluation_result.metadata["overall_score"] = float(overall_score)
+            evaluation_result.metadata["fitness_diagnostics"] = {
+                "status": str(fitness.status),
+                "score": float(fitness.score),
+                "policy_version_id": str(fitness.policy_version_id),
+                "missing_fields": list((fitness.breakdown or {}).get("missing_fields", [])),
+            }
 
             self._logger.info(f"模型评估完成: {model_id}, 综合得分: {overall_score:.4f}")
             return evaluation_result

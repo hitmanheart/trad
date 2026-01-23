@@ -16,6 +16,7 @@ import numpy as np
 
 from share.di import get_global_registry
 from share.interfaces import IAuditService
+from zcore.evaluation import compute_trading_fitness
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 audit_service = get_global_registry().get_service(IAuditService)
@@ -347,6 +348,17 @@ class ModelSelector(UnifiedBaseManager):
             performance_metrics=performance_metrics,
             status=status,
         )
+
+        # B-line diagnostics (monitoring-only): unified fitness score snapshot for governance/UI.
+        # This does not change selection logic.
+        if "fitness_diagnostics" not in model_info.metadata:
+            fitness = compute_trading_fitness(model_info.performance_metrics)
+            model_info.metadata["fitness_diagnostics"] = {
+                "status": str(fitness.status),
+                "score": float(fitness.score),
+                "policy_version_id": str(fitness.policy_version_id),
+                "missing_fields": list((fitness.breakdown or {}).get("missing_fields", [])),
+            }
 
         self._model_pool[model_id] = model_info
         self._logger.info(f"注册模型: {model_id}, 状态: {status.value}")
