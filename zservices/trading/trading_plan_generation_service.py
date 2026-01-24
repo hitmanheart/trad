@@ -2140,47 +2140,58 @@ def _extract_scores_from_stock_selection_snapshot(
     if not isinstance(by_trader, dict):
         return {}
 
+    def _scores_from_payload(payload: dict[str, Any]) -> dict[str, float]:
+        """Extract {symbol: score} from a single per-trader payload.
+
+        Supports both:
+        - New schema: selected_symbols=[...], scores=[float,...] aligned by index.
+        - Legacy schema: scores=[{symbol, score, ...}, ...] (symbol embedded).
+        """
+        out: dict[str, float] = {}
+        scores_obj = payload.get("scores")
+        if isinstance(scores_obj, list) and scores_obj and isinstance(scores_obj[0], dict):
+            for row in scores_obj:
+                if not isinstance(row, dict):
+                    continue
+                sym = str(row.get("symbol") or row.get("ts_code") or row.get("code") or "")
+                if not sym:
+                    continue
+                try:
+                    out[str(sym)] = float(row.get("score"))
+                except Exception:
+                    continue
+            return out
+
+        syms_obj = payload.get("selected_symbols") or []
+        if not isinstance(syms_obj, list) or not isinstance(scores_obj, list):
+            return {}
+        for sym, score in zip(syms_obj, scores_obj, strict=False):
+            try:
+                s = str(sym)
+                if not s:
+                    continue
+                out[s] = float(score)
+            except Exception:
+                continue
+        return out
+
     if trader_type == "default":
         # Merge scores across traders by taking the max score per symbol.
         merged: dict[str, float] = {}
         for payload in by_trader.values():
             if not isinstance(payload, dict):
                 continue
-            syms = payload.get("selected_symbols") or []
-            scores = payload.get("scores") or []
-            if not isinstance(syms, list) or not isinstance(scores, list):
-                continue
-            for sym, score in zip(syms, scores, strict=False):
-                try:
-                    s = str(sym)
-                    if not s:
-                        continue
-                    sc = float(score)
-                except Exception:
-                    continue
-                prev = merged.get(s)
-                merged[s] = sc if prev is None else max(prev, sc)
+            scores_map = _scores_from_payload(payload)
+            for sym, sc in scores_map.items():
+                prev = merged.get(sym)
+                merged[sym] = float(sc) if prev is None else max(float(prev), float(sc))
         return merged
 
     payload = by_trader.get(trader_type) or {}
     if not isinstance(payload, dict):
         return {}
 
-    syms = payload.get("selected_symbols") or []
-    scores = payload.get("scores") or []
-    if not isinstance(syms, list) or not isinstance(scores, list):
-        return {}
-
-    out: dict[str, float] = {}
-    for sym, score in zip(syms, scores, strict=False):
-        try:
-            s = str(sym)
-            if not s:
-                continue
-            out[s] = float(score)
-        except Exception:
-            continue
-    return out
+    return _scores_from_payload(payload)
 
 
 def _resolve_candidate_pool_for_trader(

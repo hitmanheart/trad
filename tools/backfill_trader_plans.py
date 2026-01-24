@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -91,6 +92,7 @@ def backfill_missing_trader_plans(
     horizon_trading_days: int,
     trader_types: list[str],
     dry_run: bool,
+    rewrite_no_signals_reason: str | None = None,
 ) -> BackfillResult:
     plan_root_path = Path(plan_root)
     snapshot_root_path = Path(snapshot_root)
@@ -125,8 +127,23 @@ def backfill_missing_trader_plans(
         # Determine which trader plans are missing for this day.
         missing_traders: list[str] = []
         for tr in trader_types:
-            if not _plan_path_for(plan_root=plan_root_path, as_of=day, trader_type=str(tr)).exists():
+            plan_path = _plan_path_for(plan_root=plan_root_path, as_of=day, trader_type=str(tr))
+            if not plan_path.exists():
                 missing_traders.append(str(tr))
+                continue
+            if rewrite_no_signals_reason:
+                try:
+                    payload = json.loads(plan_path.read_text("utf-8"))
+                    tp = payload.get("trading_plan") if isinstance(payload, dict) else None
+                    status = (tp or {}).get("status") if isinstance(tp, dict) else None
+                    reason = (tp or {}).get("reason") if isinstance(tp, dict) else None
+                    if str(status or "") == "no_signals" and str(reason or "").startswith(
+                        str(rewrite_no_signals_reason)
+                    ):
+                        missing_traders.append(str(tr))
+                except Exception:
+                    # If we cannot parse an existing plan file, do not overwrite it.
+                    pass
         if not missing_traders:
             continue
         missing_files_total += int(len(missing_traders))
@@ -185,6 +202,12 @@ def main() -> None:
         help="comma-separated trader types to backfill",
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--rewrite-no-signals-reason",
+        default=None,
+        help="If set, rewrite existing plan files whose trading_plan.status=no_signals "
+        "and reason startswith this prefix (e.g. 'no_positive_scores').",
+    )
     args = parser.parse_args()
 
     traders = [x.strip() for x in str(args.traders).split(",") if x.strip()]
@@ -196,6 +219,9 @@ def main() -> None:
         horizon_trading_days=int(args.horizon_trading_days),
         trader_types=traders,
         dry_run=bool(args.dry_run),
+        rewrite_no_signals_reason=str(args.rewrite_no_signals_reason)
+        if args.rewrite_no_signals_reason
+        else None,
     )
     finished_at = datetime.utcnow().isoformat(timespec="seconds") + "Z"
 
