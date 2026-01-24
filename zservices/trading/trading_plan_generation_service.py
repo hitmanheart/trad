@@ -511,21 +511,48 @@ def _load_trader_weights_from_offline_eval(
         else None,
     }
 
+    # Evidence quality baseline (赚钱语义优先):
+    # - 缺少某个 horizon 的 report entry 视为“未尝试/未产出证据”并计入 attempted，
+    #   否则会出现“只有 5d 有数据，20/60 缺失但 evidence_quality=1.0”的错误抬权。
+    # - 但若本次 report 根本没有任何 trader 的该 horizon entry，则不应惩罚（视为未提供）。
+    available_horizons: list[int] = []
+    for h in horizons_to_try:
+        try:
+            hh = int(h)
+        except Exception:
+            continue
+        if hh not in horizon_weights:
+            continue
+        if any(
+            isinstance(results.get(f"{tr}__{hh}"), dict) and bool(results.get(f"{tr}__{hh}"))
+            for tr in trader_types
+        ):
+            available_horizons.append(hh)
+    out_diag["available_horizons"] = list(available_horizons)
+    attempted_weight_baseline = float(
+        sum(float(horizon_weights.get(int(h), 0.0)) for h in available_horizons)
+    )
+
     for tr in trader_types:
         per_horizon: dict[str, Any] = {}
         score_sum = 0.0
         weight_sum = 0.0
-        attempted_weight_sum = 0.0
+        attempted_weight_sum = float(attempted_weight_baseline)
         success_weight_sum = 0.0
         data_quality_sum = 0.0
         data_quality_weight_sum = 0.0
 
-        for h in horizons_to_try:
+        for h in available_horizons:
             if int(h) not in horizon_weights:
                 continue
             k = f"{tr}__{h}"
             per = results.get(k)
             if not isinstance(per, dict) or not per:
+                per_horizon[str(int(h))] = {
+                    "used_key": k,
+                    "included_in_weighting": False,
+                    "reason": "missing_entry",
+                }
                 continue
 
             cand_metrics = (
@@ -547,7 +574,6 @@ def _load_trader_weights_from_offline_eval(
             eq_dd = _safe_metric(eq_metrics, "max_drawdown") if eq_ok else None
 
             w_h = float(horizon_weights.get(int(h), 0.0))
-            attempted_weight_sum += w_h
 
             # Do NOT synthesize "neutral" evidence when metrics are missing. Missing evidence
             # must not silently boost a trader weight.
