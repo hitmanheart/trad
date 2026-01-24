@@ -39,7 +39,8 @@ def test_rank_models_includes_fitness_diagnostics_columns() -> None:
 
     ranking = comparator.rank_models({"m1": r1, "m2": r2})
 
-    # Monitoring-only: we keep existing composite_score ordering, but expose unified fitness diagnostics.
+    # Phase-2: ranking is driven by unified fitness_score (ok-first). We still keep
+    # composite_score as diagnostics-only for a removal window.
     assert "fitness_score" in ranking.columns
     assert "fitness_status" in ranking.columns
     assert "fitness_policy_version" in ranking.columns
@@ -47,3 +48,4 @@ def test_rank_models_includes_fitness_diagnostics_columns() -> None:
     # Basic shape: 2 rows, and fitness is computed (not NaN).
     assert len(ranking) == 2
     assert ranking["fitness_status"].isin(["ok", "no_data", "error"]).all()
+    assert ranking.iloc[0]["model_name"] == "m1"

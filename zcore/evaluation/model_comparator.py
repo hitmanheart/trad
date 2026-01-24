@@ -156,7 +156,8 @@ class ModelComparator:
             evaluation_results: 评估结果字典
 
         Returns:
-            pd.DataFrame: 按综合得分排序的模型排名
+            pd.DataFrame: 按 FitnessPolicy 的 fitness_score 排序（ok 优先）的模型排名。
+            composite_score 仅作为 diagnostics 对照窗口保留，不作为最终排序依据。
 
         """
         self.logger.info(f"对{len(evaluation_results)}个模型进行排名")
@@ -209,12 +210,18 @@ class ModelComparator:
                     }
                 )
 
-        # 按综合得分降序排序
+        # Phase-2: 以 FitnessPolicy 作为最终排序依据（ok 优先），并保留 legacy composite_score
+        # 作为 diagnostics 对照窗口。
         ranking_df = pd.DataFrame(ranking_data)
+        ranking_df["fitness_rank_score"] = ranking_df["fitness_score"].where(
+            ranking_df["fitness_status"] == "ok",
+            -1e9,
+        )
         ranking_df = ranking_df.sort_values(
-            "composite_score",
-            ascending=False,
+            ["fitness_rank_score", "composite_score"],
+            ascending=[False, False],
         ).reset_index(drop=True)
+        ranking_df = ranking_df.drop(columns=["fitness_rank_score"])
 
         self.logger.info(
             f"模型排名完成，最佳模型: "

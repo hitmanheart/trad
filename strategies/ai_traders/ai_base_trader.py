@@ -612,15 +612,32 @@ class BaseEnvTrader(IExpertModel):
                         }
                     )
 
-            # 选择最高评分的模型
-            best_evaluation = max(model_evaluations, key=lambda x: x["composite_score"])
+            # Phase-2: 优先使用 unified FitnessPolicy 作为“最终选择依据”（ok-first）。
+            # 若全部 no_data/error，则显式降级到 legacy composite_score（避免假装“已基于证据选择”）。
+            ok_evaluations = [
+                e for e in model_evaluations if str(e.get("fitness_status", "")) == "ok"
+            ]
+            if ok_evaluations:
+                best_evaluation = max(ok_evaluations, key=lambda x: x["fitness_score"])
+                selection_method = "fitness_score"
+                best_score = float(best_evaluation.get("fitness_score", 0.0) or 0.0)
+            else:
+                best_evaluation = max(
+                    model_evaluations,
+                    key=lambda x: x["composite_score"],
+                )
+                selection_method = "composite_score_fallback"
+                best_score = float(best_evaluation.get("composite_score", 0.0) or 0.0)
             best_model = best_evaluation["model"]
 
             selection_details = {
                 "selected_index": best_evaluation["index"],
-                "selection_method": "composite_score",
+                "selection_method": selection_method,
                 "total_candidates": len(models),
-                "best_score": best_evaluation["composite_score"],
+                "best_score": best_score,
+                "best_composite_score": float(
+                    best_evaluation.get("composite_score", 0.0) or 0.0
+                ),
                 "best_metrics": best_evaluation["evaluation"].__dict__,
                 "all_scores": [
                     eval_data["composite_score"] for eval_data in model_evaluations
@@ -636,7 +653,7 @@ class BaseEnvTrader(IExpertModel):
 
             logger.info(
                 f"模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
-                f"评分: {best_evaluation['composite_score']:.3f}"
+                f"method={selection_method}, score={best_score:.3f}"
             )
 
             return best_model, selection_details
