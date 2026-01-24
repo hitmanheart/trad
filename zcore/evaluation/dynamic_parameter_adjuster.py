@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from share.interfaces import IMarketEnvJudge
@@ -218,7 +219,8 @@ class DynamicParameterAdjuster:
     ):
         """记录一次参数调整事件."""
         adjustment_event = {
-            "timestamp": "placeholder_timestamp",  # In a real scenario, use actual timestamp
+            # Facts-only: use a real timestamp for replay/audit.
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "market_state": market_state,
             "confidence": confidence,
             "applied_rule": rule_name,
