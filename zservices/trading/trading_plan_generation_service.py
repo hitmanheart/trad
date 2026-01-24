@@ -1843,6 +1843,23 @@ def _build_trader_signals_from_stock_selection_snapshot(
     )
     scores = _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
 
+    # Fail-fast diagnostics for schema drift: if scores cannot be parsed but the
+    # snapshot contains legacy score rows, surface a precise reason so the user
+    # can run the migration tool and avoid silent no_signals.
+    try:
+        by_trader = snapshot.get("stock_selection_by_trader") or {}
+        payload = by_trader.get(str(trader_type)) if isinstance(by_trader, dict) else None
+        if isinstance(payload, dict):
+            sc = payload.get("scores")
+            if isinstance(sc, list) and sc and isinstance(sc[0], dict) and not scores:
+                return {}, {
+                    "reason": "snapshot_scores_schema_legacy_unmigrated",
+                    "candidate_count": int(len(symbols)),
+                    "migration_tool": "tools/migrate_stock_selection_snapshots_to_v2.py",
+                }
+    except Exception:
+        pass
+
     # Pre-filter: only consider positive-score candidates; CandidatePool is NOT orders.
     scored_symbols: list[str] = []
     for sym in symbols:
@@ -2141,30 +2158,22 @@ def _extract_scores_from_stock_selection_snapshot(
         return {}
 
     def _scores_from_payload(payload: dict[str, Any]) -> dict[str, float]:
-        """Extract {symbol: score} from a single per-trader payload.
+        """Extract {symbol: score} from the v2 snapshot schema only.
 
-        Supports both:
-        - New schema: selected_symbols=[...], scores=[float,...] aligned by index.
-        - Legacy schema: scores=[{symbol, score, ...}, ...] (symbol embedded).
+        Contract (v2):
+        - selected_symbols: list[str]
+        - scores: list[float] aligned by index with selected_symbols
+
+        Legacy schemas must be migrated via tools/migrate_stock_selection_snapshots_to_v2.py.
         """
-        out: dict[str, float] = {}
         scores_obj = payload.get("scores")
-        if isinstance(scores_obj, list) and scores_obj and isinstance(scores_obj[0], dict):
-            for row in scores_obj:
-                if not isinstance(row, dict):
-                    continue
-                sym = str(row.get("symbol") or row.get("ts_code") or row.get("code") or "")
-                if not sym:
-                    continue
-                try:
-                    out[str(sym)] = float(row.get("score"))
-                except Exception:
-                    continue
-            return out
-
         syms_obj = payload.get("selected_symbols") or []
         if not isinstance(syms_obj, list) or not isinstance(scores_obj, list):
             return {}
+        if scores_obj and isinstance(scores_obj[0], dict):
+            # Legacy schema must be migrated; do not parse it here (avoid backward compat).
+            return {}
+        out: dict[str, float] = {}
         for sym, score in zip(syms_obj, scores_obj, strict=False):
             try:
                 s = str(sym)
