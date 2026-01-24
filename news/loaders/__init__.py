@@ -40,18 +40,10 @@ def get_nbs_news_loader():
     return NBSNewsLoader
 
 
-def get_reliable_news_loader():
-    """延迟导入ReliableNewsLoader以避免循环依赖"""
-    from .reliable_news_loader import ReliableNewsLoader
-
-    return ReliableNewsLoader
-
-
 __all__ = [
     "get_akshare_news_loader",
     "get_baidu_economic_loader",
     "get_cls_xinhua_loader",
     "get_eastmoney_news_loader",
     "get_nbs_news_loader",
-    "get_reliable_news_loader",
 ]

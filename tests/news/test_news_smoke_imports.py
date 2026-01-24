@@ -27,7 +27,6 @@ def test_news_loader_factories_return_classes() -> None:
         loaders.get_cls_xinhua_loader,
         loaders.get_eastmoney_news_loader,
         loaders.get_nbs_news_loader,
-        loaders.get_reliable_news_loader,
     ]
 
     for f in factories:
