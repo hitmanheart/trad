@@ -79,7 +79,10 @@ class AutoRollbackConfig:
     # Rollback strategy
     rollback_strategy: RollbackStrategy = RollbackStrategy.GRACEFUL
     enable_auto_rollback: bool = True
-    require_manual_approval: bool = False  # Whether manual approval is required
+    # Hard constraint (赚钱业务/证据链路): operational actions (switch/restart) must not be
+    # "mocked as success". Until rollback execution is wired to real ops, default
+    # to manual approval so we only record facts and require a human to act.
+    require_manual_approval: bool = True  # Whether manual approval is required
     max_rollback_attempts: int = 3  # Maximum rollback attempts
 
     # Cooldown period
@@ -90,7 +93,9 @@ class AutoRollbackConfig:
     alert_channels: list[str] = field(default_factory=list)  # Alert channels
 
     # Safety configuration
-    enable_dry_run: bool = True  # Enable dry run
+    # Dry-run is not considered a successful rollback; keep it off by default to
+    # avoid confusing "simulated success" with real operational effects.
+    enable_dry_run: bool = False  # Enable dry run
     backup_before_rollback: bool = True  # Backup before rollback
     verify_rollback_success: bool = True  # Verify rollback success
 
@@ -518,27 +523,16 @@ class MarketEnvAutoRollback:
     def _switch_model_version(self, from_version: str, to_version: str) -> bool:
         """Switch model version"""
         try:
-            # Here should implement actual model version switch logic
-            # Since it involves service restart etc. operations, it is just a mock implementation
-            logger.info(f"Switch model version: {from_version} -> {to_version}")
-
-            # 1. Verify target version exists
-            target_version = self.model_registry.get_version(to_version)
-            if not target_version:
-                logger.error(f"Target version does not exist {to_version}")
-                return False
-
-            # 2. Load target version model
-            # model = self.model_registry.load_model(target_version)
-
-            # 3. Update current version mark
-            # self.model_registry.set_current_version("MarketEnvJudge", to_version)
-
-            # 4. Re-init related components
-            # self.accuracy_monitor.set_current_model_version(to_version)
-
-            logger.info(f"Model version switch success: {to_version}")
-            return True
+            # Hard constraint: do NOT claim a version switch succeeded unless we actually
+            # updated the runtime service and the registry "current version" mark.
+            # Until the operational hooks are implemented, fail-fast.
+            _ = from_version
+            _ = to_version
+            logger.error(
+                "AutoRollback version switch is not implemented (refusing to mock success). "
+                "Keep require_manual_approval=true (default) and perform ops manually."
+            )
+            return False
 
         except Exception as e:
             logger.error(f"Model version switch failed: {e}")
@@ -553,7 +547,9 @@ class MarketEnvAutoRollback:
 
             # Verify model availability
             # model_available = self._test_model_availability()
-            model_available = True  # Simplified implementation
+            # Hard constraint: do not claim "model_available=True" without a real load/probe.
+            # Keep conservative until a real health-check exists.
+            model_available = False
             return {
                 "version_match": version_match,
                 "model_available": model_available,
