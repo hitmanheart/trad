@@ -1018,6 +1018,17 @@ def generate_paper_trading_last_report(
 
     universe = _dedup_keep_order([s for s in uni_syms if s])
     out["missing_days"] = list(missing_days)
+    # Plan coverage (facts-only): missing_days here means missing *plan files*,
+    # not missing market data. This is critical for interpreting metrics.
+    expected_days = int(len(days2))
+    missing_cnt = int(len(missing_days))
+    present_days = int(max(0, expected_days - missing_cnt))
+    out["plan_days_expected"] = expected_days
+    out["plan_days_present"] = present_days
+    out["plan_missing_days_count"] = missing_cnt
+    out["plan_coverage_ratio"] = (
+        float(present_days) / float(expected_days) if expected_days > 0 else 0.0
+    )
     out["universe"] = universe
     out["universe_size"] = int(len(universe))
     if not universe:
@@ -1328,6 +1339,12 @@ def generate_trading_plan_offline_evaluation_report(
                 "window_start": window_start,
                 "window_end": window_end2,
                 "missing_days": [],
+                # Facts-only plan coverage: missing_days means missing *plan files*
+                # under plan_root, not missing market data.
+                "plan_days_expected": int(len(days2)),
+                "plan_days_present": 0,
+                "plan_missing_days_count": 0,
+                "plan_coverage_ratio": 0.0,
                 "universe": [],
                 "universe_size": 0,
                 "baselines": {},
@@ -1368,6 +1385,15 @@ def generate_trading_plan_offline_evaluation_report(
                 gov_engine = _signals_to_engine_format(gov_sig_list)
                 signals_by_date_governed[d] = gov_engine
                 uni_syms.extend([str(x.get("symbol") or "") for x in gov_engine])
+
+            expected_days = int(len(days2))
+            missing_cnt = int(len(per.get("missing_days") or []))
+            present_days = int(max(0, expected_days - missing_cnt))
+            per["plan_days_present"] = present_days
+            per["plan_missing_days_count"] = missing_cnt
+            per["plan_coverage_ratio"] = (
+                float(present_days) / float(expected_days) if expected_days > 0 else 0.0
+            )
 
             universe = _dedup_keep_order([s for s in uni_syms if s])
             per["universe_original"] = list(universe)

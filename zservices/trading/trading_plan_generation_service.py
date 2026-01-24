@@ -541,6 +541,8 @@ def _load_trader_weights_from_offline_eval(
         success_weight_sum = 0.0
         data_quality_sum = 0.0
         data_quality_weight_sum = 0.0
+        coverage_quality_sum = 0.0
+        coverage_quality_weight_sum = 0.0
 
         for h in available_horizons:
             if int(h) not in horizon_weights:
@@ -611,6 +613,17 @@ def _load_trader_weights_from_offline_eval(
             dq = float(max(0.0, min(1.0, 1.0 - drop_ratio)))
             data_quality_sum += dq * w_h
             data_quality_weight_sum += w_h
+
+            # Plan coverage penalty: report.missing_days represents missing *plan files*,
+            # which implies many days in the window are effectively "no-trade" (0 return)
+            # and should not be treated as fully evidenced performance.
+            try:
+                cov = float(per.get("plan_coverage_ratio"))
+            except Exception:
+                cov = 1.0
+            cov = float(max(0.0, min(1.0, cov)))
+            coverage_quality_sum += cov * w_h
+            coverage_quality_weight_sum += w_h
             per_horizon[str(int(h))] = {
                 "used_key": k,
                 "included_in_weighting": True,
@@ -619,6 +632,7 @@ def _load_trader_weights_from_offline_eval(
                 "candidate_success": bool(cand_ok),
                 "equal_weight_success": bool(eq_ok),
                 "universe_drop_ratio": float(drop_ratio),
+                "plan_coverage_ratio": float(cov),
             }
 
         if weight_sum <= 0.0:
@@ -644,10 +658,22 @@ def _load_trader_weights_from_offline_eval(
         else:
             data_quality = 1.0
 
-        final_raw = float(base_raw) * float(evidence_quality) * float(data_quality)
+        # Plan coverage penalty: reflect missing plan days within a horizon window.
+        if coverage_quality_weight_sum > 0.0:
+            plan_coverage = float(coverage_quality_sum) / float(coverage_quality_weight_sum)
+        else:
+            plan_coverage = 1.0
+
+        final_raw = (
+            float(base_raw)
+            * float(evidence_quality)
+            * float(data_quality)
+            * float(plan_coverage)
+        )
         raw_scores[tr] = float(max(0.01, final_raw))
         raw_meta[tr]["evidence_quality"] = float(evidence_quality)
         raw_meta[tr]["data_quality"] = float(data_quality)
+        raw_meta[tr]["plan_coverage"] = float(plan_coverage)
         raw_meta[tr]["market_env_multiplier"] = 1.0
 
     missing = [
