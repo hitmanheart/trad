@@ -29,6 +29,13 @@
 
 - 交易日历（唯一 SSOT）
   - `trad_data/unified/trading_calendar.csv`
+- Stock selection snapshots (daily SSOT; consumed by plan generation/offline replay)
+  - `runtime_data/stock_selection_history/{YYYY-MM-DD}_stock_selection_by_trader.json`
+  - Schema v2 (canonical; required)
+    - `stock_selection_by_trader.<trader>.selected_symbols: list[str]`
+    - `stock_selection_by_trader.<trader>.scores: list[float]` (index-aligned to `selected_symbols`)
+  - If you see `snapshot_scores_schema_legacy_unmigrated`, migrate local history (backs up originals under `temp/stock_selection_history_legacy_backup/<timestamp>/`)
+    - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/migrate_stock_selection_snapshots_to_v2.py"`
 - 交易计划落盘（次日计划）
   - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
 - 离线评估/对照/晋升证据
