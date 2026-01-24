@@ -20,17 +20,21 @@ class NewsPolicyTrainingPage(ZBasePage):
             "sentiment_model": {
                 "name": "情感分析模型",
                 "type": "NLP",
-                "status": "active",
+                # 约束：未接入真实训练后端前，禁止用“演示/模拟指标”冒充真能力。
+                "status": "unavailable",
+                "reason": "未接入真实训练后端（已移除演示/模拟训练数据）",
             },
             "policy_model": {
                 "name": "政策影响模型",
                 "type": "ML",
-                "status": "active",
+                "status": "unavailable",
+                "reason": "未接入真实训练后端（已移除演示/模拟训练数据）",
             },
             "news_classifier": {
                 "name": "新闻分类模型",
                 "type": "NLP",
-                "status": "inactive",
+                "status": "unavailable",
+                "reason": "未接入真实训练后端（已移除演示/模拟训练数据）",
             },
         }
 
@@ -53,6 +57,9 @@ class NewsPolicyTrainingPage(ZBasePage):
 
     def render_content(self) -> None:
         """渲染新闻政策训练主界面"""
+        st.info(
+            "该页面当前仅用于配置查看；真实训练后端尚未接入（为避免误导，已移除演示/模拟训练能力）。"
+        )
         st.markdown("---")
 
         # 创建标签页
@@ -104,7 +111,11 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         with col2:
             model_info = self.training_models[model_id]
-            st.info(f"模型类型: {model_info['type']} | 状态: {model_info['status']}")
+            status = model_info.get("status", "unknown")
+            reason = model_info.get("reason")
+            st.info(f"模型类型: {model_info['type']} | 状态: {status}")
+            if status != "available" and reason:
+                st.warning(f"训练不可用: {reason}")
 
         # 训练参数配置数据
         st.subheader("⚙️ 训练参数")
@@ -273,22 +284,34 @@ class NewsPolicyTrainingPage(ZBasePage):
             st.info("当前无训练任务")
             return
 
+        # 约束：真实训练未接入前，loss/accuracy 等指标必须为 N/A（fail-fast，不造假）。
+        status = self.current_training_task.get("status", "unknown")
+        error = self.current_training_task.get("error")
+        st.info(f"状态: {status}")
+        if error:
+            st.error(str(error))
+
         # 训练进度指标配置
-        current_epoch = self.current_training_task.get("current_epoch", 0)
-        total_epochs = self.current_training_task.get("total_epochs", 1)
+        current_epoch = int(self.current_training_task.get("current_epoch", 0))
+        total_epochs = int(self.current_training_task.get("total_epochs", 0) or 0)
         training_progress = f"{current_epoch}/{total_epochs}"
+
+        loss_val = self.current_training_task.get("loss")
+        acc_val = self.current_training_task.get("accuracy")
+        loss_str = "N/A" if loss_val is None else f"{float(loss_val):.4f}"
+        acc_str = "N/A" if acc_val is None else f"{float(acc_val):.2%}"
 
         training_metrics_data = [
             {"label": "训练进度", "value": training_progress, "help": "当前训练轮次/总轮次"},
             {
                 "label": "损失值",
-                "value": f"{self.current_training_task.get('loss', 0.0):.4f}",
-                "help": "当前训练损失值",
+                "value": loss_str,
+                "help": "当前训练损失值（真实训练未接入则为 N/A）",
             },
             {
                 "label": "准确率",
-                "value": f"{self.current_training_task.get('accuracy', 0.0):.2%}",
-                "help": "当前模型准确率",
+                "value": acc_str,
+                "help": "当前模型准确率（真实训练未接入则为 N/A）",
             },
             {
                 "label": "已用时间",
@@ -305,9 +328,8 @@ class NewsPolicyTrainingPage(ZBasePage):
 
                 # 为训练进度添加进度条
                 if metric["label"] == "训练进度":
-                    current_epoch = self.current_training_task.get("current_epoch", 0)
-                    total_epochs = self.current_training_task.get("total_epochs", 1)
-                    progress = current_epoch / total_epochs
+                    denom = total_epochs if total_epochs > 0 else 1
+                    progress = current_epoch / denom
                     st.progress(progress)
 
         # 训练日志
@@ -318,6 +340,7 @@ class NewsPolicyTrainingPage(ZBasePage):
                 st.text(log)
         else:
             st.info("暂无训练日志")
+
     def _render_training_history(self) -> None:
         """渲染训练历史标签页
 
@@ -662,19 +685,24 @@ class NewsPolicyTrainingPage(ZBasePage):
 
     def _start_training(self, model_id: str, params: dict) -> None:
         """开始训练任务"""
-        # 这里应该调用真实的训练逻辑
+        model_info = self.training_models.get(model_id, {"name": model_id})
+
+        # fail-fast：未接入真实训练后端时，显式标记为失败，不产生“看起来像真的”loss/accuracy。
+        err = "新闻/政策训练后端尚未接入：当前不支持真实训练（已移除演示/模拟训练能力）。"
+        logger.error(err)
         self.current_training_task = {
             "model_id": model_id,
             "params": params,
-            "status": "运行中",
+            "status": "失败",
+            "error": err,
             "current_epoch": 0,
-            "total_epochs": params["epochs"],
-            "loss": 0.0,
-            "accuracy": 0.0,
-            "logs": [f"开始训练 {self.training_models[model_id]['name']}"],
+            "total_epochs": params.get("epochs", 0),
+            "loss": None,
+            "accuracy": None,
+            "logs": [f"训练启动失败: {model_info.get('name')} - {err}"],
         }
 
-        st.success(f"🚀 {self.training_models[model_id]['name']} 训练任务已启动")
+        st.error(f"❌ {model_info.get('name')}：{err}")
 
 
 def render_news_policy_training() -> None:
