@@ -63,13 +63,27 @@ class NewsAuditTrail:
             self._write_to_db(event)
 
     def _write_to_db(self, event: dict[str, Any]):
-        """将事件写入数据库（模拟）。
+        """将事件写入数据库（真实写入；不可用则 fail-fast）。
         Args:
             event (Dict[str, Any]): 要写入的事件。
         """
         try:
-            # 模拟数据库写入操作
-            # self.db_connection.get_collection('audit_trails').insert_one(event)
+            conn = self.db_connection
+            if conn is None:
+                raise RuntimeError("db_connection is None")
+
+            # Support either a MongoDB-like client (get_collection) or a
+            # collection object (insert_one).
+            collection = conn
+            if hasattr(conn, "get_collection"):
+                collection = conn.get_collection("audit_trails")
+
+            if not hasattr(collection, "insert_one"):
+                raise NotImplementedError(
+                    "db_connection does not provide insert_one/get_collection"
+                )
+
+            collection.insert_one(event)
             logger.debug(f"事件已成功写入数据库: trace_id={event['trace_id']}")
         except Exception as e:
             logger.error(f"数据库写入失败: {e}", exc_info=True)

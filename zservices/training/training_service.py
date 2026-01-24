@@ -497,25 +497,38 @@ class TrainingService(ServiceGovernanceBase):
                         error_code="MODEL_NOT_FOUND",
                     )
 
-                # 这里需要实际的模型实例，暂时使用占位符
-                # model_instance = model_info["model_instance"]
+                # Use the real model instance. Do NOT fabricate metrics.
+                model_instance = self._model_selector.get_model_instance(model_id)
+                if model_instance is None:
+                    return TrainingResponse(
+                        request_id=model_id,
+                        success=False,
+                        message="模型实例未注入，无法评估（已禁止返回模拟指标）",
+                        error_code="NO_MODEL_INSTANCE",
+                    )
 
-                # 执行评估（暂时返回模拟结果）
-                evaluation_result = {
-                    "model_id": model_id,
-                    "metrics": {
-                        "accuracy": 0.85,
-                        "precision": 0.82,
-                        "recall": 0.88,
+                # Execute real evaluation via TrainingEvaluator.
+                metrics = None
+                if isinstance(evaluation_config, dict):
+                    metrics = evaluation_config.get("metrics")
+
+                evaluation = self._training_evaluator.evaluate_model(
+                    model=model_instance,
+                    test_data=test_data,
+                    test_labels=test_labels,
+                    model_id=model_id,
+                    metrics=metrics,
+                    metadata={
+                        "evaluation_config": evaluation_config or {},
+                        "source": "training_service.evaluate_model",
                     },
-                    "timestamp": datetime.now().isoformat(),
-                }
+                )
 
                 return TrainingResponse(
                     request_id=model_id,
                     success=True,
                     message="模型评估完成",
-                    data={"evaluation_result": evaluation_result},
+                    data={"evaluation_result": evaluation.to_dict()},
                 )
             return TrainingResponse(
                 request_id=model_id,

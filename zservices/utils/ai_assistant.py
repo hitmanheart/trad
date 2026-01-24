@@ -38,9 +38,9 @@ class GPTAssistant:
         else:
             self.mock_mode = True
             if not OPENAI_AVAILABLE:
-                logger.warning("OpenAI模块不可用，将使用模拟模式")
+                logger.warning("OpenAI模块不可用，GPT助手将 fail-fast（不提供模拟响应）")
             elif not self.api_key:
-                logger.warning("未找到OpenAI API密钥，将使用模拟模式")
+                logger.warning("未找到OpenAI API密钥，GPT助手将 fail-fast（不提供模拟响应）")
 
         logger.info(f"GPT助手初始化成功，使用模型: {self.model}")
 
@@ -53,11 +53,8 @@ class GPTAssistant:
     def _call_api(self, messages: list[dict[str, str]], max_tokens: int = 1000) -> str | None:
         """内部方法, 用于调用OpenAI API并处理重试逻辑"""
         if self.mock_mode or not OPENAI_AVAILABLE:
-            logger.warning("GPT助手处于模拟模式, 返回示例响应")
-            return (
-                "# 模拟GPT-5响应\n这是一个模拟的响应结果. "
-                "在实际使用中, 这里将显示真实的GPT-5生成内容. "
-            )
+            logger.error("GPT助手不可用：未配置 OpenAI（已禁止返回模拟响应）")
+            return None
 
         retries = 0
         while retries < self.max_retries:

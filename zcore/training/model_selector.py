@@ -605,6 +605,19 @@ class ModelSelector(UnifiedBaseManager):
             return self._model_pool[model_id].to_dict()
         return None
 
+    def get_model_instance(self, model_id: str) -> Any | None:
+        """Return the underlying model instance for evaluation/training.
+
+        Note:
+        - `get_model_info()` returns a JSON-serializable dict and intentionally
+          excludes the raw model object.
+        - This helper keeps the evidence chain honest: callers can evaluate a
+          real model instance instead of fabricating metrics.
+        """
+        if model_id in self._model_pool:
+            return self._model_pool[model_id].model_instance
+        return None
+
     def get_active_models(self) -> list[dict[str, Any]]:
         """获取活跃模型列表
 

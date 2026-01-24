@@ -89,9 +89,13 @@ class NewsSentimentAnalyzer:
     """新闻情感分析器"""
 
     def __init__(self, device: str = "cpu"):
-        self.device = device
-        self.model = MockBertModel()
-        self.tokenizer = MockTokenizer()
+        # Fail-fast: this module previously returned mock/simulated predictions.
+        # For production integrity, callers must integrate a real model backend
+        # and SSOT data source before enabling this capability.
+        raise RuntimeError(
+            "news.ml.sentiment_model is experimental; real sentiment model is not integrated "
+            "(mock predictions removed)."
+        )
 
     def predict_sentiment(self, texts: list[str]) -> list[dict[str, Any]]:
         """情感预测"""
@@ -175,9 +179,12 @@ class PolicyImpactPredictor:
     """政策影响预测器"""
 
     def __init__(self):
-        self.model_path = "models/policy_impact_model"
-        self.feature_engineer = PolicyFeatureEngineer()
-        logger.info("政策影响预测器初始化完成")
+        # Fail-fast: this file contained a mock LSTM predictor and fallback
+        # confidences. Real capability must be backed by replayable inputs.
+        raise RuntimeError(
+            "news.ml.sentiment_model PolicyImpactPredictor is experimental; real model is not integrated "
+            "(mock predictions removed)."
+        )
 
     def predict_impact(self, policy_sequence: list[dict[str, Any]]) -> dict[str, Any]:
         """影响预测"""

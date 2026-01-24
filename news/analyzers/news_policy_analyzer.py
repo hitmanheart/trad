@@ -418,31 +418,16 @@ class NewsPolicyAnalyzer:
         self._save_news_to_cache()
 
     def update_policy_cache(self):
-        """更新政策缓存（模拟）。"""
-        logger.info("Updating policy cache with simulated data.")
-        # 模拟政策数据
-        simulated_policies = [
-            {
-                "date": date.today() - timedelta(days=1),
-                "title": "央行宣布降息",
-                "content": "为刺激经济，中国人民银行决定将基准利率下调25个基点。",
-                "source": "中国人民银行",
-            },
-            {
-                "date": date.today() - timedelta(days=3),
-                "title": "工信部发布新能源汽车新规",
-                "content": "新规定旨在规范市场，推动技术创新。",
-                "source": "工信部",
-            },
-        ]
-        for policy in simulated_policies:
-            self.evaluate_policy_impact(
-                policy["date"],
-                policy["title"],
-                policy["content"],
-                policy["source"],
-            )
-        self._save_policies_to_cache()
+        """更新政策缓存（fail-fast）。
+
+        NOTE: Historical versions used simulated policy data here, which can
+        silently pollute any downstream evaluation. The simulation is removed.
+        """
+        logger.error(
+            "Policy cache update is not implemented (simulated data removed). "
+            "Please inject a real policy loader/data source before enabling this."
+        )
+        return
 
 
 if __name__ == "__main__":

@@ -82,6 +82,18 @@ if command -v python >/dev/null 2>&1; then
 else
     echo "   ⚠️  未检测到 python，跳过"
 fi
+
+# 7. Check hardcoded metrics do not appear in production/evidence buckets
+echo "7. 检查假能力（生产/证据链路禁止硬编码指标）..."
+if command -v python >/dev/null 2>&1; then
+    if python tools/checks/fake_metrics_gate.py >/dev/null 2>&1; then
+        echo "   ✅ 假能力检查通过"
+    else
+        echo "   ❌ 发现硬编码指标（请运行：python tools/checks/fake_metrics_gate.py 查看明细）"
+    fi
+else
+    echo "   ⚠️  未检测到 python，跳过"
+fi
 echo ""
 echo "=========================================="
 echo "验证完成！"
