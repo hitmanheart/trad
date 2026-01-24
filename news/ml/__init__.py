@@ -1,12 +1,8 @@
-"""新闻情绪机器学习模型集合包
+"""新闻/政策 ML 模块（当前未接入生产级真实能力）
 
-包含以下核心模型：
-1. sentiment_model: BERT情感分析模型
-2. policy_impact_predictor: LSTM政策影响预测
-3. anomaly_detector: 实时异常检测系统
-
-使用示例：
-from news.ml import NewsMLManager
+约束：
+- 本目录不应暴露任何“演示/模拟预测”能力。
+- 如未来需要接入 ML，应以可回放输入（SSOT）+ 可验证评估口径为前置条件，再逐步引入真实模型。
 """
 
 __all__: list[str] = []
