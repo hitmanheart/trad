@@ -124,9 +124,10 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
                 # Return error page
                 @error_handler()
-                def error_page():
+                def error_page(_exc: Exception = e):
                     st.error(f"Failed to load page: {page_key}")
-                    # st.exception(e)  # 注释掉未定义的变量e
+                    # Expose error details to speed up diagnosis; no fake UI.
+                    st.caption(f"原因：{type(_exc).__name__}: {_exc}")
 
                 return error_page
 
@@ -152,9 +153,11 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             )
 
             @error_handler()
-            def _placeholder() -> None:
+            def _placeholder(_exc: Exception = e) -> None:
                 st.title(f"{icon} {title}")
-                st.info("Page under construction, will be online soon!")
+                # Hard constraint: no demo/placeholder fake capability.
+                st.error("页面不可用：该功能未接入真实后端或依赖缺失（fail-fast）。")
+                st.caption(f"原因：{type(_exc).__name__}: {_exc}")
 
             self.register_page(key, _placeholder)
 

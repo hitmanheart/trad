@@ -501,7 +501,10 @@ class PerformanceAnalyzer:
                 recommendations.append(f"优先优化{metric_name}以提升整体性能")
 
         execution_time = time.time() - start_time
-        confidence = 0.8 if bottlenecks else 0.5
+        # Heuristic confidence (monitoring-only): derived from data volume and issue signals.
+        # Hard constraint: do not present fabricated certainty; keep it evidence-shaped.
+        data_points = len(self._metrics_history)
+        confidence = self._calculate_confidence(issues, data_points=data_points)
 
         return AnalysisResult(
             analysis_type=AnalysisType.BOTTLENECK_ANALYSIS,
@@ -509,7 +512,11 @@ class PerformanceAnalyzer:
             recommendations=recommendations,
             confidence=confidence,
             execution_time=execution_time,
-            metadata={"bottlenecks": bottlenecks},
+            metadata={
+                "bottlenecks": bottlenecks,
+                "confidence_kind": "heuristic",
+                "confidence_inputs": {"data_points": data_points, "issue_count": len(issues)},
+            },
         )
 
     def get_analysis_summary(self) -> dict[str, Any]:
@@ -707,7 +714,8 @@ class PerformanceAnalyzer:
             return 0.3
         if data_points < 20:
             return 0.6
-        base_confidence = 0.8
+        # Base confidence grows with evidence (data points), capped to avoid false certainty.
+        base_confidence = min(0.9, 0.2 + min(float(data_points) / 50.0, 1.0) * 0.6)
 
         # 根据问题数量调整置信度
         if len(issues) == 0:

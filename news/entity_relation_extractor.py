@@ -236,7 +236,9 @@ class EntityRelationExtractor:
                                         subject=subject_entity,
                                         predicate=relation_type,
                                         object=object_entity,
-                                        confidence=0.8,  # 基础置信度
+                                        # Hard constraint: do not fabricate certainty.
+                                        # Pattern matching is not calibrated; keep confidence as "unknown".
+                                        confidence=0.0,
                                     )
                                 )
                 except re.error as e:

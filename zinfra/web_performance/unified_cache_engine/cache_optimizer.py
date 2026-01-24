@@ -296,13 +296,15 @@ class CacheOptimizer:
                 improvement = 0.05
                 reason = f"命中率高({stats.hit_rate:.2%})，减少TTL以节省内存"
 
+            # Confidence is a heuristic signal (monitoring-only), not a model probability.
+            confidence = min(0.9, 0.4 + float(stats.hit_rate) * 0.5)
             return OptimizationResult(
                 cache_name=config.name,
                 optimization_type=OptimizationType.TTL_OPTIMIZATION,
                 old_config={"ttl_seconds": old_ttl},
                 new_config={"ttl_seconds": int(new_ttl)},
                 expected_improvement=improvement,
-                confidence=0.7,
+                confidence=confidence,
                 reason=reason,
             )
 
@@ -337,13 +339,15 @@ class CacheOptimizer:
                 new_size = int(old_size * 1.2)
                 improvement = 0.08
 
+            # Confidence grows with eviction pressure (heuristic), capped.
+            confidence = min(0.9, 0.5 + min(float(eviction_rate) / 0.3, 1.0) * 0.4)
             return OptimizationResult(
                 cache_name=config.name,
                 optimization_type=OptimizationType.SIZE_OPTIMIZATION,
                 old_config={"max_size": old_size},
                 new_config={"max_size": new_size},
                 expected_improvement=improvement,
-                confidence=0.8,
+                confidence=confidence,
                 reason=f"驱逐率高({eviction_rate:.2%})，增加缓存大小",
             )
 
@@ -378,13 +382,21 @@ class CacheOptimizer:
                 improvement = 0.08
                 reason = "切换到自适应策略以优化性能"
 
+            # Confidence is heuristic (monitoring-only), not a calibrated probability.
+            # More requests + stronger signal => higher confidence, capped to avoid false certainty.
+            evidence = min(float(stats.total_requests) / 1000.0, 1.0)  # 0..1
+            low_hit = float(self._thresholds["low_hit_rate"])
+            hit_gap = max(0.0, low_hit - float(stats.hit_rate))
+            signal = min(hit_gap / max(low_hit, 1e-9), 1.0)  # 0..1
+            confidence = min(0.85, 0.35 + 0.35 * evidence + 0.15 * signal)
+
             return OptimizationResult(
                 cache_name=config.name,
                 optimization_type=OptimizationType.STRATEGY_OPTIMIZATION,
                 old_config={"strategy": old_strategy.value},
                 new_config={"strategy": new_strategy.value},
                 expected_improvement=improvement,
-                confidence=0.6,
+                confidence=confidence,
                 reason=reason,
             )
 
@@ -404,14 +416,17 @@ class CacheOptimizer:
             return memory_mb > 50 and not config.compression
 
         def compression_optimizer(stats: CacheStats, config: CacheConfig) -> OptimizationResult:
+            memory_mb = stats.memory_usage / 1024 / 1024
+            # Confidence grows with memory pressure (heuristic), capped.
+            confidence = min(0.9, 0.5 + min(float(memory_mb) / 200.0, 1.0) * 0.4)
             return OptimizationResult(
                 cache_name=config.name,
                 optimization_type=OptimizationType.COMPRESSION_OPTIMIZATION,
                 old_config={"compression": config.compression},
                 new_config={"compression": True},
                 expected_improvement=0.3,  # 压缩可以节省大量内存
-                confidence=0.9,
-                reason=f"内存使用过高({stats.memory_usage / 1024 / 1024:.1f}MB)，启用压缩",
+                confidence=confidence,
+                reason=f"内存使用过高({memory_mb:.1f}MB)，启用压缩",
             )
 
         self._optimization_rules.append(
