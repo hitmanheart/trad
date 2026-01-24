@@ -127,10 +127,6 @@ def start_strategy_generation(args):
 
 def main():
     """Main entry function"""
-    # Set global random seed - lazy import to reduce startup time
-    from zcore.utils.random_utils import set_global_seed
-
-    set_global_seed()
     parser = argparse.ArgumentParser(
         description="AI Intelligent Trading System",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -200,6 +196,50 @@ def main():
     # Default to Web interface
     if not any([args.web, args.cli, args.generate_strategy]):
         args.web = True
+
+    # Seed policy (B-line):
+    # - Training/experimental paths may use randomness, but it must be
+    #   reproducible (seeded) and isolated from the trading evidence chain.
+    # - Production/backtest paths should avoid randomness entirely; we still set
+    #   a deterministic seed to prevent time-based non-reproducibility from
+    #   leaking in via dependencies.
+    from zcore.utils.random_utils import set_global_seed
+
+    seed_source = "unknown"
+    seed_value: int | None = None
+    env_seed = os.getenv("TRAD_GLOBAL_SEED")
+    if env_seed:
+        try:
+            seed_value = int(env_seed)
+            seed_source = "env:TRAD_GLOBAL_SEED"
+        except Exception:
+            logger.warning("Invalid TRAD_GLOBAL_SEED=%r; falling back to config", env_seed)
+            seed_value = None
+
+    if seed_value is None:
+        try:
+            from config.unified_config_v2 import get_system_config, get_training_config
+
+            if args.cli and str(args.mode) == "training":
+                tcfg = get_training_config()
+                seed_raw = (tcfg.environment or {}).get("seed")
+                if seed_raw is None:
+                    seed_value = int(get_system_config().random_seed)
+                    seed_source = "config.system.random_seed"
+                else:
+                    seed_value = int(seed_raw)
+                    seed_source = "config.training.environment.seed"
+            else:
+                seed_value = int(get_system_config().random_seed)
+                seed_source = "config.system.random_seed"
+        except Exception as e:
+            # Fail-safe: avoid time-based seeds for reproducibility.
+            seed_value = 42
+            seed_source = f"fallback:42 ({e!s})"
+            logger.warning("Failed to load seed from unified config; using fallback seed=42: %s", e)
+
+    used_seed = set_global_seed(seed_value)
+    logger.info("Global seed set: %s (source=%s)", used_seed, seed_source)
 
     # Start based on mode
     if args.web:
