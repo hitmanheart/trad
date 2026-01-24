@@ -18,6 +18,9 @@
 
 import logging
 from datetime import datetime
+import json
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -62,6 +65,8 @@ class OpponentAnalyzer:
             fund_analyzer: FundBehaviorAnalyzer实例（如果不提供则自动创建）
         """
         self.fund_analyzer = fund_analyzer or FundBehaviorAnalyzer()
+        # Facts-only: last position lookup snapshot info for this instance call.
+        self._last_position_lookup: dict[str, Any] | None = None
         logger.info("OpponentAnalyzer初始化完成")
 
     # ========== 核心分析方法 ==========
@@ -85,6 +90,10 @@ class OpponentAnalyzer:
             OpponentAnalysisOutput: 标准化的分析结果
         """
         try:
+            # Reset per-call position lookup facts (thread-unsafe but adequate for current usage).
+            # This is surfaced via output.data_sources to avoid "silent 0 position" ambiguity.
+            self._last_position_lookup: dict[str, Any] | None = None
+
             if analysis_date is None:
                 analysis_date = datetime.now().strftime("%Y-%m-%d")
 
@@ -145,6 +154,7 @@ class OpponentAnalyzer:
                 "data_sources": {
                     "fund_behavior": fund_result.get("created_at"),
                     "price_data": len(price_data) if price_data is not None else 0,
+                    "position_snapshot": self._last_position_lookup if check_position else None,
                 },
                 "error": None,
                 "created_at": datetime.now().isoformat(),
@@ -869,9 +879,97 @@ class OpponentAnalyzer:
         return str(tech_pattern) if tech_pattern else "无技术形态数据"
 
     def _get_current_position(self, symbol: str) -> float:
-        """查询当前持仓（TODO: 实现）"""
-        # TODO: 从PositionManager查询持仓
-        return 0.0  # 暂时返回0
+        """查询当前持仓（SSOT: runtime_data/accounting/account_snapshot_last.json）。
+
+        约束：
+        - 仅用于“是否持仓”的事实判断（用于风险预警），不改变交易计划主链路；
+        - 若 SSOT 不可用/为 no_data/error，则记录 position_snapshot=no_data，并返回 0.0（不触发风险预警）。
+        """
+
+        snapshot_path = (
+            Path(__file__).resolve().parents[1]
+            / "runtime_data"
+            / "accounting"
+            / "account_snapshot_last.json"
+        )
+
+        def _record(status: str, **extra: Any) -> None:
+            self._last_position_lookup = {
+                "status": status,
+                "source": str(snapshot_path),
+                **extra,
+            }
+
+        if not snapshot_path.exists():
+            _record("no_data", reason="snapshot_missing")
+            return 0.0
+
+        try:
+            raw = snapshot_path.read_text(encoding="utf-8")
+            snap = json.loads(raw)
+        except Exception as e:
+            _record("error", reason="snapshot_unreadable", error=str(e))
+            return 0.0
+
+        if not isinstance(snap, dict):
+            _record("error", reason="snapshot_invalid_shape")
+            return 0.0
+
+        snap_status = str(snap.get("status") or "").lower()
+        if snap_status != "ok":
+            _record(
+                "no_data",
+                reason=f"snapshot_status={snap_status or 'unknown'}",
+                as_of_date=str(snap.get("as_of_date") or ""),
+                reasons=list(snap.get("reasons") or []) if isinstance(snap.get("reasons"), list) else [],
+            )
+            return 0.0
+
+        positions = snap.get("positions") or {}
+        if not isinstance(positions, dict):
+            _record("error", reason="positions_invalid_shape", as_of_date=str(snap.get("as_of_date") or ""))
+            return 0.0
+
+        # Symbol matching: accept both "000001.SZ" and "000001" variants.
+        candidates = []
+        s = str(symbol).strip()
+        if s:
+            candidates.append(s)
+        if "." in s:
+            candidates.append(s.split(".", 1)[0])
+        else:
+            if len(s) == 6 and s.isdigit():
+                candidates.extend([f"{s}.SZ", f"{s}.SH"])
+
+        matched_key: str | None = None
+        entry: Any = None
+        for k in candidates:
+            if k in positions:
+                matched_key = k
+                entry = positions.get(k)
+                break
+
+        shares = 0.0
+        if matched_key is not None:
+            if isinstance(entry, dict):
+                try:
+                    shares = float(entry.get("shares") or 0.0)
+                except Exception:
+                    shares = 0.0
+            else:
+                try:
+                    shares = float(entry or 0.0)
+                except Exception:
+                    shares = 0.0
+
+        _record(
+            "ok",
+            as_of_date=str(snap.get("as_of_date") or ""),
+            timezone=str(snap.get("timezone") or ""),
+            matched_symbol=matched_key,
+            shares=float(shares),
+        )
+        return float(shares)
 
     def _store_to_mongodb(self, output: dict) -> bool:
         """存储分析结果到MongoDB"""
