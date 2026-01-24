@@ -277,26 +277,11 @@ class TestRoleEngineContracts:
         ]
 
         for engine in engines:
-            # 直接调用evaluate方法，不模拟不存在的_evaluate_base_model
-            result = engine.evaluate(mock_data)
+            # 评估属于证据链路：禁止返回“看起来像真的”模拟指标。
+            # 未接入可回放输入 + 已验证评分管线前，必须 fail-fast。
+            with pytest.raises(NotImplementedError):
+                engine.evaluate(mock_data)
 
-            # 验证返回类型
-            assert isinstance(result, dict), f"{engine.__class__.__name__} evaluate 应返回dict"
-
-            # 验证包含基础评估指标
-            assert "accuracy" in result, f"{engine.__class__.__name__} 结果缺少accuracy"
-
-            # 验证准确率在合理范围内
-            accuracy = result["accuracy"]
-            assert 0.0 <= accuracy <= 1.0, f"{engine.__class__.__name__} accuracy应在[0,1]范围内"
-
-            # 验证其他基础指标存在
-            expected_metrics = ["precision", "recall", "f1_score"]
-            for metric in expected_metrics:
-                if metric in result:
-                    assert isinstance(result[metric], (int, float)), (
-                        f"{engine.__class__.__name__} {metric}应为数值类型"
-                    )
 
     def test_predict_contract(self, training_config, mock_data):
         """验证predict方法契约"""
@@ -307,19 +292,10 @@ class TestRoleEngineContracts:
         ]
 
         for engine in engines:
-            # 使用实际的predict方法签名：只传入input_data
-            predictions = engine.predict(mock_data)
-
-            # 验证返回类型：根据实际实现，predict返回字典
-            assert isinstance(predictions, dict), f"{engine.__class__.__name__} predict 应返回dict"
-
-            # 验证必要的字段存在            assert "signal" in predictions, f"{engine.__class__.__name__} predict 应包含signal字段"
-            assert "target_position" in predictions, (
-                f"{engine.__class__.__name__} predict 应包含target_position字段"
-            )
-            assert "confidence" in predictions, (
-                f"{engine.__class__.__name__} predict 应包含confidence字段"
-            )
+            # 推理属于证据链路：禁止返回“看起来像真的”模拟预测。
+            # 未接入训练产物（模型/权重）落盘与加载前，必须 fail-fast。
+            with pytest.raises(NotImplementedError):
+                engine.predict(mock_data)
 
 
 class TestRoleSpecificConfigContract:

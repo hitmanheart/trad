@@ -462,7 +462,9 @@ class BaseEnvTrader(IExpertModel):
     def evaluate_training_result(self, model, validation_data) -> EvaluationMetrics:
         """评估训练结果 - 统一评估
 
-        提供默认的评估实现，子类可以重写以提供更专业的评估逻辑。
+        默认实现不允许返回任何“占位/模拟”指标。
+        若未接入可回放输入 + 已验证的评估/成本口径，则返回 status=no_data 的空指标，
+        由上游决定是否降级/跳过/提示。
 
         Args:
             model: 训练后的模型
@@ -472,59 +474,19 @@ class BaseEnvTrader(IExpertModel):
             EvaluationMetrics: 标准化的评估指标
 
         """
+        _ = model
         logger.info(f"开始评估训练结果: {self.trader_id}")
 
-        try:
-            # 默认评估实现 - 基础指标
-            metrics = EvaluationMetrics()
-
-            # 如果模型存在且有预测能力，进行基础评估
-            if model is not None and hasattr(model, "predict"):
-                try:
-                    # 基础准确性评估（模拟）
-                    metrics.accuracy = 0.75  # 默认基础准确率
-                    metrics.loss = 0.25  # 默认损失
-
-                    # 财务指标（模拟）
-                    metrics.sharpe_ratio = 1.2
-                    metrics.max_drawdown = -0.15
-                    metrics.total_return = 0.08
-                    metrics.win_rate = 0.55
-
-                    # 模型指标（模拟）
-                    metrics.precision = 0.72
-                    metrics.recall = 0.68
-                    metrics.f1_score = 0.70
-
-                    # 元数据
-                    sample_len = len(validation_data) if hasattr(validation_data, "__len__") else 0
-                    metrics.sample_count = sample_len
-                    metrics.metadata = {
-                        "model_type": type(model).__name__,
-                        "trader_id": self.trader_id,
-                        "evaluation_method": "default_basic",
-                    }
-
-                    logger.info(f"评估完成: {self.trader_id}, 准确率: {metrics.accuracy:.3f}")
-
-                except Exception as eval_e:
-                    logger.warning(f"模型评估过程中出现异常: {eval_e}, 使用默认指标")
-
-            else:
-                logger.warning(f"模型无法评估: {self.trader_id}, 使用默认指标")
-
-            return metrics
-
-        except Exception as e:
-            logger.error(f"评估训练结果异常: {self.trader_id} - {e!s}", exc_info=True)
-            # 返回默认的评估指标
-            return EvaluationMetrics(
-                metadata={
-                    "error": str(e),
-                    "trader_id": self.trader_id,
-                    "evaluation_method": "error_fallback",
-                },
-            )
+        metrics = EvaluationMetrics()
+        sample_len = len(validation_data) if hasattr(validation_data, "__len__") else 0
+        metrics.sample_count = int(sample_len) if sample_len is not None else 0
+        metrics.metadata = {
+            "status": "no_data",
+            "trader_id": self.trader_id,
+            "reason": "default_evaluation_not_wired",
+        }
+        logger.warning("训练评估未接入真实评估管线: %s (status=no_data)", self.trader_id)
+        return metrics
 
     def select_best_model(self, models: list[Any]) -> tuple[Any, dict[str, Any]]:
         """模型选择 - 智能选择最优模型
@@ -561,24 +523,39 @@ class BaseEnvTrader(IExpertModel):
                     validation_data = self.prepare_data() if hasattr(self, "prepare_data") else None
                     evaluation = self.evaluate_training_result(model, validation_data)
 
-                    # 计算综合评分（可以根据业务需求调整权重）
-                    composite_score = (
-                        evaluation.accuracy * 0.3
-                        + evaluation.sharpe_ratio * 0.2
-                        + (1.0 + evaluation.max_drawdown) * 0.2  # max_drawdown转正向指标
-                        + evaluation.total_return * 0.15
-                        + evaluation.win_rate * 0.15
-                    )
+                    eval_status = str((evaluation.metadata or {}).get("status", "ok"))
+                    if eval_status != "ok":
+                        # Hard constraint: do not derive scores from non-evidence data.
+                        composite_score = 0.0
+                        fitness_score = 0.0
+                        fitness_status = "no_data"
+                        fitness_policy_version = "fitness_v1"
+                        fitness_missing_fields: list[str] = []
+                    else:
+                        # 计算综合评分（可以根据业务需求调整权重）
+                        composite_score = (
+                            evaluation.accuracy * 0.3
+                            + evaluation.sharpe_ratio * 0.2
+                            + (1.0 + evaluation.max_drawdown) * 0.2  # max_drawdown转正向指标
+                            + evaluation.total_return * 0.15
+                            + evaluation.win_rate * 0.15
+                        )
 
-                    # B-line diagnostics (monitoring-only): unified trading fitness score
-                    fitness = compute_trading_fitness(
-                        {
-                            "total_return": evaluation.total_return,
-                            "sharpe_ratio": evaluation.sharpe_ratio,
-                            "max_drawdown": evaluation.max_drawdown,
-                            "win_rate": evaluation.win_rate,
-                        }
-                    )
+                        # B-line diagnostics (monitoring-only): unified trading fitness score
+                        fitness = compute_trading_fitness(
+                            {
+                                "total_return": evaluation.total_return,
+                                "sharpe_ratio": evaluation.sharpe_ratio,
+                                "max_drawdown": evaluation.max_drawdown,
+                                "win_rate": evaluation.win_rate,
+                            }
+                        )
+                        fitness_score = float(fitness.score)
+                        fitness_status = str(fitness.status)
+                        fitness_policy_version = str(fitness.policy_version_id)
+                        fitness_missing_fields = list(
+                            (fitness.breakdown or {}).get("missing_fields", [])
+                        )
 
                     model_evaluations.append(
                         {
@@ -586,12 +563,10 @@ class BaseEnvTrader(IExpertModel):
                             "model": model,
                             "evaluation": evaluation,
                             "composite_score": composite_score,
-                            "fitness_score": float(fitness.score),
-                            "fitness_status": str(fitness.status),
-                            "fitness_policy_version": str(fitness.policy_version_id),
-                            "fitness_missing_fields": list(
-                                (fitness.breakdown or {}).get("missing_fields", [])
-                            ),
+                            "fitness_score": float(fitness_score),
+                            "fitness_status": str(fitness_status),
+                            "fitness_policy_version": str(fitness_policy_version),
+                            "fitness_missing_fields": list(fitness_missing_fields),
                         }
                     )
 

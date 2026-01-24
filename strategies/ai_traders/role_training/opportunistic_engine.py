@@ -231,61 +231,20 @@ class OpportunisticTrainingEngine(UnifiedTrainingEngine):
         return _impl_execute_sl_training(self, train_loader, val_loader, **kwargs)
 
     def evaluate(self, test_data, **kwargs) -> dict[str, float]:
-        """评估模型性能 - 机会主义最小实现"""
-        logger.info("开始机会主义模型评估（最小实现）")
-
-        try:
-            # 最小可运行实现：返回基础评估指标
-            evaluation_results = {
-                "accuracy": 0.83,  # 占位值，机会主义策略通常准确率较高
-                "precision": 0.81,
-                "recall": 0.85,
-                "f1_score": 0.83,
-                "volatility_prediction_accuracy": 0.79,  # 波动率预测准确率
-                "mean_reversion_accuracy": 0.77,  # 均值回归预测准确率
-                "arbitrage_success_rate": 0.72,  # 套利成功率
-                "sharpe_ratio": 1.8,  # 夏普比率（机会主义策略通常较高）
-                "max_drawdown": 0.08,  # 最大回撤（通常较小）
-                "trade_frequency": 25.5,  # 交易频率（每日）
-            }
-
-            logger.info(f"机会主义模型评估完成: {evaluation_results}")
-            return evaluation_results
-
-        except Exception as e:
-            logger.error(f"机会主义模型评估失败: {e}")
-            return {"accuracy": 0.0}
+        # Hard constraint: do not return simulated evaluation metrics.
+        _ = (test_data, kwargs)
+        raise NotImplementedError(
+            "OpportunisticTrainingEngine.evaluate is not implemented. "
+            "Real evaluation must be backed by replayable inputs and a validated scoring pipeline."
+        )
 
     def predict(self, input_data, **kwargs):
-        """使用训练好的模型进行预测 - 机会主义最小实现"""
-        logger.info("开始机会主义模型预测（最小实现）")
-
-        try:
-            # 最小可运行实现：返回基础预测结果
-            if hasattr(input_data, "__len__"):
-                batch_size = len(input_data) if hasattr(input_data, "__len__") else 1
-            else:
-                batch_size = 1
-
-            # 模拟机会主义预测结果
-            predictions = {
-                "opportunity_type": "mean_reversion",  # 机会类型：
-                # mean_reversion/arbitrage/volatility
-                "opportunity_strength": 0.8,  # 机会强度 [0, 1]
-                "confidence": 0.85,  # 预测置信度
-                "signal": "buy",  # 交易信号：buy/sell/hold
-                "target_position": 0.4,  # 目标仓位 [-1, 1]（机会主义通常仓位较小）
-                "holding_period": "short",  # 预期持仓时间
-                "volatility_forecast": 0.15,  # 波动率预测
-                "batch_size": batch_size,
-            }
-
-            logger.info(f"机会主义模型预测完成: {predictions}")
-            return predictions
-
-        except Exception as e:
-            logger.error(f"机会主义模型预测失败: {e}")
-            return {"error": str(e), "signal": "hold", "target_position": 0.0}
+        # Hard constraint: do not return simulated predictions.
+        _ = (input_data, kwargs)
+        raise NotImplementedError(
+            "OpportunisticTrainingEngine.predict is not implemented. "
+            "Real inference must be wired to a trained model artifact."
+        )
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """Concrete override to satisfy abstract contract; delegates to base implementation."""

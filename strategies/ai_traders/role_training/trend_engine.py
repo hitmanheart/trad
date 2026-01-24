@@ -186,83 +186,29 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
         return data
 
     def _execute_rl_training(self, **kwargs: Any) -> TrainingResult:
-        """执行强化学习训练 - 趋势型最小实现"""
-        logger.info("开始趋势型强化学习训练（最小实现）")
+        """执行强化学习训练 - 禁止占位/模拟实现。
 
-        try:
-            # 最小可运行实现：创建基础训练结果
-            metrics = {
-                "total_timesteps": kwargs.get("total_timesteps", 10000),
-                "mean_reward": 0.0,  # 占位值，实际应从训练中获得
-                "std_reward": 0.0,
-                "training_time": 0.0,
-                "trend_focus": True,  # 趋势型特有标识
-            }
+        训练引擎属于证据链路：未接入真实 RL 训练/模型产物落盘前，必须 fail-fast，
+        防止返回"看起来训练成功"的假指标/假历史。
+        """
+        _ = kwargs
+        raise NotImplementedError(
+            "TrendTrainingEngine RL training is not implemented. "
+            "Simulated/placeholder training is not allowed."
+        )
 
-            # 模拟训练历史
-            history: dict[str, list[float]] = {
-                "episode_rewards": [0.0] * 10,
-                "episode_lengths": [100.0] * 10,
-                "trend_accuracy": [0.5] * 10,  # 趋势预测准确率
-            }
-
-            logger.info("趋势型强化学习训练完成（最小实现）")
-            return TrainingResult(
-                success=True,
-                model=None,  # 实际实现中应返回训练好的模型
-                metrics=metrics,
-                history=history,
-                metadata={"engine_type": "trend", "training_mode": "rl"},
-            )
-
-        except Exception as e:
-            logger.error(f"趋势型强化学习训练失败: {e}")
-            return TrainingResult(
-                success=False,
-                metrics={"error": str(e)},
-                metadata={"engine_type": "trend", "training_mode": "rl"},
-            )
 
     def _execute_sl_training(self, train_loader, val_loader, **kwargs) -> TrainingResult:
-        """执行监督学习训练 - 趋势型最小实现"""
-        logger.info("开始趋势型监督学习训练（最小实现）")
+        """执行监督学习训练 - 禁止占位/模拟实现。
 
-        try:
-            # 最小可运行实现：创建基础训练结果
-            metrics: dict[str, float | int | bool] = {
-                "train_loss": 0.1,  # 占位值，实际应从训练中获得
-                "val_loss": 0.12,
-                "train_accuracy": 0.85,
-                "val_accuracy": 0.82,
-                "epochs_trained": self.config.epochs,
-                "trend_focus": True,  # 趋势型特有标识
-            }
+        未接入真实训练与模型产物落盘前，必须 fail-fast，避免假指标污染后续评估/晋升逻辑。
+        """
+        _ = (train_loader, val_loader, kwargs)
+        raise NotImplementedError(
+            "TrendTrainingEngine SL training is not implemented. "
+            "Simulated/placeholder training is not allowed."
+        )
 
-            # 模拟训练历史
-            history: dict[str, list[float]] = {
-                "train_loss": [0.5 - i * 0.01 for i in range(10)],  # 模拟损失下降
-                "val_loss": [0.52 - i * 0.01 for i in range(10)],
-                "train_accuracy": [0.6 + i * 0.025 for i in range(10)],  # 模拟准确率提升
-                "val_accuracy": [0.58 + i * 0.024 for i in range(10)],
-            }
-
-            logger.info("趋势型监督学习训练完成（最小实现）")
-            return TrainingResult(
-                success=True,
-                model=None,  # 实际实现中应返回训练好的模型
-                metrics=metrics,
-                history=history,
-                metadata={"engine_type": "trend", "training_mode": "sl"},
-            )
-
-        except Exception as e:
-            logger.error(f"趋势型监督学习训练失败: {e}")
-            return TrainingResult(
-                success=False,
-                metrics={"error": str(e)},
-                history={},
-                metadata={"engine_type": "trend", "training_mode": "sl"},
-            )
 
     def _extract_rl_params(self, config: TrainingConfig) -> dict[str, Any]:
         """从统一配置中提取强化学习参数
@@ -361,56 +307,22 @@ class TrendTrainingEngine(UnifiedTrainingEngine):
         }
 
     def evaluate(self, test_data, **kwargs) -> dict[str, float]:
-        """评估模型性能 - 趋势型最小实现"""
-        logger.info("开始趋势型模型评估（最小实现）")
+        # Hard constraint: do not return simulated evaluation metrics.
+        _ = (test_data, kwargs)
+        raise NotImplementedError(
+            "TrendTrainingEngine.evaluate is not implemented. "
+            "Real evaluation must be backed by replayable inputs and a validated scoring pipeline."
+        )
 
-        try:
-            # 最小可运行实现：返回基础评估指标
-            evaluation_results = {
-                "accuracy": 0.78,  # 占位值，实际应从测试数据计算
-                "precision": 0.76,
-                "recall": 0.80,
-                "f1_score": 0.78,
-                "trend_accuracy": 0.82,  # 趋势预测准确率
-                "directional_accuracy": 0.75,  # 方向预测准确率
-                "sharpe_ratio": 1.2,  # 夏普比率
-                "max_drawdown": 0.15,  # 最大回撤
-            }
-
-            logger.info(f"趋势型模型评估完成: {evaluation_results}")
-            return evaluation_results
-
-        except Exception as e:
-            logger.error(f"趋势型模型评估失败: {e}")
-            return {"accuracy": 0.0}
 
     def predict(self, input_data, **kwargs) -> dict[str, Any]:
-        """使用训练好的模型进行预测 - 趋势型最小实现"""
-        logger.info("开始趋势型模型预测（最小实现）")
+        # Hard constraint: do not return simulated predictions.
+        _ = (input_data, kwargs)
+        raise NotImplementedError(
+            "TrendTrainingEngine.predict is not implemented. "
+            "Real inference must be wired to a trained model artifact."
+        )
 
-        try:
-            # 最小可运行实现：返回基础预测结果
-            if hasattr(input_data, "__len__"):
-                batch_size = len(input_data) if hasattr(input_data, "__len__") else 1
-            else:
-                batch_size = 1
-
-            # 模拟趋势预测结果
-            predictions = {
-                "trend_direction": "up",  # 趋势方向：up/down/sideways
-                "trend_strength": 0.7,  # 趋势强度 [0, 1]
-                "confidence": 0.8,  # 预测置信度
-                "signal": "buy",  # 交易信号：buy/sell/hold
-                "target_position": 0.6,  # 目标仓位 [-1, 1]
-                "batch_size": batch_size,
-            }
-
-            logger.info(f"趋势型模型预测完成: {predictions}")
-            return predictions
-
-        except Exception as e:
-            logger.error(f"趋势型模型预测失败: {e}")
-            return {"error": str(e), "signal": "hold", "target_position": 0.0}
 
     def _create_rl_environment(self, data: pd.DataFrame, **kwargs):
         """Concrete override to satisfy abstract contract; delegates to base implementation."""

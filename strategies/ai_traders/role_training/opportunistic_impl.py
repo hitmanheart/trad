@@ -173,11 +173,12 @@ def _execute_rl_training(self, config: TrainingConfig, **kwargs) -> TrainingResu
 
             HAS_SB3_SUPPORT = True
         except ImportError:
-            logger.warning("stable_baselines3 未安装，使用模拟训练")
-            HAS_SB3_SUPPORT = False
-
-        if not HAS_SB3_SUPPORT:
-            return self._execute_mock_rl_training(config, **kwargs)
+            # Hard constraint: do not fabricate training success or metrics.
+            # If SB3 is unavailable, fail-fast so the missing dependency is visible.
+            raise NotImplementedError(
+                "opportunistic RL training requires stable_baselines3; "
+                "mock/simulated training is not allowed."
+            ) from None
 
         # 3. 创建或获取环境
         # 兼容：上层可能同时以 positional 方式传入 training_data，且 kwargs 中也包含 data。
