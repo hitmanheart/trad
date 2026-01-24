@@ -269,8 +269,17 @@ class AIEvolutionaryFramework:
 
         except Exception as e:
             self.logger.error(f"RL个体评估失败: {e}")
-            # 返回默认结果
-            return RLEvaluationResult(0.0, {})
+            # Fail-fast (no fake capability): keep a structured error marker so
+            # callers do not treat 0.0 as a valid fitness score.
+            return RLEvaluationResult(
+                0.0,
+                {},
+                evaluation_details={
+                    "status": "error",
+                    "error": str(e),
+                    "reason": "rl_evaluation_failed",
+                },
+            )
 
     def run_parameter_optimization(
         self,
@@ -316,8 +325,16 @@ class AIEvolutionaryFramework:
                 self.logger.info("参数优化完成")
                 return result
             except (ImportError, AttributeError):
-                self.logger.warning("无法导入ParameterOptimizer，返回默认结果")
-                return {"best_individual": {}, "best_score": 0.0}
+                # Fail-fast: do not fabricate "best_score=0.0" which may be
+                # misinterpreted as a real optimization outcome.
+                self.logger.error(
+                    "无法导入ParameterOptimizer：参数优化不可用（已禁止返回默认/模拟结果）"
+                )
+                return {
+                    "status": "error",
+                    "error": "parameter_optimizer_unavailable",
+                    "best_individual": {},
+                }
 
         except Exception as e:
             self.logger.error(f"参数优化失败: {e}")
@@ -339,12 +356,12 @@ class AIEvolutionaryFramework:
             raise ValueError("evolutionary_optimizer未初始化，无法运行进化周期")
 
         try:
-            # 模拟进化优化过程
-            best_params = {"param1": 1.0, "param2": 2.0}
-            best_score = 0.85
-
-            self.logger.info(f"进化周期完成，最佳分数: {best_score}")
-            return best_params, best_score
+            # Fail-fast: historical versions returned simulated params/scores.
+            # This path must not generate any fake capability signals.
+            raise RuntimeError(
+                "run_evolutionary_cycle is deprecated (simulated results removed). "
+                "Use run_parameter_optimization() with a real ParameterOptimizer."
+            )
 
         except Exception as e:
             self.logger.error(f"进化周期执行失败: {e}")
