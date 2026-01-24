@@ -268,7 +268,7 @@ class UnifiedTrainingCoordinator:
             # 创建训练引擎
             training_engine = TrainingEngineFactory.create_engine(task)
 
-            # 准备训练数据（这里使用模拟数据，实际应该从task.training_data_path加载）
+            # 准备训练数据（严禁模拟/占位数据；必须从 task.training_data_path 加载可回放数据集）
             training_data = self._prepare_training_data(task)
 
             # 执行训练

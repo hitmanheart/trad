@@ -13,9 +13,6 @@ from torch import distributed as dist
 
 from config import get_raw_config_data
 from config.time_window_config import TimeWindowType
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
-from news.entity_relation_extractor import EntityRelationExtractor
-from news.loaders.akshare_news_loader import AkShareNewsLoader
 from share.contracts.training_orchestrator_schema import (
     LegacyTrainingSubmissionResult,
     TrainingOrchestratorConfig,
@@ -26,7 +23,6 @@ from share.contracts.training_orchestrator_schema import (
     TrainingTaskStatus,
     TrainingTaskType,
 )
-from share.interfaces.i_news_feature_provider import INewsFeatureProvider
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.ai_traders.unified_training_coordinator import (
@@ -46,33 +42,6 @@ if TYPE_CHECKING:
     from trad_data.loader.data_loader import DataLoader
 
 logger = get_logger(__name__)
-
-
-class _TrainingManagerNewsFeatureProvider(INewsFeatureProvider):
-    """将 news 实现适配为 Share 层 INewsFeatureProvider（供训练域注入使用）。"""
-
-    def __init__(
-        self, *, news_loader: BaseNewsLoader, entity_extractor: EntityRelationExtractor
-    ) -> None:
-        from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
-
-        self._analyzer = NewsPolicyAnalyzer(
-            news_loader=news_loader, entity_extractor=entity_extractor
-        )
-
-    def get_news_policy_impact(
-        self, symbol: str, start_date: str, end_date: str
-    ) -> dict[str, dict[str, float]]:
-        import pandas as pd
-
-        result: dict[str, dict[str, float]] = {}
-        for dt in pd.date_range(start=start_date, end=end_date, freq="D"):
-            date_str = dt.strftime("%Y-%m-%d")
-            # 简化：当前训练流程仅需要占位影响值，保持契约但不依赖缺失方法
-            result[date_str] = {"news_impact": 0.0, "policy_impact": 0.0}
-
-        return result
-
 
 class StageOneStatus(TypedDict):
     completed: bool
@@ -154,8 +123,9 @@ class TrainingManager(TrainingOrchestratorInterface):
         self,
         data_loader: DataLoader | None = None,
         stock_pool_manager: StockPoolManager | None = None,
-        news_loader: BaseNewsLoader | None = None,
-        entity_extractor: EntityRelationExtractor | None = None,
+        # 兼容旧调用方：保留参数名，但当前阶段不接入新闻/政策特征（避免占位/假数据）。
+        news_loader: Any | None = None,
+        entity_extractor: Any | None = None,
     ) -> TrainingManager:
         # 从配置中获取首选数据源，避免重复创建
         if data_loader:
@@ -176,24 +146,19 @@ class TrainingManager(TrainingOrchestratorInterface):
         if self.stock_pool_manager and self.data_loader is not None:
             self.stock_pool_manager.set_data_loader(self.data_loader)
 
-        # Ensure news_loader and entity_extractor are initialized
-        _news_loader = news_loader if news_loader else AkShareNewsLoader()
-        _entity_extractor = entity_extractor if entity_extractor else EntityRelationExtractor()
+        _ = (news_loader, entity_extractor)
 
         self.market_judge = MarketEnvJudgeService()
         self.risk_manager = RiskManager()
         unified_config = get_raw_config_data()
 
         stable_config = dict(unified_config)
-        stable_config.setdefault("enable_news_policy_features", True)
-        news_feature_provider = _TrainingManagerNewsFeatureProvider(
-            news_loader=_news_loader,
-            entity_extractor=_entity_extractor,
-        )
+        # 业务约束：新闻/政策暂不参与股票分析（保留未来接入能力，但当前不提供占位/假数据）。
+        stable_config.setdefault("enable_news_policy_features", False)
         self.traders = {
             "stable": StableTrader(
                 stable_config,
-                news_feature_provider=news_feature_provider,
+                data_loader=self.data_loader,
             ),
             "trend": TrendTrader(unified_config),
             "opportunistic": OpportunisticTrader(unified_config, data_loader=self.data_loader),
@@ -206,8 +171,15 @@ class TrainingManager(TrainingOrchestratorInterface):
         return self
 
     def train(self, *args, **kwargs):
-        """占位训练方法，满足契约检测；真实训练由 orchestrator/stage_* 执行。"""
-        return None
+        """历史遗留入口：禁止静默返回 None。
+
+        真实训练必须走编排器接口（stage_one_training/stage_two_training 或 submit_task）。
+        """
+        _ = (args, kwargs)
+        raise NotImplementedError(
+            "TrainingManager.train is not implemented. "
+            "Use stage_one_training/stage_two_training or orchestrator submit_task."
+        )
 
     def _register_training_engines(self):
         """注册训练引擎到编排器"""

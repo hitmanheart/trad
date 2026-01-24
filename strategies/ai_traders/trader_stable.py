@@ -767,7 +767,7 @@ class StableTrader(BaseEnvTrader):
         self.risk_manager = RiskManager()
         self.news_feature_provider = news_feature_provider
         self.enable_news_policy_features = bool(
-            self.config.get("enable_news_policy_features", True)
+            self.config.get("enable_news_policy_features", False)
         )
         if self.enable_news_policy_features and self.news_feature_provider is None:
             raise ValueError(
@@ -947,24 +947,22 @@ class StableTrader(BaseEnvTrader):
 
     def _integrate_news_policy_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
         """集成新闻和政策分析。"""
-        df_copy = df.copy()
-        df_copy["news_impact"] = 0.0
-        df_copy["policy_impact"] = 0.0
-
         if not self.enable_news_policy_features:
-            return df_copy
+            # 业务约束：新闻/政策暂不参与股票分析。禁用时不生成占位字段，避免误导下游。
+            return df
 
         provider = self.news_feature_provider
         if provider is None:
             raise RuntimeError("news_feature_provider is required but missing")
 
-        try:
-            start = df_copy.index.min().strftime("%Y-%m-%d")
-            end = df_copy.index.max().strftime("%Y-%m-%d")
-            impacts = provider.get_news_policy_impact(stock_code, start, end) or {}
-        except Exception as e:
-            self.logger.error(f"新闻/政策特征获取失败: {e}")
-            return df_copy
+        df_copy = df.copy()
+        df_copy["news_impact"] = 0.0
+        df_copy["policy_impact"] = 0.0
+
+        # fail-fast：若 provider 侧未接入真实数据/计算口径，应显式失败并暴露问题。
+        start = df_copy.index.min().strftime("%Y-%m-%d")
+        end = df_copy.index.max().strftime("%Y-%m-%d")
+        impacts = provider.get_news_policy_impact(stock_code, start, end) or {}
 
         for date in df_copy.index:
             key = date.strftime("%Y-%m-%d")
