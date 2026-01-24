@@ -1,6 +1,10 @@
 """MarketEnvTrader适配器
 
 为向后兼容提供MarketEnvTrader的适配实现
+
+约束（赚钱业务语义优先）：
+- 不产生任何“看起来像真的”硬编码指标（例如 confidence=0.8）；
+- 输入缺失/服务不可用时显式 no_data，并保守回退到 neutral，交由上游决定是否跳过。
 """
 
 from typing import Any
@@ -37,8 +41,13 @@ class MarketEnvTrader(UnifiedBaseManager):
 
         """
         try:
-            details = self.market_state_provider.get_market_state_with_details(market_data)
-            return str(details.get("unified_state", "stable"))
+            details = self.market_state_provider.get_market_state_with_details(
+                market_data
+            )
+            unified = str(details.get("unified_state") or "").strip().lower()
+            if unified in {"", "unknown", "no_data"}:
+                return "neutral"
+            return unified
 
         except Exception as e:
             self.logger.error(f"获取市场环境失败: {e}")
@@ -55,22 +64,36 @@ class MarketEnvTrader(UnifiedBaseManager):
 
         """
         try:
+            details = self.market_state_provider.get_market_state_with_details(
+                market_data
+            )
+            unified = str(details.get("unified_state") or "").strip().lower()
+            status = "success" if unified not in {"", "unknown", "no_data"} else "no_data"
+
             market_env = self.get_market_environment(market_data)
+            confidence = details.get("confidence")
+            confidence_f = float(confidence) if confidence is not None else 0.0
+            if status != "success":
+                confidence_f = 0.0
 
             return {
+                "status": status,
                 "environment": market_env,
                 "trend_strength": self._calculate_trend_strength(market_data),
                 "volatility": self._calculate_volatility(market_data),
-                "confidence": 0.8,  # 默认置信度
+                "confidence": confidence_f,
+                "reason": str(details.get("error") or "") if status != "success" else "",
             }
 
         except Exception as e:
             self.logger.error(f"市场趋势分析失败: {e}")
             return {
+                "status": "error",
                 "environment": "neutral",
                 "trend_strength": 0.0,
                 "volatility": 0.0,
                 "confidence": 0.0,
+                "reason": str(e),
             }
 
     def _calculate_trend_strength(self, market_data: pd.DataFrame) -> float:

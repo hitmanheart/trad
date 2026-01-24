@@ -201,9 +201,14 @@ class MarketStateProvider:
             news_state = news_mapping.get(unified_state_str, "stable")
 
             return {
+                "status": "success",
                 "original_state": state_str,
                 "unified_state": unified_state_str,
                 "news_state": news_state,
+                "confidence": float(getattr(result, "confidence", 0.0)),
+                "trend_strength": float(getattr(result, "trend_strength", 0.0)),
+                "volatility_state": str(getattr(getattr(result, "volatility_state", None), "value", "")),
+                "trend_direction": str(getattr(getattr(result, "trend_direction", None), "value", "")),
                 "price_change": str(result.trend_strength),
                 "volatility": str(result.volatility_state.value),
                 "freq": "D",
@@ -211,11 +216,16 @@ class MarketStateProvider:
             }
         except Exception as e:
             return {
+                "status": "no_data",
                 "original_state": "unknown",
                 # Hard constraint: do not pretend we have a known market state.
                 # Use a sentinel so downstream can decide: conservative fallback / skip / alert.
                 "unified_state": "no_data",
                 "news_state": "no_data",
+                "confidence": None,
+                "trend_strength": None,
+                "volatility_state": None,
+                "trend_direction": None,
                 "timestamp": pd.Timestamp.now().isoformat(),
                 "error": str(e),
             }

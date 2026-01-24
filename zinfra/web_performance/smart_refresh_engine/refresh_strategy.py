@@ -246,7 +246,7 @@ class StateBasedRefreshStrategy(RefreshStrategy):
 
 
 class EventBasedRefreshStrategy(RefreshStrategy):
-    """Event-based refresh strategy (placeholder)."""
+    """Event-based refresh strategy (minimal implementation)."""
 
     def __init__(self, config: dict[str, Any] | None = None):
         super().__init__(RefreshStrategyType.EVENT_BASED, config)
@@ -262,7 +262,7 @@ class EventBasedRefreshStrategy(RefreshStrategy):
 
 
 class AdaptiveRefreshStrategy(RefreshStrategy):
-    """Adaptive refresh strategy (placeholder)."""
+    """Adaptive refresh strategy (minimal implementation)."""
 
     def __init__(self, config: dict[str, Any] | None = None):
         super().__init__(RefreshStrategyType.ADAPTIVE, config)

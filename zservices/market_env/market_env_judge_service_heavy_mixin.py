@@ -271,12 +271,16 @@ class MarketEnvJudgeServiceHeavyMixin:
         try:
             # 创建/复用市场状态契约以保持兼容性
             if market_state_contract is None:
-                probability_distribution = {
-                    env: (1.0 if env == effective_env else 0.0) for env in ShareMarketEnvironment
-                }
+                # Compatibility fallback: caller only provided an environment enum without a full
+                # MarketEnvJudgeOutputContract. Hard constraint: do not claim high confidence or
+                # a one-hot probability distribution without evidence.
+                _record_fallback("get_trader_environment_score_missing_contract")
+                envs = list(ShareMarketEnvironment)
+                uniform = 1.0 / float(len(envs)) if envs else 0.0
+                probability_distribution = {env: uniform for env in envs}
                 market_state_contract = MarketEnvJudgeOutputContract(
                     environment=effective_env,
-                    confidence=0.8,
+                    confidence=0.0,
                     probability_distribution=probability_distribution,
                     volatility_state=VolatilityState.MEDIUM,
                     trend_direction=TrendDirection.SIDEWAYS,
