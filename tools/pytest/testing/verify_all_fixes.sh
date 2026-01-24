@@ -70,6 +70,18 @@ else
         echo "   ⚠️  发现 $errors 条错误日志"
     fi
 fi
+
+# 6. Check random usage does not leak into production/evidence paths
+echo "6. 检查随机污染（生产/证据链路禁止 random/np.random）..."
+if command -v python >/dev/null 2>&1; then
+    if python tools/checks/random_usage_gate.py >/dev/null 2>&1; then
+        echo "   ✅ 随机污染检查通过"
+    else
+        echo "   ❌ 发现随机污染（请运行：python tools/checks/random_usage_gate.py 查看明细）"
+    fi
+else
+    echo "   ⚠️  未检测到 python，跳过"
+fi
 echo ""
 echo "=========================================="
 echo "验证完成！"

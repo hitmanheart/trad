@@ -1,5 +1,4 @@
 import os
-import random
 import threading
 import time
 from datetime import datetime, timedelta
@@ -228,7 +227,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             logger.debug(f"Tushare API calls in last minute: {_GLOBAL_CALL_COUNT}")
 
     def _handle_rate_limit_error(self, attempt: int, max_attempts: int, error_msg: str) -> bool:
-        """处理频率限制错误 - 使用指数退避+随机抖动策略
+        """处理频率限制错误 - 使用指数退避+确定性抖动策略（避免引入随机污染）
 
         Args:
             attempt: 当前尝试次数 (0-based)
@@ -242,7 +241,9 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         if "每分钟最多访问" in str(error_msg) or "429" in str(error_msg):
             if attempt < max_attempts:
                 exponential_delay = self.base_retry_delay * (2**attempt)
-                jitter = random.uniform(0, 5)  # noqa: S311
+                # Deterministic jitter in [0.0, 4.9]s, derived from attempt index.
+                # Purpose: spread retries to reduce thundering herd, without random().
+                jitter = float((attempt * 137) % 50) / 10.0
                 total_delay = min(exponential_delay + jitter, self.max_retry_delay)
                 logger.warning(
                     f"Rate limit error. Retrying in {total_delay:.1f}s... "

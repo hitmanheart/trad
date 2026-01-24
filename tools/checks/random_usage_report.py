@@ -47,24 +47,66 @@ def _iter_python_files(repo_root: Path) -> Iterable[Path]:
 
 def _bucket_for_path(rel_path: str) -> str:
     # 仅用于“治理分区”，不作为强业务语义。
+    # Training-specific core helpers (seed control, reproducibility utilities).
+    if rel_path == "zcore/utils/random_utils.py":
+        return "training"
     if rel_path.startswith("zservices/trading/"):
         return "production"
     if rel_path.startswith("zservices/jobs/data_update_scheduler/"):
         return "production"
     if rel_path.startswith("zservices/market_env/"):
         return "market_env"
+    if rel_path.startswith("zservices/training/"):
+        return "training"
+    if rel_path.startswith("strategies/ai_traders/role_training/"):
+        return "training"
+    if rel_path.startswith("zservices/autogen/"):
+        return "experimental"
+    if rel_path.startswith("news/ml/"):
+        return "experimental"
+    if rel_path.startswith("news/"):
+        return "news"
     if rel_path.startswith("backtest/"):
         return "backtest"
     if rel_path.startswith("evaluation_results/"):
         return "backtest"
-    if rel_path.startswith("strategies/ai_traders/role_training/"):
+    # Training-related strategy modules (randomness allowed with seed/audit).
+    if rel_path == "strategies/evolutionary_optimizer.py":
         return "training"
-    if rel_path.startswith("zservices/training/"):
+    if rel_path == "strategies/risk/optimizer.py":
         return "training"
-    if rel_path.startswith("zservices/autogen/"):
-        return "experimental"
+    if rel_path.startswith("strategies/ai_traders/") and any(
+        key in rel_path
+        for key in (
+            "training",
+            "reinforcement",
+            "genetic",
+            "evolution",
+        )
+    ):
+        return "training"
     if rel_path.startswith("strategies/"):
         return "strategies"
+    if rel_path.startswith("traders/"):
+        return "strategies"
+    # RL / training components live under zcore/evaluation but are not part of
+    # the trading evidence chain.
+    if rel_path.startswith("zcore/evaluation/rl_") or rel_path.startswith(
+        "zcore/evaluation/rl"
+    ):
+        return "training"
+    if rel_path.startswith("zcore/evaluation/"):
+        return "evidence"
+    if rel_path.startswith("zcore/"):
+        return "core"
+    if rel_path.startswith("zinfra/"):
+        return "core"
+    if rel_path.startswith("zui/"):
+        return "ui"
+    if rel_path.startswith("trad_data/"):
+        return "production"
+    if rel_path.startswith("zservices/"):
+        return "production"
     if rel_path.startswith("tests/"):
         return "tests"
     if rel_path.startswith("tools/"):
