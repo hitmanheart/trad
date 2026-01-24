@@ -115,6 +115,12 @@ class UnifiedOptimizationEngine(IOptimizer):
 
         # 性能基线
         self._performance_baseline: PerformanceMetrics | None = None
+        # 记录指标采集覆盖率，避免“随机/模拟”指标污染 UI/诊断证据链路。
+        # 约束：缺失指标必须显式记录（metadata），而不是伪造看起来像真的数值。
+        self._performance_baseline_meta: dict[str, Any] = {}
+        self._last_metrics_sources: dict[str, str] = {}
+        self._last_metrics_missing: list[str] = []
+        self._metrics_warning_emitted = False
         self._last_performance_check = 0.0
 
         # 回调函数
@@ -453,6 +459,10 @@ class UnifiedOptimizationEngine(IOptimizer):
             # 获取当前性能指标作为基线
             baseline_metrics = self._get_current_performance_metrics()
             self._performance_baseline = baseline_metrics
+            self._performance_baseline_meta = {
+                "metrics_sources": dict(self._last_metrics_sources),
+                "metrics_missing": list(self._last_metrics_missing),
+            }
             self._last_performance_check = time.time()
 
             # 添加到分析器
@@ -465,49 +475,49 @@ class UnifiedOptimizationEngine(IOptimizer):
 
     def _get_current_performance_metrics(self) -> PerformanceMetrics:
         """获取当前性能指标"""
-        # 这里应该从实际的监控系统获取指标
-        # 暂时返回模拟数据
-        import random
+        # 设计原则：只能返回“可证据化”的真实指标；禁止 random/uniform 这类模拟数据。
+        # 非关键指标（如 UI 渲染耗时/吞吐/错误率等）如果尚未接入真实观测，则保持 0.0
+        # 并在 report.metadata 中显式记录缺失项，避免误导。
+        sources: dict[str, str] = {}
+        missing: list[str] = []
 
-        import psutil
+        cpu_usage = 0.0
+        memory_usage = 0.0
 
         try:
-            cpu_usage = psutil.cpu_percent(interval=0.1)
-            memory_info = psutil.virtual_memory()
-            memory_usage = memory_info.percent
+            import psutil  # type: ignore
 
-            # 模拟其他指标
-            response_time = random.uniform(50, 200)
-            throughput = random.uniform(100, 500)
-            error_rate = random.uniform(0, 2)
-            cache_hit_rate = random.uniform(70, 95)
-            network_latency = random.uniform(10, 100)
-            database_query_time = random.uniform(20, 150)
-            ui_render_time = random.uniform(16, 100)
+            cpu_usage = float(psutil.cpu_percent(interval=0.1))
+            memory_usage = float(psutil.virtual_memory().percent)
+            sources["cpu_usage"] = "psutil"
+            sources["memory_usage"] = "psutil"
+        except Exception as e:
+            missing.extend(["cpu_usage", "memory_usage"])
+            if not self._metrics_warning_emitted:
+                # 只提示一次，避免刷屏；同时确保不会用模拟指标“冒充真实能力”。
+                self.logger.warning(f"性能指标采集不可用（psutil/系统权限等原因）: {e!s}")
+                self._metrics_warning_emitted = True
 
-        except Exception:
-            # 如果无法获取系统指标，使用模拟数据
-            cpu_usage = random.uniform(20, 80)
-            memory_usage = random.uniform(30, 70)
-            response_time = random.uniform(50, 200)
-            throughput = random.uniform(100, 500)
-            error_rate = random.uniform(0, 2)
-            cache_hit_rate = random.uniform(70, 95)
-            network_latency = random.uniform(10, 100)
-            database_query_time = random.uniform(20, 150)
-            ui_render_time = random.uniform(16, 100)
+        # 这些指标当前未接入真实采集：保持默认 0.0，但必须显式声明为 missing。
+        missing.extend(
+            [
+                "response_time",
+                "throughput",
+                "error_rate",
+                "cache_hit_rate",
+                "network_latency",
+                "database_query_time",
+                "ui_render_time",
+            ]
+        )
+
+        self._last_metrics_sources = sources
+        self._last_metrics_missing = missing
 
         return PerformanceMetrics(
             timestamp=time.time(),
             cpu_usage=cpu_usage,
             memory_usage=memory_usage,
-            response_time=response_time,
-            throughput=throughput,
-            error_rate=error_rate,
-            cache_hit_rate=cache_hit_rate,
-            network_latency=network_latency,
-            database_query_time=database_query_time,
-            ui_render_time=ui_render_time,
         )
 
     def _end_session(self, session_id: str) -> OptimizationReport:
@@ -539,6 +549,18 @@ class UnifiedOptimizationEngine(IOptimizer):
             performance_after = self._get_current_performance_metrics()
 
             # 生成报告
+            report_metadata = dict(session.metadata)
+            report_metadata.setdefault("performance_metrics", {})
+            report_metadata["performance_metrics"].update(
+                {
+                    "baseline": dict(self._performance_baseline_meta),
+                    "after": {
+                        "metrics_sources": dict(self._last_metrics_sources),
+                        "metrics_missing": list(self._last_metrics_missing),
+                        "missing_semantics": "missing metrics are left as default 0.0 (not simulated)",
+                    },
+                }
+            )
             report = OptimizationReport(
                 session_id=session_id,
                 timestamp=session.end_time,
@@ -549,7 +571,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 optimizations_performed=optimizations_performed,
                 issues_resolved=[],  # 需要从分析器获取
                 recommendations=self.get_optimization_recommendations(),
-                metadata=session.metadata,
+                metadata=report_metadata,
             )
 
             # 移除活跃会话
