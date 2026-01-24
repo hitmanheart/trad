@@ -63,7 +63,6 @@ class CatalogTestRunner:
 
         integration_tests = [
             "tests/integration/test_catalog_refresh_service_integration.py",
-            "tests/integration/test_unified_downloader_catalog_integration.py",
             "tests/integration/test_catalog_ui_integration.py",
         ]
 

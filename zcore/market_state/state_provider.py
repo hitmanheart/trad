@@ -102,7 +102,7 @@ class MarketStateProvider:
             use_cache: 是否使用缓存
 
         Returns:
-            str: 新闻模块格式的市场状态 (trending/choppy/volatile/stable)
+            str: 新闻模块格式的市场状态 (trending/choppy/volatile/stable/no_data)
 
         """
         cache_key = self._generate_cache_key(index_data, concept_data, macro_data, industry_data)
@@ -119,8 +119,9 @@ class MarketStateProvider:
             if use_cache:
                 self._cache[cache_key] = details
             return details["news_state"]
-        except Exception:
-            return "stable"
+        except Exception as e:
+            logging.warning(f"get_current_market_state failed (fail-fast): {e}")
+            return "no_data"
 
     def get_unified_market_state(
         self,
@@ -143,8 +144,9 @@ class MarketStateProvider:
                 industry_data,
             )
             return details["unified_state"]
-        except Exception:
-            return "stable"
+        except Exception as e:
+            logging.warning(f"get_unified_market_state failed (fail-fast): {e}")
+            return "no_data"
 
     def get_market_state_with_details(
         self,
@@ -210,8 +212,10 @@ class MarketStateProvider:
         except Exception as e:
             return {
                 "original_state": "unknown",
-                "unified_state": "stable",
-                "news_state": "stable",
+                # Hard constraint: do not pretend we have a known market state.
+                # Use a sentinel so downstream can decide: conservative fallback / skip / alert.
+                "unified_state": "no_data",
+                "news_state": "no_data",
                 "timestamp": pd.Timestamp.now().isoformat(),
                 "error": str(e),
             }

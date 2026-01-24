@@ -10,7 +10,6 @@ import pickle
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from share.contracts.rl_environment_contracts import (
@@ -91,8 +90,11 @@ class RLModelManager:
             return self._create_model_wrapper(model, config)
 
         except Exception as e:
-            self.logger.error(f"模型适配失败: {e}")
-            return self._create_mock_model(config)
+            # Hard constraint (赚钱业务/证据链路): do not fabricate a "usable" model when
+            # dependencies or artifacts are missing. Fail-fast so the issue is fixed at
+            # the source.
+            self.logger.error(f"模型适配失败（fail-fast）: {e}")
+            raise
 
     def load_model(
         self,
@@ -112,8 +114,7 @@ class RLModelManager:
         model_path = Path(model_path)
 
         if not model_path.exists():
-            self.logger.error(f"模型文件不存在: {model_path}")
-            return self._create_mock_model(config)
+            raise FileNotFoundError(f"模型文件不存在: {model_path}")
 
         try:
             # 根据文件扩展名选择加载方式
@@ -127,11 +128,11 @@ class RLModelManager:
                 # JSON格式
                 return self._load_json_model(model_path, config)
             self.logger.warning(f"未知模型格式: {model_path.suffix}")
-            return self._create_mock_model(config)
+            raise ValueError(f"未知模型格式: {model_path.suffix}")
 
         except Exception as e:
-            self.logger.error(f"模型加载失败: {e}")
-            return self._create_mock_model(config)
+            self.logger.error(f"模型加载失败（fail-fast）: {e}")
+            raise
 
     def save_model(
         self,
@@ -195,8 +196,9 @@ class RLModelManager:
 
         """
         if not HAS_SB3_SUPPORT:
-            self.logger.warning("缺少SB3支持，创建模拟模型")
-            return self._create_mock_model(config)
+            raise RuntimeError("stable_baselines3未安装：禁止创建/返回模拟RL模型（fail-fast）")
+        if env is None:
+            raise ValueError("env is required to create an RL model (no placeholder model allowed)")
 
         try:
             algorithm_type = getattr(config, "algorithm_type", None) or getattr(config, "algorithm", None)
@@ -217,20 +219,16 @@ class RLModelManager:
                 if isinstance(policy_kwargs, dict) and policy_kwargs:
                     model_kwargs.setdefault("policy_kwargs", policy_kwargs)
 
-            # 创建模型
-            if env is not None:
-                model = algorithm_class(env=env, **model_kwargs)
-            else:
-                # 如果没有环境，创建占位模型
-                model = self._create_mock_model(config)
+            # 创建模型（生产/证据链路：禁止无环境占位模型）
+            model = algorithm_class(env=env, **model_kwargs)
 
             algo_name = getattr(algorithm_type, "value", str(algorithm_type))
             self.logger.info(f"成功创建{algo_name}模型")
             return model
 
         except Exception as e:
-            self.logger.error(f"模型创建失败: {e}")
-            return self._create_mock_model(config)
+            self.logger.error(f"模型创建失败（fail-fast）: {e}")
+            raise
 
     def _load_sb3_model(self, model_path: Path, config: RLModelConfig | None) -> Any:
         """加载SB3模型"""
@@ -273,23 +271,17 @@ class RLModelManager:
         with open(model_path) as f:
             json.load(f)  # 读取但不存储，仅验证格式
 
-        # 这里应该根据JSON数据重建模型
-        # 暂时返回模拟模型
-        return self._create_mock_model(config)
+        # JSON 仅用于元数据/配置验证；重建模型需要明确实现与依赖（禁止返回模拟模型）。
+        raise NotImplementedError("JSON模型重建未实现（禁止返回模拟模型）")
 
     def _adapt_dict_model(self, model_dict: dict, config: RLModelConfig | None) -> Any:
         """适配字典格式模型"""
-        # 这里应该根据字典数据创建模型
-        # 暂时返回模拟模型
-        return self._create_mock_model(config)
+        # 字典模型适配需要明确实现（禁止返回模拟模型）。
+        raise NotImplementedError("dict模型适配未实现（禁止返回模拟模型）")
 
     def _create_model_wrapper(self, model: Any, config: RLModelConfig | None) -> Any:
         """为自定义模型创建包装器"""
         return ModelWrapper(model, config)
-
-    def _create_mock_model(self, config: RLModelConfig | None) -> Any:
-        """创建模拟模型"""
-        return MockRLModel(config)
 
     def create_enhanced_model(
         self,
@@ -308,8 +300,13 @@ class RLModelManager:
         """
         try:
             if not HAS_SB3_SUPPORT:
-                self.logger.warning("缺少stable_baselines3依赖，返回模拟模型")
-                return self._create_mock_model(config)
+                raise RuntimeError(
+                    "stable_baselines3未安装：增强RL模型不可用（禁止返回模拟模型）"
+                )
+            if env is None:
+                raise ValueError(
+                    "env is required for enhanced RL model creation (no placeholder allowed)"
+                )
 
             # 获取算法类
             algorithm_class = ALGORITHM_MAP.get(config.algorithm)
@@ -338,12 +335,8 @@ class RLModelManager:
                             policy_kwargs.pop("features_extractor_class", None)
                             policy_kwargs.pop("features_extractor_kwargs", None)
 
-            # 创建模型
-            if env is not None:
-                model = algorithm_class(env=env, **model_kwargs)
-            else:
-                # 如果没有环境，创建占位模型
-                model = self._create_mock_model(config)
+            # 创建模型（生产/证据链路：禁止无环境占位模型）
+            model = algorithm_class(env=env, **model_kwargs)
 
             # 缓存模型和元数据
             model_id = f"{config.model_name}_{config.algorithm.value}"
@@ -359,8 +352,8 @@ class RLModelManager:
             return model
 
         except Exception as e:
-            self.logger.error(f"增强模型创建失败: {e}")
-            return self._create_mock_model(config)
+            self.logger.error(f"增强模型创建失败（fail-fast）: {e}")
+            raise
 
     def create_model_comparison(
         self,
@@ -413,7 +406,6 @@ class RLModelManager:
         info = {
             "model_type": type(model).__name__,
             "is_sb3_model": HAS_SB3_SUPPORT and isinstance(model, SB3BaseAlgorithm),
-            "is_mock_model": isinstance(model, MockRLModel),
         }
 
         if HAS_SB3_SUPPORT and isinstance(model, SB3BaseAlgorithm):
@@ -449,9 +441,8 @@ class ModelWrapper:
             return self.model.act(observation), None
         if callable(self.model):
             return self.model(observation), None
-        # 随机动作作为后备
-        action = np.random.randn(1)
-        return action, None
+        # Hard constraint: do not fabricate actions. The caller must provide a real model.
+        raise RuntimeError("模型缺少 predict/act/callable 接口：禁止随机动作兜底（fail-fast）")
 
     def learn(self, total_timesteps: int):
         """训练模型"""
@@ -460,49 +451,4 @@ class ModelWrapper:
         if hasattr(self.model, "train"):
             return self.model.train(total_timesteps)
         self.logger.warning("模型不支持训练")
-        return self
-
-
-class MockRLModel:
-    """模拟RL模型
-
-    用于测试和开发阶段，提供基础的模型接口
-    """
-
-    def __init__(self, config: RLModelConfig | None = None):
-        """初始化模拟模型"""
-        self.config = config
-        self.logger = logging.getLogger(f"{__name__}.MockRLModel")
-        self.logger.info("模拟RL模型初始化完成")
-
-    def predict(self, observation, deterministic: bool = True):
-        """预测动作"""
-        # 返回随机动作
-        if isinstance(observation, np.ndarray):
-            action_dim = 1
-        else:
-            action_dim = 1
-
-        if deterministic:
-            # 确定性动作（固定种子）
-            np.random.seed(42)
-            action = np.random.randn(action_dim)
-        else:
-            # 随机动作
-            action = np.random.randn(action_dim)
-
-        return action, None
-
-    def learn(self, total_timesteps: int):
-        """模拟训练"""
-        self.logger.info(f"模拟训练 {total_timesteps} 步")
-        return self
-
-    def save(self, path: str):
-        """保存模型"""
-        self.logger.info(f"模拟保存模型到: {path}")
-
-    def load(self, path: str):
-        """加载模型"""
-        self.logger.info(f"模拟加载模型从: {path}")
         return self

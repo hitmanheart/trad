@@ -206,8 +206,10 @@ class StrategyManager(UnifiedBaseManager):
                     logger.info(f"RL策略 {strategy_name} 加载并实例化成功。")
                     return adapter
                 except Exception as e:
-                    logger.warning(f"RL策略 {strategy_name} 初始化失败: {e}")
-                    return adapter
+                    # Hard constraint: do not keep a half-initialized RL strategy instance.
+                    # Returning it would create a "looks loaded" fake capability surface.
+                    logger.error(f"RL策略 {strategy_name} 初始化失败（fail-fast）: {e}")
+                    return None
 
             elif strategy_type == "standard":
                 logger.info(f"开始加载标准策略: {strategy_name}")

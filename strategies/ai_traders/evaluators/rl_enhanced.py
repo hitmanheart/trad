@@ -148,34 +148,32 @@ def _extract_model(model_or_engine: Any) -> Any:
 
 def _evaluate_policy_safe(model: Any, test_env: Any, n_episodes: int) -> tuple[float, float]:
     """安全的策略评估"""
-    if SB3_AVAILABLE:
-        try:
-            result = evaluate_policy(model, test_env, n_eval_episodes=n_episodes)
-            # evaluate_policy可能返回不同类型，确保返回tuple[float, float]
-            if isinstance(result, tuple) and len(result) == 2:
-                # 处理可能的列表类型
-                mean_val = result[0]
-                std_val = result[1]
+    # Hard constraint: do not fabricate "0.0,0.0" as a valid evaluation result.
+    # If SB3 evaluation is unavailable, fail-fast so upstream can surface a clear
+    # error/no_data state instead of silently polluting weights/fitness.
+    if not SB3_AVAILABLE:
+        raise RuntimeError("stable_baselines3 dependency missing")
 
-                # 如果是列表，取平均值
-                if isinstance(mean_val, list):
-                    mean_val = float(sum(mean_val) / len(mean_val)) if mean_val else 0.0
-                else:
-                    mean_val = float(mean_val)
+    result = evaluate_policy(model, test_env, n_eval_episodes=n_episodes)
+    # evaluate_policy可能返回不同类型，确保返回tuple[float, float]
+    if not (isinstance(result, tuple) and len(result) == 2):
+        raise ValueError(f"evaluate_policy returned unexpected type: {type(result)}")
 
-                if isinstance(std_val, list):
-                    std_val = float(sum(std_val) / len(std_val)) if std_val else 0.0
-                else:
-                    std_val = float(std_val)
+    mean_val = result[0]
+    std_val = result[1]
 
-                return mean_val, std_val
-            logger.warning(f"evaluate_policy返回了意外的类型: {type(result)}")
-            return 0.0, 0.0
-        except Exception as e:
-            logger.warning(f"SB3评估失败，使用简化评估: {e}")
+    # 如果是列表，取平均值
+    if isinstance(mean_val, list):
+        mean_val = float(sum(mean_val) / len(mean_val)) if mean_val else 0.0
+    else:
+        mean_val = float(mean_val)
 
-    # 简化评估
-    return 0.0, 0.0
+    if isinstance(std_val, list):
+        std_val = float(sum(std_val) / len(std_val)) if std_val else 0.0
+    else:
+        std_val = float(std_val)
+
+    return mean_val, std_val
 
 
 def _collect_episode_data_enhanced(
@@ -205,11 +203,9 @@ def _collect_episode_data_enhanced(
 
             while not done and step < max_steps:
                 # 获取动作
-                if hasattr(model, "predict"):
-                    action, _ = model.predict(obs, deterministic=True)
-                else:
-                    # 随机动作作为后备
-                    action = env.action_space.sample()
+                if not hasattr(model, "predict"):
+                    raise ValueError("rl model missing predict() (no random fallback allowed)")
+                action, _ = model.predict(obs, deterministic=True)
 
                 # 执行动作
                 obs, reward, done, truncated, info = env.step(action)

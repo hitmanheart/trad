@@ -437,30 +437,22 @@ class OptimizationScheduler:
             if task.status == TaskStatus.CANCELLED:
                 raise RuntimeError("任务已被取消")
 
-            # 这里应该调用实际的优化策略
-            # 暂时返回模拟结果
-            time.sleep(1.0)  # 模拟执行时间
-
-            # 检查任务是否被取消
-            if task.status == TaskStatus.CANCELLED:
-                raise RuntimeError("任务已被取消")
-
-            # 创建优化结果
+            # Hard constraint: do not fabricate "success" or "performance improvement" signals.
+            # Until a real optimizer is wired in, return an explicit failure result.
             start_time = task.start_time if task.start_time is not None else time.time()
             execution_time = time.time() - start_time
-            result = OptimizationResult(
+            return OptimizationResult(
                 optimization_name=task.task_id,
                 optimization_type=task.optimization_type,
-                success=True,
+                success=False,
                 old_config={},
                 new_config=task.target_config,
-                performance_improvement=0.1,  # 模拟10%的改进
+                performance_improvement=0.0,
                 execution_time=execution_time,
                 timestamp=time.time(),
+                error_message="not_implemented: optimization task execution is not wired to a real optimizer",
                 metrics={"task_id": task.task_id, "config": task.target_config},
             )
-
-            return result
 
         except Exception as e:
             self.logger.error(f"优化任务执行出错: {task.task_id}, 错误: {e}")
