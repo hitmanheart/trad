@@ -102,13 +102,45 @@ def _read_local_trading_calendar_open_dates() -> list[str]:
         return []
 
 
+def _read_local_index_daily_open_dates(*, symbol: str = "000300.SH") -> list[str]:
+    """Fallback: derive open dates from local index daily SSOT (per-symbol file).
+
+    This is used only when trading_calendar.csv is missing/empty. It must stay local-only
+    and deterministic (no downloader/UDM calls).
+    """
+    pm = PathManager()
+    p = pm.get_data_dir("raw") / "index" / "daily" / f"{str(symbol)}_daily.csv"
+    if not p.exists():
+        return []
+    try:
+        header = pd.read_csv(p, nrows=0)
+        cols = {str(c) for c in header.columns}
+        date_col = "date" if "date" in cols else ("trade_date" if "trade_date" in cols else None)
+        if date_col is None:
+            return []
+        d = pd.read_csv(p, usecols=[date_col])
+        if d.empty:
+            return []
+        s = d[date_col].astype(str).str.replace("-", "", regex=False)
+        s = s[s.str.len() >= 8]
+        if s.empty:
+            return []
+        return sorted({str(x)[:8] for x in s.tolist()})
+    except Exception:
+        return []
+
+
 def _resolve_open_day_range(*, end_date: str, lookback_trading_days: int) -> tuple[str, str]:
     """Resolve [start,end] dates for recent open days using local calendar."""
     end_ymd = _normalize_yyyymmdd(end_date)[:8]
     today_ymd = _yyyymmdd_today()
     if end_ymd > today_ymd:
         end_ymd = today_ymd
-    open_days = [d for d in _read_local_trading_calendar_open_dates() if d <= end_ymd]
+    open_days = _read_local_trading_calendar_open_dates()
+    if not open_days:
+        # Fallback: derive open days from index daily (local SSOT).
+        open_days = _read_local_index_daily_open_dates(symbol="000300.SH")
+    open_days = [d for d in open_days if d <= end_ymd]
     if not open_days:
         return end_ymd, end_ymd
     end_ymd = open_days[-1]
@@ -328,6 +360,32 @@ def _try_read_csv_last_trade_date(path: Path) -> str | None:
         return None
 
 
+def _try_read_csv_first_trade_date(path: Path) -> str | None:
+    """Best-effort get the first trade_date from a local stock_daily CSV file.
+
+    This is a cheap range preflight helper for the scheduler. Assumes files are
+    maintained in ascending trade_date order (downloader merge strategy enforces this).
+    """
+    try:
+        if not path.exists():
+            return None
+        # Read a small prefix; find the first non-header row.
+        with path.open("rb") as f:
+            data = f.read(8192).decode("utf-8", errors="ignore")
+        lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
+        if len(lines) < 2:
+            return None
+        # Find first data line (skip header); tolerate potential blank/comment lines.
+        for ln in lines[1:]:
+            trade_date = ln.split(",", 1)[0].strip()
+            ymd = _normalize_trade_date(trade_date)
+            if ymd is not None:
+                return ymd
+        return None
+    except Exception:
+        return None
+
+
 def extract_stock_selection_snapshot_symbols_and_as_of_date(
     *, payload: dict[str, Any]
 ) -> tuple[list[str], str | None]:
@@ -503,6 +561,127 @@ def ensure_local_stock_daily_covers_as_of_date(
     return diag
 
 
+def ensure_local_stock_daily_covers_trading_day_window(
+    *,
+    symbols: list[str] | None,
+    window_end: str,
+    horizon_trading_days: int,
+    sample_limit: int = 200,
+) -> dict[str, Any]:
+    """Fail-fast preflight: ensure local stock_daily covers the trading-day window.
+
+    This extends the as_of_date-only check to ensure offline-eval/backtest windows are replayable.
+    Window start is derived from the local trading calendar SSOT (trading_calendar.csv).
+
+    Returns a facts-only diagnostics dict; raises LocalMarketDataCoverageError on failure.
+    """
+    need_end = _normalize_trade_date(window_end)
+    if need_end is None:
+        raise RuntimeError(f"invalid window_end (expect YYYY-MM-DD or YYYYMMDD): {window_end!r}")
+
+    hz = int(horizon_trading_days)
+    start_ymd, end_ymd = _resolve_open_day_range(end_date=str(need_end), lookback_trading_days=hz)
+    need_start = start_ymd
+
+    def _iso(ymd: str) -> str:
+        y = str(ymd)[:8]
+        return f"{y[:4]}-{y[4:6]}-{y[6:8]}"
+
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "window_end": str(window_end),
+        "horizon_trading_days": int(hz),
+        "need_start_yyyymmdd": str(need_start),
+        "need_end_yyyymmdd": str(end_ymd),
+        "window_start": _iso(need_start),
+        "window_end_iso": _iso(end_ymd),
+        "checked": 0,
+        "missing_files": 0,
+        "behind_count": 0,
+        "insufficient_history": 0,
+        "min_date_global": None,
+        "max_date_global": None,
+        "missing_files_sample": [],
+        "behind_sample": [],
+        "insufficient_history_sample": [],
+        "facts_only": True,
+        "source": "zservices.preflight.local_data_coverage_service",
+    }
+
+    syms = [str(s).strip() for s in (symbols or []) if str(s).strip()]
+    out: list[str] = []
+    seen: set[str] = set()
+    for s in syms:
+        if s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    syms = out[: int(sample_limit)]
+
+    if not syms:
+        syms = ["000001.SZ"]
+        diag["symbol_fallback"] = "sentinel(000001.SZ)"
+
+    missing: list[str] = []
+    behind: list[dict[str, Any]] = []
+    insufficient: list[dict[str, Any]] = []
+    min_dates: list[str] = []
+    max_dates: list[str] = []
+
+    for sym in syms:
+        fp = _pick_symbol_daily_file(sym)
+        if fp is None:
+            missing.append(sym)
+            continue
+        first_ymd = _try_read_csv_first_trade_date(fp)
+        last_ymd = _try_read_csv_last_trade_date(fp)
+        if first_ymd is not None:
+            min_dates.append(first_ymd)
+        if last_ymd is not None:
+            max_dates.append(last_ymd)
+
+        if last_ymd is None:
+            behind.append({"symbol": sym, "path": str(fp), "reason": "no_last_date"})
+            continue
+        if last_ymd < end_ymd:
+            behind.append({"symbol": sym, "path": str(fp), "max_date": last_ymd, "need_end": end_ymd})
+            continue
+
+        if first_ymd is None:
+            insufficient.append({"symbol": sym, "path": str(fp), "reason": "no_first_date"})
+            continue
+        if first_ymd > need_start:
+            insufficient.append(
+                {"symbol": sym, "path": str(fp), "min_date": first_ymd, "need_start": need_start}
+            )
+            continue
+
+    diag["checked"] = int(len(syms))
+    diag["missing_files"] = int(len(missing))
+    diag["behind_count"] = int(len(behind))
+    diag["insufficient_history"] = int(len(insufficient))
+    diag["missing_files_sample"] = list(missing[:10])
+    diag["behind_sample"] = list(behind[:10])
+    diag["insufficient_history_sample"] = list(insufficient[:10])
+    diag["min_date_global"] = min(min_dates) if min_dates else None
+    diag["max_date_global"] = max(max_dates) if max_dates else None
+
+    if missing or behind or insufficient:
+        diag["status"] = "error"
+        raise LocalMarketDataCoverageError(
+            "local_market_data_missing_or_insufficient_range: "
+            f"need_start={need_start} "
+            f"need_end={end_ymd} "
+            f"missing_files={len(missing)} "
+            f"behind={len(behind)} "
+            f"insufficient_history={len(insufficient)}",
+            diag=diag,
+        )
+
+    diag["status"] = "success"
+    return diag
+
+
 __all__ = [
     "LocalCoverageResult",
     "LocalMarketDataCoverageError",
@@ -511,6 +690,7 @@ __all__ = [
     "extract_stock_selection_snapshot_symbols_and_as_of_date",
     "resolve_effective_as_of_date_from_snapshot_paths",
     "ensure_local_stock_daily_covers_as_of_date",
+    "ensure_local_stock_daily_covers_trading_day_window",
     "OUT_LAST",
     "OUT_HIST_DIR",
 ]

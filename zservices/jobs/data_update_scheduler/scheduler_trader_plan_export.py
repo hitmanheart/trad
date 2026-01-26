@@ -737,7 +737,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
 
         from zservices.preflight.local_data_coverage_service import (
             LocalMarketDataCoverageError,
-            ensure_local_stock_daily_covers_as_of_date,
+            ensure_local_stock_daily_covers_trading_day_window,
             extract_stock_selection_snapshot_symbols_and_as_of_date,
             resolve_effective_as_of_date_from_snapshot_paths,
         )
@@ -794,9 +794,11 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         preflight_symbols = deduped
 
         try:
-            preflight_diag = ensure_local_stock_daily_covers_as_of_date(
+            max_h = int(task.metadata.get("offline_eval_max_horizon_trading_days", 60) or 60)
+            preflight_diag = ensure_local_stock_daily_covers_trading_day_window(
                 symbols=preflight_symbols,
-                as_of_date=str(as_of_date),
+                window_end=str(as_of_date),
+                horizon_trading_days=max_h,
                 sample_limit=200,
             )
             task.metadata["local_market_data_preflight"] = dict(preflight_diag)
@@ -806,12 +808,14 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             max_date_global = diag.get("max_date_global")
             missing_files = diag.get("missing_files")
             behind_count = diag.get("behind_count")
+            insufficient_history = diag.get("insufficient_history")
             raise RuntimeError(
                 "local_market_data_preflight_failed: "
                 f"as_of_date={as_of_date} "
                 f"max_date_global={max_date_global} "
                 f"missing_files={missing_files} "
-                f"behind_count={behind_count}. "
+                f"behind_count={behind_count} "
+                f"insufficient_history={insufficient_history}. "
                 "Hint: run UI/data_download(daily) to update local raw snapshots, "
                 "then retry TRADER_PLAN_EXPORT."
             ) from exc
