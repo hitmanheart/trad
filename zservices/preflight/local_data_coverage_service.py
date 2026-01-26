@@ -492,11 +492,10 @@ def ensure_local_stock_daily_covers_as_of_date(
         diag["status"] = "error"
         raise LocalMarketDataCoverageError(
             "local_market_data_missing_or_behind: "
-            f"as_of_date={as_of_date} "
-            f"missing_files={len(missing)} behind={len(behind)} "
+            f"need={need_ymd} "
             f"max_date_global={diag['max_date_global']} "
-            f"missing_files_sample={diag['missing_files_sample']} "
-            f"behind_sample={diag['behind_sample']}",
+            f"missing_files={len(missing)} "
+            f"behind={len(behind)}",
             diag=diag,
         )
 

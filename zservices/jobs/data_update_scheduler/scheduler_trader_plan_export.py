@@ -802,8 +802,16 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             task.metadata["local_market_data_preflight"] = dict(preflight_diag)
         except LocalMarketDataCoverageError as exc:
             task.metadata["local_market_data_preflight"] = dict(exc.diag)
+            diag = exc.diag or {}
+            max_date_global = diag.get("max_date_global")
+            missing_files = diag.get("missing_files")
+            behind_count = diag.get("behind_count")
             raise RuntimeError(
-                f"local_market_data_preflight_failed: {exc}. "
+                "local_market_data_preflight_failed: "
+                f"as_of_date={as_of_date} "
+                f"max_date_global={max_date_global} "
+                f"missing_files={missing_files} "
+                f"behind_count={behind_count}. "
                 "Hint: run UI/data_download(daily) to update local raw snapshots, "
                 "then retry TRADER_PLAN_EXPORT."
             ) from exc
