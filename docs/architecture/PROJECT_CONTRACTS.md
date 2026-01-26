@@ -102,6 +102,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 回测/对照/离线评估链路禁止触发隐式下载；必须只读取本地落盘行情 SSOT（`trad_data/unified/raw/...`）。
         - 统一入口：`zinfra.persistence.unified_data_manager.get_local_unified_data_manager()`（不得在上述链路中使用默认 `get_unified_data_manager()`）。
         - 缺数据策略：fail-fast（显式报错/显式失败），禁止“空数据继续跑”造成假评估。
+      - orders vs signals（强约束，避免 SSOT 脑裂）
+        - `signals` 是回放/离线评估的 canonical 事实输入（RealDailyBacktestEngine 回放使用 signals）。
+        - `trading_plan.orders` 仅作为“可执行性预览/汇总展示”的产物（例如 scheduler 导出汇总、UI 展示），不得被当作回放 SSOT。
       - Production rule (Phase B): CandidatePool is NOT an order list.
       - Monitoring-only: `TRADING_PLAN_OFFLINE_EVAL` may read `runtime_data/trading_plan_offline_eval_last.json` and record a facts-only summary into `runtime_data/evolution_monitor_history.json` (no behavior change).
         Default generator MUST NOT convert candidate symbol lists into equal-weight orders.

@@ -2621,19 +2621,36 @@ def generate_trading_plan_for_date(
                 )
         except Exception:
             order_symbols = []
+        # Strengthen evidence coverage: include symbols from signals / candidate pool / holdings,
+        # so "no_orders/no_signals" cases still surface local SSOT freshness deterministically.
+        fresh_symbols = _dedup_keep_order(
+            [str(s) for s in (order_symbols or []) if str(s)]
+            + [str(s) for s in list((signals or {}).keys()) if str(s)]
+            + [str(s) for s in list((shares_by_symbol or {}).keys()) if str(s)]
+            + [str(s) for s in list(symbols_for_orders or []) if str(s)]
+        )
         try:
-            plan_diagnostics["data_freshness"] = _compute_local_ohlcv_freshness(
+            df = _compute_local_ohlcv_freshness(
                 data_manager=dm_for_fresh,
-                symbols=order_symbols,
+                symbols=fresh_symbols,
                 as_of_date=str(as_of_date),
                 lookback_days=int(cfg.candidate_ohlcv_lookback_days),
             )
+            df = dict(df)
+            df["symbols_source"] = {
+                "orders": int(len(order_symbols)),
+                "signals": int(len(list((signals or {}).keys()))),
+                "holdings": int(len(list((shares_by_symbol or {}).keys()))),
+                "candidates": int(len(list(symbols_for_orders or []))),
+                "total_deduped": int(len(fresh_symbols)),
+            }
+            plan_diagnostics["data_freshness"] = df
         except Exception as exc:
             plan_diagnostics["data_freshness"] = {
                 "status": "skipped",
                 "reason": f"data_freshness_error: {exc}",
                 "as_of_date": str(as_of_date),
-                "symbol_count": int(len(order_symbols)),
+                "symbol_count": int(len(fresh_symbols)),
             }
 
         # Evidence: local volatility preview for selected symbols (local SSOT only).

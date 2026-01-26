@@ -687,20 +687,18 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                         "source": "stock_selection_task",
                     }
 
-        output_root = task.metadata.get("plan_output_root", "./trader_plans")
-        plan_dir = os.path.join(str(output_root), str(as_of_date))
-        os.makedirs(plan_dir, exist_ok=True)
+        # Try to extract stock selection snapshots/symbols as early as possible, so we can:
+        # - align as_of_date to upstream effective date (SSOT);
+        # - run local market data preflight before generating plans (fail-fast).
         if workflow_id:
             try:
                 (
                     selected_symbols,
                     selected_symbols_by_trader,
                     stock_selection_snapshot_paths,
-                ) = (
-                    _extract_stock_selection_from_completed_tasks(
-                        scheduler.completed_tasks,
-                        str(workflow_id),
-                    )
+                ) = _extract_stock_selection_from_completed_tasks(
+                    scheduler.completed_tasks,
+                    str(workflow_id),
                 )
                 if selected_symbols_by_trader:
                     logger.info(
@@ -732,6 +730,88 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     exc,
                     exc_info=True,
                 )
+
+        # Align as_of_date with snapshot as_of_date (SSOT), even when workflow_id is missing
+        # (e.g., UI/CLI passes explicit snapshot paths).
+        from pathlib import Path
+
+        from zservices.preflight.local_data_coverage_service import (
+            LocalMarketDataCoverageError,
+            ensure_local_stock_daily_covers_as_of_date,
+            extract_stock_selection_snapshot_symbols_and_as_of_date,
+            resolve_effective_as_of_date_from_snapshot_paths,
+        )
+
+        if stock_selection_snapshot_paths:
+            effective_as_of, snap_diag = resolve_effective_as_of_date_from_snapshot_paths(
+                snapshot_paths=dict(stock_selection_snapshot_paths),
+            )
+            task.metadata["stock_selection_snapshot_as_of_date_resolution"] = dict(snap_diag)
+            if (
+                isinstance(snap_diag, dict)
+                and str(snap_diag.get("status") or "").lower() == "error"
+            ):
+                raise RuntimeError(f"stock_selection_snapshot_as_of_date_mismatch: {snap_diag}")
+            if effective_as_of and str(effective_as_of) != str(as_of_date):
+                as_of_date = str(effective_as_of)
+                task.metadata["as_of_date"] = str(as_of_date)
+                task.metadata["as_of_date_resolution"] = {
+                    "requested_as_of_date": str(requested_as_of_date),
+                    "effective_as_of_date": str(as_of_date),
+                    "source": "stock_selection_snapshot",
+                }
+
+        # Local market data preflight (fail-fast): verify local stock_daily covers the effective as_of_date.
+        # Build a relevant symbol list for preflight (prefer completed_tasks extraction).
+        preflight_symbols: list[str] = []
+        if isinstance(selected_symbols_by_trader, dict) and selected_symbols_by_trader:
+            for _k, syms in selected_symbols_by_trader.items():
+                if isinstance(syms, list):
+                    preflight_symbols.extend([str(x) for x in syms if str(x)])
+        elif isinstance(selected_symbols, list) and selected_symbols:
+            preflight_symbols = [str(x) for x in selected_symbols if str(x)]
+        elif stock_selection_snapshot_paths:
+            # Fallback: extract symbols directly from snapshot JSONs.
+            for _k, p in stock_selection_snapshot_paths.items():
+                try:
+                    obj = json.loads(Path(str(p)).read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                syms, _ = extract_stock_selection_snapshot_symbols_and_as_of_date(payload=obj)
+                preflight_symbols.extend([str(x) for x in syms if str(x)])
+
+        # Dedup keep order to keep diagnostics stable.
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for s in preflight_symbols:
+            sym = str(s).strip()
+            if not sym or sym in seen:
+                continue
+            seen.add(sym)
+            deduped.append(sym)
+        preflight_symbols = deduped
+
+        try:
+            preflight_diag = ensure_local_stock_daily_covers_as_of_date(
+                symbols=preflight_symbols,
+                as_of_date=str(as_of_date),
+                sample_limit=200,
+            )
+            task.metadata["local_market_data_preflight"] = dict(preflight_diag)
+        except LocalMarketDataCoverageError as exc:
+            task.metadata["local_market_data_preflight"] = dict(exc.diag)
+            raise RuntimeError(
+                f"local_market_data_preflight_failed: {exc}. "
+                "Hint: run UI/data_download(daily) to update local raw snapshots, "
+                "then retry TRADER_PLAN_EXPORT."
+            ) from exc
+
+        # Now create output dir based on the final effective as_of_date.
+        output_root = task.metadata.get("plan_output_root", "./trader_plans")
+        plan_dir = os.path.join(str(output_root), str(as_of_date))
+        os.makedirs(plan_dir, exist_ok=True)
 
         # Account snapshot (SSOT) -> account_config (optional).
         # If UI/operator did not provide account_config in task metadata, try to

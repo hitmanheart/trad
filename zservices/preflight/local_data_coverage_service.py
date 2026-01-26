@@ -15,6 +15,8 @@ from typing import Any
 
 import pandas as pd
 
+from config.path_manager import PathManager
+
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "local_data_coverage_last.json"
@@ -27,8 +29,16 @@ class LocalCoverageResult:
     stats: dict[str, Any]
 
 
+class LocalMarketDataCoverageError(RuntimeError):
+    """Raised when local stock_daily does not cover the required as_of_date."""
+
+    def __init__(self, message: str, *, diag: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.diag = diag
+
+
 def _resolve_repo_root() -> Path:
-    # zservices/preflight -> repo root
+    # zservices/preflight -> repo root (kept for legacy callers / debugging).
     return Path(__file__).resolve().parents[2]
 
 
@@ -49,15 +59,14 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _pick_symbol_daily_file(symbol: str) -> Path | None:
-    root = _resolve_repo_root()
+    # Path SSOT: prefer PathManager (supports TRAD_DATA_DIR override + test_unified isolation).
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
     sym = str(symbol)
 
     # 优先：stock_daily/symbol（对齐 TushareLoader.get_daily_data 的本地口径）
     p1 = (
-        root
-        / "trad_data"
-        / "unified"
-        / "raw"
+        raw_root
         / "stock"
         / "stock_daily"
         / "symbol"
@@ -67,7 +76,7 @@ def _pick_symbol_daily_file(symbol: str) -> Path | None:
         return p1
 
     # 兼容：daily/{symbol}_daily.csv
-    p2 = root / "trad_data" / "unified" / "raw" / "stock" / "daily" / f"{sym}_daily.csv"
+    p2 = raw_root / "stock" / "daily" / f"{sym}_daily.csv"
     if p2.exists():
         return p2
 
@@ -76,8 +85,8 @@ def _pick_symbol_daily_file(symbol: str) -> Path | None:
 
 def _read_local_trading_calendar_open_dates() -> list[str]:
     """Read local trading calendar SSOT and return open dates as YYYYMMDD strings."""
-    root = _resolve_repo_root()
-    p = root / "trad_data" / "unified" / "trading_calendar.csv"
+    pm = PathManager()
+    p = pm.get_data_dir() / "trading_calendar.csv"
     if not p.exists():
         return []
     try:
@@ -111,8 +120,8 @@ def _resolve_open_day_range(*, end_date: str, lookback_trading_days: int) -> tup
 
 
 def _read_local_stock_basic_symbols(*, sample_limit: int) -> list[str]:
-    root = _resolve_repo_root()
-    p = root / "trad_data" / "unified" / "stock_basic.csv"
+    pm = PathManager()
+    p = pm.get_data_dir() / "stock_basic.csv"
     if not p.exists():
         return []
     try:
@@ -257,8 +266,8 @@ def generate_local_stock_daily_coverage_report(
             "end_date": str(end_date2),
             "lookback_trading_days": int(lookback_trading_days),
             "sample_limit": int(sample_limit),
-            "calendar_path": "trad_data/unified/trading_calendar.csv",
-            "stock_basic_path": "trad_data/unified/stock_basic.csv",
+            "calendar_path": "PathManager().get_data_dir()/trading_calendar.csv",
+            "stock_basic_path": "PathManager().get_data_dir()/stock_basic.csv",
         },
         "stock_daily": {
             "ok": bool(pre.ok),
@@ -280,10 +289,229 @@ def generate_local_stock_daily_coverage_report(
     return out
 
 
+# --- Scheduler/plan preflight helpers (contract: local SSOT only; fail-fast) ---
+
+
+def _normalize_trade_date(value: str) -> str | None:
+    s = str(value or "").strip()
+    if not s:
+        return None
+    # Accept YYYY-MM-DD or YYYYMMDD and normalize to YYYYMMDD.
+    s2 = s.replace("-", "")
+    if len(s2) >= 8 and s2[:8].isdigit():
+        return s2[:8]
+    return None
+
+
+def _try_read_csv_last_trade_date(path: Path) -> str | None:
+    """Best-effort get the last trade_date from a local stock_daily CSV file.
+
+    Used for cheap preflight checks in the scheduler. Assumes files are maintained
+    in ascending trade_date order (downloader merge strategy enforces this).
+    """
+    try:
+        if not path.exists():
+            return None
+        with path.open("rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            chunk = 8192 if size > 8192 else size
+            f.seek(max(0, size - chunk))
+            data = f.read().decode("utf-8", errors="ignore")
+        lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
+        if len(lines) < 2:
+            return None
+        last = lines[-1]
+        trade_date = last.split(",", 1)[0].strip()
+        return _normalize_trade_date(trade_date)
+    except Exception:
+        return None
+
+
+def extract_stock_selection_snapshot_symbols_and_as_of_date(
+    *, payload: dict[str, Any]
+) -> tuple[list[str], str | None]:
+    """Extract selected symbols and as_of_date (YYYYMMDD) from a stock selection snapshot payload."""
+    as_of = payload.get("as_of_date")
+    as_of_ymd = _normalize_trade_date(str(as_of or "")) if as_of else None
+
+    symbols: list[str] = []
+    by_trader = payload.get("stock_selection_by_trader")
+    if isinstance(by_trader, dict):
+        for _k, v in by_trader.items():
+            if not isinstance(v, dict):
+                continue
+            sel = v.get("selected_symbols")
+            if isinstance(sel, list):
+                for s in sel:
+                    sym = str(s or "").strip()
+                    if sym:
+                        symbols.append(sym)
+    top_sel = payload.get("selected_symbols")
+    if isinstance(top_sel, list):
+        for s in top_sel:
+            sym = str(s or "").strip()
+            if sym:
+                symbols.append(sym)
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for s in symbols:
+        if s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    return out, as_of_ymd
+
+
+def resolve_effective_as_of_date_from_snapshot_paths(
+    *,
+    snapshot_paths: dict[str, str],
+) -> tuple[str | None, dict[str, Any]]:
+    """Resolve a single effective as_of_date (YYYY-MM-DD) from snapshot JSON paths.
+
+    If snapshots disagree on as_of_date, returns None with diagnostics (caller should fail-fast).
+    """
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "snapshot_count": 0,
+        "as_of_dates_by_key": {},
+        "reason": "",
+    }
+    if not isinstance(snapshot_paths, dict) or not snapshot_paths:
+        diag["reason"] = "no_snapshot_paths"
+        return None, diag
+
+    as_of_by_key: dict[str, str] = {}
+    for k, raw in snapshot_paths.items():
+        p = Path(str(raw))
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        _syms, as_of_ymd = extract_stock_selection_snapshot_symbols_and_as_of_date(payload=obj)
+        if as_of_ymd:
+            as_of_by_key[str(k)] = str(as_of_ymd)
+
+    diag["snapshot_count"] = int(len(snapshot_paths))
+    diag["as_of_dates_by_key"] = dict(as_of_by_key)
+    if not as_of_by_key:
+        diag["status"] = "skipped"
+        diag["reason"] = "snapshot_missing_as_of_date"
+        return None, diag
+
+    uniq = sorted(set(as_of_by_key.values()))
+    if len(uniq) != 1:
+        diag["status"] = "error"
+        diag["reason"] = "snapshot_as_of_date_mismatch"
+        diag["unique_as_of_dates"] = uniq
+        return None, diag
+
+    ymd = uniq[0]
+    diag["status"] = "success"
+    diag["effective_as_of_date"] = ymd
+    iso = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:8]}"
+    return iso, diag
+
+
+def ensure_local_stock_daily_covers_as_of_date(
+    *,
+    symbols: list[str] | None,
+    as_of_date: str,
+    sample_limit: int = 200,
+) -> dict[str, Any]:
+    """Fail-fast preflight: ensure local stock_daily for symbols covers the given as_of_date.
+
+    Returns a facts-only diagnostics dict; raises RuntimeError on failure.
+    """
+    need_ymd = _normalize_trade_date(as_of_date)
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "as_of_date": str(as_of_date),
+        "need_yyyymmdd": need_ymd,
+        "checked": 0,
+        "missing_files": 0,
+        "behind_count": 0,
+        "max_date_global": None,
+        "missing_files_sample": [],
+        "behind_sample": [],
+        "facts_only": True,
+        "source": "zservices.preflight.local_data_coverage_service",
+    }
+    if need_ymd is None:
+        raise RuntimeError(f"invalid as_of_date (expect YYYY-MM-DD or YYYYMMDD): {as_of_date!r}")
+
+    syms = [str(s).strip() for s in (symbols or []) if str(s).strip()]
+    out: list[str] = []
+    seen: set[str] = set()
+    for s in syms:
+        if s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    syms = out[: int(sample_limit)]
+
+    if not syms:
+        syms = ["000001.SZ"]
+        diag["symbol_fallback"] = "sentinel(000001.SZ)"
+
+    missing: list[str] = []
+    behind: list[dict[str, Any]] = []
+    max_dates: list[str] = []
+
+    for sym in syms:
+        fp = _pick_symbol_daily_file(sym)
+        if fp is None:
+            missing.append(sym)
+            continue
+        last_ymd = _try_read_csv_last_trade_date(fp)
+        if last_ymd is None:
+            behind.append({"symbol": sym, "path": str(fp), "reason": "no_last_date"})
+            continue
+        max_dates.append(last_ymd)
+        if last_ymd < need_ymd:
+            behind.append(
+                {
+                    "symbol": sym,
+                    "path": str(fp),
+                    "max_date": last_ymd,
+                    "need_date": need_ymd,
+                }
+            )
+
+    diag["checked"] = int(len(syms))
+    diag["missing_files"] = int(len(missing))
+    diag["behind_count"] = int(len(behind))
+    diag["missing_files_sample"] = list(missing[:10])
+    diag["behind_sample"] = list(behind[:10])
+    diag["max_date_global"] = max(max_dates) if max_dates else None
+
+    if missing or behind:
+        diag["status"] = "error"
+        raise LocalMarketDataCoverageError(
+            "local_market_data_missing_or_behind: "
+            f"as_of_date={as_of_date} "
+            f"missing_files={len(missing)} behind={len(behind)} "
+            f"max_date_global={diag['max_date_global']} "
+            f"missing_files_sample={diag['missing_files_sample']} "
+            f"behind_sample={diag['behind_sample']}",
+            diag=diag,
+        )
+
+    diag["status"] = "success"
+    return diag
+
+
 __all__ = [
     "LocalCoverageResult",
+    "LocalMarketDataCoverageError",
     "preflight_local_stock_daily_coverage",
     "generate_local_stock_daily_coverage_report",
+    "extract_stock_selection_snapshot_symbols_and_as_of_date",
+    "resolve_effective_as_of_date_from_snapshot_paths",
+    "ensure_local_stock_daily_covers_as_of_date",
     "OUT_LAST",
     "OUT_HIST_DIR",
 ]
