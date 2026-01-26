@@ -1,0 +1,524 @@
+"""
+文件路径：zservices/jobs/data_update_scheduler/task_request_inbox.py
+文件名：task_request_inbox.py
+主要功能/职责：
+- 提供跨进程“任务请求 SSOT inbox/outbox”机制：Web/UI 写入请求事实（inbox），scheduler 容器消费后创建 DataUpdateTask 并写回执事实（receipts）。
+- 设计目标：保持单调度器（scheduler 容器）为唯一执行者，避免 UI 内嵌启动调度器或直接落盘生成计划/下载数据导致的 SSOT 污染。
+
+重要约束：
+- 本模块只做“请求解析/验证/幂等/回执落盘”，不得发明新的业务规则。
+- 所有执行逻辑仍复用 DataUpdateScheduler 的 canonical handlers（DataUpdateTaskType）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
+
+
+@dataclass(frozen=True)
+class TaskRequestPaths:
+    """Task request SSOT directories (shared volume between app/scheduler containers)."""
+
+    base_dir: Path
+
+    @staticmethod
+    def default() -> "TaskRequestPaths":
+        return TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+
+    @property
+    def inbox_dir(self) -> Path:
+        return self.base_dir / "inbox"
+
+    @property
+    def receipts_dir(self) -> Path:
+        return self.base_dir / "receipts"
+
+    @property
+    def processed_dir(self) -> Path:
+        return self.base_dir / "processed"
+
+    @property
+    def failed_dir(self) -> Path:
+        return self.base_dir / "failed"
+
+
+_ALLOWED_REQUEST_TYPES: set[str] = {
+    "data_download",
+    "trader_plan_export",
+    "trading_plan_offline_eval",
+    "trade_gate_offline_compare",
+}
+
+
+def submit_task_request(
+    *,
+    request_type: str,
+    payload: dict[str, Any] | None = None,
+    source: str = "unknown",
+    request_id: str | None = None,
+    requested_at: str | None = None,
+    paths: TaskRequestPaths | None = None,
+) -> dict[str, Any]:
+    """Write a task request fact into the inbox directory.
+
+    This is a cross-process interface between the UI/app container and the scheduler
+    container. It must stay facts-only and contract-first.
+    """
+
+    p = paths or TaskRequestPaths.default()
+    _ensure_dirs(p)
+
+    rid = str(request_id or "").strip() or uuid.uuid4().hex
+    rtype = str(request_type or "").strip()
+    src = str(source or "").strip() or "unknown"
+
+    body = payload if isinstance(payload, dict) else {}
+    req: dict[str, Any] = {
+        "request_id": rid,
+        "request_type": rtype,
+        "source": src,
+        "requested_at": str(requested_at or "").strip() or _utc_now_iso(),
+        "payload": dict(body),
+    }
+    req["payload_hash"] = _compute_payload_hash({"request_type": rtype, "payload": dict(body)})
+
+    out = p.inbox_dir / f"{rid}.json"
+    if out.exists():
+        raise FileExistsError(f"request already exists: {out}")
+
+    AtomicFileWriter.write_text(
+        out,
+        json.dumps(req, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        backup=False,
+    )
+    return req
+
+
+def try_read_task_request_receipt(
+    *,
+    request_id: str,
+    paths: TaskRequestPaths | None = None,
+) -> dict[str, Any] | None:
+    p = paths or TaskRequestPaths.default()
+    rid = str(request_id or "").strip()
+    if not rid:
+        return None
+    return _safe_read_json_dict(_receipt_path(p, rid))
+
+
+def _utc_now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _json_dumps_stable(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _compute_payload_hash(payload: dict[str, Any]) -> str:
+    raw = _json_dumps_stable(payload).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _ensure_dirs(paths: TaskRequestPaths) -> None:
+    for d in [
+        paths.base_dir,
+        paths.inbox_dir,
+        paths.receipts_dir,
+        paths.processed_dir,
+        paths.failed_dir,
+    ]:
+        d.mkdir(parents=True, exist_ok=True)
+
+
+def _receipt_path(paths: TaskRequestPaths, request_id: str) -> Path:
+    return paths.receipts_dir / f"{request_id}.json"
+
+
+def _processed_marker_path(paths: TaskRequestPaths, request_id: str) -> Path:
+    return paths.processed_dir / f"{request_id}.json"
+
+
+def _failed_marker_path(paths: TaskRequestPaths, request_id: str) -> Path:
+    return paths.failed_dir / f"{request_id}.json"
+
+
+def _write_receipt(paths: TaskRequestPaths, request_id: str, receipt: dict[str, Any]) -> None:
+    _ensure_dirs(paths)
+    AtomicFileWriter.write_text(
+        _receipt_path(paths, request_id),
+        json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        backup=False,
+    )
+
+
+def _move_file_best_effort(src: Path, dst: Path) -> None:
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        src.replace(dst)
+    except Exception:
+        pass
+
+
+def _resolve_latest_stock_selection_snapshot(*, snapshot_dir: Path) -> tuple[str | None, str | None]:
+    """Return (as_of_date, snapshot_path) for the latest stock_selection_history snapshot.
+
+    Expected filename pattern: YYYY-MM-DD_stock_selection_by_trader.json
+    """
+
+    try:
+        if not snapshot_dir.exists():
+            return None, None
+        candidates = sorted(snapshot_dir.glob("*_stock_selection_by_trader.json"))
+        if not candidates:
+            return None, None
+        latest = candidates[-1]
+        name = latest.name
+        if len(name) < 10:
+            return None, None
+        as_of = name[:10]
+        return as_of, str(latest).replace("\\", "/")
+    except Exception:
+        return None, None
+
+
+def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    issues: list[str] = []
+
+    req_type = str(payload.get("request_type") or "").strip()
+    if req_type not in _ALLOWED_REQUEST_TYPES:
+        issues.append(f"unsupported_request_type:{req_type or '(missing)'}")
+
+    request_id = str(payload.get("request_id") or "").strip() or uuid.uuid4().hex
+    source = str(payload.get("source") or "").strip() or "unknown"
+
+    body = payload.get("payload")
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        issues.append("payload_not_a_dict")
+        body = {}
+
+    normalized: dict[str, Any] = {
+        "request_id": request_id,
+        "request_type": req_type,
+        "source": source,
+        "requested_at": str(payload.get("requested_at") or "").strip() or _utc_now_iso(),
+        "payload": dict(body),
+    }
+    normalized["payload_hash"] = _compute_payload_hash(
+        {"request_type": req_type, "payload": dict(body)}
+    )
+
+    return normalized, issues
+
+
+def process_task_request_inbox(
+    *,
+    scheduler: Any,
+    paths: TaskRequestPaths | None = None,
+    max_per_tick: int = 20,
+    dedupe_ttl_seconds: int = 600,
+) -> dict[str, Any]:
+    """Consume inbox requests and create DataUpdateScheduler tasks.
+
+    Returns a facts-only summary dict for logging/diagnostics.
+    """
+
+    from .task_defs import DataUpdateTaskType, TaskPriority
+
+    p = paths or TaskRequestPaths.default()
+    _ensure_dirs(p)
+
+    inbox = sorted(p.inbox_dir.glob("*.json"))
+    processed = 0
+    accepted = 0
+    rejected = 0
+    skipped = 0
+
+    now_ts = time.time()
+
+    recent_hashes: dict[str, float] = {}
+    try:
+        for rp in p.receipts_dir.glob("*.json"):
+            data = _safe_read_json_dict(rp)
+            if not isinstance(data, dict):
+                continue
+            h = str(data.get("payload_hash") or "").strip()
+            try:
+                t = float(data.get("processed_at_ts") or 0.0)
+            except Exception:
+                t = 0.0
+            if h:
+                recent_hashes[h] = max(recent_hashes.get(h, 0.0), t)
+    except Exception:
+        recent_hashes = {}
+
+    for req_path in inbox[: max(0, int(max_per_tick))]:
+        processed += 1
+        raw = _safe_read_json_dict(req_path)
+        if raw is None:
+            rejected += 1
+            rid = uuid.uuid4().hex
+            _write_receipt(
+                p,
+                rid,
+                {
+                    "request_id": rid,
+                    "status": "rejected",
+                    "reasons": ["invalid_json"],
+                    "processed_at": _utc_now_iso(),
+                    "processed_at_ts": now_ts,
+                },
+            )
+            _move_file_best_effort(req_path, _failed_marker_path(p, rid))
+            continue
+
+        norm, issues = _normalize_request(raw)
+        rid = str(norm["request_id"])
+        rtype = str(norm["request_type"])
+        payload = norm.get("payload") if isinstance(norm.get("payload"), dict) else {}
+        payload_hash = str(norm.get("payload_hash") or "")
+
+        if _receipt_path(p, rid).exists() or _processed_marker_path(p, rid).exists():
+            skipped += 1
+            _move_file_best_effort(req_path, _processed_marker_path(p, rid))
+            continue
+
+        last_seen = float(recent_hashes.get(payload_hash, 0.0) or 0.0)
+        if payload_hash and dedupe_ttl_seconds > 0 and (now_ts - last_seen) < float(
+            dedupe_ttl_seconds
+        ):
+            skipped += 1
+            _write_receipt(
+                p,
+                rid,
+                {
+                    **norm,
+                    "status": "skipped",
+                    "reasons": ["deduped_recent_payload"],
+                    "processed_at": _utc_now_iso(),
+                    "processed_at_ts": now_ts,
+                },
+            )
+            _move_file_best_effort(req_path, _processed_marker_path(p, rid))
+            continue
+
+        if issues:
+            rejected += 1
+            _write_receipt(
+                p,
+                rid,
+                {
+                    **norm,
+                    "status": "rejected",
+                    "reasons": issues,
+                    "processed_at": _utc_now_iso(),
+                    "processed_at_ts": now_ts,
+                },
+            )
+            _move_file_best_effort(req_path, _failed_marker_path(p, rid))
+            continue
+
+        created_task_ids: list[str] = []
+        resolved: dict[str, Any] = {}
+
+        try:
+            if rtype == "data_download":
+                mode = str(payload.get("download_mode") or "daily").strip() or "daily"
+                years = payload.get("years")
+                data_types = payload.get("data_types")
+                md: dict[str, Any] = {
+                    "download_mode": mode,
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                }
+                if years is not None:
+                    md["years"] = years
+                if isinstance(data_types, list):
+                    md["data_types"] = data_types
+
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.STOCK_PRICE,
+                        priority=TaskPriority.HIGH,
+                        metadata=md,
+                    )
+                )
+
+            elif rtype == "trader_plan_export":
+                as_of_mode = str(payload.get("as_of_date_mode") or "latest_snapshot").strip()
+                as_of_date = (
+                    str(payload.get("as_of_date") or "").strip()
+                    if as_of_mode == "explicit"
+                    else ""
+                )
+
+                snap_dir = Path("runtime_data") / "stock_selection_history"
+                latest_day, latest_path = _resolve_latest_stock_selection_snapshot(
+                    snapshot_dir=snap_dir
+                )
+                if as_of_mode != "explicit":
+                    as_of_date = str(latest_day or "").strip()
+
+                if not as_of_date:
+                    raise RuntimeError("no_as_of_date (missing_stock_selection_snapshot)")
+
+                snapshot_path = (
+                    str(payload.get("stock_selection_snapshot_path") or "").strip()
+                    or str(latest_path or "")
+                )
+
+                plan_generation = payload.get("plan_generation")
+                if not isinstance(plan_generation, dict):
+                    plan_generation = {}
+
+                plan_mode = str(plan_generation.get("mode") or "generate_if_missing")
+                if plan_mode not in {"generate_if_missing", "force_regenerate", "read_only"}:
+                    plan_mode = "generate_if_missing"
+
+                gate_version_id = str(payload.get("gate_version_id") or "gate_v1_preview")
+                prefer_governed_output = bool(payload.get("prefer_governed_output", False))
+
+                md2: dict[str, Any] = {
+                    "as_of_date": as_of_date,
+                    "gate_version_id": gate_version_id,
+                    "prefer_governed_output": prefer_governed_output,
+                    "plan_output_root": "reports/trader_plans",
+                    "plan_generation": {"mode": plan_mode},
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                }
+
+                if snapshot_path:
+                    md2["stock_selection_snapshot_paths"] = {"runtime_history": snapshot_path}
+                    resolved["stock_selection_snapshot_paths"] = {"runtime_history": snapshot_path}
+
+                resolved["as_of_date"] = as_of_date
+                resolved["plan_generation_mode"] = plan_mode
+
+                # Idempotency: if a plan already exists and the request does not ask for
+                # force regeneration, do not create a duplicate scheduler task.
+                if plan_mode == "generate_if_missing":
+                    plan_path = (
+                        Path("reports")
+                        / "trader_plans"
+                        / str(as_of_date)
+                        / "trading_plan_default.json"
+                    )
+                    if plan_path.exists():
+                        resolved["already_satisfied"] = True
+                        resolved["already_satisfied_reason"] = "plan_exists"
+                    else:
+                        created_task_ids.append(
+                            scheduler.create_task(
+                                DataUpdateTaskType.TRADER_PLAN_EXPORT,
+                                priority=TaskPriority.LOW,
+                                metadata=md2,
+                            )
+                        )
+                else:
+                    created_task_ids.append(
+                        scheduler.create_task(
+                            DataUpdateTaskType.TRADER_PLAN_EXPORT,
+                            priority=TaskPriority.LOW,
+                            metadata=md2,
+                        )
+                    )
+
+            elif rtype == "trading_plan_offline_eval":
+                force = bool(payload.get("force_rerun", False))
+                md3: dict[str, Any] = {
+                    "force_rerun": force,
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                }
+                horizons = payload.get("horizons")
+                if isinstance(horizons, list):
+                    md3["horizons"] = horizons
+                trader_types = payload.get("trader_types")
+                if isinstance(trader_types, list):
+                    md3["trader_types"] = trader_types
+
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+                        priority=TaskPriority.LOW,
+                        metadata=md3,
+                    )
+                )
+
+            elif rtype == "trade_gate_offline_compare":
+                force = bool(payload.get("force_rerun", False))
+                md4: dict[str, Any] = {
+                    "force_rerun": force,
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                }
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
+                        priority=TaskPriority.LOW,
+                        metadata=md4,
+                    )
+                )
+
+            else:
+                raise RuntimeError(f"unhandled_request_type:{rtype}")
+
+            accepted += 1
+            receipt = {
+                **norm,
+                "status": "accepted",
+                "created_task_ids": created_task_ids,
+                "resolved": resolved,
+                "processed_at": _utc_now_iso(),
+                "processed_at_ts": now_ts,
+            }
+            _write_receipt(p, rid, receipt)
+            recent_hashes[payload_hash] = now_ts
+            _move_file_best_effort(req_path, _processed_marker_path(p, rid))
+
+        except Exception as exc:
+            rejected += 1
+            receipt = {
+                **norm,
+                "status": "rejected",
+                "reasons": [f"error:{exc}"],
+                "created_task_ids": created_task_ids,
+                "resolved": resolved,
+                "processed_at": _utc_now_iso(),
+                "processed_at_ts": now_ts,
+            }
+            _write_receipt(p, rid, receipt)
+            _move_file_best_effort(req_path, _failed_marker_path(p, rid))
+
+    return {
+        "facts_only": True,
+        "inbox_seen": int(len(inbox)),
+        "processed": int(processed),
+        "accepted": int(accepted),
+        "rejected": int(rejected),
+        "skipped": int(skipped),
+        "paths": {
+            "base_dir": str(p.base_dir).replace("\\", "/"),
+            "inbox_dir": str(p.inbox_dir).replace("\\", "/"),
+        },
+    }

@@ -1,10 +1,14 @@
 """数据更新调度器包级门面，保持原导出路径，具体实现位于子模块。
 
 补充：
-- Web/UI 需要在“页面切换不影响后台任务”的前提下触发调度器任务。
-- Streamlit 会在交互/页面切换时 rerun 脚本，因此不能用局部变量持有调度器实例。
-- 这里提供进程内的调度器实例注册/获取接口（singleton registry），用于同一进程内
-  的 UI/服务共享。
+- 该模块提供“进程内”的调度器实例注册/获取接口（singleton registry），主要用于：
+  - 测试注入（tests patch/fixture）；
+  - 少量需要同进程共享 scheduler 的场景。
+
+重要约束（生产默认）：
+- Web/UI 不内嵌启动 DataUpdateScheduler；
+- 生产链路的调度器应由独立容器常驻运行：`docker compose up -d scheduler`；
+- 这样可避免 UI rerun/多进程导致的重复任务与 SSOT 污染。
 """
 
 from __future__ import annotations
@@ -38,7 +42,9 @@ def get_data_update_scheduler(*, required: bool = True) -> DataUpdateScheduler |
         scheduler = _scheduler_instance
     if scheduler is None and required:
         raise RuntimeError(
-            "DataUpdateScheduler 尚未在当前进程注册（请确认 web_ui 已启动并完成后台服务初始化）"
+            "DataUpdateScheduler 尚未在当前进程注册。"
+            "生产默认不在 Web/UI 进程内启动调度器；请启动独立调度器容器："
+            "`docker compose up -d scheduler`。"
         )
     return scheduler
 
@@ -48,12 +54,11 @@ def ensure_data_update_scheduler_started(
     wait_seconds: float = 2.0,
     config: DataUpdateSchedulerConfig | None = None,
 ) -> DataUpdateScheduler:
-    """确保 DataUpdateScheduler 在当前进程内已启动并已注册。
+    """确保 DataUpdateScheduler 在当前进程内已注册。
 
-    设计动机：
-    - Streamlit UI 可能在后台服务初始化线程尚未完成时触发按钮；
-    - 页面切换会触发 rerun，不能依赖 session_state 保存调度器实例；
-    - 该函数先短暂等待后台初始化完成，超时后再兜底自启动，保证“点击即提交任务”。
+    注意：该函数不再进行“兜底自启动”。
+    - 生产默认：调度器由独立容器运行（避免 Web/UI 内嵌造成双调度器）。
+    - 需要在同进程内使用时（例如测试），请显式调用 `set_data_update_scheduler(...)`。
     """
     deadline = time.time() + max(float(wait_seconds), 0.0)
     while time.time() < deadline:
@@ -66,16 +71,11 @@ def ensure_data_update_scheduler_started(
     if scheduler is not None:
         return scheduler
 
-    # 兜底自启动需避免并发重复启动（Streamlit rerun/多按钮点击时可能并发进入）
-    with _scheduler_lock:
-        global _scheduler_instance
-        scheduler = _scheduler_instance
-        if scheduler is not None:
-            return scheduler
-        scheduler = DataUpdateScheduler(config=config or DataUpdateSchedulerConfig())
-        scheduler.initialize()
-        _scheduler_instance = scheduler
-        return scheduler
+    raise RuntimeError(
+        "DataUpdateScheduler 未就绪：当前进程未注册 scheduler 实例。"
+        "生产默认不在 Web/UI 进程内启动调度器；请启动独立调度器容器："
+        "`docker compose up -d scheduler`。"
+    )
 
 
 def reset_data_update_scheduler() -> None:

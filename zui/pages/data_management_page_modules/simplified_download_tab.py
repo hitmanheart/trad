@@ -150,109 +150,50 @@ def _render_global_versioned_ssot_status() -> None:
         st.caption(f"⚠️ Global SSOT 状态展示失败（不影响下载功能本身）：{e}")
 
 def _render_initial_download_progress_and_completion(web_service) -> None:
-    """在“数据下载”页展示初始下载的进度/完成态（刷新后也可见）。"""
+    """在“数据下载”页展示初始下载的进度/完成态（刷新后也可见）。
+
+    Plan B（单调度器）约束：
+    - Web/UI 进程不再内嵌启动 DataUpdateScheduler；
+    - 本页只展示本地 SSOT（download_status.db + task_requests receipts）派生的事实。
+    """
     try:
-        from datetime import datetime
-
-        from share.types.business.data_types import DataUpdateTaskType
-        from zservices.jobs.data_update_scheduler import ensure_data_update_scheduler_started
-
         # Streamlit 页面不会自动刷新；提供显式刷新按钮，避免用户误以为“卡住/不更新”。
         if st.button("🔄 刷新初始下载状态", key="refresh_initial_download_status"):
             st.rerun()
 
-        scheduler = ensure_data_update_scheduler_started(wait_seconds=1.0)
-        tasks = scheduler.list_tasks(task_type=DataUpdateTaskType.STOCK_PRICE, limit=200)
-        candidates = [
-            t
-            for t in tasks
-            if (t.get("metadata") or {}).get("download_mode") == "initial_download"
-        ]
-        if not candidates:
-            # 兜底：若调度器历史不可用（例如进程重启），至少展示最近一次批量写入窗口
-            summary = web_service.status_manager.get_recent_batch_summary(window_minutes=30)
-            _render_download_batch_summary(
-                title="最近一次下载完成态摘要（兜底）",
-                summary=summary,
-                show_window_anchor=True,
-            )
-            return
-
-        status_order = {"running": 0, "pending": 1, "completed": 2, "failed": 3}
-        candidates.sort(
-            key=lambda t: (
-                status_order.get((t.get("status") or "").lower(), 9),
-                t.get("created_at") or "",
-            )
-        )
-        task = candidates[0]
-        md = task.get("metadata") or {}
-        prog = md.get("initial_download") or {}
-        data_collection = md.get("data_collection") or {}
-
-        st.markdown("#### 🧾 初始下载任务状态（后台）")
-        st.write(
-            {
-                "task_id": task.get("task_id"),
-                "status": task.get("status"),
-                "created_at": task.get("created_at"),
-                "started_at": task.get("started_at"),
-                "completed_at": task.get("completed_at"),
-                "error_message": task.get("error_message"),
-            }
-        )
-        if str(task.get("status") or "").lower() == "completed":
-            st.success("✅ 初始下载后台任务已完成（如仍看到“下载中”，请点击上方刷新按钮）")
-
-        cur = int(prog.get("current") or 0)
-        total = int(prog.get("total") or 0)
-        cur_date = prog.get("current_date")
-        if total > 0:
-            st.progress(
-                min(max(cur / total, 0.0), 1.0),
-                text=f"{cur_date or ''} ({cur}/{total})",
-            )
-        else:
-            st.info("等待任务开始执行（如刚点击按钮，可能需要数秒入队）")
-
-        # global_versioned（例如 stock_basic/macro）：不按交易日循环，单独展示结果更直观。
-        global_results = data_collection.get("global_results")
-        if isinstance(global_results, list) and global_results:
-            st.markdown("#### 🌍 Global 版本数据（只下载一次）")
-            rows = []
-            for r in global_results:
-                if not isinstance(r, dict):
-                    continue
-                rows.append(
-                    {
-                        "data_type": r.get("data_type"),
-                        "status": r.get("status"),
-                        "error": r.get("error"),
-                    }
+        # 1) UI 提交请求回执（若有）
+        rid = str(st.session_state.get("initial_download_request_id") or "").strip()
+        if rid:
+            try:
+                from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                    try_read_task_request_receipt,
                 )
-            if rows:
-                st.table(rows)
 
-        # 完成态摘要：基于 download_status.db 时间窗口聚合（无需依赖 session_state）
-        started_at = task.get("started_at") or task.get("created_at")
-        completed_at = task.get("completed_at")
-        if isinstance(started_at, str) and started_at:
-            end_ts = (
-                completed_at
-                if isinstance(completed_at, str) and completed_at
-                else datetime.now().isoformat()
-            )
-            summary = web_service.status_manager.get_download_batch_summary(
-                start_timestamp=started_at,
-                end_timestamp=end_ts,
-            )
-            _render_download_batch_summary(
-                title="本次下载完成态摘要（download_status.db）",
-                summary=summary,
-            )
+                receipt = try_read_task_request_receipt(request_id=rid)
+                st.markdown("#### 📬 初始下载请求回执（task_requests/receipts）")
+                if receipt is None:
+                    st.caption("尚未收到回执（可能 scheduler 尚未消费 inbox 或尚未启动）。")
+                else:
+                    st.write(
+                        {
+                            "status": receipt.get("status"),
+                            "created_task_ids": receipt.get("created_task_ids"),
+                            "reasons": receipt.get("reasons"),
+                            "resolved": receipt.get("resolved"),
+                        }
+                    )
+            except Exception as e:
+                st.caption(f"⚠️ 回执读取失败（不影响下载本身）：{e}")
+
+        # 2) download_status.db 聚合事实（稳定、可跨进程/重启）
+        summary = web_service.status_manager.get_recent_batch_summary(window_minutes=60)
+        _render_download_batch_summary(
+            title="最近一次下载完成态摘要（download_status.db）",
+            summary=summary,
+            show_window_anchor=True,
+        )
     except Exception as e:
         st.caption(f"⚠️ 初始下载状态展示失败（不影响下载功能本身）：{e}")
-
 
 def render_simplified_download_tab() -> None:
     """渲染简化的数据下载标签页"""
@@ -320,19 +261,20 @@ def render_simplified_download_tab() -> None:
                 help=button_help,
                 key="manual_daily_update",
             ):
-                with st.spinner("正在触发当日更新..."):
-                    result = web_service.trigger_daily_update()
+                with st.spinner("正在提交当日更新请求（后台）..."):
+                    from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
 
-                    if result.get("status") == "success":
-                        st.success(
-                            f"✅ 当日更新已触发！\n\n"
-                            f"成功: {result['success']} 个\n"
-                            f"失败: {result['failed']} 个\n"
-                            f"总计: {result['total']} 个数据类型"
-                        )
-                        st.rerun()
-                    elif result.get("status") == "error":
-                        st.error(f"❌ 更新失败: {result.get('error', '未知错误')}")
+                    req = submit_task_request(
+                        request_type="data_download",
+                        payload={"download_mode": "daily"},
+                        source="ui:data_management",
+                    )
+                    rid = str(req.get("request_id") or "").strip()
+                    st.session_state["daily_update_request_id"] = rid
+
+                    st.success(f"✅ 已提交当日更新请求（request_id={rid}）")
+                    st.caption("说明：实际下载在独立 scheduler 容器后台执行；本页展示 download_status.db 的真实落盘状态。")
+                    st.rerun()
 
             # 显示详细信息
             if status == "completed" and today_status.get("details"):
@@ -404,35 +346,9 @@ def render_simplified_download_tab() -> None:
                 st.metric("预估交易日", f"{days_count} 天")
                 st.metric("预估时间", f"{estimated_minutes} 分钟")
 
-            # 可选：限制下载的数据类型（避免“为补一个缺口，重下全量”）。
-            # 全选/不支持时：保持默认行为（下载全部初始类型）。
-            selected_type_values: list[str] | None = None
-            try:
-                from config.data_download_config import (
-                    DAILY_UPDATE_DATA_TYPES,
-                    MONTHLY_UPDATE_DATA_TYPES,
-                    QUARTERLY_UPDATE_DATA_TYPES,
-                )
-
-                all_types = (
-                    DAILY_UPDATE_DATA_TYPES
-                    + MONTHLY_UPDATE_DATA_TYPES
-                    + QUARTERLY_UPDATE_DATA_TYPES
-                )
-                all_type_values = [dt.value for dt in all_types]
-                selected_type_values = st.multiselect(
-                    "选择要下载的数据类型（可选）",
-                    options=all_type_values,
-                    default=all_type_values,
-                    help=(
-                        "用于精确补齐缺口（例如仅 fund_data）。"
-                        "monthly 的 global_versioned（如 stock_basic/macro）属于关键 SSOT，"
-                        "不需要按交易日循环下载。"
-                    ),
-                    key="initial_download_data_types",
-                )
-            except Exception:
-                selected_type_values = None
+            # 说明：
+            # - 该页的“后台队列任务”提交入口已禁用（Plan B：单调度器，避免 UI 内嵌 scheduler）。
+            # - 若需精细选择 data_types（例如仅补齐 fund_data），请使用 CLI/容器命令执行下载。
 
             # 下载按钮（后台任务）
             if st.button(
@@ -442,133 +358,23 @@ def render_simplified_download_tab() -> None:
                 key="initial_download",
             ):
                 try:
-                    from share.types.business.data_types import DataUpdateTaskType
-                    from zservices.jobs.data_update_scheduler import (
-                        TaskPriority,
-                        ensure_data_update_scheduler_started,
-                    )
+                    from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
 
-                    # Streamlit 的后台服务初始化是异步的：用户可能在服务未就绪时点按钮。
-                    # 这里做短等待 + 兜底自启动，保证“点击即可提交任务”。
-                    scheduler = ensure_data_update_scheduler_started(wait_seconds=15.0)
-                    task_id = scheduler.create_task(
-                        DataUpdateTaskType.STOCK_PRICE,
-                        priority=TaskPriority.HIGH,
-                        metadata={
-                            "download_mode": "initial_download",
-                            "years": years,
-                            "data_types": selected_type_values,
-                        },
+                    req = submit_task_request(
+                        request_type="data_download",
+                        payload={"download_mode": "initial_download", "years": float(years)},
+                        source="ui:data_management",
                     )
-                    st.session_state["initial_download_task_id"] = task_id
-                    st.success(
-                        f"✅ 已提交后台初始下载任务：{task_id}\n\n"
-                        "💡 现在可以切换到其他页面，下载不会中断；返回此页可继续查看进度。"
-                    )
+                    rid = str(req.get("request_id") or "").strip()
+                    st.session_state["initial_download_request_id"] = rid
+                    st.success(f"✅ 已提交初始下载请求（request_id={rid}）")
+                    st.caption("说明：下载在独立 scheduler 容器后台执行；本页展示本地 SSOT（download_status.db）进度与完成态。")
+                    st.rerun()
                 except Exception as e:
-                    st.error(f"❌ 提交后台下载任务失败：{e}")
+                    st.error(f"❌ 提交初始下载请求失败：{e}")
 
-            # 进度展示（跨页面 rerun 仍可查看：任务在后台线程池运行）
-            task_id = st.session_state.get("initial_download_task_id")
-            if not task_id:
-                # 若用户切换到其他页面/刷新导致 session_state 丢失，则弱恢复“最近一次初始下载任务”
-                try:
-                    from share.types.business.data_types import DataUpdateTaskType
-                    from zservices.jobs.data_update_scheduler import (
-                        ensure_data_update_scheduler_started,
-                    )
+            # 进度/完成态展示已统一收敛到：download_status.db + task_requests receipts（Plan B）。
 
-                    scheduler = ensure_data_update_scheduler_started(wait_seconds=1.0)
-                    recent = scheduler.list_tasks(
-                        task_type=DataUpdateTaskType.STOCK_PRICE,
-                        limit=50,
-                    )
-                    candidates = [
-                        t
-                        for t in recent
-                        if (t.get("metadata") or {}).get("download_mode") == "initial_download"
-                        and t.get("task_id")
-                    ]
-                    if candidates:
-                        recovered = candidates[0]["task_id"]
-                        st.session_state["initial_download_task_id"] = recovered
-                        st.info(f"已自动恢复最近一次初始下载任务：{recovered}")
-                        task_id = recovered
-                except Exception:
-                    # 恢复失败不影响页面基本功能
-                    pass
-
-            if task_id:
-                try:
-                    from zservices.jobs.data_update_scheduler import (
-                        ensure_data_update_scheduler_started,
-                    )
-
-                    if st.button("🔄 刷新后台任务快照", key="refresh_task_snapshot"):
-                        st.rerun()
-
-                    scheduler = ensure_data_update_scheduler_started(wait_seconds=3.0)
-                    info = scheduler.get_task_snapshot(str(task_id))
-                    if not info:
-                        st.warning(
-                            f"⚠️ 未找到任务：{task_id}（可能已完成且被清理，或尚未入队）"
-                        )
-                    else:
-                        st.markdown("#### 📌 后台任务状态")
-                        st.write(
-                            {
-                                "task_id": info.get("task_id"),
-                                "task_type": info.get("task_type"),
-                                "status": info.get("status"),
-                                "error_message": info.get("error_message"),
-                            }
-                        )
-                        status_v = str(info.get("status") or "").lower()
-                        if status_v == "completed":
-                            st.success("✅ 后台任务已完成")
-                        elif status_v == "failed":
-                            st.error("❌ 后台任务失败（请展开下载历史/完成态摘要查看具体失败项）")
-
-                        data_collection = (info.get("metadata") or {}).get("data_collection") or {}
-                        if isinstance(data_collection, dict) and data_collection:
-                            st.markdown("#### 🧩 下载汇总（任务 metadata）")
-                            st.write(
-                                {
-                                    "mode": data_collection.get("mode"),
-                                    "years": data_collection.get("years"),
-                                    "total_days": data_collection.get("total_days"),
-                                    "success_days": data_collection.get("success_days"),
-                                    "failed_days": data_collection.get("failed_days"),
-                                }
-                            )
-                            global_results = data_collection.get("global_results")
-                            if isinstance(global_results, list) and global_results:
-                                st.markdown("#### 🌍 Global 版本数据（任务 metadata）")
-                                st.table(
-                                    [
-                                        {
-                                            "data_type": r.get("data_type"),
-                                            "status": r.get("status"),
-                                            "error": r.get("error"),
-                                        }
-                                        for r in global_results
-                                        if isinstance(r, dict)
-                                    ]
-                                )
-
-                        prog = (info.get("metadata") or {}).get("initial_download") or {}
-                        cur = int(prog.get("current") or 0)
-                        total = int(prog.get("total") or 0)
-                        cur_date = prog.get("current_date")
-                        if total > 0:
-                            st.progress(
-                                min(max(cur / total, 0.0), 1.0),
-                                text=f"{cur_date or ''} ({cur}/{total})",
-                            )
-                        else:
-                            st.info("等待任务开始执行（首次触发可能需要数秒入队）")
-                except Exception as e:
-                    st.warning(f"⚠️ 获取后台任务状态失败：{e}")
 
             st.caption(
                 "💡 首次运行建议下载近3年数据，后续通过当日更新维护；"

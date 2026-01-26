@@ -10,10 +10,12 @@
 
 ## 1) 快速开始
 
-- 启动服务（要求先启动 app）
-  - `docker compose up -d app`
+- 启动服务（推荐：后台调度器常驻 + UI 按需）
+  - 后台调度器（常驻，负责 daily_workflow 等）：`docker compose up -d scheduler`
+  - Web/UI（按需）：`docker compose up -d app`
 - Web/UI（Streamlit）
   - http://localhost:8501
+  - 说明：Web/UI 不内嵌启动调度器；避免双调度器导致重复任务/重复落盘（SSOT 污染）。
 
 ## 2) 赚钱闭环（最小可验证链路）
 

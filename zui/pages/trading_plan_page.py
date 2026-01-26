@@ -167,10 +167,27 @@ class TradingPlanPage(ZBasePage):
         col1, col2 = st.columns([2, 3])
 
         with col1:
+            # 生产口径：计划生成以“最新选股快照（stock_selection_history）”的日期为准。
+            # 避免 UI 手工指定未来日期导致 reports/trader_plans 目录出现“未来 as_of_date”，
+            # 从而污染离线评估的 window_end / SSOT 证据链。
+            latest_snapshot = _load_latest_stock_selection_snapshot() or {}
+            default_plan_date = datetime.now().date()
+            try:
+                sp = str(latest_snapshot.get("_snapshot_path") or "").strip()
+                name = Path(sp).name if sp else ""
+                if len(name) >= 10:
+                    default_plan_date = date.fromisoformat(name[:10])
+            except Exception:
+                default_plan_date = datetime.now().date()
+
             plan_date = st.date_input(
-                "📅 计划日期",
-                value=datetime.now() + timedelta(days=1),
-                help="选择生成交易计划的日期(默认为次日)",
+                "📅 as_of_date（最新快照）",
+                value=default_plan_date,
+                help=(
+                    "生产口径：计划生成以最新 stock_selection 快照日期为准；"
+                    "UI 不建议手工指定未来日期（避免污染 reports/trader_plans 的评估窗口）。"
+                ),
+                disabled=True,
             )
 
         with col2:
@@ -488,80 +505,110 @@ class TradingPlanPage(ZBasePage):
             return None
 
     def _generate_and_display_plan(self, plan_date: date, portfolio: dict[str, Any]):
-        """生成并显示交易计划
+        """提交后台任务并展示落盘交易计划（production SSOT）。
+
+        重要变更（Plan B）：
+        - 本页不再在 UI 进程内直接调用 generate_trading_plan_for_date 写入 reports/；
+        - 改为写入 task_request inbox，由独立 scheduler 容器消费并生成计划，避免双主线/SSOT 污染。
 
         Args:
-            plan_date: 计划日期
-            portfolio: 持仓信息
+            plan_date: UI 展示用日期（当前固定为最新快照 as_of_date）
+            portfolio: UI 输入的持仓信息（当前不参与 production 计划生成；避免 UI 临时输入污染 SSOT）
         """
-        with st.spinner("🔍 正在生成落盘交易计划..."):
-            try:
-                services_available = self._check_services_availability()
-                if not services_available:
-                    st.error("❌ TradingPlanGenerationService 不可用, 无法生成落盘计划。")
-                    return
+        try:
+            from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                submit_task_request,
+                try_read_task_request_receipt,
+            )
 
-                as_of_date = plan_date.strftime("%Y-%m-%d")
-                out_dir = self._workflow_plan_root() / as_of_date
-                out_dir.mkdir(parents=True, exist_ok=True)
+            latest_snapshot = _load_latest_stock_selection_snapshot() or {}
+            sp = str(latest_snapshot.get("_snapshot_path") or "").strip()
+            name = Path(sp).name if sp else ""
+            inferred_as_of_date = name[:10] if len(name) >= 10 else plan_date.strftime("%Y-%m-%d")
 
-                latest_snapshot = _load_latest_stock_selection_snapshot()
-                snapshot_path = str((latest_snapshot or {}).get("_snapshot_path") or "").strip()
-                if not snapshot_path:
-                    st.error("❌ 未找到可用的 stock_selection_by_trader 落盘快照, 请先运行 daily_workflow 的选股任务。")
-                    return
+            payload = {
+                "as_of_date_mode": "latest_snapshot",
+                # 默认：不覆盖 daily_workflow 当日产物（避免“按钮覆盖”造成评估 window_end 脑裂）。
+                "plan_generation": {"mode": "generate_if_missing"},
+                "gate_version_id": "gate_v1_preview",
+                "prefer_governed_output": False,
+            }
 
-                plan_inputs = {
-                    "default": {
-                        "candidate_pool": {
-                            "stock_selection_snapshot_paths": {
-                                "runtime_history": snapshot_path,
-                            },
-                        },
-                    },
-                }
-
-                from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
-
-                generate_trading_plan_for_date(
-                    as_of_date=as_of_date,
-                    trader_types=None,
-                    account_config=portfolio,
-                    output_dir=str(out_dir),
-                    plan_inputs=plan_inputs,
-                    prefer_governed_output=False,
+            with st.spinner("🧾 正在提交后台计划生成请求..."):
+                req = submit_task_request(
+                    request_type="trader_plan_export",
+                    payload=payload,
+                    source="ui:trading_plan",
                 )
 
-                plan_path = out_dir / "trading_plan_default.json"
-                raw_plan = _try_read_json_dict(plan_path)
-                if raw_plan is None:
-                    st.error(f"❌ 生成完成但未找到计划文件: {plan_path.as_posix()}")
-                    return
+            rid = str(req.get("request_id") or "").strip()
+            if rid:
+                st.session_state["trader_plan_export_request_id"] = rid
 
-                view_plan: dict[str, Any] = {
-                    "date": as_of_date,
-                    "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "market_env": {},
-                    "portfolio": portfolio,
-                    "trading_plan": raw_plan.get("trading_plan") or {},
-                    "signals": raw_plan.get("signals") or [],
-                    "diagnostics": raw_plan.get("diagnostics") or {},
-                    "_source": {
-                        "plan_path": str(plan_path.as_posix()),
-                        "plan_metadata": raw_plan.get("plan_metadata") or {},
-                    },
-                }
+            st.success(f"✅ 已提交后台任务请求（request_id={rid}）")
+            st.caption(
+                "说明：计划生成由独立 scheduler 容器执行；"
+                "如 scheduler 未运行，请先 `docker compose up -d scheduler`。"
+            )
 
-                st.session_state.current_plan = view_plan
+            # 1) 展示回执（如已生成）
+            receipt = try_read_task_request_receipt(request_id=rid) if rid else None
 
-                st.success("✅ 已生成并写入落盘计划(trading_plan_default.json)")
-                st.caption("说明: 本页触发/展示 production 落盘计划；持仓输入会作为 account_config 参与“仓位变化/可执行数量注释”的口径计算（仍严格只用本地数据，不触网）。")
-                st.markdown("---")
-                self._render_plan(view_plan)
+            st.markdown("---")
+            st.subheader("📬 请求回执（SSOT）")
+            if receipt is None:
+                st.info(
+                    "尚未收到回执（可能 scheduler 尚未消费 inbox 或尚未启动）。"
+                    "可稍后点击页面刷新。"
+                )
+            else:
+                st.write(
+                    {
+                        "status": receipt.get("status"),
+                        "created_task_ids": receipt.get("created_task_ids"),
+                        "reasons": receipt.get("reasons"),
+                        "resolved": receipt.get("resolved"),
+                    }
+                )
 
-            except Exception as e:
-                logger.error(f"生成交易计划时发生错误: {e}", exc_info=True)
-                st.error(f"❌ 生成计划失败: {str(e)}\n\n请查看日志获取详细信息。")
+            # 2) 尝试读取当前 latest_snapshot 对应日期的落盘计划（若已存在则直接展示）
+            out_dir = self._workflow_plan_root() / inferred_as_of_date
+            plan_path = out_dir / "trading_plan_default.json"
+            raw_plan = _try_read_json_dict(plan_path)
+            if raw_plan is None:
+                st.info(
+                    "尚未发现落盘计划文件（等待后台生成）。"
+                    f"期望路径：{plan_path.as_posix()}"
+                )
+                return
+
+            view_plan: dict[str, Any] = {
+                "date": inferred_as_of_date,
+                "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "market_env": {},
+                "portfolio": {},
+                "trading_plan": raw_plan.get("trading_plan") or {},
+                "signals": raw_plan.get("signals") or [],
+                "diagnostics": raw_plan.get("diagnostics") or {},
+                "_source": {
+                    "plan_path": str(plan_path.as_posix()),
+                    "plan_metadata": raw_plan.get("plan_metadata") or {},
+                },
+            }
+
+            st.session_state.current_plan = view_plan
+
+            st.success("✅ 已读取落盘计划(trading_plan_default.json)")
+            st.caption(
+                "说明：本页仅展示 production 落盘计划；"
+                "计划文件由 scheduler 生成并写入 reports/trader_plans。"
+            )
+            st.markdown("---")
+            self._render_plan(view_plan)
+
+        except Exception as e:
+            logger.error(f"提交/读取交易计划时发生错误: {e}", exc_info=True)
+            st.error(f"❌ 操作失败: {str(e)}\n\n请查看日志获取详细信息。")
 
     def _check_services_availability(self) -> bool:
         """检查核心服务是否可用

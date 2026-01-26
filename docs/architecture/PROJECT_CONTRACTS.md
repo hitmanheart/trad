@@ -40,6 +40,43 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 目标：把每日工作流的关键产物（signals / trading_plan）收敛到稳定契约与唯一入口，避免调度器
 硬依赖某个 `strategies/*` 或 `scripts/*` 的“临时实现文件”而导致闭环不可验证、不可演进。
 
+- 调度器运行形态（强约束）
+  - 生产调度器唯一进程：使用独立 `scheduler` 容器常驻运行（`python -m zservices.jobs.data_update_scheduler`）。
+  - Web/UI 禁止内嵌启动 `DataUpdateScheduler`；UI 只读展示与触发稳定入口，不得启动第二个调度器进程污染 SSOT。
+  - 心跳 SSOT（仅代表进程存活）：`runtime_data/background_services/scheduler.json`。
+
+
+- Web/UI 触发任务的跨进程请求契约（强约束）
+  - 目标：UI 不直接执行“下载/生成计划/离线评估”等任务；UI 只写入请求事实（SSOT inbox），由 `scheduler` 容器消费并创建 canonical `DataUpdateTaskType` 任务，再写入回执事实（SSOT receipts）。
+  - 唯一入口（共享卷 SSOT）：
+    - 请求 inbox：`runtime_data/task_requests/inbox/*.json`
+    - 回执 receipts：`runtime_data/task_requests/receipts/{request_id}.json`
+    - 已处理请求归档：`runtime_data/task_requests/processed/{request_id}.json`
+    - 失败请求归档：`runtime_data/task_requests/failed/{request_id}.json`
+  - request JSON schema（稳定字段；可扩展但不得改语义）：
+    - `request_id`（str，建议 uuid hex）
+    - `request_type`（str，白名单：`data_download` / `trader_plan_export` / `trading_plan_offline_eval` / `trade_gate_offline_compare`）
+    - `source`（str，例如 `ui:data_management` / `ui:trading_plan` / `cli`）
+    - `requested_at`（str，UTC ISO8601）
+    - `payload`（dict，不同 request_type 的参数体；未知字段允许但必须被 scheduler 忽略或显式拒绝，禁止静默改变生产语义）
+    - `payload_hash`（str，sha256；由 `request_type + payload` 的稳定 JSON 计算；用于幂等去重）
+  - receipt JSON schema（稳定字段；可扩展但不得改语义）：
+    - 透传 `request_id/request_type/source/requested_at/payload/payload_hash`
+    - `status`（str：`accepted` / `rejected` / `skipped`）
+    - `reasons`（list[str]，仅在 `rejected/skipped` 场景出现）
+    - `created_task_ids`（list[str]，accepted 时可能为空：例如“已满足/无需重复创建任务”的幂等优化）
+    - `resolved`（dict，scheduler 对 payload 的解析/默认补齐结果；用于可观测性与契约对齐）
+    - `processed_at`（str，UTC ISO8601）
+    - `processed_at_ts`（float，unix epoch seconds）
+  - UI 触发白名单（当前只开放 2 类，强约束）
+    - `data_download`：创建 `DataUpdateTaskType.STOCK_PRICE`（支持 `download_mode=initial_download/daily/weekly_redownload`）
+    - `trader_plan_export`：创建 `DataUpdateTaskType.TRADER_PLAN_EXPORT`（默认 `plan_generation.mode=generate_if_missing`，避免覆盖 daily_workflow 的当日计划）
+  - 运维/CLI 补跑触发（UI 不提供按钮，强约束）
+    - `trading_plan_offline_eval`：创建 `DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
+    - `trade_gate_offline_compare`：创建 `DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
+
+
+
 - 信号生成（Signals）
   - canonical：`zservices/trading/signal_generation_service.py`
   - 历史迁移 shim：`strategies/opponent_signal_generator.py`（已清零删除：`8491e7fc9`）

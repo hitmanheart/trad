@@ -638,7 +638,19 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         selected_symbols_by_trader: dict[str, list[str]] | None = None
         stock_selection_snapshot_paths: dict[str, str] | None = None
         governance_by_trader: dict[str, dict[str, Any]] | None = None
-        workflow_id = task.metadata.get("workflow_id")
+
+        # Contract-first: if the task already carries explicit snapshot paths (UI/CLI request),
+        # prefer them and avoid inferring workflow_id/as_of_date from in-memory completed_tasks.
+        explicit_snapshot_paths = task.metadata.get("stock_selection_snapshot_paths")
+        has_explicit_snapshot_paths = bool(isinstance(explicit_snapshot_paths, dict) and explicit_snapshot_paths)
+        if has_explicit_snapshot_paths:
+            stock_selection_snapshot_paths = {
+                str(k): str(v) for k, v in explicit_snapshot_paths.items() if str(v)
+            }
+            task.metadata["stock_selection_snapshot_paths_source"] = "task_metadata"
+            task.metadata["workflow_id_source"] = "skipped_due_to_explicit_snapshot_paths"
+
+        workflow_id = task.metadata.get("workflow_id") if not has_explicit_snapshot_paths else None
         if not workflow_id:
             inferred = _infer_unique_workflow_id_for_as_of_date(
                 scheduler.completed_tasks,

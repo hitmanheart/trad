@@ -265,6 +265,15 @@ class DataUpdateSchedulerCoreMixin:
 
     def _monitor_queues(self):
         while True:
+            # Cross-process request inbox (UI/CLI -> scheduler container).
+            # Best-effort only: inbox processing must not break the main task queue loop.
+            try:
+                from .task_request_inbox import process_task_request_inbox
+
+                _ = process_task_request_inbox(scheduler=self)
+            except Exception as e:
+                logger.warning(f"处理 task_request inbox 失败（将忽略，不影响主队列）：{e}")
+
             try:
                 self._process_task_queues()
             except Exception as e:

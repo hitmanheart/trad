@@ -62,29 +62,10 @@ def initialize_services():
 
                 logger.info("后台服务管理器已启动")
 
-                # ===== 启动 DataUpdateScheduler（方案A：直接启动）=====
-                try:
-                    from zservices.jobs.data_update_scheduler import (
-                        DataUpdateScheduler,
-                        DataUpdateSchedulerConfig,
-                        set_data_update_scheduler,
-                    )
-
-                    scheduler_config = DataUpdateSchedulerConfig(
-                        max_concurrent_tasks=3,
-                        queue_check_interval=10,
-                        enable_retry=True,
-                    )
-                    scheduler = DataUpdateScheduler(scheduler_config)
-                    scheduler.initialize()
-                    # 关键：注册进程内单例，供 UI 页面在 rerun/页面切换后继续获取同一实例
-                    set_data_update_scheduler(scheduler)
-                    logger.info("DataUpdateScheduler 已启动（10秒检查间隔）")
-                except Exception as e:
-                    logger.error(f"启动 DataUpdateScheduler 失败: {e}", exc_info=True)
-
-                # ===== 数据下载调度已集成到DataUpdateScheduler中 =====
-                # 无需单独启动，DataUpdateScheduler已包含数据下载任务
+                # 重要：Web/UI 不再内嵌启动 DataUpdateScheduler。
+                # - 避免与 `docker compose up -d scheduler` 的独立调度器进程重复运行，
+                #   导致重复任务/重复落盘（SSOT 污染）。
+                # - UI 仅做展示/触发（通过稳定入口/SSOT），调度器由独立容器常驻运行。
 
                 # 标记初始化完成
                 st.session_state.services_initialized = True
