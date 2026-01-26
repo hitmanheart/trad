@@ -42,6 +42,9 @@ class LocalLoader(BaseDataLoader):
         # - per-symbol:      stock/stock_daily/symbol/{SYMBOL}_stock_daily.csv
         # legacy: stock/daily/{SYMBOL}_daily.csv（清零删除窗口）
         self.stock_daily_dir = self.data_root / "stock" / "stock_daily" / "symbol"
+        # Index SSOT: index/daily/{SYMBOL}_daily.csv (e.g. 000300.SH_daily.csv)
+        # Note: also exists as date snapshots: index/daily/{YYYYMMDD}_index_daily.csv
+        self.index_daily_dir = self.data_root / "index" / "daily"
 
         logger.info("LocalLoader initialized with data_root=%s", self.data_root)
 
@@ -93,9 +96,9 @@ class LocalLoader(BaseDataLoader):
         **kwargs: Any,
     ) -> pd.DataFrame | None:
         """占位：本地 index 数据读取尚未纳入 SSOT（避免误用，显式返回 None）。"""
-        _ = (symbol, start_date, end_date, kwargs)
-        logger.warning("LocalLoader.load_index_data is not implemented yet")
-        return None
+        # Local SSOT: index/daily/{symbol}_daily.csv (per-symbol).
+        _ = kwargs
+        return self._load_index_from_source(symbol=str(symbol), start_date=start_date, end_date=end_date)
 
     def get_index_data(  # type: ignore[override]
         self,
@@ -105,9 +108,22 @@ class LocalLoader(BaseDataLoader):
         frequency: str = "daily",
         **kwargs: Any,
     ) -> pd.DataFrame | None:
-        _ = (symbol, start_date, end_date, frequency, kwargs)
-        logger.warning("LocalLoader.get_index_data is not implemented yet")
-        return None
+        def _norm_date(d: str | datetime | None) -> str | None:
+            if d is None:
+                return None
+            if isinstance(d, datetime):
+                return d.strftime("%Y-%m-%d")
+            return str(d)
+
+        _ = kwargs
+        if frequency not in {"daily", "day", "d"}:
+            logger.warning("LocalLoader only supports daily frequency; got %s", frequency)
+            return None
+        return self.load_index_data(
+            symbol=str(symbol),
+            start_date=_norm_date(start_date),
+            end_date=_norm_date(end_date),
+        )
 
     def _load_data(self, source: str | Path, **kwargs: Any) -> pd.DataFrame:
         """实现 BaseDataLoader 抽象方法：从本地文件加载数据。"""
@@ -178,6 +194,85 @@ class LocalLoader(BaseDataLoader):
 
         except Exception as exc:
             logger.error("Failed to load stock %s data from local files: %s", symbol, exc)
+            return None
+
+    def _load_index_from_source(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **_: Any,
+    ) -> pd.DataFrame | None:
+        """从本地 CSV 读取指数日线数据（SSOT）。
+
+        Canonical path (per-symbol):
+        - index/daily/{SYMBOL}_daily.csv  (e.g. 000300.SH_daily.csv)
+
+        Note:
+        - date snapshots (index/daily/{YYYYMMDD}_index_daily.csv) 主要用于下载完整性/覆盖率审计；
+          ranged query 更适合走 per-symbol 文件，因此这里不做 snapshot 拼接回退。
+        """
+        try:
+            if not self.index_daily_dir.exists():
+                logger.warning("Index daily directory not found: %s", self.index_daily_dir)
+                return None
+
+            sym = str(symbol).strip()
+            candidates: list[Path] = []
+            if "." in sym:
+                p = self.index_daily_dir / f"{sym}_daily.csv"
+                if p.exists():
+                    candidates = [p]
+            else:
+                # Best-effort fallback: search both SH/SZ, but avoid ambiguity.
+                candidates = list(self.index_daily_dir.glob(f"{sym}.*_daily.csv"))
+
+            if not candidates:
+                logger.warning(
+                    "No local index_daily file found for symbol %s (dir=%s)",
+                    sym,
+                    self.index_daily_dir,
+                )
+                return None
+            if len(candidates) > 1:
+                logger.warning(
+                    "Ambiguous local index_daily files for symbol %s: %s",
+                    sym,
+                    [p.name for p in candidates[:5]],
+                )
+                return None
+
+            csv_file = candidates[0]
+            df = pd.read_csv(csv_file)
+
+            if df.empty:
+                logger.warning("Local index_daily file is empty: %s", csv_file.name)
+                return pd.DataFrame()
+
+            if "symbol" not in df.columns:
+                df["symbol"] = sym
+
+            # Normalize date column: some legacy datasets might use trade_date.
+            if "date" not in df.columns and "trade_date" in df.columns:
+                df = df.rename(columns={"trade_date": "date"})
+
+            if "date" in df.columns:
+                df["date"] = pd.to_datetime(df["date"], errors="coerce")
+                df = df.dropna(subset=["date"])
+                df = df.sort_values("date").reset_index(drop=True)
+
+                if start_date:
+                    start_dt = pd.to_datetime(start_date)
+                    df = df[df["date"] >= start_dt]
+                if end_date:
+                    end_dt = pd.to_datetime(end_date)
+                    df = df[df["date"] <= end_dt]
+
+            logger.info("Loaded %s records for index %s from %s", len(df), sym, csv_file.name)
+            return df
+
+        except Exception as exc:
+            logger.error("Failed to load index %s data from local files: %s", symbol, exc)
             return None
 
     def _cleanup_old_stock_basic_files(
