@@ -101,7 +101,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 本地行情读取（强约束，D1/D2）
         - 回测/对照/离线评估链路禁止触发隐式下载；必须只读取本地落盘行情 SSOT（`trad_data/unified/raw/...`）。
         - 统一入口：`zinfra.persistence.unified_data_manager.get_local_unified_data_manager()`（不得在上述链路中使用默认 `get_unified_data_manager()`）。
-        - 缺数据策略：fail-fast（显式报错/显式失败），禁止“空数据继续跑”造成假评估。
+        - 缺数据策略（强约束，先严格后可解释降级）：
+          - 系统性缺失（缺文件 / max_date 落后于 as_of/window_end）：必须 fail-fast（显式报错/显式失败），禁止“空数据继续跑”造成假评估。
+          - 个体短历史（新上市/历史不足，min_date 晚于所需窗口起点）：允许“可解释剔除”继续跑，但仅限 **<=2 只**；超过阈值必须 fail-fast（避免 Universe 变形导致评估无意义）。
+          - 计划生成证据窗口口径（已确认）：`candidate_ohlcv_lookback_days = 180`（日历天回看窗口，映射到本地开市日窗口）。
+        - 预检事实 SSOT（monitoring-only，不改变交易行为）：
+          - `runtime_data/local_market_data_preflight_last.json`（+ history）记录 window_start/window_end/缺失/落后/短历史剔除清单等 facts，用于审计与复现。
+          - 预检产出中的 `excluded_symbols` 必须通过 `plan_inputs.candidate_pool.excluded_symbols` 传入计划生成链路，并在下游按“剔除”处理（避免同一 as_of 的计划/评估口径不一致）。
       - orders vs signals（强约束，避免 SSOT 脑裂）
         - `signals` 是回放/离线评估的 canonical 事实输入（RealDailyBacktestEngine 回放使用 signals）。
         - `trading_plan.orders` 仅作为“可执行性预览/汇总展示”的产物（例如 scheduler 导出汇总、UI 展示），不得被当作回放 SSOT。
@@ -120,6 +126,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
           - Prefer horizon=60 metrics when available.
           - Use relative performance vs equal_weight baseline as the primary signal for trader weights.
           - Missing/invalid evaluation evidence MUST NOT silently trigger “candidate => equal-weight orders”; fallback is deterministic neutral trader weights + diagnostics (scores invalid => `no_signals`).
+          - Staleness gate（强约束，facts-only safeguard）：若 `runtime_data/trading_plan_offline_eval_last.json.window_end`
+            距离当前 `as_of_date` 超过 **10 个交易日**，必须忽略该权重证据（`arbitration_weights.reason=offline_eval_stale`），避免“过期评估”静默污染当日计划。
         - Long-only constraint (A股规则): generated signals MUST NOT contain negative `target_position`.
     - 离线评估证据（强约束，A+B 基线）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
     - governed artifacts（版本演进规则，强约束）

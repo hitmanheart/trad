@@ -34,6 +34,7 @@ def _build_plan_inputs_for_trader(
     trader_type: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    excluded_symbols: list[str] | None = None,
     stock_selection_snapshot_paths: dict[str, str] | None = None,
     governance_by_trader: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
@@ -59,6 +60,9 @@ def _build_plan_inputs_for_trader(
         candidate_pool = {"count": int(len(candidates)), "preview": candidates[:10]}
         if stock_selection_snapshot_paths:
             candidate_pool["stock_selection_snapshot_paths"] = dict(stock_selection_snapshot_paths)
+        if excluded_symbols:
+            candidate_pool["excluded_symbols"] = [str(s) for s in excluded_symbols if str(s)]
+            candidate_pool["excluded_reason"] = "local_market_data_preflight.insufficient_history"
 
     return {
         trader_type: {
@@ -75,6 +79,7 @@ def _build_plan_inputs_default(
     as_of_date: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    excluded_symbols: list[str] | None = None,
     stock_selection_snapshot_paths: dict[str, str] | None = None,
     governance_by_trader: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
@@ -94,6 +99,9 @@ def _build_plan_inputs_default(
     candidate_pool: dict[str, Any] = {"count": int(len(candidates)), "preview": candidates[:10]}
     if stock_selection_snapshot_paths:
         candidate_pool["stock_selection_snapshot_paths"] = dict(stock_selection_snapshot_paths)
+    if excluded_symbols:
+        candidate_pool["excluded_symbols"] = [str(s) for s in excluded_symbols if str(s)]
+        candidate_pool["excluded_reason"] = "local_market_data_preflight.insufficient_history"
 
     gov_default = (governance_by_trader or {}).get("default") or {}
     return {
@@ -114,6 +122,7 @@ def _collect_plan_files(
     as_of_date: str,
     selected_symbols: list[str] | None,
     selected_symbols_by_trader: dict[str, list[str]] | None,
+    excluded_symbols: list[str] | None,
     stock_selection_snapshot_paths: dict[str, str] | None,
     governance_by_trader: dict[str, dict[str, Any]] | None,
     account_config: Any,
@@ -149,6 +158,7 @@ def _collect_plan_files(
                     trader_type=tr_type,
                     selected_symbols=selected_symbols,
                     selected_symbols_by_trader=selected_symbols_by_trader,
+                    excluded_symbols=excluded_symbols,
                     stock_selection_snapshot_paths=stock_selection_snapshot_paths,
                     governance_by_trader=governance_by_trader,
                 )
@@ -173,6 +183,7 @@ def _collect_plan_files(
             as_of_date=as_of_date,
             selected_symbols=selected_symbols,
             selected_symbols_by_trader=selected_symbols_by_trader,
+            excluded_symbols=excluded_symbols,
             stock_selection_snapshot_paths=stock_selection_snapshot_paths,
             governance_by_trader=governance_by_trader,
         )
@@ -815,7 +826,12 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 window_end=str(as_of_date),
                 horizon_trading_days=max_h,
                 calendar_lookback_days=cal_lb,
+                max_insufficient_history_symbols=int(
+                    task.metadata.get("local_market_data_preflight_max_insufficient_history_symbols", 2) or 2
+                ),
                 sample_limit=200,
+                use_cache=True,
+                write_report=True,
             )
             task.metadata["local_market_data_preflight"] = dict(preflight_diag)
         except LocalMarketDataCoverageError as exc:
@@ -825,6 +841,19 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             missing_files = diag.get("missing_files")
             behind_count = diag.get("behind_count")
             insufficient_history = diag.get("insufficient_history")
+            hint = (
+                "Hint: run UI/data_download(daily) to update local raw snapshots, "
+                "then retry TRADER_PLAN_EXPORT."
+            )
+            try:
+                if int(missing_files or 0) == 0 and int(behind_count or 0) == 0 and int(insufficient_history or 0) > 0:
+                    hint = (
+                        "Hint: local history is insufficient for the configured lookback window. "
+                        "Consider running UI/data_download(initial_download or weekly_redownload) to backfill history, "
+                        "or reduce the candidate universe / adjust thresholds, then retry."
+                    )
+            except Exception:
+                pass
             raise RuntimeError(
                 "local_market_data_preflight_failed: "
                 f"as_of_date={as_of_date} "
@@ -832,14 +861,21 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 f"missing_files={missing_files} "
                 f"behind_count={behind_count} "
                 f"insufficient_history={insufficient_history}. "
-                "Hint: run UI/data_download(daily) to update local raw snapshots, "
-                "then retry TRADER_PLAN_EXPORT."
+                f"{hint}"
             ) from exc
 
         # Now create output dir based on the final effective as_of_date.
         output_root = task.metadata.get("plan_output_root", "./trader_plans")
         plan_dir = os.path.join(str(output_root), str(as_of_date))
         os.makedirs(plan_dir, exist_ok=True)
+
+        excluded_symbols: list[str] = []
+        try:
+            pre = task.metadata.get("local_market_data_preflight") or {}
+            if isinstance(pre, dict):
+                excluded_symbols = [str(s) for s in (pre.get("excluded_symbols") or []) if str(s)]
+        except Exception:
+            excluded_symbols = []
 
         # Account snapshot (SSOT) -> account_config (optional).
         # If UI/operator did not provide account_config in task metadata, try to
@@ -877,6 +913,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             as_of_date=as_of_date,
             selected_symbols=selected_symbols,
             selected_symbols_by_trader=selected_symbols_by_trader,
+            excluded_symbols=excluded_symbols,
             stock_selection_snapshot_paths=stock_selection_snapshot_paths,
             governance_by_trader=governance_by_trader,
             account_config=account_config,
@@ -896,6 +933,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 as_of_date=as_of_date,
                 selected_symbols=selected_symbols,
                 selected_symbols_by_trader=selected_symbols_by_trader,
+                excluded_symbols=excluded_symbols,
                 stock_selection_snapshot_paths=stock_selection_snapshot_paths,
                 governance_by_trader=governance_by_trader,
                 account_config=account_config,

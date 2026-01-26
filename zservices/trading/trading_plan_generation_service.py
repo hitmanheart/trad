@@ -34,6 +34,8 @@ class TradingPlanGenerationConfig:
     enable_offline_eval_weights: bool = True
     offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
     offline_eval_horizon: int = 60
+    # If offline-eval evidence is too stale vs the current as_of_date, ignore it (facts-only safeguard).
+    offline_eval_max_staleness_trading_days: int = 10
     # Phase C3: cost model SSOT (keep consistent with offline eval/backtest).
     commission: float | None = None
     slippage: float | None = None
@@ -295,6 +297,8 @@ def _build_trader_evidence_snapshot(
     ss_paths = cp.get("stock_selection_snapshot_paths")
     has_snapshot_paths = bool(isinstance(ss_paths, dict) and ss_paths)
     candidate_count = cp.get("count")
+    excluded_obj = cp.get("excluded_symbols") if isinstance(cp, dict) else None
+    excluded_count = int(len(excluded_obj)) if isinstance(excluded_obj, list) else 0
 
     diag = diagnostics if isinstance(diagnostics, dict) else {}
     trader_diag = diag.get("trader") if isinstance(diag.get("trader"), dict) else {}
@@ -316,6 +320,7 @@ def _build_trader_evidence_snapshot(
         "candidate_pool": {
             "count": candidate_count,
             "has_snapshot_paths": bool(has_snapshot_paths),
+            "excluded_symbols_count": int(excluded_count),
         },
         "signals": {"count": int(len(signals_list))},
         "plan_summary": dict(plan_sum),
@@ -418,10 +423,77 @@ def _extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
     return str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
 
 
+def _extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) -> set[str]:
+    """Extract symbol exclusions from plan_inputs.candidate_pool (facts-only).
+
+    Contract:
+    - candidate_pool.excluded_symbols: list[str] (symbols to exclude downstream)
+    - candidate_pool.excluded_reason: str (optional, explainability only)
+    """
+    cp = payload.get("candidate_pool") or {}
+    if not isinstance(cp, dict):
+        return set()
+    raw = cp.get("excluded_symbols") or []
+    if not isinstance(raw, list) or not raw:
+        return set()
+    out: set[str] = set()
+    for s in raw:
+        sym = str(s or "").strip()
+        if sym:
+            out.add(sym)
+    return out
+
+
+def _filter_stock_selection_snapshot_excluding_symbols(
+    snapshot: dict[str, Any],
+    *,
+    excluded_symbols: set[str],
+) -> dict[str, Any]:
+    """Return an in-memory filtered snapshot, preserving v2 list alignment (symbols <-> scores)."""
+    if not excluded_symbols:
+        return snapshot
+    by_trader = snapshot.get("stock_selection_by_trader") or {}
+    if not isinstance(by_trader, dict) or not by_trader:
+        return snapshot
+
+    new_snapshot = dict(snapshot)
+    new_by_trader: dict[str, Any] = {}
+    for tr, payload in by_trader.items():
+        if not isinstance(payload, dict):
+            continue
+        p2 = dict(payload)
+        syms = p2.get("selected_symbols")
+        scores = p2.get("scores")
+        if isinstance(syms, list) and isinstance(scores, list) and len(syms) == len(scores):
+            new_syms: list[str] = []
+            new_scores: list[float] = []
+            for sym, sc in zip(syms, scores, strict=False):
+                s = str(sym or "").strip()
+                if not s or s in excluded_symbols:
+                    continue
+                new_syms.append(s)
+                try:
+                    new_scores.append(float(sc))
+                except Exception:
+                    new_scores.append(0.0)
+            p2["selected_symbols"] = new_syms
+            p2["scores"] = new_scores
+        elif isinstance(syms, list):
+            p2["selected_symbols"] = [str(s).strip() for s in syms if str(s).strip() and str(s).strip() not in excluded_symbols]
+        new_by_trader[str(tr)] = p2
+
+    new_snapshot["stock_selection_by_trader"] = new_by_trader
+    top_sel = new_snapshot.get("selected_symbols")
+    if isinstance(top_sel, list):
+        new_snapshot["selected_symbols"] = [str(s).strip() for s in top_sel if str(s).strip() and str(s).strip() not in excluded_symbols]
+    return new_snapshot
+
+
 def _load_trader_weights_from_offline_eval(
     *,
     cfg: TradingPlanGenerationConfig,
     trader_types: list[str],
+    as_of_date: str,
     market_env_trader_suggestions: dict[str, Any] | None = None,
 ) -> tuple[dict[str, float], dict[str, Any]]:
     """Phase B2: derive per-trader weights from offline evaluation SSOT (local only).
@@ -435,6 +507,8 @@ def _load_trader_weights_from_offline_eval(
         "enabled": bool(cfg.enable_offline_eval_weights),
         "report_path": str(cfg.offline_eval_report_path),
         "horizon": int(cfg.offline_eval_horizon),
+        "as_of_date": str(as_of_date),
+        "max_staleness_trading_days": int(cfg.offline_eval_max_staleness_trading_days),
         "weights": {},
         "raw": {},
     }
@@ -451,6 +525,77 @@ def _load_trader_weights_from_offline_eval(
             payload = json.load(f)
     except Exception as exc:
         out_diag["reason"] = f"offline_eval_load_error: {exc}"
+        return {}, out_diag
+
+    # Staleness guard (facts-only): ignore weights when evidence is too old vs current as_of_date.
+    # Motivation: a stale offline_eval report can silently bias weights away from current market regime.
+    try:
+        rep_end = payload.get("window_end") or (payload.get("inputs") or {}).get("window_end")
+    except Exception:
+        rep_end = None
+    out_diag["window_end"] = rep_end
+    rep_end_ymd = _as_yyyymmdd(rep_end)
+    as_of_ymd = _as_yyyymmdd(as_of_date)
+
+    def _read_local_open_days_upto(end_ymd: str) -> list[str]:
+        try:
+            from config.path_manager import PathManager
+
+            pm = PathManager()
+            p = pm.get_data_dir() / "trading_calendar.csv"
+            if not p.exists():
+                return []
+            df = pd.read_csv(p, dtype=str)
+            if df.empty:
+                return []
+            col = None
+            for c in ("cal_date", "trade_date", "date"):
+                if c in df.columns:
+                    col = c
+                    break
+            if col is None:
+                return []
+            if "is_open" in df.columns:
+                try:
+                    df = df[df["is_open"].astype(int) == 1]
+                except Exception:
+                    pass
+            s = df[col].astype(str).str.replace("-", "", regex=False)
+            s = s[s.str.len() >= 8]
+            days = sorted({str(x)[:8] for x in s.tolist() if str(x)[:8].isdigit()})
+            return [d for d in days if d <= str(end_ymd)[:8]]
+        except Exception:
+            return []
+
+    def _trading_day_gap(start_ymd: str, end_ymd2: str) -> int | None:
+        if not start_ymd or not end_ymd2:
+            return None
+        if str(end_ymd2) <= str(start_ymd):
+            return 0
+        days = _read_local_open_days_upto(end_ymd2)
+        if not days:
+            return None
+        # Map to nearest open day <= given date.
+        s_idx = None
+        e_idx = None
+        for i, d in enumerate(days):
+            if d <= str(start_ymd):
+                s_idx = i
+            if d <= str(end_ymd2):
+                e_idx = i
+        if s_idx is None or e_idx is None:
+            return None
+        return max(0, int(e_idx) - int(s_idx))
+
+    gap = None
+    if rep_end_ymd and as_of_ymd:
+        gap = _trading_day_gap(rep_end_ymd, as_of_ymd)
+    out_diag["staleness_trading_days"] = gap
+    if gap is None:
+        out_diag["reason"] = "offline_eval_staleness_unknown"
+        return {}, out_diag
+    if gap > int(cfg.offline_eval_max_staleness_trading_days):
+        out_diag["reason"] = "offline_eval_stale"
         return {}, out_diag
 
     results = payload.get("results") or {}
@@ -2028,6 +2173,7 @@ def _build_team_signals_from_trader_models(
     weights_by_trader, weights_diag = _load_trader_weights_from_offline_eval(
         cfg=cfg,
         trader_types=trader_types,
+        as_of_date=str(as_of_date),
         market_env_trader_suggestions=market_env_trader_suggestions,
     )
 
@@ -2327,12 +2473,31 @@ def generate_trading_plan_for_date(
         team_signals: dict[str, dict[str, Any]] = {}
         team_diagnostics: dict[str, Any] | None = None
         governance: dict[str, Any] | None = None
+        excluded_symbols: set[str] = set()
+        excluded_info: dict[str, Any] | None = None
+        snapshot_path: str = ""
+        snapshot: dict[str, Any] | None = None
         if plan_inputs:
             payload = plan_inputs.get(tr_type or "default") or {}
             if isinstance(payload, dict):
+                excluded_symbols = _extract_excluded_symbols_from_plan_inputs_payload(payload)
+                if excluded_symbols:
+                    cp = payload.get("candidate_pool") or {}
+                    excluded_info = {
+                        "count": int(len(excluded_symbols)),
+                        "preview": sorted(list(excluded_symbols))[:10],
+                        "reason": (cp.get("excluded_reason") if isinstance(cp, dict) else None),
+                    }
+
+                snapshot_path = _extract_stock_selection_snapshot_path(payload)
+                snapshot = _try_load_json(snapshot_path)
+                if snapshot is not None and excluded_symbols:
+                    snapshot = _filter_stock_selection_snapshot_excluding_symbols(
+                        snapshot,
+                        excluded_symbols=excluded_symbols,
+                    )
+
                 if tr_type is None:
-                    snapshot_path = _extract_stock_selection_snapshot_path(payload)
-                    snapshot = _try_load_json(snapshot_path)
                     if snapshot is not None:
                         coordinator = TeamDecisionCoordinator(cfg=cfg)
                         team_signals, team_diagnostics = coordinator.build_team_signals(
@@ -2340,14 +2505,27 @@ def generate_trading_plan_for_date(
                             as_of_date=str(as_of_date),
                             market_env_trader_suggestions=market_env_trader_suggestions,
                         )
+                        if excluded_info:
+                            if team_diagnostics is None:
+                                team_diagnostics = {}
+                            if isinstance(team_diagnostics, dict):
+                                team_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
                     else:
                         team_signals = {}
                         team_diagnostics = {"reason": "missing_stock_selection_snapshot"}
+                        if excluded_info and isinstance(team_diagnostics, dict):
+                            team_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
                 else:
-                    symbols_for_orders, scores_by_symbol = _resolve_candidate_pool_for_trader(
-                        payload,
-                        trader_type=str(tr_type),
-                    )
+                    # Prefer deriving candidates from the already-loaded snapshot to avoid double IO.
+                    if snapshot is not None:
+                        symbols_for_orders = _extract_candidate_symbols_from_stock_selection_snapshot(
+                            snapshot,
+                            trader_type=str(tr_type),
+                        )
+                        scores_by_symbol = _extract_scores_from_stock_selection_snapshot(
+                            snapshot,
+                            trader_type=str(tr_type),
+                        )
             gov = payload.get("governance")
             if isinstance(gov, dict) and gov:
                 governance = dict(gov)
@@ -2414,8 +2592,6 @@ def generate_trading_plan_for_date(
             # Phase B3-2: per-trader evidence must be derivable from local SSOT snapshot paths.
             # Important: even if symbols_for_orders is empty (plan_inputs missing candidates), we still try
             # to build per-trader signals from the stock selection snapshot; this enables offline eval.
-            snapshot_path = _extract_stock_selection_snapshot_path(payload) if payload else ""
-            snapshot = _try_load_json(snapshot_path) if snapshot_path else None
             trader_diag: dict[str, Any] | None = None
             signals = {}
             if snapshot is not None:
@@ -2435,10 +2611,14 @@ def generate_trading_plan_for_date(
                     history_cache=history_cache,
                 )
                 plan_diagnostics = {"data_manager": {"reason": dm_reason}, "trader": trader_diag}
+                if excluded_info and isinstance(plan_diagnostics, dict):
+                    plan_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
             else:
                 plan_diagnostics = {
                     "reason": "missing_stock_selection_snapshot" if snapshot_path else "missing_stock_selection_snapshot_path"
                 }
+                if excluded_info and isinstance(plan_diagnostics, dict):
+                    plan_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
 
             # C1 fail-fast: do NOT synthesize signals from candidate scores.
             # If we cannot derive trader signals from local SSOT (snapshot + local OHLCV),
@@ -2722,6 +2902,7 @@ def generate_trading_plan_for_date(
                 enable_offline_eval_weights=bool(cfg.enable_offline_eval_weights),
                 offline_eval_report_path=str(cfg.offline_eval_report_path),
                 offline_eval_horizon=int(cfg.offline_eval_horizon),
+                offline_eval_max_staleness_trading_days=int(cfg.offline_eval_max_staleness_trading_days),
                 commission=cfg.commission,
                 slippage=cfg.slippage,
                 cost_model_id=str(cfg.cost_model_id),

@@ -10,6 +10,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,10 @@ from config.path_manager import PathManager
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "local_data_coverage_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "local_data_coverage_history"
+
+# Scheduler-facing, facts-only preflight cache/SSOT (distinct from the sampling-based coverage report above).
+OUT_MARKET_PREFLIGHT_LAST = RUNTIME_DIR / "local_market_data_preflight_last.json"
+OUT_MARKET_PREFLIGHT_HIST_DIR = RUNTIME_DIR / "local_market_data_preflight_history"
 
 
 @dataclass(frozen=True)
@@ -614,12 +619,20 @@ def ensure_local_stock_daily_covers_trading_day_window(
     window_end: str,
     horizon_trading_days: int,
     calendar_lookback_days: int | None = None,
+    max_insufficient_history_symbols: int = 0,
     sample_limit: int = 200,
+    use_cache: bool = True,
+    write_report: bool = False,
 ) -> dict[str, Any]:
     """Fail-fast preflight: ensure local stock_daily covers the trading-day window.
 
     This extends the as_of_date-only check to ensure offline-eval/backtest windows are replayable.
     Window start is derived from the local trading calendar SSOT (trading_calendar.csv).
+
+    Policy:
+    - missing_files / behind are ALWAYS fail-fast (these are systemic data issues).
+    - insufficient_history may be tolerated by excluding up to `max_insufficient_history_symbols`
+      (this is a deliberate, explainable degradation path for a few newly-listed stocks).
 
     Returns a facts-only diagnostics dict; raises LocalMarketDataCoverageError on failure.
     """
@@ -684,6 +697,37 @@ def ensure_local_stock_daily_covers_trading_day_window(
         syms = ["000001.SZ"]
         diag["symbol_fallback"] = "sentinel(000001.SZ)"
 
+    # Optional cache: safe only when the symbols set and window params match.
+    symbols_key = "|".join(syms)
+    symbols_hash = hashlib.sha256(symbols_key.encode("utf-8")).hexdigest()
+    diag["symbols_count"] = int(len(syms))
+    diag["symbols_hash"] = str(symbols_hash)
+    diag["symbols_preview"] = list(syms[:10])
+    diag["policy"] = {
+        "max_insufficient_history_symbols": int(max(0, int(max_insufficient_history_symbols))),
+        "missing_or_behind": "fail_fast",
+        "insufficient_history": "exclude_then_continue_or_fail_fast",
+    }
+
+    if use_cache and OUT_MARKET_PREFLIGHT_LAST.exists():
+        try:
+            cached = json.loads(OUT_MARKET_PREFLIGHT_LAST.read_text(encoding="utf-8"))
+            if isinstance(cached, dict):
+                if (
+                    str(cached.get("need_start_yyyymmdd") or "") == str(diag.get("need_start_yyyymmdd") or "")
+                    and str(cached.get("need_end_yyyymmdd") or "") == str(diag.get("need_end_yyyymmdd") or "")
+                    and int(cached.get("horizon_trading_days") or -1) == int(diag.get("horizon_trading_days") or -2)
+                    and int(cached.get("calendar_lookback_days") or -1) == int(diag.get("calendar_lookback_days") or -2)
+                    and str(cached.get("symbols_hash") or "") == str(symbols_hash)
+                    and int(cached.get("policy", {}).get("max_insufficient_history_symbols") or 0)
+                    == int(diag.get("policy", {}).get("max_insufficient_history_symbols") or 0)
+                ):
+                    cached = dict(cached)
+                    cached["cache_hit"] = True
+                    return cached
+        except Exception:
+            pass
+
     missing: list[str] = []
     behind: list[dict[str, Any]] = []
     insufficient: list[dict[str, Any]] = []
@@ -728,7 +772,8 @@ def ensure_local_stock_daily_covers_trading_day_window(
     diag["min_date_global"] = min(min_dates) if min_dates else None
     diag["max_date_global"] = max(max_dates) if max_dates else None
 
-    if missing or behind or insufficient:
+    # Fail-fast on systemic issues.
+    if missing or behind:
         diag["status"] = "error"
         raise LocalMarketDataCoverageError(
             "local_market_data_missing_or_insufficient_range: "
@@ -740,7 +785,44 @@ def ensure_local_stock_daily_covers_trading_day_window(
             diag=diag,
         )
 
+    # Explainable degradation: exclude a few insufficient-history symbols; fail-fast if too many.
+    max_insuf = int(max(0, int(max_insufficient_history_symbols)))
+    if insufficient and len(insufficient) > max_insuf:
+        diag["status"] = "error"
+        raise LocalMarketDataCoverageError(
+            "local_market_data_insufficient_history_over_threshold: "
+            f"need_start={need_start} "
+            f"need_end={end_ymd} "
+            f"insufficient_history={len(insufficient)} "
+            f"max_allowed={max_insuf}",
+            diag=diag,
+        )
+    excluded = [str(x.get("symbol") or "") for x in insufficient if str(x.get("symbol") or "")]
+    diag["excluded_symbols"] = excluded
+    diag["excluded_symbols_count"] = int(len(excluded))
+    diag["degraded"] = bool(excluded)
+
     diag["status"] = "success"
+
+    if write_report:
+        try:
+            OUT_MARKET_PREFLIGHT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+            run_id = uuid.uuid4().hex[:12]
+            diag2 = dict(diag)
+            diag2["run_id"] = f"local_market_data_preflight_{run_id}"
+            diag2["generated_at"] = datetime.now().isoformat(timespec="seconds")
+            diag2["facts_only"] = True
+            diag2["cache_hit"] = False
+            _safe_write_json(OUT_MARKET_PREFLIGHT_LAST, diag2)
+            suffix = str(end_ymd).replace("-", "")
+            _safe_write_json(
+                OUT_MARKET_PREFLIGHT_HIST_DIR / f"{suffix}_{run_id}_local_market_data_preflight.json",
+                diag2,
+            )
+        except Exception:
+            # Facts-only artifact writing must not affect scheduler semantics.
+            pass
+
     return diag
 
 
@@ -755,4 +837,6 @@ __all__ = [
     "ensure_local_stock_daily_covers_trading_day_window",
     "OUT_LAST",
     "OUT_HIST_DIR",
+    "OUT_MARKET_PREFLIGHT_LAST",
+    "OUT_MARKET_PREFLIGHT_HIST_DIR",
 ]
