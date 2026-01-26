@@ -151,6 +151,53 @@ def _resolve_open_day_range(*, end_date: str, lookback_trading_days: int) -> tup
     return open_days[start_idx], end_ymd
 
 
+def _resolve_open_day_range_by_calendar_lookback(
+    *,
+    end_date: str,
+    lookback_calendar_days: int,
+) -> tuple[str, str]:
+    """Resolve [start,end] using a calendar-day lookback, mapped onto local open days.
+
+    Motivation:
+    - Some consumers (e.g. plan generation) request OHLCV by calendar-day windows (e.g. 180 days),
+      but the actual data series is on trading days.
+    - We derive the earliest *open day* >= (end_date - lookback_calendar_days) and <= end_date.
+    """
+    end_ymd = _normalize_yyyymmdd(end_date)[:8]
+    today_ymd = _yyyymmdd_today()
+    if end_ymd > today_ymd:
+        end_ymd = today_ymd
+
+    lb = int(max(0, lookback_calendar_days))
+    if lb <= 0:
+        return end_ymd, end_ymd
+
+    # Start threshold in calendar days (YYYYMMDD).
+    try:
+        end_dt = datetime.strptime(end_ymd, "%Y%m%d")
+        start_min = (end_dt - pd.Timedelta(days=lb)).strftime("%Y%m%d")
+    except Exception:
+        start_min = end_ymd
+
+    open_days = _read_local_trading_calendar_open_dates()
+    if not open_days:
+        open_days = _read_local_index_daily_open_dates(symbol="000300.SH")
+    open_days = [d for d in open_days if d <= end_ymd]
+    if not open_days:
+        return end_ymd, end_ymd
+
+    # Pick the first open day that is >= start_min; if none, fall back to the earliest available.
+    start_ymd = None
+    for d in open_days:
+        if d >= start_min:
+            start_ymd = d
+            break
+    if start_ymd is None:
+        start_ymd = open_days[0]
+
+    return str(start_ymd), str(end_ymd)
+
+
 def _read_local_stock_basic_symbols(*, sample_limit: int) -> list[str]:
     pm = PathManager()
     p = pm.get_data_dir() / "stock_basic.csv"
@@ -566,6 +613,7 @@ def ensure_local_stock_daily_covers_trading_day_window(
     symbols: list[str] | None,
     window_end: str,
     horizon_trading_days: int,
+    calendar_lookback_days: int | None = None,
     sample_limit: int = 200,
 ) -> dict[str, Any]:
     """Fail-fast preflight: ensure local stock_daily covers the trading-day window.
@@ -580,8 +628,19 @@ def ensure_local_stock_daily_covers_trading_day_window(
         raise RuntimeError(f"invalid window_end (expect YYYY-MM-DD or YYYYMMDD): {window_end!r}")
 
     hz = int(horizon_trading_days)
-    start_ymd, end_ymd = _resolve_open_day_range(end_date=str(need_end), lookback_trading_days=hz)
-    need_start = start_ymd
+    start_by_trading, end_ymd = _resolve_open_day_range(end_date=str(need_end), lookback_trading_days=hz)
+    need_start = start_by_trading
+
+    cal_lb = int(calendar_lookback_days or 0)
+    start_by_calendar: str | None = None
+    if cal_lb > 0:
+        start_by_calendar, _ = _resolve_open_day_range_by_calendar_lookback(
+            end_date=str(need_end),
+            lookback_calendar_days=cal_lb,
+        )
+        # Require coverage from the earliest requested start (more conservative).
+        if start_by_calendar and start_by_calendar < need_start:
+            need_start = str(start_by_calendar)
 
     def _iso(ymd: str) -> str:
         y = str(ymd)[:8]
@@ -591,7 +650,10 @@ def ensure_local_stock_daily_covers_trading_day_window(
         "status": "skipped",
         "window_end": str(window_end),
         "horizon_trading_days": int(hz),
+        "calendar_lookback_days": int(cal_lb),
         "need_start_yyyymmdd": str(need_start),
+        "need_start_by_trading_days_yyyymmdd": str(start_by_trading),
+        "need_start_by_calendar_lookback_yyyymmdd": str(start_by_calendar) if start_by_calendar else None,
         "need_end_yyyymmdd": str(end_ymd),
         "window_start": _iso(need_start),
         "window_end_iso": _iso(end_ymd),

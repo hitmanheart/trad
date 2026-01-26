@@ -226,3 +226,53 @@ def test_trading_day_window_fallback_to_local_index_daily(monkeypatch, tmp_path:
     )
     assert diag["status"] == "success"
     assert diag["need_start_yyyymmdd"] == "20260121"
+
+
+def test_trading_day_window_calendar_lookback_can_extend_start(monkeypatch, tmp_path: Path) -> None:
+    """calendar_lookback_days should require coverage from an earlier open day when available."""
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.local_data_coverage_service import (
+        LocalMarketDataCoverageError,
+        ensure_local_stock_daily_covers_trading_day_window,
+    )
+
+    pm = PathManager()
+    data_dir = pm.get_data_dir()
+    # Provide older open days so calendar lookback can extend the start.
+    (data_dir / "trading_calendar.csv").write_text(
+        "cal_date,is_open\n"
+        "2025-12-25,1\n"
+        "2025-12-26,1\n"
+        "2026-01-21,1\n"
+        "2026-01-22,1\n"
+        "2026-01-23,1\n",
+        encoding="utf-8",
+    )
+
+    raw = pm.get_data_dir("raw")
+    sym_dir = raw / "stock" / "stock_daily" / "symbol"
+    sym_dir.mkdir(parents=True, exist_ok=True)
+    # Stock data only covers the last 3 open days.
+    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
+        "trade_date,symbol,open,high,low,close,volume\n"
+        "2026-01-21,000001.SZ,10,10,10,10,1\n"
+        "2026-01-22,000001.SZ,10,10,10,10,1\n"
+        "2026-01-23,000001.SZ,10,10,10,10,1\n",
+        encoding="utf-8",
+    )
+
+    # horizon=3 would normally start at 2026-01-21, but calendar lookback extends start to 2025-12-25.
+    with pytest.raises(LocalMarketDataCoverageError) as exc:
+        ensure_local_stock_daily_covers_trading_day_window(
+            symbols=["000001.SZ"],
+            window_end="2026-01-23",
+            horizon_trading_days=3,
+            calendar_lookback_days=40,
+        )
+
+    diag = exc.value.diag
+    assert diag["status"] == "error"
+    assert diag["need_start_yyyymmdd"] == "20251225"
+    assert int(diag["insufficient_history"]) == 1

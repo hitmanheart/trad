@@ -795,10 +795,26 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
 
         try:
             max_h = int(task.metadata.get("offline_eval_max_horizon_trading_days", 60) or 60)
+            # Plan-generation signal evidence uses a calendar-day lookback (local OHLCV window).
+            # Keep preflight conservative: require local stock_daily to cover the earliest of:
+            # - trading-day horizon window (offline eval replay)
+            # - calendar lookback (plan generation evidence)
+            cal_lb = task.metadata.get("local_market_data_preflight_calendar_lookback_days")
+            if cal_lb is None:
+                try:
+                    from zservices.trading.trading_plan_generation_service import (
+                        TradingPlanGenerationConfig,
+                    )
+
+                    cal_lb = int(TradingPlanGenerationConfig().candidate_ohlcv_lookback_days)
+                except Exception:
+                    cal_lb = 0
+            cal_lb = int(cal_lb or 0)
             preflight_diag = ensure_local_stock_daily_covers_trading_day_window(
                 symbols=preflight_symbols,
                 window_end=str(as_of_date),
                 horizon_trading_days=max_h,
+                calendar_lookback_days=cal_lb,
                 sample_limit=200,
             )
             task.metadata["local_market_data_preflight"] = dict(preflight_diag)
