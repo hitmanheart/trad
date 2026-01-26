@@ -21,7 +21,7 @@ from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationReq
 from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
 from zcore.signal_to_order import SignalConverter
 from zinfra.persistence.structures import OrderRequest, OrderSide, Signal
-from zinfra.persistence.unified_data_manager import get_unified_data_manager
+from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.preflight.data_readiness_service import (
     DataReadinessIssue,
     DataReadinessError,
@@ -314,7 +314,7 @@ class RealDailyBacktestEngine:
     # --- Market data loading / normalisation ---
 
     def _load_market_data(self, config: EvaluationConfig) -> pd.DataFrame:
-        mgr = get_unified_data_manager()
+        mgr = get_local_unified_data_manager()
         df = mgr.get_stock_data(
             symbol=str(getattr(config, "symbol", "") or ""),
             start_date=str(getattr(config, "start_date", "") or "") or None,

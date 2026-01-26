@@ -20,7 +20,7 @@ from typing import Any
 
 import pandas as pd
 
-from zinfra.persistence.unified_data_manager import get_unified_data_manager
+from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.trading.calendar_service import get_calendar_service
 
 
@@ -89,7 +89,7 @@ def ensure_market_data_ready_for_range(
     context: dict[str, Any],
 ) -> dict[str, pd.DataFrame]:
     syms = ensure_universe_ready(universe)
-    mgr = get_unified_data_manager()
+    mgr = get_local_unified_data_manager()
 
     data_by_symbol: dict[str, pd.DataFrame] = {}
     for sym in syms:

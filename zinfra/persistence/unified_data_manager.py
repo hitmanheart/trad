@@ -139,3 +139,25 @@ def get_unified_data_manager(
         data_loader=data_loader,
         **kwargs,
     )
+
+
+def get_local_unified_data_manager(
+    *,
+    instance_key: str = "local_ssot",
+    force_new: bool = False,
+) -> IUnifiedDataManager:
+    """Get a UnifiedDataManager wired to LocalLoader (local SSOT only).
+
+    Design notes:
+    - Use a dedicated instance_key to avoid changing the default manager used by
+      download flows (which may legitimately talk to remote providers).
+    - This is the canonical entrypoint for plan generation / offline evaluation
+      / backtest engines that must be replayable and must not trigger implicit downloads.
+    """
+    from trad_data.sources.local.local_loader import LocalLoader
+
+    return get_unified_data_manager(
+        instance_key=str(instance_key),
+        force_new=bool(force_new),
+        data_loader=LocalLoader(),
+    )

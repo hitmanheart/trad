@@ -98,6 +98,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 证据字段允许扩展 `diagnostics`（dict）：必须为本地 SSOT 可回放事实；不得触网取数；不得改变默认交易行为。
         - 推荐包含：`diagnostics.market_env`（MarketEnvJudge 概率输出摘要）与 `diagnostics.data_freshness`（本地 OHLCV 覆盖/最新日期）。
         - `market_env` 若用于风险预算，只允许作为 governed artifacts 的 `cap_factor` 建议来源（不覆盖默认消费者产物）。
+      - 本地行情读取（强约束，D1/D2）
+        - 回测/对照/离线评估链路禁止触发隐式下载；必须只读取本地落盘行情 SSOT（`trad_data/unified/raw/...`）。
+        - 统一入口：`zinfra.persistence.unified_data_manager.get_local_unified_data_manager()`（不得在上述链路中使用默认 `get_unified_data_manager()`）。
+        - 缺数据策略：fail-fast（显式报错/显式失败），禁止“空数据继续跑”造成假评估。
       - Production rule (Phase B): CandidatePool is NOT an order list.
       - Monitoring-only: `TRADING_PLAN_OFFLINE_EVAL` may read `runtime_data/trading_plan_offline_eval_last.json` and record a facts-only summary into `runtime_data/evolution_monitor_history.json` (no behavior change).
         Default generator MUST NOT convert candidate symbol lists into equal-weight orders.

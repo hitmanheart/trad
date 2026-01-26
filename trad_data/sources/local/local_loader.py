@@ -19,6 +19,7 @@ from typing import Any
 
 import pandas as pd
 
+from config.path_manager import PathManager
 from zinfra.base import BaseDataLoader
 
 logger = logging.getLogger(__name__)
@@ -31,9 +32,9 @@ class LocalLoader(BaseDataLoader):
         super().__init__(name="LocalLoader", config={}, logger=logger)
 
         if data_root is None:
-            current_file = Path(__file__)
-            project_root = current_file.parent.parent.parent.parent
-            data_root = project_root / "trad_data" / "unified" / "raw"
+            # Path SSOT: align with PathManager (supports TRAD_DATA_DIR and test_unified isolation).
+            pm = PathManager()
+            data_root = pm.get_data_dir("raw")
 
         self.data_root = Path(data_root)
         # SSOT: 股票日线已收敛到 stock/stock_daily（date snapshot + per-symbol）。
@@ -43,6 +44,70 @@ class LocalLoader(BaseDataLoader):
         self.stock_daily_dir = self.data_root / "stock" / "stock_daily" / "symbol"
 
         logger.info("LocalLoader initialized with data_root=%s", self.data_root)
+
+    # ---- Compatibility surface expected by UnifiedDataManager ----
+
+    def load_stock_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
+    ) -> pd.DataFrame | None:
+        """兼容接口：UnifiedDataManager 会优先调用 data_loader.load_stock_data()."""
+        _ = kwargs
+        return self._load_from_source(symbol=str(symbol), start_date=start_date, end_date=end_date)
+
+    def get_stock_data(
+        self,
+        symbol: str,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        frequency: str = "daily",
+        **kwargs: Any,
+    ) -> pd.DataFrame | None:
+        """兼容接口：旧调用方期望 data_loader.get_stock_data()."""
+
+        def _norm_date(d: str | datetime | None) -> str | None:
+            if d is None:
+                return None
+            if isinstance(d, datetime):
+                return d.strftime("%Y-%m-%d")
+            return str(d)
+
+        _ = kwargs
+        if frequency not in {"daily", "day", "d"}:
+            logger.warning("LocalLoader only supports daily frequency; got %s", frequency)
+            return None
+        return self.load_stock_data(
+            symbol=str(symbol),
+            start_date=_norm_date(start_date),
+            end_date=_norm_date(end_date),
+        )
+
+    def load_index_data(  # type: ignore[override]
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: Any,
+    ) -> pd.DataFrame | None:
+        """占位：本地 index 数据读取尚未纳入 SSOT（避免误用，显式返回 None）。"""
+        _ = (symbol, start_date, end_date, kwargs)
+        logger.warning("LocalLoader.load_index_data is not implemented yet")
+        return None
+
+    def get_index_data(  # type: ignore[override]
+        self,
+        symbol: str,
+        start_date: str | datetime | None = None,
+        end_date: str | datetime | None = None,
+        frequency: str = "daily",
+        **kwargs: Any,
+    ) -> pd.DataFrame | None:
+        _ = (symbol, start_date, end_date, frequency, kwargs)
+        logger.warning("LocalLoader.get_index_data is not implemented yet")
+        return None
 
     def _load_data(self, source: str | Path, **kwargs: Any) -> pd.DataFrame:
         """实现 BaseDataLoader 抽象方法：从本地文件加载数据。"""

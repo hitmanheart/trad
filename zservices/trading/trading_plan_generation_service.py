@@ -85,7 +85,8 @@ def _get_unified_data_manager():  # noqa: ANN001
     """
     from zinfra.persistence import unified_data_manager as udm
 
-    return udm.get_unified_data_manager()
+    # Plan generation must be replayable and must not trigger implicit downloads.
+    return udm.get_local_unified_data_manager()
 
 
 def _ensure_dir(path: str) -> None:
