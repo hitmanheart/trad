@@ -109,7 +109,8 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
         "high_vol": "高波动",
         "low_volatility": "低波动",
         "low_vol": "低波动",
-        "neutral": "中性/震荡",
+        # neutral 是合法市场状态：表示“震荡/无明显趋势”，不是“缺数据/未接入”。
+        "neutral": "震荡（无明显趋势）",
     }
     vol_map = {
         "high": "高",
@@ -799,7 +800,7 @@ class TradingPlanPage(ZBasePage):
                 "high_vol": ("高波动", "价格剧烈波动"),
                 "low_vol": ("低波动", "价格相对稳定"),
                 # neutral 是合法市场状态：表示“无明显趋势/震荡”，不是“缺数据”。
-                "neutral": ("中性/震荡", "无明显趋势"),
+                "neutral": ("震荡（无明显趋势）", "无明显趋势"),
             }
             env_label, trend = env_map.get(key, ("未知", "无法判断"))
 
@@ -858,6 +859,9 @@ class TradingPlanPage(ZBasePage):
             st.metric("波动率", market_env.get("volatility", "未知"))
         with col3:
             st.metric("趋势", market_env.get("trend", "未知"))
+
+        if str(market_env.get("status") or "").strip().lower() == "success":
+            st.caption("注：显示“震荡（无明显趋势）”代表无明显趋势，不是缺数据。")
 
         status = str(market_env.get("status") or "").strip().lower()
         if status and status != "success":

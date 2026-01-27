@@ -50,6 +50,14 @@ class DataStatusDisplay:
 
         # 根据状态级别选择颜色和图标
         color, icon = self._get_status_style(status_info.status_level)
+        label_map = {
+            DataStatusLevel.COMPLETE: "完整",
+            DataStatusLevel.PARTIAL: "部分异常",
+            DataStatusLevel.MISSING: "缺失",
+            DataStatusLevel.UNKNOWN: "未知",
+            DataStatusLevel.ERROR: "错误",
+        }
+        status_label = label_map.get(status_info.status_level, str(status_info.status_level.value))
 
         with st.container():
             # 状态标题行
@@ -62,8 +70,8 @@ class DataStatusDisplay:
                 # 状态标签
                 st.markdown(
                     f'<span style="background-color: {color}; color: white; '
-                    f'padding: 4px 8px; border-radius: 4px; font-size: 12px;">'
-                    f"{status_info.status_level.value.upper()}</span>",
+                    f'padding: 4px 8px; border-radius: 4px; font-size: 14px; font-weight: 600;">'
+                    f"{status_label}</span>",
                     unsafe_allow_html=True,
                 )
 
