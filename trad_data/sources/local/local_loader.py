@@ -83,6 +83,127 @@ class LocalLoader(BaseDataLoader):
         last = files[-1].name[:8]
         return first, last
 
+    @staticmethod
+    def _yyyymmdd_from_timestamp(value: Any) -> str | None:
+        try:
+            ts = pd.to_datetime(value, errors="coerce")
+            if pd.isna(ts):
+                return None
+            return ts.strftime("%Y%m%d")
+        except Exception:
+            return None
+
+    def _refresh_index_symbol_daily_from_snapshots(
+        self,
+        *,
+        symbol: str,
+        existing: pd.DataFrame,
+    ) -> bool:
+        """Incrementally append missing days into per-symbol index file from snapshot SSOT."""
+        sym = str(symbol).strip()
+        if not sym:
+            return False
+        if existing is None or existing.empty:
+            return self._rebuild_index_symbol_daily_from_snapshots(symbol=sym)
+
+        if "date" not in existing.columns:
+            return self._rebuild_index_symbol_daily_from_snapshots(symbol=sym)
+
+        last_day = self._yyyymmdd_from_timestamp(existing["date"].max())
+        if not last_day:
+            return self._rebuild_index_symbol_daily_from_snapshots(symbol=sym)
+
+        snaps = [p for p in self._list_index_snapshot_files() if p.name[:8] > last_day]
+        if not snaps:
+            return False
+
+        rows: list[pd.DataFrame] = []
+        usecols = ["trade_date", "symbol", "open", "high", "low", "close", "pct_chg", "volume", "amount"]
+        for p in snaps:
+            try:
+                df = pd.read_csv(p, usecols=usecols)
+            except Exception:
+                try:
+                    df = pd.read_csv(p)
+                except Exception:
+                    continue
+            if df.empty or "symbol" not in df.columns or "trade_date" not in df.columns:
+                continue
+            sub = df[df["symbol"].astype(str) == sym]
+            if sub.empty:
+                continue
+            sub = sub.copy()
+            raw_td = sub["trade_date"].astype(str).str.strip()
+            ok_mask = raw_td.str.match(r"^(\d{8}|\d{4}-\d{2}-\d{2})$")
+            raw_td = raw_td.where(ok_mask, "")
+            sub["date"] = pd.to_datetime(raw_td, errors="coerce")
+            sub = sub.dropna(subset=["date"])
+            if sub.empty:
+                continue
+            sub["symbol"] = sym
+            rows.append(sub)
+
+        if not rows:
+            self._record_fallback("index_refresh_no_new_rows")
+            return False
+
+        new = pd.concat(rows, ignore_index=True)
+        new = new.drop_duplicates(subset=["date"], keep="last")
+        new = new.sort_values("date").reset_index(drop=True)
+
+        # Rebuild a stable unified frame then recompute pre_close/change.
+        base = existing.copy()
+        base["date"] = pd.to_datetime(base["date"], errors="coerce")
+        base = base.dropna(subset=["date"]).reset_index(drop=True)
+        for col in ("open", "high", "low", "close", "pct_chg", "volume", "amount"):
+            if col not in base.columns:
+                base[col] = 0.0
+
+        merged = pd.concat([base, new], ignore_index=True)
+        merged["date"] = pd.to_datetime(merged["date"], errors="coerce")
+        merged = merged.dropna(subset=["date"])
+        merged = merged.drop_duplicates(subset=["date"], keep="last")
+        merged = merged.sort_values("date").reset_index(drop=True)
+        merged["symbol"] = sym
+
+        merged["pre_close"] = merged["close"].shift(1)
+        merged["pre_close"] = merged["pre_close"].fillna(merged["close"])
+        merged["change"] = merged["close"] - merged["pre_close"]
+
+        cols = [
+            "symbol",
+            "date",
+            "close",
+            "open",
+            "high",
+            "low",
+            "pre_close",
+            "change",
+            "pct_chg",
+            "volume",
+            "amount",
+        ]
+        for col in cols:
+            if col not in merged.columns:
+                merged[col] = 0.0
+        merged = merged[cols]
+
+        target = self.index_daily_dir / f"{sym}_daily.csv"
+        try:
+            AtomicFileWriter.write_csv(merged, target, index=False)
+            self._record_fallback("index_refresh_success")
+            logger.info(
+                "Refreshed per-symbol index_daily from snapshots: %s appended_files=%s last_day=%s",
+                target.name,
+                len(snaps),
+                last_day,
+            )
+            return True
+        except Exception as exc:
+            self._record_fallback("index_refresh_write_error")
+            logger.warning("Failed to refresh index_daily for %s: %s", sym, exc)
+            return False
+
     def _rebuild_index_symbol_daily_from_snapshots(self, *, symbol: str) -> bool:
         """Rebuild per-symbol index daily SSOT from local snapshot SSOT.
 
@@ -141,7 +262,7 @@ class LocalLoader(BaseDataLoader):
                 raw_td = sub["trade_date"].astype(str).str.strip()
                 ok_mask = raw_td.str.match(r"^(\d{8}|\d{4}-\d{2}-\d{2})$")
                 raw_td = raw_td.where(ok_mask, "")
-                sub["trade_date"] = pd.to_datetime(raw_td, errors="coerce", format=None)
+                sub["trade_date"] = pd.to_datetime(raw_td, errors="coerce")
                 sub = sub.dropna(subset=["trade_date"])
                 if sub.empty:
                     continue
@@ -432,6 +553,21 @@ class LocalLoader(BaseDataLoader):
                     if snap_min and df_min and snap_min < df_min.replace("-", "")[:8]:
                         self._record_fallback("index_daily_suspiciously_short_trigger_rebuild")
                         if self._rebuild_index_symbol_daily_from_snapshots(symbol=sym):
+                            try:
+                                df = pd.read_csv(csv_file)
+                                if "date" in df.columns:
+                                    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+                                    df = df.dropna(subset=["date"])
+                                    df = df.sort_values("date").reset_index(drop=True)
+                            except Exception:
+                                pass
+                # If snapshot SSOT has newer days than per-symbol, refresh incrementally.
+                if sym not in self._index_rebuild_attempted:
+                    snap_min, snap_max = self._index_snapshot_day_range()
+                    df_max = self._yyyymmdd_from_timestamp(df["date"].max()) if not df.empty else None
+                    if snap_max and df_max and snap_max > df_max:
+                        self._record_fallback("index_daily_stale_trigger_refresh")
+                        if self._refresh_index_symbol_daily_from_snapshots(symbol=sym, existing=df):
                             try:
                                 df = pd.read_csv(csv_file)
                                 if "date" in df.columns:
