@@ -933,11 +933,11 @@ class SystemOverviewPage(ZBasePage):
         st.table(
             pd.DataFrame(
                 [
-                    {"key": "git_ref", "value": git.get("ref")},
-                    {"key": "git_commit", "value": git.get("commit")},
-                    {"key": "python", "value": runtime.get("python_version")},
-                    {"key": "platform", "value": runtime.get("platform")},
-                    {"key": "pid", "value": runtime.get("pid")},
+                    {"项目": "Git 引用", "值": git.get("ref")},
+                    {"项目": "Git 提交", "值": git.get("commit")},
+                    {"项目": "Python", "值": runtime.get("python_version")},
+                    {"项目": "平台", "值": runtime.get("platform")},
+                    {"项目": "进程ID", "值": runtime.get("pid")},
                 ]
             )
         )
