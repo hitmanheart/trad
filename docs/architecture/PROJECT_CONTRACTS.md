@@ -342,6 +342,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
 - 硬约束(业务+安全)
   - A-share long-only: `target_position >= 0` 且不得产生做空语义
   - CandidatePool is NOT an order list: 禁止把候选 symbol 列表静默等权变订单
+  - Default/team plan rebalance (execution semantics): may emit sell-to-zero orders for holdings not in the new target; buy sizing may use simulated sell proceeds. Per-trader artifacts keep this disabled to avoid duplicated liquidation.
   - 影响交易行为的 gate enforce 必须先有离线对照证据(参见 TradeGate 进化路径); Phase B3 默认仍以 facts/preview 为主
 
 - B3-2 实施约束(强约束, 防脑裂)

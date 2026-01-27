@@ -1615,6 +1615,7 @@ def _build_executable_orders_from_signals(
     shares_by_symbol: dict[str, float],
     signals: dict[str, dict[str, Any]],
     risk_hard_limits: dict[str, Any] | None = None,
+    enable_rebalance: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Build executable A-share orders (100-share lots) from replayable signals.
 
@@ -1623,6 +1624,12 @@ def _build_executable_orders_from_signals(
     - deterministic given the same inputs (signals/portfolio/as_of_date)
     - output orders MUST include: {symbol, action, value}
       (scheduler_trader_plan_export aggregates by these fields)
+
+    Rebalance semantics (default/team plan only):
+    - When enable_rebalance=True, holdings that are not present in `signals` are treated as
+      target_position=0.0 (sell-to-zero candidates) to fund buys.
+    - Orders are generated sequentially in a sell-then-buy manner and we simulate fills on a
+      PaperTradingPortfolio so buy-side cash can include proceeds from sells.
     """
     diag: dict[str, Any] = {
         "status": "skipped",
@@ -1636,7 +1643,7 @@ def _build_executable_orders_from_signals(
         return [], diag
 
     try:
-        from datetime import date as _date, timedelta as _timedelta
+        from datetime import date as _date, datetime as _dt, timedelta as _timedelta
 
         from zcore.execution.paper_trading import PaperTradingPortfolio
         from zcore.signal_to_order import SignalConverter
@@ -1671,11 +1678,17 @@ def _build_executable_orders_from_signals(
     diag["missing_price_count"] = int(len(missing_price))
 
     # Portfolio adapter: shares-based holdings, used for sell/buy difference.
-    pt = PaperTradingPortfolio(
-        initial_capital=float(portfolio.get("total_value", cfg.total_value_default) or cfg.total_value_default)
-    )
+    # IMPORTANT: do not use truthiness-based defaults for numeric cash/total_value.
+    # `0.0` is a valid state and must not be replaced by cfg.total_value_default.
+    init_total_value = portfolio.get("total_value")
+    if init_total_value is None:
+        init_total_value = cfg.total_value_default
+    pt = PaperTradingPortfolio(initial_capital=float(init_total_value))
+    cash_value = portfolio.get("cash")
+    if cash_value is None:
+        cash_value = cfg.total_value_default
     try:
-        pt.set_cash(float(portfolio.get("cash", cfg.total_value_default) or cfg.total_value_default))
+        pt.set_cash(float(cash_value))
     except Exception:
         pass
     try:
@@ -1703,6 +1716,29 @@ def _build_executable_orders_from_signals(
             pt.add_position_lot(str(sym), float(qty), float(price), as_of - _timedelta(days=1))
         except Exception:
             continue
+
+    # Default/team plan rebalance: treat non-target holdings as target_position=0.0.
+    # IMPORTANT: only apply to the default plan path to avoid duplicate liquidation across per-trader artifacts.
+    signals_for_orders: dict[str, dict[str, Any]] = dict(signals or {})
+    auto_sell_added = 0
+    if bool(enable_rebalance):
+        try:
+            for sym, shares in (shares_by_symbol or {}).items():
+                s = str(sym).strip()
+                if not s:
+                    continue
+                try:
+                    qty = float(shares or 0.0)
+                except Exception:
+                    qty = 0.0
+                if qty <= 0.0:
+                    continue
+                if s in signals_for_orders:
+                    continue
+                signals_for_orders[s] = {"target_position": 0.0, "source_traders": ["rebalance_auto_sell"]}
+                auto_sell_added += 1
+        except Exception:
+            auto_sell_added = 0
 
     per_name_cap: float | None = None
     if isinstance(risk_hard_limits, dict):
@@ -1741,7 +1777,7 @@ def _build_executable_orders_from_signals(
                 per_name_cap = 0.0
 
     sig_objs: list[Signal] = []
-    for sym, sig in (signals or {}).items():
+    for sym, sig in (signals_for_orders or {}).items():
         try:
             w = float((sig or {}).get("target_position") or 0.0)
         except Exception:
@@ -1757,7 +1793,14 @@ def _build_executable_orders_from_signals(
         if per_name_cap is not None:
             w = min(float(w), float(per_name_cap))
         if w <= 0.0:
-            continue
+            # Rebalance support: keep zero-weight signals only for symbols we actually hold,
+            # so the converter can generate sell-to-zero orders.
+            try:
+                held = float((shares_by_symbol or {}).get(str(sym), 0.0) or 0.0) > 0.0
+            except Exception:
+                held = False
+            if not held:
+                continue
         sig_objs.append(
             Signal(
                 symbol=str(sym),
@@ -1771,7 +1814,112 @@ def _build_executable_orders_from_signals(
         return [], diag
 
     converter = SignalConverter(min_trade_value=200.0)
-    reqs = converter.convert(sig_objs, pt, latest_market_data)
+
+    # Generate orders sequentially (sell then buy), simulating fills so buys can use cash
+    # released from sells. This avoids "signals exist but zero orders" when cash is low
+    # but holdings are available to rotate.
+    try:
+        decision_value = float(converter._get_decision_value(pt, latest_market_data))  # noqa: SLF001
+    except Exception:
+        decision_value = 0.0
+    if decision_value <= 0.0:
+        # Fallback: still allow sell-to-zero orders based on current holdings.
+        try:
+            decision_value = float(portfolio.get("total_value", 0.0) or 0.0)
+        except Exception:
+            decision_value = 0.0
+
+    diag["rebalance_enabled"] = bool(enable_rebalance)
+    diag["auto_sell_added"] = int(auto_sell_added)
+    try:
+        diag["cash_before"] = float(getattr(pt, "get_cash", lambda: 0.0)())
+    except Exception:
+        diag["cash_before"] = None
+    diag["decision_value"] = float(decision_value)
+
+    # Deterministic execution timestamp for replayable planning diagnostics.
+    try:
+        exec_time = _dt.fromisoformat(f"{as_of_date}T00:00:00")
+    except Exception:
+        exec_time = _dt.utcnow()
+
+    def _is_sell_target(signal: Signal) -> bool:
+        sym = str(getattr(signal, "symbol", "") or "")
+        if not sym:
+            return False
+        price = converter._get_latest_price(sym, latest_market_data)  # noqa: SLF001
+        if not price or float(price) <= 0.0:
+            return False
+        try:
+            target_qty = int(float(decision_value) * float(signal.target_position) / float(price))
+        except Exception:
+            target_qty = 0
+        try:
+            cur = int(converter._get_current_position(pt, sym))  # noqa: SLF001
+        except Exception:
+            cur = int(getattr(pt, "get_total_position", lambda _s: 0.0)(sym) or 0.0)
+        return int(target_qty) < int(cur)
+
+    sorted_signals = sorted(sig_objs, key=_is_sell_target, reverse=True)
+
+    reqs = []
+    cost_rate = float(cfg.transaction_cost_rate())
+    try:
+        from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingTrade
+    except Exception as exc:
+        diag["reason"] = f"import_error: {exc}"
+        return [], diag
+
+    for sig in sorted_signals:
+        req = converter._create_order_request_for_signal(  # noqa: SLF001
+            sig,
+            pt,
+            latest_market_data,
+            float(decision_value),
+        )
+        if req is None:
+            continue
+        reqs.append(req)
+
+        # Best-effort fill simulation for cash availability (facts-only).
+        try:
+            sym = str(getattr(req, "asset_id", "") or "")
+            qty = float(getattr(req, "quantity", 0.0) or 0.0)
+            if not sym or qty <= 0.0:
+                continue
+            price = converter._get_latest_price(sym, latest_market_data)  # noqa: SLF001
+            if not price or float(price) <= 0.0:
+                continue
+            side = getattr(req, "side", None)
+            side_v = getattr(side, "value", None) or str(side)
+            side_s = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
+            value = float(qty) * float(price)
+            fee = float(value) * float(cost_rate)
+            order = PaperTradingOrder(
+                asset_id=str(sym),
+                quantity=float(qty),
+                limit_price=float(price),
+                order_type="market",
+                side=str(side_s),
+                timestamp=exec_time,
+                tags={"source": "signal_converter", "planning": True},
+            )
+            trade = PaperTradingTrade(
+                order=order,
+                executed_quantity=float(qty),
+                executed_price=float(price),
+                execution_time=exec_time,
+                fees=float(fee),
+                tags={"planning": True},
+            )
+            pt.update_on_fill(trade)
+        except Exception:
+            continue
+
+    try:
+        diag["cash_after"] = float(getattr(pt, "get_cash", lambda: 0.0)())
+    except Exception:
+        diag["cash_after"] = None
 
     orders: list[dict[str, Any]] = []
     for r in reqs:
@@ -3220,6 +3368,7 @@ def generate_trading_plan_for_date(
                         shares_by_symbol=dict(shares_by_symbol),
                         signals=dict(signals or {}),
                         risk_hard_limits=risk_hard_limits,
+                        enable_rebalance=True,
                     )
                     if not orders:
                         trading_plan = {
@@ -3623,6 +3772,7 @@ def generate_trading_plan_for_date(
                         shares_by_symbol=dict(shares_by_symbol),
                         signals=dict(gov_signals or {}),
                         risk_hard_limits=risk_hard_limits,
+                        enable_rebalance=(tr_type is None),
                     )
                     if not gov_orders:
                         gov_plan = {

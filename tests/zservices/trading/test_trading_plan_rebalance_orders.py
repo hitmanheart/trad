@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import pytest
+
+import zservices.trading.trading_plan_generation_service as tpg
+
+
+def test_build_executable_orders_enable_rebalance_sells_then_buys_using_proceeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Patch SSOT data manager + price lookup so the test is deterministic and local-only.
+    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
+
+    def _fake_last_close_price(
+        *,
+        data_manager: object,
+        symbol: str,
+        as_of_date: str,
+        lookback_days: int = 30,
+    ) -> float:
+        _ = data_manager
+        _ = symbol
+        _ = as_of_date
+        _ = lookback_days
+        # Same price for all symbols keeps math simple.
+        return 10.0
+
+    monkeypatch.setattr(tpg, "_try_get_last_close_price", _fake_last_close_price)
+
+    cfg = tpg.TradingPlanGenerationConfig(
+        total_value_default=10_000.0,
+        max_position_size=1.0,
+    )
+
+    # No cash, but we hold AAA. Target wants to rotate into BBB.
+    portfolio = {"cash": 0.0, "total_value": 10_000.0}
+    shares_by_symbol = {"AAA": 1000.0}
+    signals = {"BBB": {"target_position": 0.9}}
+
+    orders, diag = tpg._build_executable_orders_from_signals(
+        as_of_date="2026-01-26",
+        cfg=cfg,
+        portfolio=portfolio,
+        shares_by_symbol=shares_by_symbol,
+        signals=signals,
+        risk_hard_limits=None,
+        enable_rebalance=True,
+    )
+
+    assert isinstance(diag, dict)
+    assert diag.get("rebalance_enabled") is True
+    assert diag.get("order_count") == 2
+
+    by = {(o.get("symbol"), o.get("action")): o for o in orders}
+    assert ("AAA", "sell") in by
+    assert ("BBB", "buy") in by
+    assert int(by[("AAA", "sell")]["quantity"]) == 1000
+    assert int(by[("BBB", "buy")]["quantity"]) == 900
