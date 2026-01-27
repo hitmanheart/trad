@@ -33,6 +33,98 @@ OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 PAPER_OUT_LAST = RUNTIME_DIR / "paper_trading_last.json"
 PAPER_OUT_HIST_DIR = RUNTIME_DIR / "paper_trading_history"
+ACCOUNTING_DIR = RUNTIME_DIR / "accounting"
+ACCOUNT_EPOCH_PATH = ACCOUNTING_DIR / "account_epoch.json"
+
+
+def _try_parse_iso_date(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(value))
+    except Exception:
+        return None
+
+
+def _load_account_epoch() -> dict[str, Any]:
+    """Load paper-trading account epoch (reset marker) from local SSOT.
+
+    Schema (schema_version=1):
+    {
+      "schema_version": 1,
+      "epoch_id": "...",
+      "reset_at": "YYYY-MM-DD" | "YYYY-MM-DDTHH:MM:SS+08:00",
+      "initial_capital": 100000.0
+    }
+    """
+    out: dict[str, Any] = {"schema_version": 1}
+    p = ACCOUNT_EPOCH_PATH
+    raw = _try_read_json_dict(p)
+    if not isinstance(raw, dict):
+        return out
+    out.update({k: raw.get(k) for k in ("schema_version", "epoch_id", "reset_at", "initial_capital")})
+    return out
+
+
+def _resolve_epoch_reset_day(epoch: dict[str, Any] | None) -> str | None:
+    e = epoch or {}
+    reset_at = e.get("reset_at")
+    if reset_at is None:
+        return None
+    # accept ISO date or datetime; use date part for trading-day window slicing
+    s = str(reset_at).strip()
+    if not s:
+        return None
+    return s[:10]
+
+
+def _load_cash_events_by_date(
+    *,
+    start_date: str,
+    end_date: str,
+) -> dict[str, list[dict[str, Any]]]:
+    """Load deposit/withdraw events and bucket them by trading date (YYYY-MM-DD).
+
+    Note:
+    - SSOT: runtime_data/accounting/account_events.jsonl
+    - Only deposit/withdraw are used for paper trading cash adjustments.
+    """
+    try:
+        from zservices.accounting.account_ledger import AccountLedger
+    except Exception:
+        return {}
+
+    sd = _try_parse_iso_date(start_date)
+    ed = _try_parse_iso_date(end_date)
+    if sd is None or ed is None:
+        return {}
+
+    ledger = AccountLedger()
+    try:
+        events = ledger.load_events()
+    except Exception:
+        return {}
+
+    out: dict[str, list[dict[str, Any]]] = {}
+    for ev in events:
+        try:
+            typ = str(ev.get("type") or "").strip().lower()
+            if typ not in {"deposit", "withdraw"}:
+                continue
+            # event_time is ISO8601
+            dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
+            day = dt.date()
+            if day < sd or day > ed:
+                continue
+            payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            amt = float(payload.get("amount") or 0.0)
+            if amt <= 0.0:
+                continue
+            key = day.isoformat()
+            out.setdefault(key, []).append(
+                {"type": typ, "amount": float(amt), "event_id": ev.get("event_id")}
+            )
+        except Exception:
+            continue
+    return out
 
 
 def _get_ssot_default_cost_model() -> ResolvedCostModel:
@@ -563,7 +655,7 @@ def _filter_universe_for_calendar_alignment(
 
     try:
         from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
-        from zinfra.persistence.unified_data_manager import get_unified_data_manager
+        from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
         cal_days = ensure_trading_calendar_ready(
             start_date=str(window_start),
@@ -571,7 +663,8 @@ def _filter_universe_for_calendar_alignment(
             context=dict(context or {}),
         )
         cal_set = set(str(x) for x in cal_days)
-        mgr = get_unified_data_manager()
+        # Evidence report must be local-only; never trigger implicit downloads here.
+        mgr = get_local_unified_data_manager()
 
         for sym in list(uni):
             try:
@@ -902,6 +995,7 @@ def generate_paper_trading_last_report(
     *,
     plan_root: str = "reports/trader_plans",
     trader_type: str = "default",
+    window_end: str | None = None,
     horizon: int = 60,
     retention_days: int = 90,
     write: bool = True,
@@ -918,15 +1012,26 @@ def generate_paper_trading_last_report(
     """
     plan_root_path = Path(plan_root)
     days = _list_plan_days(plan_root_path)
-    if not days:
-        return {
-            "generated_at": _utc_now_iso(),
-            "status": "no_data",
-            "reasons": ["no_plan_days"],
-            "inputs": {"plan_root": str(plan_root_path).replace("\\", "/")},
-        }
+    if window_end is not None:
+        wed = _try_parse_iso_date(window_end)
+        if wed is None:
+            return {
+                "generated_at": _utc_now_iso(),
+                "status": "error",
+                "reasons": ["invalid_window_end"],
+                "inputs": {"plan_root": str(plan_root_path).replace("\\", "/"), "window_end": str(window_end)},
+            }
+        window_end_day = wed
+    else:
+        if not days:
+            return {
+                "generated_at": _utc_now_iso(),
+                "status": "no_data",
+                "reasons": ["no_plan_days"],
+                "inputs": {"plan_root": str(plan_root_path).replace("\\", "/")},
+            }
+        window_end_day = days[-1]
 
-    window_end_day = days[-1]
     window_end = window_end_day.isoformat()
 
     hz = int(horizon)
@@ -985,7 +1090,7 @@ def generate_paper_trading_last_report(
         trading_days = []
 
     if not trading_days:
-        trading_days = [d.isoformat() for d in days]
+        trading_days = [d.isoformat() for d in days] or [str(window_end)]
         calendar_meta.setdefault("fallback", "directory_days")
 
     out["calendar"] = calendar_meta
@@ -999,6 +1104,31 @@ def generate_paper_trading_last_report(
     window_end2 = days2[-1]
     out["window_start"] = window_start
     out["window_end"] = window_end2
+
+    # Apply epoch reset marker (facts-only): start the replay from reset_day with a new initial capital.
+    epoch = _load_account_epoch()
+    reset_day = _resolve_epoch_reset_day(epoch)
+    if reset_day:
+        if reset_day > window_end2:
+            out["status"] = "no_data"
+            out["reasons"].append("epoch_reset_after_window_end")
+            out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
+            return out
+        days2 = [d for d in days2 if d >= reset_day]
+        if not days2:
+            out["status"] = "no_data"
+            out["reasons"].append("epoch_window_empty_after_reset")
+            out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
+            return out
+        window_start = days2[0]
+        out["window_start"] = window_start
+        out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
+        try:
+            ic = float(epoch.get("initial_capital") or 0.0)
+        except Exception:
+            ic = 0.0
+        if ic > 0.0:
+            out["inputs"]["initial_capital"] = float(ic)
 
     # Build signals_by_date and universe from recorded plan files.
     signals_by_date: dict[str, list[dict[str, Any]]] = {}
@@ -1032,7 +1162,65 @@ def generate_paper_trading_last_report(
     out["universe"] = universe
     out["universe_size"] = int(len(universe))
     if not universe:
-        out["reasons"].append("empty_universe")
+        # Cash-only report: still useful as an account SSOT (e.g., right after reset).
+        cash_events_by_date = _load_cash_events_by_date(start_date=str(window_start), end_date=str(window_end2))
+        cash = float(out["inputs"].get("initial_capital") or 0.0)
+        portfolio_history: list[dict[str, Any]] = []
+        prev_value: float | None = None
+        daily_returns: list[float] = []
+        for d in days2:
+            for ev in cash_events_by_date.get(d, []) if cash_events_by_date else []:
+                typ = str(ev.get("type") or "").strip().lower()
+                amt = float(ev.get("amount") or 0.0)
+                if amt <= 0.0:
+                    continue
+                cash = cash + amt if typ == "deposit" else cash - amt
+            value_dt = float(cash)
+            if prev_value is not None and prev_value > 0.0:
+                daily_returns.append((value_dt / prev_value) - 1.0)
+            prev_value = value_dt
+            portfolio_history.append(
+                {
+                    "date": str(d),
+                    "timestamp": f"{d}T15:00:00",
+                    "portfolio_value": float(value_dt),
+                    "cash": float(cash),
+                    "positions": {},
+                }
+            )
+        res = {
+            "start_date": str(window_start),
+            "end_date": str(window_end2),
+            "daily_returns": daily_returns,
+            "portfolio_history": portfolio_history,
+            "trade_history": [],
+            "order_history": [],
+            "cash_events_applied": [
+                {"date": k, "events": v} for k, v in sorted(cash_events_by_date.items())
+            ]
+            if cash_events_by_date
+            else [],
+        }
+        out["status"] = "ok"
+        out["result"] = {
+            "raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]},
+            "metrics_basic": compute_basic_metrics(res),
+            "metrics_periodic": _compute_periodic_return_summaries_from_portfolio_history(portfolio_history),
+            "portfolio_history": portfolio_history,
+            "trade_history": [],
+            "order_history": [],
+            "facts_only": True,
+        }
+        if write:
+            _cleanup_paper_history(retention_days=int(retention_days))
+            _safe_write_json(PAPER_OUT_LAST, out)
+            PAPER_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+            hist_path = PAPER_OUT_HIST_DIR / f"{window_end}_{run_id}_paper_trading.json"
+            _safe_write_json(hist_path, out)
+            out.setdefault("artifacts", {})
+            if isinstance(out["artifacts"], dict):
+                out["artifacts"]["last"] = str(PAPER_OUT_LAST).replace("\\", "/")
+                out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
         return out
 
     # Optional pre-filter: drop symbols that do not fully cover the trading calendar
@@ -1043,7 +1231,7 @@ def generate_paper_trading_last_report(
     dropped: list[dict[str, Any]] = []
     try:
         from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
-        from zinfra.persistence.unified_data_manager import get_unified_data_manager
+        from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
         ctx = {"engine": "paper_trading_replay", "universe_size": int(len(universe))}
         cal_days = ensure_trading_calendar_ready(
@@ -1053,7 +1241,7 @@ def generate_paper_trading_last_report(
         )
         cal_set = set(str(x) for x in cal_days)
 
-        mgr = get_unified_data_manager()
+        mgr = get_local_unified_data_manager()
         kept: set[str] = set(str(s) for s in universe)
         for sym in list(universe):
             try:
@@ -1123,10 +1311,16 @@ def generate_paper_trading_last_report(
         symbol=universe[0],
         start_date=window_start,
         end_date=window_end2,
-        initial_capital=float(getattr(bt, "initial_capital", 0.0) or 0.0),
+        initial_capital=float(out["inputs"].get("initial_capital") or 0.0),
         commission=float(cost.commission),
         slippage=float(cost.slippage),
-        evaluator_specific_config={"universe": universe},
+        evaluator_specific_config={
+            "universe": universe,
+            "cash_events_by_date": _load_cash_events_by_date(
+                start_date=str(window_start),
+                end_date=str(window_end2),
+            ),
+        },
         metadata={
             "source": "zservices.trading.trading_plan_offline_evaluation_service",
             "purpose": "paper_trading_monitoring_only",

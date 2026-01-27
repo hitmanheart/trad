@@ -885,6 +885,21 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             account_config = None
         if account_config is None:
             try:
+                # Ensure paper-trading SSOT is refreshed for this as_of_date BEFORE building account_config.
+                # This prevents "always 100000" sizing caused by missing account snapshot.
+                from zservices.trading.trading_plan_offline_evaluation_service import (
+                    generate_paper_trading_last_report,
+                )
+
+                _ = generate_paper_trading_last_report(
+                    plan_root="reports/trader_plans",
+                    trader_type="default",
+                    window_end=str(as_of_date),
+                    horizon=260,
+                    retention_days=90,
+                    write=True,
+                )
+
                 from zservices.accounting.account_snapshot_service import (
                     AccountSnapshotService,
                 )
@@ -905,6 +920,14 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     exc,
                     exc_info=True,
                 )
+        # When paper trading is the chosen SSOT for sizing, missing account_config should fail-fast.
+        # This prevents silent default sizing (e.g., 100000) that would mislead the operator.
+        if account_config is None:
+            raise RuntimeError(
+                f"account_config_missing: as_of_date={as_of_date}; "
+                "paper_trading/account_snapshot unavailable (check runtime_data/paper_trading_last.json "
+                "and runtime_data/accounting/account_snapshot_last.json)"
+            )
 
         plan_files = _collect_plan_files(
             plan_dir=plan_dir,

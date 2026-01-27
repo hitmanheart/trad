@@ -68,6 +68,30 @@ class RealDailyBacktestEngine:
         else:
             config = request_or_config
 
+        # Optional: deterministic cash-flow events applied to the venue portfolio at
+        # the start of each trading day (before executing pending orders).
+        #
+        # Contract:
+        # - config.evaluator_specific_config.cash_events_by_date:
+        #     {YYYY-MM-DD: [{type: deposit|withdraw, amount: float, event_id?: str}, ...]}
+        cash_events_by_date: dict[str, list[dict[str, Any]]] = {}
+        try:
+            esc = getattr(config, "evaluator_specific_config", None)
+            raw = esc.get("cash_events_by_date") if isinstance(esc, dict) else None
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if not isinstance(k, str) or not k:
+                        continue
+                    if isinstance(v, list):
+                        rows: list[dict[str, Any]] = []
+                        for it in v:
+                            if isinstance(it, dict):
+                                rows.append(dict(it))
+                        if rows:
+                            cash_events_by_date[k] = rows
+        except Exception:
+            cash_events_by_date = {}
+
         universe = self._resolve_universe(config)
         default_symbol = str(getattr(config, "symbol", "") or "").strip()
         if not default_symbol and universe:
@@ -145,6 +169,7 @@ class RealDailyBacktestEngine:
         portfolio_history: list[dict[str, Any]] = []
         trade_history: list[dict[str, Any]] = []
         order_history: list[dict[str, Any]] = []
+        cash_events_applied: list[dict[str, Any]] = []
         seen_order_ids: set[str] = set()
         daily_returns: list[float] = []
 
@@ -155,6 +180,33 @@ class RealDailyBacktestEngine:
             # --- 1) Execute pending orders at today's open (T+1 open from previous signal) ---
             exec_dt = datetime.combine(dt.date(), self._policy.execution_time)
             venue.set_time(exec_dt)
+
+            # Apply cash events for today's trading date (facts-only, deterministic).
+            if cash_events_by_date:
+                day_key = dt.date().isoformat()
+                rows = cash_events_by_date.get(day_key) or []
+                for ev in rows:
+                    try:
+                        typ = str(ev.get("type") or "").strip().lower()
+                        amt = float(ev.get("amount") or 0.0)
+                    except Exception:
+                        continue
+                    if amt <= 0.0:
+                        continue
+                    if typ == "deposit":
+                        venue.portfolio.cash += float(amt)
+                    elif typ == "withdraw":
+                        venue.portfolio.cash -= float(amt)
+                    else:
+                        continue
+                    cash_events_applied.append(
+                        {
+                            "date": day_key,
+                            "type": typ,
+                            "amount": float(amt),
+                            "event_id": ev.get("event_id"),
+                        }
+                    )
 
             if idx > 0:
                 prev_dt = trading_dates[idx - 1]
@@ -307,6 +359,7 @@ class RealDailyBacktestEngine:
             "portfolio_history": portfolio_history,
             "trade_history": trade_history,
             "order_history": order_history,
+            "cash_events_applied": cash_events_applied,
             "risk_free_rate": float(getattr(config, "risk_free_rate", 0.0) or 0.0),
             "strategy_name": self._strategy_name(strategy_instance),
         }

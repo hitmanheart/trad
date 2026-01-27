@@ -107,7 +107,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
           - 计划生成证据窗口口径（已确认）：`candidate_ohlcv_lookback_days = 180`（日历天回看窗口，映射到本地开市日窗口）。
         - 预检事实 SSOT（monitoring-only，不改变交易行为）：
           - `runtime_data/local_market_data_preflight_last.json`（+ history）记录 window_start/window_end/缺失/落后/短历史剔除清单等 facts，用于审计与复现。
-          - 预检产出中的 `excluded_symbols` 必须通过 `plan_inputs.candidate_pool.excluded_symbols` 传入计划生成链路，并在下游按“剔除”处理（避免同一 as_of 的计划/评估口径不一致）。
+          - `excluded_symbols` 来源允许两类（都会在计划生成阶段合并并用于过滤 snapshot；不回写 plan_inputs）：
+            - 上游显式输入：`plan_inputs.candidate_pool.excluded_symbols`（人工/运维剔除清单）。
+            - 计划生成内部自动剔除：local-only preflight + tradability（停牌/不可交易）得出的 `auto_exclusions`（facts-only 写入 `diagnostics.candidate_pool_exclusions.auto_exclusions`）。
       - orders vs signals（强约束，避免 SSOT 脑裂）
         - `signals` 是回放/离线评估的 canonical 事实输入（RealDailyBacktestEngine 回放使用 signals）。
         - `trading_plan.orders` 仅作为“可执行性预览/汇总展示”的产物（例如 scheduler 导出汇总、UI 展示），不得被当作回放 SSOT。
@@ -137,6 +139,55 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - baseline 备份文件（证据口径）：`trading_plan_baseline_{trader_type}.json`
       - governed 标记：`plan_metadata.governed=true` 且 `plan_metadata.generator_id` 标识为 `tp_v1_governed`。
     - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
+
+2.1 账户资金 SSOT（PaperTrading 模拟盘，强约束）
+
+目标：让“次日计划的金额/仓位”与“纸面交易回放的资金/持仓”统一使用同一套可回放 SSOT，避免 UI 默认值（例如 100000）造成误判。
+
+- 事实来源（SSOT）
+  - PaperTrading 回放报告（由调度器生成，facts-only，本地数据）：`runtime_data/paper_trading_last.json`（+ history）
+  - 账户快照（供计划链路消费，facts-only）：`runtime_data/accounting/account_snapshot_last.json`（+ history）
+  - 账户事件（仅用于“出入金”）：`runtime_data/accounting/account_events.jsonl`
+  - 初始化/重置标记（清零持仓、重置初始资金）：`runtime_data/accounting/account_epoch.json`
+
+- 时间对齐（防穿越，强约束）
+  - 回放执行：T+1 open 成交；估值：当日 close（见 `RealDailyBacktestEngine`）
+  - 计划生成（as_of_date=D）使用的资金/持仓快照：以 D 日收盘后的模拟盘状态为准（不会偷看 D+1 数据）
+
+- 重置/出入金语义（强约束）
+  - 重置（epoch）：以 `account_epoch.reset_at` 为新起点，忽略该日期之前的回放历史与出入金事件；持仓清零；现金=initial_capital
+  - 出入金事件：仅允许 `deposit/withdraw`（不允许通过 UI 手填仓位/总资产）；事件按日期生效并被回放/快照纳入
+
+- 调度器行为（强约束）
+  - `TRADER_PLAN_EXPORT` 在生成计划前必须确保 `account_config` 可用（默认优先使用 PaperTrading 派生快照）；缺失时 fail-fast，禁止静默回退为默认资金值。
+
+
+2.2 仲裁权重 SSOT（离线评估驱动 + carry-forward，强约束）
+
+目标：在“团队最终计划（default/team plan）”的信号融合中，使用**可回放的证据**驱动权重，
+同时避免因离线评估缺失/过旧导致的“每天权重口径漂移或回退为等权”。
+
+- 事实来源（SSOT）
+  - 离线评估证据（输入）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
+  - 仲裁权重（输出，供计划生成读取）：`runtime_data/trading_plan_arbitration_weights_last.json`（+ history）
+    - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
+
+- 使用规则（强约束，赚钱语义优先）
+  - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从离线评估计算权重并写入 weights SSOT；
+    - 质量门槛：evidence_quality / data_quality / plan_coverage；
+    - 允许最多 `<= 1` 个 trader 质量不足不阻断更新（默认常见是 `explorer`），超过则视为质量不足。
+  - 若离线评估缺失/过旧/质量不足：允许沿用上一期已生效权重（carry-forward），但必须满足“最大沿用期限”（默认：`<= 30` 交易日滞后）；
+  - 若超过最大沿用期限或 staleness 无法判定：必须回退为等权，并在 diagnostics 中显式标记 `equal_weight_due_to_expired_weights` 或 `weights_staleness_unknown`（禁止静默）。
+
+
+- 平滑与限幅（强约束，降低换手与成本）
+  - EMA 平滑：`w = 0.2 * w_new + 0.8 * w_prev`（默认 alpha=0.2）
+  - 单次更新限幅：每个 trader 权重变化绝对值 `<= 0.1`（默认 max_delta=0.1）
+  - 平滑/限幅后必须归一化（sum=1.0），保证 deterministic。
+
+- 影响范围（边界）
+  - 仅影响“team plan 信号融合（arbitration_weights）”，不改变各 trader 自身计划的生成逻辑；
+  - 任何权重生效/沿用/回退都必须写入计划 diagnostics（可读、可回放、可审计）。
 
 
 

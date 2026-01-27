@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -334,183 +335,179 @@ class TradingPlanPage(ZBasePage):
             self._render_plan(st.session_state["current_plan"])
 
     def _render_portfolio_input(self) -> dict[str, Any]:
-        """渲染持仓信息输入界面（真实口径：由用户输入决定，不做任何演示/模拟/硬编码持仓）。
+        """展示/管理账户资金 SSOT（PaperTrading 模拟盘）。
 
-        关键语义：
-        - 总资产 = 可用现金 + 持仓市值（如你不提供持仓明细，只能展示“推导出来的持仓市值”，无法知道持仓股票）。
-        - 初始默认：总资产/可用现金默认值来自 TradingPlanGenerationConfig.total_value_default（即 0% 仓位，避免误导）。
-
-        Returns:
-            包含持仓信息的字典
+        关键语义（长期方案，避免“100000 假资金”误导）：
+        - 计划生成的资金/持仓以 SSOT 为准：paper_trading_last.json -> accounting/account_snapshot_*.json
+        - UI 不再提供“手填总资产/现金/持仓明细”的入口；只允许通过“出入金事件/初始化重置”改变 SSOT。
         """
-        default_total_value = 100000.0
+        from zoneinfo import ZoneInfo
+
+        st.caption(
+            "说明：本区展示并管理模拟盘资金 SSOT；它会驱动次日计划的仓位/金额（不再固定 100000）。"
+        )
+
+        # Best-effort infer current as_of_date from latest stock_selection snapshot filename.
+        inferred_as_of_date = datetime.now().date().isoformat()
         try:
-            from zservices.trading.trading_plan_generation_service import (
-                TradingPlanGenerationConfig,
-            )
-
-            default_total_value = float(TradingPlanGenerationConfig().total_value_default)
+            latest_snapshot = _load_latest_stock_selection_snapshot() or {}
+            sp = str(latest_snapshot.get("_snapshot_path") or "").strip()
+            name = Path(sp).name if sp else ""
+            if len(name) >= 10:
+                inferred_as_of_date = name[:10]
         except Exception:
-            default_total_value = 100000.0
+            inferred_as_of_date = datetime.now().date().isoformat()
 
-        if "portfolio_input" not in st.session_state:
-            st.session_state.portfolio_input = {
-                "total_value": default_total_value,
-                "available_cash": default_total_value,
-                "positions": {},
-            }
+        snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
+        snap = _try_read_json_dict(snap_path) or {}
+        snap_as_of = str(snap.get("as_of_date") or "").strip()
+        status = str(snap.get("status") or "missing").strip().lower()
+        reasons = snap.get("reasons") if isinstance(snap.get("reasons"), list) else []
 
-        col1, col2 = st.columns(2)
+        positions = snap.get("positions") if isinstance(snap.get("positions"), dict) else {}
 
-        with col1:
-            total_value = st.number_input(
-                "总资产 (¥)",
-                min_value=0.0,
-                value=float(
-                    st.session_state.portfolio_input.get("total_value", default_total_value)
-                ),
-                step=10000.0,
-                format="%.2f",
-                help="总资产 = 持仓市值 + 可用现金",
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric("as_of_date（计划日）", inferred_as_of_date)
+        with c2:
+            st.metric("账户快照状态", status.upper() if status else "N/A")
+        with c3:
+            st.metric("现金", f"¥{float(snap.get('cash') or 0.0):,.2f}")
+        with c4:
+            st.metric("组合总资产", f"¥{float(snap.get('current_portfolio_value') or 0.0):,.2f}")
+
+        st.caption(f"持仓股票数：{len(positions)}｜快照文件：{snap_path.as_posix()}")
+
+        if snap_as_of and snap_as_of != inferred_as_of_date:
+            st.info(
+                f"账户快照日期({snap_as_of})与当前计划日({inferred_as_of_date})不一致。"
+                "说明：它会在 scheduler 执行 TRADER_PLAN_EXPORT 时自动刷新。"
             )
+        if status != "ok":
+            st.warning(f"当前账户快照不可用：status={status} reasons={reasons}")
 
-        with col2:
-            default_cash = float(st.session_state.portfolio_input.get("available_cash", total_value))
-            available_cash = st.number_input(
-                "可用现金 (¥)",
-                min_value=0.0,
-                max_value=total_value,
-                value=min(default_cash, total_value),
-                step=5000.0,
-                format="%.2f",
-                help="当前可用于交易的现金",
-            )
+        with st.expander("资金操作（SSOT：出入金/初始化重置）", expanded=False):
+            epoch_path = Path("runtime_data") / "accounting" / "account_epoch.json"
+            epoch = _try_read_json_dict(epoch_path) or {}
+            epoch_initial = float(epoch.get("initial_capital") or 100000.0)
 
-        inferred_position_value = max(total_value - available_cash, 0.0)
-
-        st.markdown("---")
-
-        # 持仓明细输入(可选)
-        positions: dict[str, dict[str, float]] = st.session_state.portfolio_input.get("positions", {})
-        with st.expander("📊 持仓明细 (可选)", expanded=False):
-            st.markdown("**持仓股票信息** - 手动输入当前持仓（不输入则视为未知持仓组成）")
-
-            col_a, col_b, col_c = st.columns([2, 1, 1])
-
+            col_a, col_b, col_c = st.columns([2, 2, 1])
             with col_a:
-                new_symbol = st.text_input(
-                    "股票代码",
-                    placeholder="例如: 000001.SZ",
-                    key="new_symbol_input",
-                    help="输入股票代码，格式如 000001.SZ 或 600000.SH",
-                )
-
-            with col_b:
-                new_shares = st.number_input(
-                    "持股数量",
-                    min_value=0,
-                    value=0,
-                    step=100,
-                    key="new_shares_input",
-                    help="持有的股票数量（股）",
-                )
-
-            with col_c:
-                new_cost = st.number_input(
-                    "成本价 (¥)",
+                init_capital = st.number_input(
+                    "初始化资金（重置后现金=该值，持仓清零）",
                     min_value=0.0,
-                    value=0.0,
-                    step=0.01,
+                    value=float(epoch_initial),
+                    step=10000.0,
                     format="%.2f",
-                    key="new_cost_input",
-                    help="买入成本价",
                 )
+            with col_b:
+                reset_day = st.date_input(
+                    "重置生效日期（交易日）",
+                    value=date.fromisoformat(inferred_as_of_date),
+                    help="建议选择当前计划日；重置会让模拟盘从该日开始重新累计。",
+                )
+            with col_c:
+                do_reset = st.button("🧹 初始化/重置", use_container_width=True)
 
-            if st.button("➕ 添加持仓", use_container_width=True):
-                if new_symbol and new_shares > 0 and new_cost > 0:
-                    if "." in new_symbol:
-                        positions[new_symbol] = {
-                            "shares": float(new_shares),
-                            "cost_price": float(new_cost),
-                            # 注意：这里无法获取真实市价；仅用于“明细内部一致性”，不代表真实市值。
-                            "market_value": float(new_shares) * float(new_cost),
-                        }
-                        st.session_state.portfolio_input["positions"] = positions
-                        st.success(f"✅ 已添加 {new_symbol}")
-                        st.rerun()
-                    else:
-                        st.error("❌ 股票代码格式错误，应包含交易所后缀（如 .SZ 或 .SH）")
-                elif new_symbol:
-                    st.warning("⚠️ 请输入有效的持股数量和成本价")
+            if do_reset:
+                try:
+                    tz_name = "Asia/Shanghai"
+                    try:
+                        from config.unified_config_v2 import get_system_config
 
-            if positions:
-                st.markdown("---")
-                st.markdown("**当前持仓列表**")
+                        tz_name = str(get_system_config().timezone or tz_name)
+                    except Exception:
+                        tz_name = "Asia/Shanghai"
 
-                total_market_value = sum(float(pos.get("market_value", 0.0)) for pos in positions.values())
-
-                for symbol, pos in positions.items():
-                    c1, c2, c3, c4 = st.columns([2, 1, 1, 1])
-                    with c1:
-                        st.text(symbol)
-                    with c2:
-                        st.text(f"{int(pos.get('shares', 0))}股")
-                    with c3:
-                        st.text(f"¥{float(pos.get('cost_price', 0.0)):.2f}")
-                    with c4:
-                        if st.button("🗑️", key=f"del_{symbol}"):
-                            del positions[symbol]
-                            st.session_state.portfolio_input["positions"] = positions
-                            st.rerun()
-
-                st.markdown("---")
-                col_x, col_y = st.columns(2)
-                with col_x:
-                    st.metric("持仓股票数", f"{len(positions)}只")
-                with col_y:
-                    st.metric("持仓明细估算市值", f"¥{total_market_value:,.2f}")
-
-                if abs(total_market_value - inferred_position_value) > 1:
-                    st.warning(
-                        f"⚠️ 现金/总资产推导的持仓市值(¥{inferred_position_value:,.2f}) "
-                        f"与持仓明细估算市值(¥{total_market_value:,.2f})不一致。\n\n"
-                        "说明：明细里市值=数量×成本价，并非实时市价；如需一致，请手动调整现金/总资产口径。"
+                    payload = {
+                        "schema_version": 1,
+                        "epoch_id": uuid.uuid4().hex[:12],
+                        "reset_at": reset_day.isoformat(),
+                        "initial_capital": float(init_capital),
+                        "updated_at": datetime.now(tz=ZoneInfo(tz_name)).isoformat(timespec="seconds"),
+                    }
+                    epoch_path.parent.mkdir(parents=True, exist_ok=True)
+                    epoch_path.write_text(
+                        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
                     )
-            else:
-                st.info("暂无持仓明细。若你未交易过股票，请保持“可用现金=总资产”（即 0% 仓位）。")
+                    st.success(
+                        f"✅ 已写入重置标记：{epoch_path.as_posix()}（下次计划生成会生效）"
+                    )
+                except Exception as exc:
+                    st.error(f"❌ 写入重置标记失败：{exc}")
 
-        # 计算展示用仓位（严格按现金/总资产口径推导）
-        position_value = inferred_position_value
+            st.markdown("---")
+            col_x, col_y, col_d, col_z = st.columns([1, 2, 2, 1])
+            with col_x:
+                cash_action = st.selectbox("资金动作", options=["deposit", "withdraw"])
+            with col_y:
+                cash_amount = st.number_input("金额（¥）", min_value=0.0, value=0.0, step=1000.0)
+            with col_d:
+                event_day = st.date_input(
+                    "资金变动日期",
+                    value=date.fromisoformat(inferred_as_of_date),
+                    help="该日期将影响模拟盘现金，并驱动计划金额；建议选择交易日。",
+                )
+            with col_z:
+                do_cash = st.button("✅ 记录", use_container_width=True)
+
+            if do_cash:
+                try:
+                    if float(cash_amount) <= 0.0:
+                        st.error("金额必须 > 0")
+                    else:
+                        tz_name = "Asia/Shanghai"
+                        try:
+                            from config.unified_config_v2 import get_system_config
+
+                            tz_name = str(get_system_config().timezone or tz_name)
+                        except Exception:
+                            tz_name = "Asia/Shanghai"
+
+                        # Apply on the selected trading date (00:00 local time).
+                        event_time = datetime.combine(event_day, datetime.min.time()).replace(
+                            tzinfo=ZoneInfo(tz_name)
+                        )
+                        try:
+                            from zservices.accounting.account_ledger import AccountLedger
+                        except Exception as exc:
+                            raise RuntimeError(f"account_ledger_import_error:{exc}") from exc
+
+                        ledger = AccountLedger()
+                        ledger.append_event(
+                            {
+                                "event_id": uuid.uuid4().hex,
+                                "event_time": event_time.isoformat(),
+                                "type": str(cash_action),
+                                "payload": {"amount": float(cash_amount)},
+                                "timezone": tz_name,
+                            }
+                        )
+                        st.success("✅ 已追加出入金事件（下次计划生成/模拟盘回放会纳入）")
+                except Exception as exc:
+                    st.error(f"❌ 记录失败：{exc}")
+
+        # Return a display-only portfolio dict; production plan sizing uses scheduler/account_config.
+        try:
+            total_value = float(snap.get("current_portfolio_value") or 0.0)
+        except Exception:
+            total_value = 0.0
+        try:
+            available_cash = float(snap.get("cash") or 0.0)
+        except Exception:
+            available_cash = 0.0
+        position_value = max(total_value - available_cash, 0.0)
         current_position_ratio = (position_value / total_value) if total_value > 0 else 0.0
-
-        col_m1, col_m2, col_m3 = st.columns(3)
-        with col_m1:
-            st.metric("持仓市值（由口径推导）", f"¥{position_value:,.2f}")
-        with col_m2:
-            st.metric("当前仓位", f"{current_position_ratio:.1%}")
-        with col_m3:
-            cash_ratio = (available_cash / total_value) if total_value > 0 else 0.0
-            st.metric("现金比例", f"{cash_ratio:.1%}")
-
-        # 一致性提醒：无持仓明细但仓位>0，会让“70%但无持仓股票”这种体验出现
-        if not positions and position_value > 1:
-            st.warning(
-                "⚠️ 你当前的现金/总资产输入意味着存在持仓市值，但未提供持仓股票明细。"
-                "\n\n这并不一定是错误（你可能把部分资金用于其他资产/未录入），但会导致页面无法列出持仓股票。"
-            )
-
-        # 更新session state
-        portfolio: dict[str, Any] = {
+        return {
             "total_value": float(total_value),
             "available_cash": float(available_cash),
-            "cash": float(available_cash),  # 兼容字段
+            "cash": float(available_cash),
             "position_value": float(position_value),
             "current_position_ratio": float(current_position_ratio),
-            "positions": positions,
+            "positions": {},
+            "source": "ssot(runtime_data/accounting/account_snapshot_last.json)",
         }
-
-        st.session_state.portfolio_input = portfolio
-        return portfolio
 
     def _render_market_overview_panel(self) -> None:
         """展示当前大盘/市场环境状态（真实数据优先；无数据则空态）。

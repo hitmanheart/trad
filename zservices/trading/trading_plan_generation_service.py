@@ -11,6 +11,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -30,12 +31,32 @@ class TradingPlanGenerationConfig:
     max_candidate_eval_per_trader: int = 60
     # Calendar lookback window for loading local OHLCV when generating trader signals.
     candidate_ohlcv_lookback_days: int = 180
+    # Local-only data preflight (long-term default): prevent "short history" or missing-market-data symbols
+    # from silently entering the plan generation chain.
+    enable_local_market_data_preflight: bool = True
+    # "短股"阈值：最多允许 N 只“历史覆盖不足”的股票被剔除；超过则 fail-fast（避免输出误导性计划）。
+    local_market_data_max_insufficient_history_symbols: int = 2
     # Phase B2: evidence-driven arbitration (local SSOT only).
     enable_offline_eval_weights: bool = True
     offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
     offline_eval_horizon: int = 60
     # If offline-eval evidence is too stale vs the current as_of_date, ignore it (facts-only safeguard).
     offline_eval_max_staleness_trading_days: int = 10
+    # If offline-eval evidence is missing/stale, carry-forward the last applied weights for up to this many
+    # *trading days*. Beyond the limit, fall back to equal-weight and require fresh evidence.
+    offline_eval_carry_forward_max_staleness_trading_days: int = 30
+    # Evidence quality gate: when offline-eval is present but too weak (short window / partial data / missing days),
+    # do NOT overwrite last weights; instead carry-forward last applied weights.
+    offline_eval_min_evidence_quality: float = 0.7
+    offline_eval_min_data_quality: float = 0.9
+    offline_eval_min_plan_coverage: float = 0.9
+    # Allow at most N traders to have low evidence/data/coverage quality without blocking the whole update.
+    # Rationale: an "explorer" trader may legitimately have partial local data; we still want stable/trend/opportunistic
+    # weights to update based on solid evidence rather than being blocked by one noisy lane.
+    offline_eval_max_low_quality_traders: int = 1
+    # Weight smoothing to reduce churn: w = alpha*new + (1-alpha)*prev, then apply per-update delta cap.
+    offline_eval_weight_ema_alpha: float = 0.2
+    offline_eval_weight_max_delta_per_update: float = 0.1
     # Phase C3: cost model SSOT (keep consistent with offline eval/backtest).
     commission: float | None = None
     slippage: float | None = None
@@ -101,6 +122,166 @@ def _date_minus_days(date_str: str, *, days: int) -> str:
         return (dt - timedelta(days=int(days))).strftime("%Y-%m-%d")
     except Exception:
         return str(date_str)
+
+
+def _normalize_iso_ymd(date_str: str) -> str | None:
+    """Normalize date string to YYYY-MM-DD (best-effort, local-only helper)."""
+    s = str(date_str or "").strip()
+    if not s:
+        return None
+    if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+        return s[:10]
+    if len(s) >= 8 and s[:8].isdigit():
+        y = s[:8]
+        return f"{y[:4]}-{y[4:6]}-{y[6:8]}"
+    try:
+        return pd.to_datetime(s, errors="coerce").date().isoformat()
+    except Exception:
+        return None
+
+
+def _compute_auto_exclusions_for_snapshot(
+    *,
+    snapshot: dict[str, Any],
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    data_manager: Any | None,
+) -> tuple[set[str], dict[str, Any]]:
+    """Compute local-only, facts-only symbol exclusions for a stock-selection snapshot.
+
+    Goals (long-term clean path):
+    - 防止“短股/缺数据”静默进入计划生成（影响可执行性与评估口径）。
+    - 明确剔除“停牌/不可交易（as_of 当日 volume<=0 或无 bar）”标的。
+    - 输出 diagnostics（facts-only），用于 UI/报告解释与后续数据补齐治理。
+    """
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "as_of_date": str(as_of_date),
+        "candidate_symbols_checked": 0,
+        "excluded_total": 0,
+        "excluded_insufficient_history": 0,
+        "excluded_not_tradable_as_of": 0,
+        "excluded_preview": [],
+        "facts_only": True,
+        "source": "zservices.trading.trading_plan_generation_service",
+    }
+
+    if data_manager is None:
+        diag["status"] = "skipped"
+        diag["reason"] = "data_manager_missing"
+        return set(), diag
+
+    as_of_iso = _normalize_iso_ymd(str(as_of_date))
+    if as_of_iso is None:
+        diag["status"] = "skipped"
+        diag["reason"] = "invalid_as_of_date"
+        return set(), diag
+
+    # Collect a bounded set of symbols that could realistically become orders.
+    by_trader = snapshot.get("stock_selection_by_trader") or {}
+    if not isinstance(by_trader, dict) or not by_trader:
+        diag["status"] = "skipped"
+        diag["reason"] = "empty_snapshot"
+        return set(), diag
+
+    preflight_candidates: list[str] = []
+    for tr, payload in by_trader.items():
+        if not isinstance(payload, dict):
+            continue
+        syms_obj = payload.get("selected_symbols") or []
+        if not isinstance(syms_obj, list) or not syms_obj:
+            continue
+        scores_map = _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=str(tr))
+        syms = [str(s).strip() for s in syms_obj if str(s).strip()]
+        if scores_map:
+            syms = [s for s in syms if float(scores_map.get(s, 0.0) or 0.0) > 0.0]
+        eval_syms = _select_eval_candidates(syms, scores_map, cap=int(cfg.max_candidate_eval_per_trader))
+        preflight_candidates.extend(eval_syms)
+
+    # De-dup (keep order stable-ish).
+    candidates = _dedup_keep_order([str(s) for s in preflight_candidates if str(s)])
+    diag["candidate_symbols_checked"] = int(len(candidates))
+    if not candidates:
+        diag["status"] = "skipped"
+        diag["reason"] = "no_candidates"
+        return set(), diag
+
+    excluded: set[str] = set()
+    excluded_short_set: set[str] = set()
+
+    # 1) Short-history gate (180 calendar days lookback; allow <=N exclusions; otherwise fail-fast).
+    if bool(getattr(cfg, "enable_local_market_data_preflight", True)):
+        try:
+            from zservices.preflight.local_data_coverage_service import (
+                LocalMarketDataCoverageError,
+                ensure_local_stock_daily_covers_trading_day_window,
+            )
+
+            pre = ensure_local_stock_daily_covers_trading_day_window(
+                symbols=list(candidates),
+                window_end=str(as_of_iso),
+                horizon_trading_days=int(cfg.offline_eval_horizon),
+                calendar_lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+                max_insufficient_history_symbols=int(cfg.local_market_data_max_insufficient_history_symbols),
+                sample_limit=max(200, int(len(candidates))),
+                use_cache=True,
+                write_report=True,
+            )
+            excluded_short = pre.get("excluded_symbols") or []
+            if isinstance(excluded_short, list):
+                excluded_short_set = {str(s).strip() for s in excluded_short if str(s).strip()}
+                excluded.update(excluded_short_set)
+                diag["excluded_insufficient_history"] = int(len(excluded_short_set))
+            # Keep a small, stable preflight summary for explainability.
+            diag["preflight"] = {
+                "status": str(pre.get("status") or ""),
+                "need_start_yyyymmdd": pre.get("need_start_yyyymmdd"),
+                "need_end_yyyymmdd": pre.get("need_end_yyyymmdd"),
+                "insufficient_history": pre.get("insufficient_history"),
+                "excluded_symbols_count": pre.get("excluded_symbols_count"),
+                "max_allowed": int(cfg.local_market_data_max_insufficient_history_symbols),
+                "degraded": bool(pre.get("degraded")),
+            }
+        except LocalMarketDataCoverageError as exc:
+            # Fail-fast: missing/behind/too-many-short-history must block plan export.
+            diag["status"] = "error"
+            diag["reason"] = "local_market_data_preflight_failed"
+            diag["preflight_error"] = getattr(exc, "diag", {"error": str(exc)})
+            return set(), diag
+        except Exception as exc:
+            diag["status"] = "error"
+            diag["reason"] = f"local_market_data_preflight_error:{exc}"
+            return set(), diag
+
+    # 2) Tradability gate on as_of_date (停牌/不可交易：volume<=0 or missing bar).
+    not_tradable: list[str] = []
+    for sym in candidates:
+        if sym in excluded:
+            continue
+        try:
+            df = data_manager.get_stock_data(symbol=str(sym), start_date=str(as_of_iso), end_date=str(as_of_iso))
+        except Exception:
+            df = None
+        if df is None or getattr(df, "empty", True):
+            not_tradable.append(str(sym))
+            continue
+        vol = None
+        try:
+            if hasattr(df, "columns") and "volume" in df.columns:
+                # UnifiedDataManager returns trade_date indexed data; single-row window is expected here.
+                vol = float(df["volume"].iloc[-1])
+        except Exception:
+            vol = None
+        if vol is not None and vol <= 0.0:
+            not_tradable.append(str(sym))
+    if not_tradable:
+        excluded.update({str(s).strip() for s in not_tradable if str(s).strip()})
+        diag["excluded_not_tradable_as_of"] = int(len(not_tradable))
+
+    diag["excluded_total"] = int(len(excluded))
+    diag["excluded_preview"] = sorted(list(excluded))[:10]
+    diag["status"] = "success"
+    return excluded, diag
 
 
 def _select_eval_candidates(
@@ -509,23 +690,162 @@ def _load_trader_weights_from_offline_eval(
         "horizon": int(cfg.offline_eval_horizon),
         "as_of_date": str(as_of_date),
         "max_staleness_trading_days": int(cfg.offline_eval_max_staleness_trading_days),
+        "carry_forward_max_staleness_trading_days": int(
+            cfg.offline_eval_carry_forward_max_staleness_trading_days
+        ),
+        "smoothing": {
+            "ema_alpha": float(cfg.offline_eval_weight_ema_alpha),
+            "max_delta_per_update": float(cfg.offline_eval_weight_max_delta_per_update),
+        },
         "weights": {},
         "raw": {},
     }
     if not cfg.enable_offline_eval_weights:
+        out_diag["mode"] = "disabled"
         return {}, out_diag
+
+    # ---- Arbitration weights SSOT (facts-only) ----
+    #
+    # Why we need a separate SSOT:
+    # - Offline-eval can be missing or stale (weekly job failure / data gap).
+    # - We still want plan generation to be stable (carry-forward last applied weights),
+    #   but only within a bounded trading-day window to avoid "stable but wrong forever".
+    WEIGHTS_LAST = Path("runtime_data") / "trading_plan_arbitration_weights_last.json"
+    WEIGHTS_HIST_DIR = Path("runtime_data") / "trading_plan_arbitration_weights_history"
+
+    def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+        try:
+            if not path.exists():
+                return None
+            obj = json.loads(path.read_text(encoding="utf-8"))
+            return obj if isinstance(obj, dict) else None
+        except Exception:
+            return None
+
+    def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+        # Keep this best-effort and local-only. Atomic write reduces partial/corrupt SSOT risk.
+        try:
+            from zinfra.utils.atomic_file_writer import AtomicFileWriter
+
+            path.parent.mkdir(parents=True, exist_ok=True)
+            AtomicFileWriter.write_text(
+                path,
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                backup=False,
+            )
+        except Exception:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def _now_utc_iso() -> str:
+        return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+    def _load_last_weights() -> dict[str, Any] | None:
+        return _safe_read_json_dict(WEIGHTS_LAST)
+
+    def _normalize_weights_for_traders(
+        weights_raw: dict[str, Any] | None,
+        *,
+        traders: list[str],
+    ) -> dict[str, float]:
+        base: dict[str, float] = {}
+        for tr in traders:
+            try:
+                base[str(tr)] = float((weights_raw or {}).get(str(tr), 0.0) or 0.0)
+            except Exception:
+                base[str(tr)] = 0.0
+        total = float(sum(base.values()))
+        if total <= 0.0:
+            n = int(len(traders))
+            if n <= 0:
+                return {}
+            return {str(tr): 1.0 / float(n) for tr in traders}
+        return {k: float(v) / total for k, v in base.items()}
+
+    def _clip_delta(
+        prev: dict[str, float],
+        target: dict[str, float],
+        *,
+        max_delta: float,
+    ) -> dict[str, float]:
+        md = float(max(0.0, max_delta))
+        if md <= 0.0:
+            return dict(target)
+        out: dict[str, float] = {}
+        for k in prev.keys():
+            p = float(prev.get(k, 0.0))
+            t = float(target.get(k, 0.0))
+            d = t - p
+            if d > md:
+                t = p + md
+            elif d < -md:
+                t = p - md
+            out[k] = float(max(0.0, t))
+        return out
+
+    def _persist_weights(
+        *,
+        mode: str,
+        window_end: str | None,
+        weights: dict[str, float],
+        meta: dict[str, Any],
+    ) -> dict[str, str]:
+        payload = {
+            "generated_at": _now_utc_iso(),
+            "as_of_date": str(as_of_date),
+            "window_end": str(window_end or ""),
+            "mode": str(mode),
+            "weights": dict(weights),
+            "meta": dict(meta),
+            "facts_only": True,
+        }
+        _atomic_write_json(WEIGHTS_LAST, payload)
+        try:
+            WEIGHTS_HIST_DIR.mkdir(parents=True, exist_ok=True)
+            # Keep file name readable + low collision risk.
+            suffix = datetime.utcnow().strftime("%H%M%S%f")
+            hist = WEIGHTS_HIST_DIR / f"{str(as_of_date)}_{suffix}.json"
+            _atomic_write_json(hist, payload)
+            return {
+                "last": str(WEIGHTS_LAST).replace("\\", "/"),
+                "history": str(hist).replace("\\", "/"),
+            }
+        except Exception:
+            return {"last": str(WEIGHTS_LAST).replace("\\", "/")}
 
     path = str(cfg.offline_eval_report_path or "").strip()
     if not path or not os.path.exists(path):
         out_diag["reason"] = "offline_eval_missing"
-        return {}, out_diag
+        # Try carry-forward last applied weights (bounded).
+        last = _load_last_weights()
+        if isinstance(last, dict) and isinstance(last.get("weights"), dict):
+            out_diag["carry_forward"] = {"available": True, "source": str(WEIGHTS_LAST).replace("\\", "/")}
+        else:
+            out_diag["carry_forward"] = {"available": False, "reason": "weights_last_missing"}
+        return _try_carry_forward_last_weights(
+            cfg=cfg,
+            trader_types=trader_types,
+            as_of_date=as_of_date,
+            out_diag=out_diag,
+            last=last,
+            weights_last_path=WEIGHTS_LAST,
+        )
 
     try:
         with open(path, encoding="utf-8") as f:
             payload = json.load(f)
     except Exception as exc:
         out_diag["reason"] = f"offline_eval_load_error: {exc}"
-        return {}, out_diag
+        last = _load_last_weights()
+        return _try_carry_forward_last_weights(
+            cfg=cfg,
+            trader_types=trader_types,
+            as_of_date=as_of_date,
+            out_diag=out_diag,
+            last=last,
+            weights_last_path=WEIGHTS_LAST,
+        )
 
     # Staleness guard (facts-only): ignore weights when evidence is too old vs current as_of_date.
     # Motivation: a stale offline_eval report can silently bias weights away from current market regime.
@@ -593,15 +913,39 @@ def _load_trader_weights_from_offline_eval(
     out_diag["staleness_trading_days"] = gap
     if gap is None:
         out_diag["reason"] = "offline_eval_staleness_unknown"
-        return {}, out_diag
+        last = _load_last_weights()
+        return _try_carry_forward_last_weights(
+            cfg=cfg,
+            trader_types=trader_types,
+            as_of_date=as_of_date,
+            out_diag=out_diag,
+            last=last,
+            weights_last_path=WEIGHTS_LAST,
+        )
     if gap > int(cfg.offline_eval_max_staleness_trading_days):
         out_diag["reason"] = "offline_eval_stale"
-        return {}, out_diag
+        last = _load_last_weights()
+        return _try_carry_forward_last_weights(
+            cfg=cfg,
+            trader_types=trader_types,
+            as_of_date=as_of_date,
+            out_diag=out_diag,
+            last=last,
+            weights_last_path=WEIGHTS_LAST,
+        )
 
     results = payload.get("results") or {}
     if not isinstance(results, dict) or not results:
         out_diag["reason"] = "offline_eval_empty_results"
-        return {}, out_diag
+        last = _load_last_weights()
+        return _try_carry_forward_last_weights(
+            cfg=cfg,
+            trader_types=trader_types,
+            as_of_date=as_of_date,
+            out_diag=out_diag,
+            last=last,
+            weights_last_path=WEIGHTS_LAST,
+        )
 
     raw_scores: dict[str, float] = {}
     raw_meta: dict[str, Any] = {}
@@ -836,14 +1180,281 @@ def _load_trader_weights_from_offline_eval(
         out_diag["reason"] = "offline_eval_no_trader_keys"
         return {}, out_diag
 
+    # Evidence-quality gate (赚钱语义优先):
+    # - If offline-eval exists but provides weak/partial evidence, do NOT overwrite last weights.
+    # - Carry-forward last weights instead (bounded by cfg.offline_eval_carry_forward_max_staleness_trading_days).
+    try:
+        def _f(d: dict[str, Any] | None, key: str, default: float) -> float:
+            try:
+                if not isinstance(d, dict):
+                    return float(default)
+                v = d.get(key)
+                if v is None:
+                    return float(default)
+                return float(v)
+            except Exception:
+                return float(default)
+
+        per_trader_quality: dict[str, dict[str, float]] = {}
+        low_quality: list[str] = []
+        for tr in trader_types:
+            meta = raw_meta.get(tr) if isinstance(raw_meta, dict) else None
+            ev = _f(meta if isinstance(meta, dict) else None, "evidence_quality", 0.0)
+            dq = _f(meta if isinstance(meta, dict) else None, "data_quality", 1.0)
+            pc = _f(meta if isinstance(meta, dict) else None, "plan_coverage", 1.0)
+            per_trader_quality[str(tr)] = {
+                "evidence_quality": float(ev),
+                "data_quality": float(dq),
+                "plan_coverage": float(pc),
+            }
+            if (
+                ev < float(cfg.offline_eval_min_evidence_quality)
+                or dq < float(cfg.offline_eval_min_data_quality)
+                or pc < float(cfg.offline_eval_min_plan_coverage)
+            ):
+                low_quality.append(str(tr))
+
+        min_ev_q = (
+            min(v["evidence_quality"] for v in per_trader_quality.values())
+            if per_trader_quality
+            else 0.0
+        )
+        min_dq = (
+            min(v["data_quality"] for v in per_trader_quality.values())
+            if per_trader_quality
+            else 1.0
+        )
+        min_pc = (
+            min(v["plan_coverage"] for v in per_trader_quality.values())
+            if per_trader_quality
+            else 1.0
+        )
+        out_diag["evidence_quality_min"] = float(min_ev_q)
+        out_diag["data_quality_min"] = float(min_dq)
+        out_diag["plan_coverage_min"] = float(min_pc)
+        out_diag["per_trader_quality"] = dict(per_trader_quality)
+        out_diag["low_quality_traders"] = list(low_quality)
+        out_diag["max_low_quality_traders"] = int(cfg.offline_eval_max_low_quality_traders)
+        if (
+            str(out_diag.get("reason") or "") == "offline_eval_all_trader_keys_missing"
+            or len(low_quality) > int(cfg.offline_eval_max_low_quality_traders)
+        ):
+            out_diag["reason"] = "offline_eval_quality_insufficient"
+            last = _load_last_weights()
+            return _try_carry_forward_last_weights(
+                cfg=cfg,
+                trader_types=trader_types,
+                as_of_date=as_of_date,
+                out_diag=out_diag,
+                last=last,
+                weights_last_path=WEIGHTS_LAST,
+            )
+    except Exception as exc:
+        # Be conservative if we cannot assess evidence quality.
+        out_diag["reason"] = f"offline_eval_quality_gate_error:{exc}"
+        last = _load_last_weights()
+        return _try_carry_forward_last_weights(
+            cfg=cfg,
+            trader_types=trader_types,
+            as_of_date=as_of_date,
+            out_diag=out_diag,
+            last=last,
+            weights_last_path=WEIGHTS_LAST,
+        )
+
     total = float(sum(raw_scores.values()))
     if total <= 0.0:
         out_diag["reason"] = "offline_eval_invalid_weights"
-        return {}, out_diag
+        last = _load_last_weights()
+        return _try_carry_forward_last_weights(
+            cfg=cfg,
+            trader_types=trader_types,
+            as_of_date=as_of_date,
+            out_diag=out_diag,
+            last=last,
+            weights_last_path=WEIGHTS_LAST,
+        )
 
-    weights = {k: float(v) / total for k, v in raw_scores.items()}
+    weights_new = {k: float(v) / total for k, v in raw_scores.items()}
+
+    # Smoothing + bounded update (赚钱语义优先): reduce churn and transaction cost.
+    last_payload = _load_last_weights()
+    prev_raw = (
+        (last_payload.get("weights") if isinstance(last_payload, dict) else None)
+        if last_payload is not None
+        else None
+    )
+    prev_norm = (
+        _normalize_weights_for_traders(prev_raw, traders=trader_types)
+        if isinstance(prev_raw, dict) and trader_types
+        else {}
+    )
+    if prev_norm:
+        alpha = float(cfg.offline_eval_weight_ema_alpha)
+        alpha = float(max(0.0, min(1.0, alpha)))
+        new_norm = _normalize_weights_for_traders(weights_new, traders=trader_types)
+        blended = {
+            tr: float(alpha * new_norm.get(tr, 0.0) + (1.0 - alpha) * prev_norm.get(tr, 0.0))
+            for tr in trader_types
+        }
+        capped = _clip_delta(
+            prev=prev_norm,
+            target=blended,
+            max_delta=float(cfg.offline_eval_weight_max_delta_per_update),
+        )
+        weights = _normalize_weights_for_traders(capped, traders=trader_types)
+        out_diag["smoothing_applied"] = True
+        out_diag["prev_weights_source"] = str(WEIGHTS_LAST).replace("\\", "/")
+    else:
+        weights = dict(weights_new)
+        out_diag["smoothing_applied"] = False
+
     out_diag["weights"] = dict(weights)
     out_diag["raw"] = dict(raw_meta)
+
+    # Persist applied weights as SSOT (for bounded carry-forward).
+    try:
+        artifacts = _persist_weights(
+            mode="offline_eval_applied",
+            window_end=str(rep_end or ""),
+            weights=weights,
+            meta={
+                "report_path": str(path).replace("\\", "/"),
+                "staleness_trading_days": gap,
+                "trader_types": list(trader_types),
+            },
+        )
+        out_diag["artifacts"] = dict(artifacts)
+    except Exception as exc:
+        out_diag["weights_persist_error"] = str(exc)
+
+    out_diag["mode"] = "offline_eval_applied"
+    return weights, out_diag
+
+
+def _try_carry_forward_last_weights(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    trader_types: list[str],
+    as_of_date: str,
+    out_diag: dict[str, Any],
+    last: dict[str, Any] | None,
+    weights_last_path: Path,
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Carry-forward last applied arbitration weights (bounded), else fall back to equal-weight.
+
+    This function is facts-only: it never invents performance; it only reuses previously applied
+    weights within a bounded trading-day window.
+    """
+    # Helper: compute trading-day gap using the local trading calendar SSOT.
+    def _as_yyyymmdd(v: Any) -> str:
+        try:
+            s = str(v or "").strip()
+            if not s:
+                return ""
+            return s[:10].replace("-", "")
+        except Exception:
+            return ""
+
+    def _read_local_open_days_upto(end_ymd: str) -> list[str]:
+        try:
+            from config.path_manager import PathManager
+
+            pm = PathManager()
+            p = pm.get_data_dir() / "trading_calendar.csv"
+            if not p.exists():
+                return []
+            df = pd.read_csv(p, dtype=str)
+            if df.empty:
+                return []
+            col = None
+            for c in ("cal_date", "trade_date", "date"):
+                if c in df.columns:
+                    col = c
+                    break
+            if col is None:
+                return []
+            if "is_open" in df.columns:
+                try:
+                    df = df[df["is_open"].astype(int) == 1]
+                except Exception:
+                    pass
+            s = df[col].astype(str).str.replace("-", "", regex=False)
+            s = s[s.str.len() >= 8]
+            days = sorted({str(x)[:8] for x in s.tolist() if str(x)[:8].isdigit()})
+            return [d for d in days if d <= str(end_ymd)[:8]]
+        except Exception:
+            return []
+
+    def _trading_day_gap(start_ymd: str, end_ymd2: str) -> int | None:
+        if not start_ymd or not end_ymd2:
+            return None
+        if str(end_ymd2) <= str(start_ymd):
+            return 0
+        days = _read_local_open_days_upto(end_ymd2)
+        if not days:
+            return None
+        s_idx = None
+        e_idx = None
+        for i, d in enumerate(days):
+            if d <= str(start_ymd):
+                s_idx = i
+            if d <= str(end_ymd2):
+                e_idx = i
+        if s_idx is None or e_idx is None:
+            return None
+        return max(0, int(e_idx) - int(s_idx))
+
+    def _normalize(weights_raw: dict[str, Any]) -> dict[str, float]:
+        base: dict[str, float] = {}
+        for tr in trader_types:
+            try:
+                base[str(tr)] = float(weights_raw.get(str(tr), 0.0) or 0.0)
+            except Exception:
+                base[str(tr)] = 0.0
+        total = float(sum(base.values()))
+        if total <= 0.0:
+            n = int(len(trader_types))
+            if n <= 0:
+                return {}
+            return {str(tr): 1.0 / float(n) for tr in trader_types}
+        return {k: float(v) / total for k, v in base.items()}
+
+    weights_raw = (last or {}).get("weights") if isinstance(last, dict) else None
+    if not isinstance(weights_raw, dict) or not weights_raw:
+        out_diag["mode"] = "equal_weight_fallback"
+        out_diag["carry_forward"] = {"applied": False, "reason": "weights_last_missing_or_empty"}
+        return {}, out_diag
+
+    # Determine staleness for bounded carry-forward.
+    last_end = (last or {}).get("window_end") or (last or {}).get("as_of_date")
+    last_end_ymd = _as_yyyymmdd(last_end)
+    as_of_ymd = _as_yyyymmdd(as_of_date)
+    gap = _trading_day_gap(last_end_ymd, as_of_ymd) if last_end_ymd and as_of_ymd else None
+    out_diag["carry_forward"] = {
+        "available": True,
+        "last_path": str(weights_last_path).replace("\\", "/"),
+        "last_window_end": str(last_end or ""),
+        "staleness_trading_days": gap,
+    }
+    if gap is None:
+        out_diag["mode"] = "equal_weight_fallback"
+        out_diag["carry_forward"]["applied"] = False
+        out_diag["carry_forward"]["reason"] = "weights_staleness_unknown"
+        return {}, out_diag
+
+    max_gap = int(cfg.offline_eval_carry_forward_max_staleness_trading_days)
+    if gap > max_gap:
+        out_diag["mode"] = "equal_weight_due_to_expired_weights"
+        out_diag["carry_forward"]["applied"] = False
+        out_diag["carry_forward"]["reason"] = "weights_expired"
+        out_diag["carry_forward"]["max_staleness_trading_days"] = int(max_gap)
+        return {}, out_diag
+
+    weights = _normalize(weights_raw)
+    out_diag["mode"] = "carry_forward_last_weights"
+    out_diag["carry_forward"]["applied"] = True
+    out_diag["weights"] = dict(weights)
     return weights, out_diag
 
 
@@ -2466,6 +3077,9 @@ def generate_trading_plan_for_date(
     except Exception:
         dm_for_fresh = None
 
+    # Cache auto-exclusions per snapshot_path to avoid repeated local IO across per-trader artifacts.
+    snapshot_auto_exclusions_cache: dict[str, tuple[set[str], dict[str, Any]]] = {}
+
     for tr_type in targets:
         payload: dict[str, Any] = {}
         symbols_for_orders: list[str] = []
@@ -2491,11 +3105,45 @@ def generate_trading_plan_for_date(
 
                 snapshot_path = _extract_stock_selection_snapshot_path(payload)
                 snapshot = _try_load_json(snapshot_path)
-                if snapshot is not None and excluded_symbols:
-                    snapshot = _filter_stock_selection_snapshot_excluding_symbols(
-                        snapshot,
-                        excluded_symbols=excluded_symbols,
-                    )
+                if snapshot is not None:
+                    # Apply both user-provided exclusions and local-only auto-exclusions (facts-only).
+                    if excluded_symbols:
+                        snapshot = _filter_stock_selection_snapshot_excluding_symbols(
+                            snapshot,
+                            excluded_symbols=excluded_symbols,
+                        )
+                    if snapshot_path and bool(getattr(cfg, "enable_local_market_data_preflight", True)):
+                        cached = snapshot_auto_exclusions_cache.get(str(snapshot_path))
+                        if cached is None:
+                            auto_excluded, auto_diag = _compute_auto_exclusions_for_snapshot(
+                                snapshot=snapshot,
+                                as_of_date=str(as_of_date),
+                                cfg=cfg,
+                                data_manager=dm_for_fresh,
+                            )
+                            snapshot_auto_exclusions_cache[str(snapshot_path)] = (set(auto_excluded), dict(auto_diag))
+                            cached = snapshot_auto_exclusions_cache.get(str(snapshot_path))
+                        auto_excluded, auto_diag = cached if cached is not None else (set(), {})
+                        if isinstance(auto_diag, dict) and str(auto_diag.get("status") or "") == "error":
+                            # Fail-fast: block plan export rather than emitting misleading artifacts.
+                            raise RuntimeError(
+                                f"local_market_data_preflight_failed: {auto_diag.get('reason')}"
+                            )
+                        if auto_excluded:
+                            excluded_symbols |= set(auto_excluded)
+                            snapshot = _filter_stock_selection_snapshot_excluding_symbols(
+                                snapshot,
+                                excluded_symbols=excluded_symbols,
+                            )
+                            # Merge explainability (do not overwrite manual exclusion info).
+                            if excluded_info is None:
+                                excluded_info = {"count": 0, "preview": [], "reason": None}
+                            excluded_info = dict(excluded_info)
+                            excluded_info["auto_exclusions"] = {
+                                "count": int(len(auto_excluded)),
+                                "preview": sorted(list(auto_excluded))[:10],
+                                "diagnostics": dict(auto_diag),
+                            }
 
                 if tr_type is None:
                     if snapshot is not None:

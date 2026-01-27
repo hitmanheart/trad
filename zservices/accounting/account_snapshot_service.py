@@ -83,7 +83,12 @@ class AccountSnapshotService:
 
     def try_build_account_config(self, *, as_of_date: str) -> dict[str, Any] | None:
         """Build and persist snapshot; return account_config if status ok."""
-        snap = self._try_build_snapshot(as_of_date=str(as_of_date))
+        # PaperTrading SSOT path (preferred when available): it is the canonical replayable
+        # account state in this repo's current phase. Ledger remains supported as a
+        # secondary source (manual fills + deposits/withdraws).
+        snap = self._try_build_snapshot_from_paper_trading(as_of_date=str(as_of_date))
+        if not isinstance(snap, dict):
+            snap = self._try_build_snapshot(as_of_date=str(as_of_date))
         if not isinstance(snap, dict):
             return None
         _write_json_atomic(self.paths.snapshot_last_path, snap)
@@ -119,6 +124,119 @@ class AccountSnapshotService:
             },
         }
         return account_config
+
+    def _try_build_snapshot_from_paper_trading(self, *, as_of_date: str) -> dict[str, Any] | None:
+        """Derive an account snapshot from paper_trading_last.json (facts-only)."""
+        d = _try_parse_date(str(as_of_date))
+        if d is None:
+            return None
+
+        paper_path = Path("runtime_data") / "paper_trading_last.json"
+        raw = _json_load(paper_path)
+        if not isinstance(raw, dict):
+            return None
+
+        status = str(raw.get("status") or "").strip().lower()
+        if status not in {"ok", "partial_data"}:
+            return None
+
+        result = raw.get("result") if isinstance(raw.get("result"), dict) else {}
+        portfolio_history = (
+            result.get("portfolio_history")
+            if isinstance(result.get("portfolio_history"), list)
+            else []
+        )
+        if not portfolio_history:
+            return None
+
+        # Pick the matching day row; fallback to latest <= as_of_date (best-effort).
+        picked: dict[str, Any] | None = None
+        for row in portfolio_history:
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("date") or "") == str(as_of_date):
+                picked = row
+                break
+        if picked is None:
+            # fallback to latest <= as_of_date
+            for row in reversed(portfolio_history):
+                if not isinstance(row, dict):
+                    continue
+                dd = _try_parse_date(str(row.get("date") or ""))
+                if dd is not None and dd <= d:
+                    picked = row
+                    break
+        if picked is None:
+            return None
+
+        try:
+            cash = float(picked.get("cash") or 0.0)
+            current_value = float(picked.get("portfolio_value") or 0.0)
+        except Exception:
+            return None
+
+        pos_raw = picked.get("positions") if isinstance(picked.get("positions"), dict) else {}
+        positions: dict[str, Any] = {}
+        for sym, qty in pos_raw.items():
+            try:
+                q = float(qty or 0.0)
+            except Exception:
+                q = 0.0
+            if q <= 0.0:
+                continue
+            # cost_price is best-effort only; plan sizing uses local close prices.
+            positions[str(sym)] = {"shares": float(q), "cost_price": 0.0}
+
+        # day_start / intraday_peak: keep stable within the same as_of_date.
+        day_start = current_value
+        intraday_peak = current_value
+        existing = _json_load(self.paths.snapshot_history_path(as_of_date=str(as_of_date)))
+        if isinstance(existing, dict) and existing.get("as_of_date") == str(as_of_date):
+            try:
+                day_start = float(existing.get("day_start_portfolio_value") or day_start)
+            except Exception:
+                day_start = current_value
+            try:
+                prev_intraday = float(
+                    existing.get("intraday_peak_portfolio_value")
+                    or existing.get("current_portfolio_value")
+                    or intraday_peak
+                )
+            except Exception:
+                prev_intraday = intraday_peak
+            intraday_peak = max(float(prev_intraday), float(current_value))
+
+        # all-time peak: keep monotonic via last snapshot.
+        peak = current_value
+        last = _json_load(self.paths.snapshot_last_path)
+        if isinstance(last, dict):
+            try:
+                prev_peak = float(last.get("peak_portfolio_value") or 0.0)
+            except Exception:
+                prev_peak = 0.0
+            peak = max(prev_peak, current_value)
+
+        out: dict[str, Any] = {
+            "as_of_date": str(as_of_date),
+            "timezone": str(self.timezone),
+            "status": "ok",
+            "reasons": [],
+            "cash": float(cash),
+            "positions": dict(positions),
+            "current_portfolio_value": float(current_value),
+            "peak_portfolio_value": float(peak),
+            "day_start_portfolio_value": float(day_start),
+            "intraday_peak_portfolio_value": float(intraday_peak),
+            "evidence": {
+                "source": "ssot(runtime_data/paper_trading_last.json)",
+                "paper_trading_status": str(status),
+                "paper_run_id": raw.get("run_id"),
+                "paper_window_end": raw.get("window_end"),
+                "paper_inputs": raw.get("inputs"),
+                "paper_path": str(paper_path).replace("\\", "/"),
+            },
+        }
+        return out
 
     def _try_build_snapshot(self, *, as_of_date: str) -> dict[str, Any]:
         out: dict[str, Any] = {
