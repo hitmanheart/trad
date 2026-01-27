@@ -198,11 +198,17 @@ class SystemOverviewPage(ZBasePage):
         healthy_modules = 0
         total_modules = 0
         orch_enabled = bool(service_states)
+        bad_modules_preview: list[str] = []
         if orch_enabled:
             total_modules = int(len(service_states))
             healthy_modules = int(sum(1 for s in service_states.values() if str(s).lower() == "running"))
             module_status_text = f"{healthy_modules}/{total_modules}"
             module_status_help = "ServiceOrchestrator 内服务状态：运行中/总数"
+            bad_modules_preview = [
+                str(name)
+                for name, state in service_states.items()
+                if str(state).lower() != "running"
+            ][:10]
         elif isinstance(all_status, dict) and all_status:
             # Orchestrator status exists but service_states is empty -> treat as not enabled, not as an error.
             module_status_text = "未启用"
@@ -229,6 +235,8 @@ class SystemOverviewPage(ZBasePage):
             {"label": "活跃连接", "value": str(conn_count) if conn_count is not None else "N/A", "help": "当前 inet 连接数（采集失败则 N/A）"},
         ]
         _render_metrics_grid(metrics, num_columns=4)
+        if bad_modules_preview:
+            st.warning("编排器内存在未运行服务（预览）：" + "、".join(bad_modules_preview))
 
         st.divider()
         st.subheader("🎯 选股链路摘要（运行态事实）")
