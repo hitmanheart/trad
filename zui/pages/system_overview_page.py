@@ -771,6 +771,24 @@ class SystemOverviewPage(ZBasePage):
             df = pd.DataFrame(services)
             if "status" in df.columns:
                 df["状态(中文)"] = df["status"].apply(lambda x: _service_state_to_cn(str(x)))
+
+            # Put real problems first: show a short, human-readable error summary.
+            try:
+                if "status" in df.columns:
+                    bad = df[df["status"].astype(str).str.lower() == "error"]
+                else:
+                    bad = pd.DataFrame()
+                if not bad.empty:
+                    st.error("检测到后台服务异常（请优先处理下面这些）：")
+                    preview = []
+                    for _idx, row in bad.head(6).iterrows():
+                        name = str(row.get("display_name") or row.get("service_id") or "")
+                        msg = str(row.get("error_message") or "").strip()
+                        preview.append({"服务": name, "错误": msg or "（无错误信息）"})
+                    st.table(preview)
+            except Exception:
+                pass
+
             preferred = [
                 "service_id",
                 "display_name",
@@ -785,7 +803,22 @@ class SystemOverviewPage(ZBasePage):
                 "error_message",
             ]
             cols = [c for c in preferred if c in df.columns]
-            st.dataframe(df[cols], use_container_width=True)
+
+            # Display-friendly column names (keep raw fields in parentheses).
+            rename = {
+                "service_id": "服务ID(service_id)",
+                "display_name": "名称(display_name)",
+                "status": "状态(status)",
+                "service_type": "类型(service_type)",
+                "restart_count": "重启次数(restart_count)",
+                "last_start_time": "最近启动(last_start_time)",
+                "last_stop_time": "最近停止(last_stop_time)",
+                "auto_start": "自动启动(auto_start)",
+                "restart_policy": "重启策略(restart_policy)",
+                "error_message": "错误(error_message)",
+            }
+            view = df[cols].rename(columns=rename)
+            st.dataframe(view, use_container_width=True)
         else:
             st.info("暂无后台服务状态（未注册 default_services 或服务管理器不可用）。")
 
@@ -961,20 +994,20 @@ def _render_module_status(module_name: str, status_info: object) -> None:
     with st.expander(f"📦 {module_name}", expanded=False):
         healthy = _is_healthy(status_info)
         status_icon = "✅" if healthy else "❌"
-        st.write(f"**状态:** {status_icon} {'健康' if healthy else '异常'}")
+        st.write(f"**状态：** {status_icon} {'健康' if healthy else '异常'}")
 
         if isinstance(status_info, dict) and "error" in status_info:
-            st.error(f"**错误:** {status_info['error']}")
+            st.error(f"**错误：** {status_info['error']}")
 
         last_update = "未知"
         if isinstance(status_info, dict):
             last_update = str(status_info.get("last_update", "未知"))
-        st.write(f"**最后更新:** {last_update}")
+        st.write(f"**最后更新：** {last_update}")
 
         if isinstance(status_info, dict):
             for key, value in status_info.items():
                 if key not in ["healthy", "error", "last_update"]:
-                    st.write(f"**{key}:** {value}")
+                    st.write(f"**{key}：** {value}")
 
 
 def _coerce_service_states_from_orchestration_status(all_status: object | None) -> dict[str, str]:

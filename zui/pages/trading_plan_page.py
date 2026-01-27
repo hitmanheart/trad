@@ -857,7 +857,7 @@ class TradingPlanPage(ZBasePage):
                 st.metric("Signals 条数", int(len(signals)))
 
             if issues:
-                st.caption("契约问题（最多展示前 5 条）：")
+                st.write("契约问题（最多展示前 5 条）：")
                 for it in issues[:5]:
                     st.write(f"- {it}")
 
@@ -868,19 +868,18 @@ class TradingPlanPage(ZBasePage):
             gate_version_id = str(pm.get("gate_version_id") or "").strip()
             workflow_id = str(pm.get("workflow_id") or "").strip()
 
-            st.markdown("**计划来源摘要**")
+            st.markdown("**计划来源摘要（只读事实）**")
             if plan_path:
                 st.code(plan_path)
             meta_rows: list[tuple[str, str]] = []
             if generator_id:
-                meta_rows.append(("generator_id", generator_id))
+                meta_rows.append(("生成器（generator_id）", generator_id))
             if workflow_id:
-                meta_rows.append(("workflow_id", workflow_id))
+                meta_rows.append(("工作流ID（workflow_id）", workflow_id))
             if gate_version_id:
-                meta_rows.append(("gate_version_id", gate_version_id))
+                meta_rows.append(("门禁版本（gate_version_id）", gate_version_id))
             if meta_rows:
-                for k, v in meta_rows:
-                    st.caption(f"{k}: {v}")
+                st.table([{"字段": k, "值": v} for k, v in meta_rows])
 
             # --- Signals summary (facts-only)
             if signals:
@@ -902,21 +901,24 @@ class TradingPlanPage(ZBasePage):
                         top.append((sym, float(tp)))
                 top.sort(key=lambda x: x[1], reverse=True)
 
-                st.markdown("**Signals 摘要**")
-                st.caption(f"正仓位条数: {pos}，目标总敞口(粗略): {gross:.3f}")
+                st.markdown("**Signals 摘要（回放 SSOT 输入）**")
+                st.write(f"正仓位条数：{pos}｜目标总敞口（粗略）：{gross:.3f}")
                 if top:
-                    st.caption("Top 5（按 target_position 排序）：")
+                    st.write("Top 5（按 target_position 排序）：")
                     for sym, tp in top[:5]:
                         st.write(f"- {sym}: {tp:.4f}")
 
             # --- Diagnostics highlights (facts-only)
-            st.markdown("**Diagnostics 摘要**")
+            st.markdown("**Diagnostics 摘要（只读事实，不改变交易行为）**")
             highlights: list[tuple[str, Any]] = []
             for key in (
+                "candidate_pool_exclusions",
                 "missing_inputs",
                 "arbitration_weights",
                 "position_sizing_preview",
                 "data_freshness",
+                "market_env",
+                "market_env_trader_suggestion",
                 "fallback_mode",
                 "evolution_monitor",
             ):
@@ -924,14 +926,45 @@ class TradingPlanPage(ZBasePage):
                 if val is not None:
                     highlights.append((key, val))
             if highlights:
+                cn = {
+                    "candidate_pool_exclusions": "候选池剔除（短历史等）",
+                    "missing_inputs": "缺失输入",
+                    "arbitration_weights": "仲裁权重（离线评估证据）",
+                    "position_sizing_preview": "仓位/波动率证据预览",
+                    "data_freshness": "本地数据新鲜度/覆盖证据",
+                    "market_env": "市场环境证据",
+                    "market_env_trader_suggestion": "市场环境对 trader 建议",
+                    "fallback_mode": "回退模式",
+                    "evolution_monitor": "进化监控（monitoring-only）",
+                }
+                rows: list[dict[str, Any]] = []
                 for k, v in highlights:
-                    # Show compact one-line summary when possible
+                    label = cn.get(k, k)
                     if isinstance(v, dict):
-                        st.caption(f"{k}: " + ", ".join(sorted([str(x) for x in v.keys()])[:12]))
+                        status = str(v.get("status") or "")
+                        reason = str(v.get("reason") or "")
+                        # common count fields (best-effort)
+                        count = None
+                        for ck in ("count", "excluded_symbols_count", "issue_count", "symbol_count"):
+                            if ck in v:
+                                count = v.get(ck)
+                                break
+                        brief = ", ".join([x for x in [status, reason] if x]) or "（无摘要字段）"
+                        rows.append({"模块": label, "摘要": brief, "数量": count})
                     else:
-                        st.caption(f"{k}: {v}")
+                        rows.append({"模块": label, "摘要": str(v), "数量": None})
+                st.table(rows)
             else:
-                st.caption("（无额外诊断字段）")
+                st.write("（无额外诊断字段）")
+
+            # Optional: show structured details with larger fonts (avoid tiny caption noise).
+            if diagnostics:
+                with st.expander("查看 Diagnostics 详情（按模块）", expanded=False):
+                    for k, v in highlights:
+                        label = str(k)
+                        if isinstance(v, dict):
+                            st.markdown(f"**{label}**")
+                            st.json(v)
 
             # Raw JSON (opt-in)
             raw_key = f"tp_show_raw_json::{full_plan.get('date','')}::{plan_path}"
