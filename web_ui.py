@@ -91,6 +91,33 @@ def main() -> None:
     """应用主函数：渲染导航与当前页面（极简版）"""
     st.set_page_config(page_title="量化交易 Web UI（Streamlit）", page_icon="📊", layout="wide")
 
+    # Global UI readability defaults:
+    st.markdown(
+        """
+        <style>
+        /* Captions + small text */
+        div[data-testid="stCaptionContainer"] p,
+        .stCaption,
+        .stMarkdown small,
+        .stTooltipContent {
+          font-size: 0.95rem !important;
+          line-height: 1.35 !important;
+        }
+
+        /* Code blocks / inline code */
+        code, pre {
+          font-size: 0.90rem !important;
+        }
+
+        /* Dataframe text (avoid tiny fonts on dense tables) */
+        div[data-testid="stDataFrame"] * {
+          font-size: 0.92rem;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     # 静默启动后台服务（不阻塞UI）
     if not st.session_state.get("services_init_started", False):
         initialize_services()

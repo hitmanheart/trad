@@ -185,6 +185,7 @@ class SystemOverviewPage(ZBasePage):
             pass
 
         module_status_text = "未接入"
+        module_status_help = "健康模块数量/总模块数量"
         all_status: object | None = None
         if self.service_orchestrator is not None:
             try:
@@ -193,14 +194,19 @@ class SystemOverviewPage(ZBasePage):
                 logger.error(f"获取编排状态失败: {e}")
                 all_status = None
 
+        service_states = _coerce_service_states_from_orchestration_status(all_status)
         healthy_modules = 0
         total_modules = 0
-        if isinstance(all_status, dict) and all_status:
-            for v in all_status.values():
-                total_modules += 1
-                if _is_healthy(v):
-                    healthy_modules += 1
+        orch_enabled = bool(service_states)
+        if orch_enabled:
+            total_modules = int(len(service_states))
+            healthy_modules = int(sum(1 for s in service_states.values() if str(s).lower() == "running"))
             module_status_text = f"{healthy_modules}/{total_modules}"
+            module_status_help = "ServiceOrchestrator 内服务状态：运行中/总数"
+        elif isinstance(all_status, dict) and all_status:
+            # Orchestrator status exists but service_states is empty -> treat as not enabled, not as an error.
+            module_status_text = "未启用"
+            module_status_help = "ServiceOrchestrator 未启用或暂无服务状态；不影响 scheduler 容器的 daily_workflow"
 
         services = get_background_services_status()
         running = sum(1 for s in services if str(s.get("status", "")).lower() == "running")
@@ -208,17 +214,18 @@ class SystemOverviewPage(ZBasePage):
         stopped = sum(1 for s in services if str(s.get("status", "")).lower() == "stopped")
 
         overall = "未知"
-        if total_modules > 0:
-            overall = "健康" if healthy_modules == total_modules else "部分异常"
-        elif services:
+        if services:
             overall = "异常" if error > 0 else "运行中"
-        else:
+        if orch_enabled and total_modules > 0:
+            # Only let orchestrator influence overall when it is actually enabled (has service_states).
+            overall = "健康" if (error == 0 and healthy_modules == total_modules) else "部分异常"
+        if not services and not orch_enabled:
             overall = "未接入"
 
         metrics = [
             {"label": "系统状态", "value": overall, "help": "基于模块健康与后台服务状态的汇总"},
             {"label": "运行时间", "value": uptime_text, "help": "进程启动到当前的时长（UTC）"},
-            {"label": "模块状态", "value": module_status_text, "help": "健康模块数量/总模块数量"},
+            {"label": "模块状态", "value": module_status_text, "help": module_status_help},
             {"label": "活跃连接", "value": str(conn_count) if conn_count is not None else "N/A", "help": "当前 inet 连接数（采集失败则 N/A）"},
         ]
         _render_metrics_grid(metrics, num_columns=4)
@@ -750,11 +757,11 @@ class SystemOverviewPage(ZBasePage):
             shim_cnt = summ_a.get("shim_import_findings")
             a1, a2, a3 = st.columns(3)
             with a1:
-                st.metric("status", status_a)
+                st.metric("状态", status_a)
             with a2:
-                st.metric("scripts_import", str(scripts_cnt) if scripts_cnt is not None else "N/A")
+                st.metric("scripts_import（脚本导入）", str(scripts_cnt) if scripts_cnt is not None else "N/A")
             with a3:
-                st.metric("shim_import", str(shim_cnt) if shim_cnt is not None else "N/A")
+                st.metric("shim_import（shim 导入）", str(shim_cnt) if shim_cnt is not None else "N/A")
             st.caption(f"SSOT: `{audit_path.as_posix()}`")
 
         st.subheader("🔧 后台服务汇总")
@@ -762,10 +769,13 @@ class SystemOverviewPage(ZBasePage):
 
         if services:
             df = pd.DataFrame(services)
+            if "status" in df.columns:
+                df["状态(中文)"] = df["status"].apply(lambda x: _service_state_to_cn(str(x)))
             preferred = [
                 "service_id",
                 "display_name",
                 "status",
+                "状态(中文)",
                 "service_type",
                 "restart_count",
                 "last_start_time",
@@ -781,9 +791,31 @@ class SystemOverviewPage(ZBasePage):
 
         st.divider()
         st.subheader("📋 模块详细状态")
-        if isinstance(all_status, dict) and all_status:
-            for module_name, status_info in all_status.items():
-                _render_module_status(str(module_name), status_info)
+        if orch_enabled:
+            # Show the actual per-service state list (instead of the orchestration_status top-level keys).
+            bad = {k: v for k, v in service_states.items() if str(v).lower() != "running"}
+            if bad:
+                st.warning(
+                    f"编排器内存在未运行服务：{len(bad)}/{len(service_states)}。"
+                    "（若这些服务本就不需要常驻，可忽略；若期望常驻，请检查后台服务管理/依赖。）"
+                )
+                st.write("未运行服务（预览）：" + "、".join(list(bad.keys())[:10]))
+            for name, state in sorted(service_states.items(), key=lambda x: x[0]):
+                _render_module_status(
+                    str(name),
+                    {
+                        "service_state": str(state),
+                        "healthy": str(state).lower() == "running",
+                        "last_update": "N/A",
+                    },
+                )
+        elif isinstance(all_status, dict) and all_status:
+            st.info(
+                "ServiceOrchestrator 编排状态已接入，但当前未启用/未注册服务（service_states 为空）。"
+                "因此“模块状态”不会按 1/9 之类的误导性口径计算。"
+            )
+            with st.expander("查看原始 orchestration_status（调试用）", expanded=False):
+                st.json(all_status)
         else:
             st.info("暂无模块状态信息（ServiceOrchestrator 未接入或返回空）。")
 
@@ -915,7 +947,13 @@ def _is_healthy(raw_status: object) -> bool:
     if isinstance(raw_status, bool):
         return raw_status
     if isinstance(raw_status, dict):
-        return bool(raw_status.get("healthy", False))
+        if "healthy" in raw_status:
+            return bool(raw_status.get("healthy", False))
+        # Backward/alternate shapes: treat a service_state/status field as health evidence.
+        for k in ("service_state", "state", "status"):
+            v = raw_status.get(k)
+            if isinstance(v, str) and v.strip().lower() == "running":
+                return True
     return False
 
 
@@ -937,6 +975,35 @@ def _render_module_status(module_name: str, status_info: object) -> None:
             for key, value in status_info.items():
                 if key not in ["healthy", "error", "last_update"]:
                     st.write(f"**{key}:** {value}")
+
+
+def _coerce_service_states_from_orchestration_status(all_status: object | None) -> dict[str, str]:
+    """Extract service_states mapping from ServiceOrchestrator.get_orchestration_status() output."""
+    if not isinstance(all_status, dict) or not all_status:
+        return {}
+    raw = all_status.get("service_states")
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    out: dict[str, str] = {}
+    for k, v in raw.items():
+        name = str(k or "").strip()
+        if not name:
+            continue
+        state = str(v or "").strip().lower() or "unknown"
+        out[name] = state
+    return out
+
+
+def _service_state_to_cn(state: str) -> str:
+    s = str(state or "").strip().lower()
+    return {
+        "running": "运行中",
+        "starting": "启动中",
+        "stopping": "停止中",
+        "stopped": "已停止",
+        "failed": "失败",
+        "unknown": "未知",
+    }.get(s, s or "未知")
 
 
 def _render_metrics_grid(metrics_data: list[dict[str, Any]], *, num_columns: int) -> None:
