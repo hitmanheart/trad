@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 
 from share.types import TradingActionType
@@ -67,6 +68,107 @@ def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
     if obj is not None:
         obj["_snapshot_path"] = str(path.as_posix())
     return obj
+
+
+def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+    """将 diagnostics.market_env（SSOT证据）转换为交易计划页的展示口径。
+
+    关键语义：
+    - neutral = “震荡/无明显趋势”，不是“没数据”
+    - 缺数据/未接入/异常：用 status!=success + reason 表达，并展示为“未知”
+    """
+    d = diagnostics or {}
+    me_raw = d.get("market_env")
+    me: dict[str, Any] = me_raw if isinstance(me_raw, dict) else {}
+
+    status = str(me.get("status") or "").strip().lower()
+    if status != "success":
+        reason = str(me.get("reason") or "").strip()
+        return {
+            "environment": "未知",
+            "volatility": "未知",
+            "trend": "未知",
+            "status": status or "unknown",
+            "reason": reason or None,
+            "source": "diagnostics.market_env",
+        }
+
+    env_key = str(me.get("environment") or "").strip().lower()
+    vol_key = str(me.get("volatility_state") or "").strip().lower()
+    trend_key = str(me.get("trend_direction") or "").strip().lower()
+
+    env_map = {
+        "bull_market": "牛市",
+        "bear_market": "熊市",
+        "trend_up": "上升趋势",
+        "trend_down": "下降趋势",
+        "range_bound": "震荡市",
+        "sideways": "震荡市",
+        "high_volatility": "高波动",
+        "high_vol": "高波动",
+        "low_volatility": "低波动",
+        "low_vol": "低波动",
+        "neutral": "中性/震荡",
+    }
+    vol_map = {
+        "high": "高",
+        "medium": "中等",
+        "low": "低",
+        "unknown": "未知",
+    }
+    trend_map = {
+        "upward": "向上",
+        "downward": "向下",
+        "sideways": "横盘/无明显趋势",
+        "unknown": "未知",
+    }
+
+    # 兜底：保留原始 key，避免 UI 静默“看起来像真的”。
+    env_label = env_map.get(env_key, f"未知({env_key})" if env_key else "未知")
+    vol_label = vol_map.get(vol_key, "未知")
+    trend_label = trend_map.get(trend_key, f"未知({trend_key})" if trend_key else "未知")
+
+    confidence = None
+    try:
+        confidence = float(me.get("confidence")) if me.get("confidence") is not None else None
+    except Exception:
+        confidence = None
+
+    return {
+        "environment": env_label,
+        "volatility": vol_label,
+        "trend": trend_label,
+        "status": "success",
+        "reason": None,
+        "confidence": confidence,
+        "as_of_date": me.get("as_of_date"),
+        "index_symbol": me.get("index_symbol"),
+        "source": "diagnostics.market_env",
+    }
+
+
+def _build_view_plan_from_raw_plan(
+    *,
+    as_of_date: str,
+    raw_plan: dict[str, Any],
+    plan_path: str | None,
+) -> dict[str, Any]:
+    """将 production 落盘计划(trading_plan_default.json)包装成 UI 展示模型。"""
+    diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
+    return {
+        "date": str(as_of_date),
+        # UI 展示用时间戳（不代表 SSOT 字段）；真实生成元信息在 _source.plan_metadata。
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "market_env": _market_env_display_from_diagnostics(diagnostics),
+        "portfolio": {},
+        "trading_plan": raw_plan.get("trading_plan") or {},
+        "signals": raw_plan.get("signals") or [],
+        "diagnostics": diagnostics,
+        "_source": {
+            "plan_path": str(plan_path or ""),
+            "plan_metadata": raw_plan.get("plan_metadata") or {},
+        },
+    }
 
 
 class TradingPlanPage(ZBasePage):
@@ -582,19 +684,11 @@ class TradingPlanPage(ZBasePage):
                 )
                 return
 
-            view_plan: dict[str, Any] = {
-                "date": inferred_as_of_date,
-                "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "market_env": {},
-                "portfolio": {},
-                "trading_plan": raw_plan.get("trading_plan") or {},
-                "signals": raw_plan.get("signals") or [],
-                "diagnostics": raw_plan.get("diagnostics") or {},
-                "_source": {
-                    "plan_path": str(plan_path.as_posix()),
-                    "plan_metadata": raw_plan.get("plan_metadata") or {},
-                },
-            }
+            view_plan = _build_view_plan_from_raw_plan(
+                as_of_date=inferred_as_of_date,
+                raw_plan=raw_plan,
+                plan_path=str(plan_path.as_posix()),
+            )
 
             st.session_state.current_plan = view_plan
 
@@ -626,17 +720,23 @@ class TradingPlanPage(ZBasePage):
         return True
 
     def _get_market_environment_for_symbol(self, symbol: str) -> dict[str, Any]:
-        """基于本地指数数据（SSOT）推导市场环境（facts-only）。"""
+        """基于本地指数数据（SSOT）推导市场环境（facts-only）。
+
+        注意：
+        - 本函数用于“页面展示”辅助信息，不应触发任何隐式下载。
+        - MarketEnvJudgeService 需要 trade_date/close 等字段；UnifiedDataManager 的指数数据使用 date 列，
+          需在 UI 层做一次轻量转换，否则会触发“默认输出=neutral”路径，导致“看起来总是中性”。
+        """
         if self._market_env_judge is None:
             return {}
 
         try:
-            from zinfra.persistence.unified_data_manager import get_unified_data_manager
+            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
         except Exception:
             return {}
 
         try:
-            udm = get_unified_data_manager()
+            udm = get_local_unified_data_manager()
             end = datetime.now().strftime("%Y-%m-%d")
             start = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d")
             index_data = udm.load_index_data(symbol=symbol, start_date=start, end_date=end)
@@ -647,25 +747,38 @@ class TradingPlanPage(ZBasePage):
             return {}
 
         try:
+            df = index_data.copy()
+            if "trade_date" not in df.columns and "date" in df.columns:
+                df["trade_date"] = pd.to_datetime(df["date"]).dt.strftime("%Y%m%d")
+
+            # 以数据本身的最新日期作为“as_of”（避免用 datetime.now() 造成口径漂移）
+            ts = datetime.now()
+            if "date" in df.columns and not df["date"].isna().all():
+                try:
+                    mx = pd.to_datetime(df["date"]).max()
+                    ts = mx.to_pydatetime() if hasattr(mx, "to_pydatetime") else ts
+                except Exception:
+                    ts = datetime.now()
+
             # 支持两类实现（兼容 judge_market_state / identify_market_environment）：
             # - canonical: zservices.market_env.market_env_judge_service.MarketEnvJudgeService
             if hasattr(self._market_env_judge, "judge_market_state"):
                 score = self._market_env_judge.judge_market_state(  # type: ignore[attr-defined]
-                    index_data=index_data,
+                    index_data=df,
                     concept_data=None,
                     macro_data=None,
                     industry_data=None,
-                    timestamp=datetime.now(),
+                    timestamp=ts,
                 )
                 market_env = getattr(score, "environment", None)
             else:
                 market_env = self._market_env_judge.identify_market_environment(  # type: ignore[attr-defined]
-                    index_data,
+                    df,
                     window=20,
                 )
 
             features = self._market_env_judge.get_environment_features(  # type: ignore[attr-defined]
-                index_data,
+                df,
                 window=20,
             )
 
@@ -688,7 +801,8 @@ class TradingPlanPage(ZBasePage):
                 "sideways": ("震荡市", "横盘整理"),
                 "high_vol": ("高波动", "价格剧烈波动"),
                 "low_vol": ("低波动", "价格相对稳定"),
-                "neutral": ("中性", "无法判断"),
+                # neutral 是合法市场状态：表示“无明显趋势/震荡”，不是“缺数据”。
+                "neutral": ("中性/震荡", "无明显趋势"),
             }
             env_label, trend = env_map.get(key, ("未知", "无法判断"))
 
@@ -748,7 +862,12 @@ class TradingPlanPage(ZBasePage):
         with col3:
             st.metric("趋势", market_env.get("trend", "未知"))
 
-        st.caption("说明：交易计划页不展示“建议/置信度”；如未接入 market_env SSOT，则显示为未知。")
+        status = str(market_env.get("status") or "").strip().lower()
+        if status and status != "success":
+            reason = market_env.get("reason")
+            st.caption(f"说明：当前市场环境状态={status}（原因：{reason or '未提供'}）；缺数据时不会用“中性”冒充结果。")
+        else:
+            st.caption("说明：中性/震荡 = 无明显趋势；它不是“缺数据/无法判断”。（本页展示 SSOT 证据）")
 
         st.markdown("---")
 
@@ -1380,7 +1499,12 @@ class TradingPlanPage(ZBasePage):
                 return
 
             with st.expander("查看计划详情", expanded=True):
-                self._render_plan(full_plan)
+                view_plan = _build_view_plan_from_raw_plan(
+                    as_of_date=str(selected_date),
+                    raw_plan=full_plan,
+                    plan_path=str(selected.get("path") or ""),
+                )
+                self._render_plan(view_plan)
 
     def _render_trade_gate_pre_execution_summary(self) -> None:
         """Render latest TradeGate pre-execution snapshot (facts-only)."""
