@@ -108,7 +108,7 @@ def _resolve_effective_as_of_date_for_local_market_data(
                 # tolerate duck-typing if pandas is not importable (should not happen)
                 if hasattr(v, "empty") and hasattr(v, "columns"):
                     try:
-                        if not bool(getattr(v, "empty")):
+                        if not bool(v.empty):
                             return True
                     except Exception:
                         continue
@@ -407,6 +407,7 @@ def _run_selection_for_traders(
     market_data: Any,
     max_by_trader: Any,
     default_top_k: int,
+    tradable_symbols: set[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     by_trader: dict[str, Any] = {}
     shadow_by_trader: dict[str, Any] = {}
@@ -417,6 +418,12 @@ def _run_selection_for_traders(
         if candidate_universe_by_trader and candidate_universe_by_trader.get(tt):
             tt_universe = candidate_universe_by_trader[tt]
             tt_universe_source = "candidate_generation"
+        raw_universe_size = int(len(tt_universe))
+        excluded_not_tradable = 0
+        if tradable_symbols is not None and tt_universe:
+            filtered = [s for s in tt_universe if str(s) in tradable_symbols]
+            excluded_not_tradable = int(raw_universe_size - len(filtered))
+            tt_universe = filtered
         top_k = _resolve_top_k(tt, max_by_trader=max_by_trader, default_top_k=default_top_k)
 
         request = build_stock_selection_request(
@@ -438,6 +445,8 @@ def _run_selection_for_traders(
         by_trader[tt] = {
             "trader_type": tt,
             "universe_size": len(tt_universe),
+            "universe_size_raw": raw_universe_size,
+            "universe_excluded_not_tradable": int(excluded_not_tradable),
             "universe_source": tt_universe_source,
             "selection_count": len(selected),
             "selected_symbols": selected,
@@ -452,6 +461,12 @@ def _run_selection_for_traders(
             tt
         ):
             shadow_universe = challenger_candidate_universe_by_trader.get(tt) or []
+            shadow_raw_universe_size = int(len(shadow_universe))
+            shadow_excluded_not_tradable = 0
+            if tradable_symbols is not None and shadow_universe:
+                filtered_shadow = [s for s in shadow_universe if str(s) in tradable_symbols]
+                shadow_excluded_not_tradable = int(shadow_raw_universe_size - len(filtered_shadow))
+                shadow_universe = filtered_shadow
             shadow_req = build_stock_selection_request(
                 trader_type=tt,
                 as_of_date=as_of_date,
@@ -476,6 +491,8 @@ def _run_selection_for_traders(
             shadow_by_trader[tt] = {
                 "trader_type": tt,
                 "universe_size": len(shadow_universe),
+                "universe_size_raw": shadow_raw_universe_size,
+                "universe_excluded_not_tradable": int(shadow_excluded_not_tradable),
                 "universe_source": "candidate_generation_shadow",
                 "selection_count": len(shadow_selected),
                 "selected_symbols": shadow_selected,
@@ -522,6 +539,7 @@ def _persist_stock_selection_snapshots(
         "candidate_generation_version_id": candidate_generation_version_id,
         "stock_selector_version_id": selector_version_id,
         "stock_selection_by_trader": by_trader,
+        "universe_exclusions": task.metadata.get("stock_selection_universe_exclusions"),
         "trade_gate": task.metadata.get("trade_gate"),
         "trace_id": trace_id,
     }
@@ -569,9 +587,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
 
         from config import get_config_value
         from strategies.stock_selector_moe import create_stock_selector
-        from zinfra.persistence.unified_data_manager_factory import (
-            get_unified_data_manager_factory,
-        )
+        from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
         from zservices.trading.candidate_generation_config_registry import (
             get_candidate_generation_config_registry,
             load_effective_candidate_generation_config,
@@ -612,9 +628,8 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                 exc,
             )
 
-        # 构造 StockSelector，优先注入统一数据管理器以便技术指标计算
-        data_manager_factory = get_unified_data_manager_factory()
-        data_manager = data_manager_factory.get_instance(source="local")
+        # Local-only (SSOT) data manager: MUST NOT trigger implicit downloads.
+        data_manager = get_local_unified_data_manager()
         selector = create_stock_selector(selector_cfg, data_manager=data_manager)
 
         # 构造选股请求：日期取当前日期（允许上游覆盖），universe 默认来自股票池 SSOT
@@ -759,6 +774,33 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             task.error_message = msg
             return False
 
+        # 上移：在生成 stock_selection 快照之前，先用本地行情快照剔除“停牌/不可交易”标的，
+        # 以减少后续无效分析，并把剔除统计写入 facts-only 证据。
+        tradable_symbols: set[str] | None = None
+        try:
+            from zservices.trading.stock_selection_service import (
+                coerce_market_snapshot_df,
+                filter_universe_tradable_as_of_snapshot,
+            )
+
+            snap = coerce_market_snapshot_df(market_data)
+            kept, excl_diag = filter_universe_tradable_as_of_snapshot(
+                as_of_date=str(as_of_date),
+                universe=list(market_data_universe),
+                market_snapshot=snap,
+            )
+            task.metadata["stock_selection_universe_exclusions"] = dict(excl_diag)
+            tradable_symbols = set(str(s) for s in kept)
+        except Exception as exc:  # pragma: no cover - best effort; must not block selection
+            task.metadata["stock_selection_universe_exclusions"] = {
+                "status": "error",
+                "as_of_date": str(as_of_date),
+                "reason": f"tradability_filter_error:{exc}",
+                "facts_only": True,
+                "source": "zservices.jobs.data_update_scheduler.scheduler_stock_selection",
+            }
+            tradable_symbols = None
+
         # 每个 trader_type 运行一次选股并截断到对应配额
         max_by_trader = task.metadata.get("max_selections_by_trader") or {}
         default_top_k = int(task.metadata.get("max_selections", 20) or 20)
@@ -779,6 +821,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             market_data=market_data,
             max_by_trader=max_by_trader,
             default_top_k=default_top_k,
+            tradable_symbols=tradable_symbols,
         )
 
         # MoE shadow（不影响生产结果）：仅用于观测与离线评估对照。
@@ -814,6 +857,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                     market_data=market_data,
                     max_by_trader=max_by_trader,
                     default_top_k=default_top_k,
+                    tradable_symbols=tradable_symbols,
                 )
                 moe_shadow_by_trader = moe_by_trader
                 task.metadata["stock_selection_moe_shadow_by_trader"] = moe_shadow_by_trader

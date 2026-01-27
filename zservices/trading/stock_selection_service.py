@@ -48,7 +48,7 @@ def run_stock_selection(
         except Exception:
             pass
 
-    market_snapshot = _as_market_snapshot_df(market_data)
+    market_snapshot = coerce_market_snapshot_df(market_data)
 
     selected_symbols: list[str] = []
     if hasattr(selector, "select_stocks"):
@@ -143,4 +143,102 @@ def _as_market_snapshot_df(market_data: Any) -> pd.DataFrame:
     return pd.DataFrame()
 
 
-__all__ = ["build_stock_selection_request", "run_stock_selection"]
+def coerce_market_snapshot_df(market_data: Any) -> pd.DataFrame:
+    """Public wrapper: coerce market_data into a snapshot DataFrame (index=symbol).
+
+    Notes:
+    - facts-only: never fabricates rows/fields.
+    - This wrapper exists so scheduler/job layer can reuse the exact coerce logic
+      without importing a private helper.
+    """
+    return _as_market_snapshot_df(market_data)
+
+
+def filter_universe_tradable_as_of_snapshot(
+    *,
+    as_of_date: str,
+    universe: list[str],
+    market_snapshot: pd.DataFrame,
+) -> tuple[list[str], dict[str, Any]]:
+    """Filter out non-tradable symbols on as_of_date based on the local market snapshot.
+
+    Definition (CN A-share, minimal, facts-only):
+    - If the symbol is missing from snapshot -> not tradable (missing bar / data gap).
+    - If snapshot volume <= 0 -> not tradable (suspended / non-trading).
+    - If snapshot close <= 0 -> not tradable (invalid bar).
+
+    Contract:
+    - Never downloads; snapshot is already loaded upstream from local SSOT.
+    - Does not fail-fast by itself; it returns a diagnostics dict for SSOT recording.
+      Upstream may choose to fail-fast based on counts/ratios if needed.
+    """
+    uni = [str(s).strip() for s in (universe or []) if str(s).strip()]
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "as_of_date": str(as_of_date),
+        "universe_size": int(len(uni)),
+        "kept": 0,
+        "excluded_total": 0,
+        "excluded_by_reason": {},
+        "excluded_preview": [],
+        "facts_only": True,
+        "source": "zservices.trading.stock_selection_service",
+    }
+
+    if not isinstance(market_snapshot, pd.DataFrame) or market_snapshot.empty:
+        diag["status"] = "skipped"
+        diag["reason"] = "market_snapshot_empty"
+        return uni, diag
+
+    required_cols = {"volume", "close"}
+    cols = set(str(c) for c in market_snapshot.columns)
+    if not required_cols.issubset(cols):
+        # Safety: if snapshot schema is unexpected, do not mass-exclude silently.
+        diag["status"] = "skipped"
+        diag["reason"] = f"market_snapshot_missing_columns:{sorted(required_cols - cols)}"
+        return uni, diag
+
+    excluded: dict[str, str] = {}
+    for sym in uni:
+        if sym not in market_snapshot.index:
+            excluded[sym] = "missing_bar_as_of"
+            continue
+        try:
+            row = market_snapshot.loc[sym]
+        except Exception:
+            excluded[sym] = "row_access_error"
+            continue
+        try:
+            vol = float(row.get("volume", 0.0) if hasattr(row, "get") else 0.0)
+        except Exception:
+            vol = 0.0
+        if vol <= 0.0:
+            excluded[sym] = "non_positive_volume"
+            continue
+        try:
+            close = float(row.get("close", 0.0) if hasattr(row, "get") else 0.0)
+        except Exception:
+            close = 0.0
+        if close <= 0.0:
+            excluded[sym] = "non_positive_close"
+            continue
+
+    kept = [s for s in uni if s not in excluded]
+    counts: dict[str, int] = {}
+    for r in excluded.values():
+        counts[str(r)] = counts.get(str(r), 0) + 1
+
+    diag["status"] = "success"
+    diag["kept"] = int(len(kept))
+    diag["excluded_total"] = int(len(excluded))
+    diag["excluded_by_reason"] = dict(counts)
+    diag["excluded_preview"] = list(sorted(list(excluded.keys()))[:20])
+    return kept, diag
+
+
+__all__ = [
+    "build_stock_selection_request",
+    "run_stock_selection",
+    "coerce_market_snapshot_df",
+    "filter_universe_tradable_as_of_snapshot",
+]
