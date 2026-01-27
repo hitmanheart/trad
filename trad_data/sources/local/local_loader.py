@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,8 @@ import pandas as pd
 
 from config.path_manager import PathManager
 from zinfra.base import BaseDataLoader
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +49,159 @@ class LocalLoader(BaseDataLoader):
         # Note: also exists as date snapshots: index/daily/{YYYYMMDD}_index_daily.csv
         self.index_daily_dir = self.data_root / "index" / "daily"
 
+        # Best-effort guard to avoid rebuild loops when the underlying snapshots are missing/corrupted.
+        self._index_rebuild_attempted: set[str] = set()
+        self._index_rebuild_lock = threading.Lock()
+        self._fallback_counters: dict[str, int] = {}
+
         logger.info("LocalLoader initialized with data_root=%s", self.data_root)
+
+    def _record_fallback(self, counter_name: str) -> int:
+        self._fallback_counters[counter_name] = self._fallback_counters.get(counter_name, 0) + 1
+        write_fallback_evidence(
+            module_key="trad_data.sources.local.local_loader",
+            counters=self._fallback_counters,
+        )
+        return self._fallback_counters[counter_name]
+
+    def _list_index_snapshot_files(self) -> list[Path]:
+        """List local index daily snapshot files: {YYYYMMDD}_index_daily.csv (facts-only)."""
+        if not self.index_daily_dir.exists():
+            return []
+        out: list[Path] = []
+        for p in self.index_daily_dir.glob("*_index_daily.csv"):
+            name = p.name
+            if len(name) >= 8 and name[:8].isdigit() and name.endswith("_index_daily.csv"):
+                out.append(p)
+        return sorted(out, key=lambda x: x.name)
+
+    def _index_snapshot_day_range(self) -> tuple[str | None, str | None]:
+        files = self._list_index_snapshot_files()
+        if not files:
+            return None, None
+        first = files[0].name[:8]
+        last = files[-1].name[:8]
+        return first, last
+
+    def _rebuild_index_symbol_daily_from_snapshots(self, *, symbol: str) -> bool:
+        """Rebuild per-symbol index daily SSOT from local snapshot SSOT.
+
+        Inputs:
+        - snapshots: index/daily/{YYYYMMDD}_index_daily.csv (multi-symbol)
+        Output:
+        - per-symbol: index/daily/{SYMBOL}_daily.csv
+
+        Notes:
+        - This is facts-only stitching: no external downloads, no DB access.
+        - It is a best-effort self-heal path to keep consumers stable.
+        """
+        sym = str(symbol).strip()
+        if not sym:
+            return False
+
+        with self._index_rebuild_lock:
+            # Double-check guard to avoid repeated rebuild attempts in the same process.
+            if sym in self._index_rebuild_attempted:
+                return False
+            self._index_rebuild_attempted.add(sym)
+
+            snaps = self._list_index_snapshot_files()
+            if not snaps:
+                self._record_fallback("index_rebuild_no_snapshots")
+                return False
+
+            rows: list[pd.DataFrame] = []
+            usecols = ["trade_date", "symbol", "open", "high", "low", "close", "pct_chg", "volume", "amount"]
+            for p in snaps:
+                try:
+                    df = pd.read_csv(p, usecols=usecols)
+                except Exception:
+                    # Some historical files might have a slightly different schema; fall back to full read.
+                    try:
+                        df = pd.read_csv(p)
+                    except Exception:
+                        continue
+
+                if df.empty:
+                    continue
+
+                if "symbol" not in df.columns:
+                    continue
+
+                sub = df[df["symbol"].astype(str) == sym]
+                if sub.empty:
+                    continue
+
+                # Normalize trade_date
+                if "trade_date" not in sub.columns:
+                    continue
+                sub = sub.copy()
+                # Guard: pandas treats numeric 0 as Unix epoch (1970-01-01). We only accept
+                # YYYYMMDD or YYYY-MM-DD-like values; everything else becomes NaT.
+                raw_td = sub["trade_date"].astype(str).str.strip()
+                ok_mask = raw_td.str.match(r"^(\d{8}|\d{4}-\d{2}-\d{2})$")
+                raw_td = raw_td.where(ok_mask, "")
+                sub["trade_date"] = pd.to_datetime(raw_td, errors="coerce", format=None)
+                sub = sub.dropna(subset=["trade_date"])
+                if sub.empty:
+                    continue
+
+                rows.append(sub)
+
+            if not rows:
+                self._record_fallback("index_rebuild_no_rows_for_symbol")
+                return False
+
+            out = pd.concat(rows, ignore_index=True)
+            out = out.drop_duplicates(subset=["trade_date"], keep="last")
+            out = out.sort_values("trade_date").reset_index(drop=True)
+
+            # Align with existing per-symbol schema: use `date` as Timestamp.
+            out["date"] = pd.to_datetime(out["trade_date"], errors="coerce")
+            out = out.dropna(subset=["date"]).reset_index(drop=True)
+
+            # Derive back-compat fields used by some callers/tests.
+            out["pre_close"] = out["close"].shift(1)
+            out["pre_close"] = out["pre_close"].fillna(out["close"])
+            out["change"] = out["close"] - out["pre_close"]
+
+            # Ensure stable column order (superset; missing columns filled with defaults).
+            for col in ("pct_chg", "volume", "amount", "open", "high", "low", "close"):
+                if col not in out.columns:
+                    out[col] = 0.0
+            out["symbol"] = sym
+
+            cols = [
+                "symbol",
+                "date",
+                "close",
+                "open",
+                "high",
+                "low",
+                "pre_close",
+                "change",
+                "pct_chg",
+                "volume",
+                "amount",
+            ]
+            out = out[cols]
+
+            target = self.index_daily_dir / f"{sym}_daily.csv"
+            try:
+                AtomicFileWriter.write_csv(out, target, index=False)
+                self._record_fallback("index_rebuild_success")
+                logger.warning(
+                    "Rebuilt per-symbol index_daily from snapshots: %s rows=%s range=%s..%s",
+                    target.name,
+                    len(out),
+                    str(out["date"].min())[:10] if not out.empty else None,
+                    str(out["date"].max())[:10] if not out.empty else None,
+                )
+                return True
+            except Exception as exc:
+                self._record_fallback("index_rebuild_write_error")
+                logger.warning("Failed to write rebuilt index_daily for %s: %s", sym, exc)
+                return False
 
     # ---- Compatibility surface expected by UnifiedDataManager ----
 
@@ -247,7 +402,14 @@ class LocalLoader(BaseDataLoader):
 
             if df.empty:
                 logger.warning("Local index_daily file is empty: %s", csv_file.name)
-                return pd.DataFrame()
+                # Best-effort self-heal (local-only): rebuild per-symbol file from snapshots if available.
+                if self._rebuild_index_symbol_daily_from_snapshots(symbol=sym):
+                    try:
+                        df = pd.read_csv(csv_file)
+                    except Exception:
+                        return pd.DataFrame()
+                else:
+                    return pd.DataFrame()
 
             if "symbol" not in df.columns:
                 df["symbol"] = sym
@@ -260,6 +422,24 @@ class LocalLoader(BaseDataLoader):
                 df["date"] = pd.to_datetime(df["date"], errors="coerce")
                 df = df.dropna(subset=["date"])
                 df = df.sort_values("date").reset_index(drop=True)
+
+                # If per-symbol file looks suspiciously short, but snapshot SSOT indicates
+                # longer history exists, rebuild once (facts-only; no downloads).
+                if sym not in self._index_rebuild_attempted and len(df) < 200:
+                    snap_min, snap_max = self._index_snapshot_day_range()
+                    df_min = str(df["date"].min())[:10] if not df.empty else None
+                    # Trigger rebuild only when snapshot SSOT is meaningfully older than current file.
+                    if snap_min and df_min and snap_min < df_min.replace("-", "")[:8]:
+                        self._record_fallback("index_daily_suspiciously_short_trigger_rebuild")
+                        if self._rebuild_index_symbol_daily_from_snapshots(symbol=sym):
+                            try:
+                                df = pd.read_csv(csv_file)
+                                if "date" in df.columns:
+                                    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+                                    df = df.dropna(subset=["date"])
+                                    df = df.sort_values("date").reset_index(drop=True)
+                            except Exception:
+                                pass
 
                 if start_date:
                     start_dt = pd.to_datetime(start_date)
