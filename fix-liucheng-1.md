@@ -222,3 +222,70 @@
 - 下一步建议（最小行动）
   - 先稳定运行 2~4 周：保持参数不频繁改动，让 paper trading 有连续净值曲线
   - 每周只做 1 次“调参建议→人工落地→下周观察”的节奏，避免频繁切换造成不可归因
+
+## 10) 系统核心能力：从“选股快照”到“团队交易计划”（AI 角色协作/模块协作）
+
+- 先澄清一句：选股快照之后“不是直接计划落盘”，中间有一条团队协作主链
+  - 选股快照的职责：把各 Trader 的候选/打分/证据固化成可回放事实（跨模块契约边界）
+  - 计划生成的职责：把多 Trader 的信号变成“可执行且成本口径一致”的订单，并把仲裁/风控/理由写进 diagnostics
+
+- 核心输入（来自 SSOT 与快照）
+  - universe / stock_pool：`runtime_data/stock_pool_last.json`
+  - 选股快照（按 trader）：`runtime_data/stock_selection_history/{YYYY-MM-DD}_stock_selection_by_trader.json`
+  - 账户快照（资金/持仓）：`runtime_data/accounting/account_snapshot_last.json`
+  - 成本模型（commission/slippage）：计划 metadata.cost_model（由配置派生，落盘在计划里）
+
+- 核心处理（团队协作链路，赚钱语义的关键）
+  - Trader 层（多角色并行）
+    - 趋势 trader / 稳健 trader / 激进 trader / explorer：各自产出信号与证据
+    - 约束：每个 trader 的输出必须可回放（落盘），避免 UI 即时状态/日志当事实
+  - 仲裁层（团队融合）
+    - 目标：把多 Trader 的信号融合成 team signals（权重、冲突消解、去重、预算分配）
+    - SSOT：`runtime_data/trading_plan_arbitration_weights_last.json`
+    - 说明：权重本身可以被证据更新，但必须落盘可追溯
+  - 风控/交易纪律层（TradingPolicy）
+    - 目标：控制换手率、现金比例、止盈分批等“赚钱语义基线”，避免机械清仓/过度换仓
+    - SSOT：`config/system/trading_policy_config.json`
+  - 可执行性层（orders）
+    - 目标：把 signals→orders（含交易成本估计、lot_size/quantity、买卖与换仓资金回笼逻辑）
+
+- 核心输出（计划落盘 + 证据齐全）
+  - 当日计划 SSOT：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
+  - 必须包含（至少）
+    - `signals`：可回放信号（证据）
+    - `diagnostics`：仲裁/TradingPolicy/market_env/可执行性检查/数据新鲜度等原因链
+    - `trading_plan.orders`：最终订单（执行口径）
+
+## 11) 自进化：可以更自动，但要“隔离+有闸门+可回滚”（以模拟盘为验证场）
+
+- 你的建议方向（我支持）：既然是“真实数据的模拟盘”，可以把部分“人工确认”改成自动进化，提高自动化能力
+
+- 关键风险（必须先讲清楚，不然会把系统做成“自动亏钱机”）
+  - 风险 1：过拟合
+    - 现象：在历史/短窗口上调到极致，未来市场一变立刻失效
+    - 业务影响：模拟盘净值曲线看似提升但不可复现，迁移到真实盘容易大亏
+  - 风险 2：频繁抖动（thrash）
+    - 现象：每周/每天都切换权重/参数，导致无法归因“为什么赚钱/为什么亏钱”
+    - 业务影响：策略看起来“很聪明”，但长期表现不可控
+  - 风险 3：事实污染
+    - 现象：重写历史计划/回放输入，导致评估与模拟盘回放不可比
+    - 业务影响：你看到的结果不可信，无法做长期优化
+
+- 推荐落地方式（长期最优，但不复杂）
+  - 双层开关：
+    - production：保持“证据产出→人工落地”的稳健路径（赚钱优先）
+    - paper（模拟盘）：允许“自动落地”，但必须在隔离的 SSOT 上生效（不动生产 SSOT）
+  - 三段式流水线（所有步骤落盘可审计）
+    - 1) 评估（facts-only）：生成离线评估/晋升证据/调参报告
+    - 2) 提案（proposal）：把“建议的权重/参数”写成 proposal SSOT（带证据与理由）
+    - 3) 生效（apply，仅 paper）：只有当 proposal 通过闸门，才更新 paper-active SSOT
+  - 闸门建议（避免过度开发，先用少量硬规则）
+    - 最小样本：窗口至少 N 个交易日（例如 >= 40）
+    - 回撤上限：drawdown 不得恶化超过阈值
+    - 换手约束：turnover 不得显著上升（避免“赚一点点但成本把利润吃光”）
+    - 冷却期：每次生效后至少冻结 K 天不再改（便于归因）
+  - 回滚策略（必须简单）
+    - 任一闸门触发/异常：自动回滚到上一版 paper-active SSOT（并写回执/原因）
+
+- 结论（对赚钱目标）
+  - 模拟盘可以更自动化，但“自动化 ≠ 无闸门”；最优路径是：先让 paper 自动进化跑出稳定收益曲线，再把“迁移到真实盘”的动作保留人工确认。
