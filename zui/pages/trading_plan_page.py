@@ -985,6 +985,13 @@ class TradingPlanPage(ZBasePage):
             return
 
         with st.expander("🔎 证据与诊断（只读事实，可回放）", expanded=False):
+            def _fmt_pct(v: Any) -> str:
+                try:
+                    x = float(v)
+                except Exception:
+                    return "未知"
+                return f"{x*100.0:.1f}%"
+
             # --- Contract validation summary (facts-only)
             cv = diagnostics.get("contract_validation")
             if not isinstance(cv, dict):
@@ -1058,6 +1065,110 @@ class TradingPlanPage(ZBasePage):
                     for sym, tp in top[:5]:
                         st.write(f"- {sym}: {tp:.4f}")
 
+            # --- Team arbitration / contributions (facts-only, human readable)
+            aw = diagnostics.get("arbitration_weights")
+            if isinstance(aw, dict) and aw:
+                st.markdown("**仲裁权重（团队谁说了算）**")
+                mode = str(aw.get("mode") or "").strip()
+                reason = str(aw.get("reason") or "").strip()
+                report_path = str(aw.get("report_path") or "").strip()
+                window_end = str(aw.get("window_end") or "").strip()
+                gap = aw.get("staleness_trading_days")
+                artifacts = aw.get("artifacts") if isinstance(aw.get("artifacts"), dict) else {}
+                carry = aw.get("carry_forward") if isinstance(aw.get("carry_forward"), dict) else {}
+
+                # Prefer explicit timestamps from artifacts/carry-forward payload (facts-only).
+                generated_at = str(artifacts.get("generated_at") or "").strip()
+                if not generated_at:
+                    generated_at = str(carry.get("last_generated_at") or "").strip()
+
+                summary_rows: list[dict[str, Any]] = []
+                if mode:
+                    summary_rows.append({"字段": "mode", "值": mode})
+                if reason:
+                    summary_rows.append({"字段": "reason", "值": reason})
+                if window_end:
+                    summary_rows.append({"字段": "window_end", "值": window_end})
+                if generated_at:
+                    summary_rows.append({"字段": "generated_at", "值": generated_at})
+                if gap is not None:
+                    summary_rows.append({"字段": "staleness_trading_days", "值": str(gap)})
+                if report_path:
+                    summary_rows.append({"字段": "report_path", "值": report_path})
+                if summary_rows:
+                    st.table(summary_rows)
+
+                weights = aw.get("weights") if isinstance(aw.get("weights"), dict) else {}
+                if weights:
+                    # Keep stable order for the known trader types; append unknowns if any.
+                    ordered = [t for t in _EXPECTED_TRADER_TYPES if t in weights]
+                    for k in sorted(weights.keys()):
+                        if k not in ordered:
+                            ordered.append(k)
+                    st.table(
+                        [
+                            {"trader": t, "weight": float(weights.get(t) or 0.0)}
+                            for t in ordered
+                        ]
+                    )
+
+            tc = diagnostics.get("team_contributions")
+            if isinstance(tc, dict) and tc:
+                st.markdown("**Trader 贡献占比（解释为何买这些）**")
+                rows = tc.get("by_trader") if isinstance(tc.get("by_trader"), list) else []
+                if rows:
+                    st.table(
+                        [
+                            {
+                                "trader": str(r.get("trader") or ""),
+                                "weight_used": float(r.get("weight_used") or 0.0),
+                                "contribution_pct": _fmt_pct(r.get("contribution_pct")),
+                                "symbol_count": int(r.get("symbol_count") or 0),
+                            }
+                            for r in rows
+                            if isinstance(r, dict)
+                        ]
+                    )
+
+            sh = diagnostics.get("signal_homogeneity")
+            if isinstance(sh, dict) and sh:
+                st.markdown("**同质化指标（越高越像“大家都在做同一件事”）**")
+                avg_j = sh.get("avg_pairwise_jaccard")
+                max_pair = sh.get("max_pairwise_jaccard") if isinstance(sh.get("max_pairwise_jaccard"), dict) else {}
+                cs = sh.get("consensus_count_stats") if isinstance(sh.get("consensus_count_stats"), dict) else {}
+
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    st.metric("平均重合度(Jaccard)", f"{float(avg_j):.3f}" if avg_j is not None else "未知")
+                with c2:
+                    if max_pair and max_pair.get("jaccard") is not None:
+                        st.metric("最大重合度", f"{float(max_pair.get('jaccard') or 0.0):.3f}")
+                    else:
+                        st.metric("最大重合度", "未知")
+                with c3:
+                    st.metric(
+                        "平均共识(trader数)",
+                        f"{float(cs.get('avg')):.2f}" if cs.get("avg") is not None else "未知",
+                    )
+                if max_pair and max_pair.get("a") and max_pair.get("b"):
+                    st.write(f"最大重合对：{max_pair.get('a')} vs {max_pair.get('b')}")
+
+                pairs = sh.get("pairwise_jaccard") if isinstance(sh.get("pairwise_jaccard"), list) else []
+                if pairs:
+                    st.table(
+                        [
+                            {
+                                "a": str(p.get("a") or ""),
+                                "b": str(p.get("b") or ""),
+                                "intersection": int(p.get("intersection") or 0),
+                                "union": int(p.get("union") or 0),
+                                "jaccard": f"{float(p.get('jaccard')):.3f}" if p.get("jaccard") is not None else "未知",
+                            }
+                            for p in pairs
+                            if isinstance(p, dict)
+                        ]
+                    )
+
             # --- Diagnostics highlights (facts-only)
             st.markdown("**Diagnostics 摘要（只读事实，不改变交易行为）**")
             highlights: list[tuple[str, Any]] = []
@@ -1065,6 +1176,8 @@ class TradingPlanPage(ZBasePage):
                 "candidate_pool_exclusions",
                 "missing_inputs",
                 "arbitration_weights",
+                "team_contributions",
+                "signal_homogeneity",
                 "position_sizing_preview",
                 "data_freshness",
                 "market_env",
@@ -1080,6 +1193,8 @@ class TradingPlanPage(ZBasePage):
                     "candidate_pool_exclusions": "候选池剔除（短历史等）",
                     "missing_inputs": "缺失输入",
                     "arbitration_weights": "仲裁权重（离线评估证据）",
+                    "team_contributions": "贡献占比（按今日入选标的）",
+                    "signal_homogeneity": "同质化（重合度/共识）",
                     "position_sizing_preview": "仓位/波动率证据预览",
                     "data_freshness": "本地数据新鲜度/覆盖证据",
                     "market_env": "市场环境证据",
