@@ -1022,6 +1022,9 @@ def _coerce_service_states_from_orchestration_status(all_status: object | None) 
     """Extract service_states mapping from ServiceOrchestrator.get_orchestration_status() output."""
     if not isinstance(all_status, dict) or not all_status:
         return {}
+    # If orchestrator is not running, treat service_states as not enabled (avoid misleading 1/9).
+    if "orchestrator_running" in all_status and not bool(all_status.get("orchestrator_running")):
+        return {}
     raw = all_status.get("service_states")
     if not isinstance(raw, dict) or not raw:
         return {}

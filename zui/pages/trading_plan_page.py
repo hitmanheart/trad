@@ -688,7 +688,11 @@ class TradingPlanPage(ZBasePage):
             pg = resolved.get('plan_generation') if isinstance(resolved, dict) else {}
             plan_mode = str((pg or {}).get('mode') or '').strip()
             if plan_mode == 'force_regenerate':
-                st.error('\u26a0\ufe0f \u5371\u9669\uff1a\u8be5\u8bf7\u6c42\u4e3a force_regenerate\uff0c\u4f1a\u8986\u76d6\u5df2\u5b58\u5728\u7684\u8ba1\u5212\u6587\u4ef6\uff1b\u53ef\u80fd\u6c61\u67d3 paper trading / \u79bb\u7ebf\u8bc4\u4f30\u7684\u5386\u53f2\u53ef\u6bd4\u6027\u3002')
+                msg = (
+                    "⚠️ 危险：该请求为 force_regenerate，会覆盖已存在的计划文件；"
+                    "可能污染 paper trading / 离线评估的历史可比性。"
+                )
+                st.error(msg)
             elif plan_mode:
                 st.caption('计划生成模式: ' + plan_mode)
             raw_plan = _try_read_json_dict(plan_path)
@@ -889,7 +893,12 @@ class TradingPlanPage(ZBasePage):
 
         market_env_warnings = market_env.get('warnings') if isinstance(market_env, dict) else None
         if isinstance(market_env_warnings, list) and market_env_warnings:
-            st.warning('\u26a0\ufe0f \u5e02\u573a\u73af\u5883\u8bc1\u636e\u63d0\u793a\uff1a\u5386\u53f2\u8986\u76d6\u504f\u77ed/\u4e0d\u7a33\u5b9a\uff08' + ', '.join([str(x) for x in market_env_warnings]) + '\uff09\u3002\u5efa\u8bae\u5148\u8865\u9f50\u6307\u6570\u5386\u53f2\u6570\u636e\uff0c\u518d\u636e\u6b64\u505a\u7b56\u7565\u5224\u65ad\u3002')
+            warn = (
+                "⚠️ 市场环境证据提示：历史覆盖偏短/不稳定（"
+                + ', '.join([str(x) for x in market_env_warnings])
+                + "）。建议先补齐指数历史数据，再据此做策略判断。"
+            )
+            st.warning(warn)
 
         st.markdown("---")
 
