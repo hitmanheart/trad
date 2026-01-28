@@ -51,6 +51,11 @@
   - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - `runtime_data/trading_policy_tuning_last.json`（+ history，网格扫综合评分，facts-only）
 
+- Paper（模拟盘）自动进化（paper_active SSOT）
+  - `config/system/paper_auto_evolution_config.json`（开关/闸门/阈值；git 跟踪）
+  - `runtime_data/paper_active/trading_policy_config.json`（paper-active TradingPolicy，计划生成优先使用）
+  - `runtime_data/paper_active/paper_auto_evolution_last.json`（回执 + history）
+
 - 模拟盘与账户口径
   - `runtime_data/paper_trading_last.json`（+ history，回放计划信号得到净值/持仓）
   - `runtime_data/accounting/account_snapshot_last.json`（从 paper_trading 派生，给计划生成的 account_config 使用）
@@ -81,7 +86,7 @@
       - 入口：`zservices/jobs/data_update_scheduler/scheduler_stock_selection.py`（metadata: `stock_selection_universe_exclusions`）
   - Step 4：生成交易计划并落盘：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
     - 计划生成入口：`zservices/trading/trading_plan_generation_service.py`
-    - TradingPolicy 应用：从 `config/system/trading_policy_config.json` 读取，并写入 `diagnostics.trading_policy`
+    - TradingPolicy 应用：默认读 `config/system/trading_policy_config.json`；若存在 `runtime_data/paper_active/trading_policy_config.json` 则优先 override（并在 `diagnostics.trading_policy_active_source` 标注来源）
   - Step 5：可选证据（不改变交易行为）
     - TradeGate v1 preview facts（只做“证据输出”，不做自动切换/晋升）
   - Step 6：模拟盘回放与账户快照派生（monitoring-only）
@@ -117,7 +122,7 @@
 - “离线评估”与“生成今日计划”的关系
   - 生成计划：面向“今天该怎么买/卖”，产物是当日 `trading_plan_*.json`
   - 离线评估：面向“过去一段时间这个计划/策略表现如何”，产物是 `trading_plan_offline_eval_last.json`
-  - 评估产物不会自动改交易参数；若要改变，需要把结论落到 SSOT（例如更新 `trading_policy_config.json`）
+  - 评估产物默认不改“生产参数”；paper-only 场景可由 paper_auto_evolution 在周末 scheduled 评估后自动写入 `runtime_data/paper_active/`（见第 11 节）
 
 - 默认调度（周末）
   - `trading_plan_offline_eval` cron 默认存在（见 `zservices/jobs/data_update_scheduler/defaults.py`），用于周末统一产出证据。
@@ -192,7 +197,7 @@
 - 支持点（对赚钱有直接贡献）
   - 单一主线（scheduler）+ SSOT：减少重复任务/重复落盘导致的“口径漂移”，让结果可复盘
   - TradingPolicy SSOT：把换手率/现金比例/止盈分批等风险控制从“代码散落”统一成可调参数
-  - evidence lane：离线评估/调参不自动改交易行为，避免“自动调参→自动亏钱”的失控风险
+  - evidence lane：离线评估/调参默认不自动改“生产交易行为”；paper-only 可自动落地到 `runtime_data/paper_active/`（有闸门+可回滚）
 
 - 主要风险（按严重度，越靠前越优先治理）
   - 风险 1：事实被重写导致回放污染
@@ -203,7 +208,7 @@
     - 影响：市场环境/选股评分可能被噪声影响，进而影响权重/计划
     - 已有缓解：上一交易日补拉 + 两日不完整应急回填；停牌/不可交易上移剔除
   - 风险 3：过拟合（调参把历史“拟合到极致”，未来失效）
-    - 已有缓解：调参只出报告不自动落地；需要人工把结论写回 SSOT 并持续观察
+    - 已有缓解：生产链路调参只出报告不自动落地；paper-only 自动落地也有闸门阈值与可回滚开关
 
 - 高价值优化项（优先做“高收益/低风险/低复杂度”）
   - 优化 1：把“历史事实重写”显式化
@@ -258,39 +263,25 @@
 
 ## 11) 自进化：可以更自动，但要“隔离+有闸门+可回滚”（以模拟盘为验证场）
 
-- 你的建议方向（我支持）：既然是“真实数据的模拟盘”，可以把部分“人工确认”改成自动进化，提高自动化能力
+- 目标（与你的偏好一致）
+  - 在“真实数据的模拟盘”上，让部分参数/权重自动进化；生产链路保持稳健与可解释（赚钱优先）。
 
-- 关键风险（必须先讲清楚，不然会把系统做成“自动亏钱机”）
-  - 风险 1：过拟合
-    - 现象：在历史/短窗口上调到极致，未来市场一变立刻失效
-    - 业务影响：模拟盘净值曲线看似提升但不可复现，迁移到真实盘容易大亏
-  - 风险 2：频繁抖动（thrash）
-    - 现象：每周/每天都切换权重/参数，导致无法归因“为什么赚钱/为什么亏钱”
-    - 业务影响：策略看起来“很聪明”，但长期表现不可控
-  - 风险 3：事实污染
-    - 现象：重写历史计划/回放输入，导致评估与模拟盘回放不可比
-    - 业务影响：你看到的结果不可信，无法做长期优化
+- 关键风险（必须显式控制）
+  - 过拟合：短窗口调到极致 → 未来失效，迁移真实盘易大亏
+  - 抖动（thrash）：频繁改参数 → 无法归因，收益不稳定
+  - 事实污染：重写历史计划/输入 → 评估与回放不可比，证据链失真
 
-- 推荐落地方式（长期最优，但不复杂）
-  - 双层开关：
-    - production：保持“证据产出→人工落地”的稳健路径（赚钱优先）
-    - paper（模拟盘）：允许“自动落地”，但必须在隔离的 SSOT 上生效（不动生产 SSOT）
-  - 三段式流水线（所有步骤落盘可审计）
-    - 1) 评估（facts-only）：生成离线评估/晋升证据/调参报告
-    - 2) 提案（proposal）：把“建议的权重/参数”写成 proposal SSOT（带证据与理由）
-    - 3) 生效（apply，仅 paper）：只有当 proposal 通过闸门，才更新 paper-active SSOT
-  - 闸门建议（避免过度开发，先用少量硬规则）
-    - 最小样本：窗口至少 N 个交易日（例如 >= 40）
-    - 回撤上限：drawdown 不得恶化超过阈值
-    - 换手约束：turnover 不得显著上升（避免“赚一点点但成本把利润吃光”）
-    - 冷却期：每次生效后至少冻结 K 天不再改（便于归因）
-  - 回滚策略（必须简单）
-    - 任一闸门触发/异常：自动回滚到上一版 paper-active SSOT（并写回执/原因）
+- 当前已落地实现（长期最优但保持简单）
+  - 静态配置（git 跟踪，开关/阈值/闸门）：`config/system/paper_auto_evolution_config.json`
+  - 输入（facts-only 调参证据）：`runtime_data/trading_policy_tuning_last.json`（+ history）
+  - 输出（paper-active SSOT，仅影响 paper，不动生产）：`runtime_data/paper_active/trading_policy_config.json`
+  - 回执（可审计 + 可回滚索引）：`runtime_data/paper_active/paper_auto_evolution_last.json`（+ history）
+  - 闸门摘要：min_portfolio_days>=20；early(<60) 更严格；要求综合评分相对提升、换手率不显著上升、最大回撤不显著恶化（见配置文件字段）
 
-- 结论（对赚钱目标）
-  - 模拟盘可以更自动化，但“自动化 ≠ 无闸门”；最优路径是：先让 paper 自动进化跑出稳定收益曲线，再把“迁移到真实盘”的动作保留人工确认。
+- 触发时机与隔离策略（防误触）
+  - 仅对 scheduler 的“周末 scheduled trading_plan_offline_eval”自动 apply（写入 paper_active）
+  - UI/CLI 手工补跑 offline_eval 默认不 apply（避免你点按钮就改了 active policy）
 
-- 已决策（当前项目）
-  - 频率：每周一次（随 `trading_plan_offline_eval` 周末证据任务之后）自动落地到 paper_active
-  - 最小样本：>=20 个交易日即可启动；<60 视为 early 阶段、提升阈值更严格
-  - 落地范围：仲裁权重沿用既有 weights_last SSOT 自动演进；TradingPolicy 由 paper_auto_evolution 自动写入 `runtime_data/paper_active/trading_policy_config.json`
+- 回滚方式（保持简单）
+  - 最快：把 `config/system/paper_auto_evolution_config.json` 里 `enabled=false`
+  - 立即回到生产口径：删除 `runtime_data/paper_active/trading_policy_config.json`（计划生成会回落到 `config/system/trading_policy_config.json`）
