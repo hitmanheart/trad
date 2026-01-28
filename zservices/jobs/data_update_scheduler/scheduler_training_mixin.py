@@ -861,6 +861,40 @@ class DataUpdateSchedulerTrainingMixin:
                     "error": str(exc),
                 }
 
+            # Paper 自动进化（周频，scheduled-only）：基于 tuning 证据自动落地到 runtime_data/paper_active/。
+            # 注意：UI/CLI 触发的补跑不应自动 apply（避免误操作导致频繁抖动/不可归因）。
+            try:
+                from zservices.trading.paper_auto_evolution_service import (
+                    ACTIVE_POLICY_PATH,
+                    STATE_LAST_PATH,
+                    maybe_apply_paper_auto_evolution,
+                )
+
+                if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_offline_eval":
+                    ae = maybe_apply_paper_auto_evolution(write=True)
+                    task.metadata["paper_auto_evolution"] = {
+                        "ran": True,
+                        "status": str(ae.get("status") or ""),
+                        "window_end": ae.get("window_end"),
+                        "active_policy_path": str(ACTIVE_POLICY_PATH).replace("\\", "/"),
+                        "state_last_path": str(STATE_LAST_PATH).replace("\\", "/"),
+                        "decision": ae.get("decision") if isinstance(ae.get("decision"), dict) else None,
+                        "gates_ok": bool((ae.get("gates") or {}).get("ok"))
+                        if isinstance(ae.get("gates"), dict)
+                        else None,
+                    }
+                else:
+                    task.metadata["paper_auto_evolution"] = {
+                        "ran": False,
+                        "skipped": True,
+                        "reason": "not_scheduled_job",
+                    }
+            except Exception as exc:  # pragma: no cover
+                task.metadata["paper_auto_evolution"] = {
+                    "ran": False,
+                    "error": str(exc),
+                }
+
             # 晋升/切换证据（facts-only）：从离线评估 SSOT 派生 promotion_evidence_last.json
             try:
                 from zservices.trading.promotion_evidence_service import (

@@ -381,6 +381,14 @@ class DataUpdateSchedulerCoreMixin:
                     },
                     **params,
                 )
+            elif job_id == "trading_plan_offline_eval":
+                # Tag scheduled tasks so downstream handlers can enforce "weekly-only auto apply"
+                # without affecting UI/CLI-triggered reruns.
+                self.create_task(
+                    task_type,
+                    metadata={"schedule_job_id": str(job_id)},
+                    **params,
+                )
             else:
                 self.create_task(task_type, **params)
         else:

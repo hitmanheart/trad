@@ -361,6 +361,23 @@ def _to_jsonable(obj: Any) -> Any:
     return str(obj)
 
 
+def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
+    """Best-effort: load paper-active TradingPolicy override (runtime-only SSOT).
+
+    This enables weekly auto-evolution for paper trading without touching git-tracked configs.
+    """
+    try:
+        p = Path("runtime_data") / "paper_active" / "trading_policy_config.json"
+        if not p.exists():
+            return None, None
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or not raw:
+            return None, None
+        return dict(raw), str(p).replace("\\", "/")
+    except Exception:
+        return None, None
+
+
 def _attach_contract_validation(plan: dict[str, Any]) -> None:
     """Attach minimal contract validation issues into plan.diagnostics (facts-only).
 
@@ -3231,7 +3248,6 @@ def generate_trading_plan_for_date(
     for tr_type in targets:
         payload: dict[str, Any] = {}
         symbols_for_orders: list[str] = []
-        scores_by_symbol: dict[str, float] = {}
         team_signals: dict[str, dict[str, Any]] = {}
         team_diagnostics: dict[str, Any] | None = None
         governance: dict[str, Any] | None = None
@@ -3318,10 +3334,6 @@ def generate_trading_plan_for_date(
                             snapshot,
                             trader_type=str(tr_type),
                         )
-                        scores_by_symbol = _extract_scores_from_stock_selection_snapshot(
-                            snapshot,
-                            trader_type=str(tr_type),
-                        )
             gov = payload.get("governance")
             if isinstance(gov, dict) and gov:
                 governance = dict(gov)
@@ -3367,6 +3379,10 @@ def generate_trading_plan_for_date(
                     try:
                         from zservices.trading.trading_policy_service import apply_trading_policy
 
+                        policy_override, policy_override_source = (
+                            _try_load_paper_active_trading_policy_override()
+                        )
+
                         cost_price_by_symbol: dict[str, float] = {}
                         if isinstance(account_config, dict):
                             pos = account_config.get("positions")
@@ -3387,7 +3403,9 @@ def generate_trading_plan_for_date(
                             risk_hard_limits.get("status") or ""
                         ).lower() == "ok":
                             try:
-                                per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
+                                per_name_cap = float(
+                                    risk_hard_limits.get("effective_position_limit")
+                                )
                             except Exception:
                                 per_name_cap = None
                             if per_name_cap is not None and per_name_cap < 0.0:
@@ -3402,11 +3420,17 @@ def generate_trading_plan_for_date(
                             shares_by_symbol=dict(shares_by_symbol),
                             cost_price_by_symbol=dict(cost_price_by_symbol),
                             per_name_cap=per_name_cap,
+                            policy_config_override=policy_override,
                         )
                         if plan_diagnostics is None:
                             plan_diagnostics = {}
                         if isinstance(plan_diagnostics, dict):
                             plan_diagnostics["trading_policy"] = dict(policy_diag)
+                            if policy_override_source:
+                                plan_diagnostics["trading_policy_active_source"] = {
+                                    "status": "success",
+                                    "path": str(policy_override_source),
+                                }
                     except Exception as exc:
                         if plan_diagnostics is None:
                             plan_diagnostics = {}
@@ -3520,6 +3544,76 @@ def generate_trading_plan_for_date(
                     }
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
+                    # TradingPolicy apply for the canonical default plan even when we are in the
+                    # per-trader snapshot branch (e.g., default derived from snapshot paths).
+                    # This ensures paper auto-evolution (runtime_data/paper_active) has an effect.
+                    if str(tr_type) == "default":
+                        try:
+                            from zservices.trading.trading_policy_service import (
+                                apply_trading_policy,
+                            )
+
+                            policy_override, policy_override_source = (
+                                _try_load_paper_active_trading_policy_override()
+                            )
+
+                            cost_price_by_symbol: dict[str, float] = {}
+                            if isinstance(account_config, dict):
+                                pos = account_config.get("positions")
+                                if isinstance(pos, dict):
+                                    for _sym, row in pos.items():
+                                        if not _sym or not isinstance(row, dict):
+                                            continue
+                                        if "cost_price" in row:
+                                            try:
+                                                cp = float(row.get("cost_price") or 0.0)
+                                            except Exception:
+                                                cp = 0.0
+                                            if cp > 0.0:
+                                                cost_price_by_symbol[str(_sym)] = float(cp)
+
+                            per_name_cap: float | None = None
+                            if isinstance(risk_hard_limits, dict) and str(
+                                risk_hard_limits.get("status") or ""
+                            ).lower() == "ok":
+                                try:
+                                    per_name_cap = float(
+                                        risk_hard_limits.get("effective_position_limit")
+                                    )
+                                except Exception:
+                                    per_name_cap = None
+                                if per_name_cap is not None and per_name_cap < 0.0:
+                                    per_name_cap = None
+
+                            signals, policy_diag = apply_trading_policy(
+                                as_of_date=str(as_of_date),
+                                cfg=cfg,
+                                signals=dict(signals or {}),
+                                market_env_evidence=dict(market_env_evidence or {}),
+                                portfolio=dict(portfolio),
+                                shares_by_symbol=dict(shares_by_symbol),
+                                cost_price_by_symbol=dict(cost_price_by_symbol),
+                                per_name_cap=per_name_cap,
+                                policy_config_override=policy_override,
+                            )
+                            if plan_diagnostics is None:
+                                plan_diagnostics = {}
+                            if isinstance(plan_diagnostics, dict):
+                                plan_diagnostics["trading_policy"] = dict(policy_diag)
+                                if policy_override_source:
+                                    plan_diagnostics["trading_policy_active_source"] = {
+                                        "status": "success",
+                                        "path": str(policy_override_source),
+                                    }
+                        except Exception as exc:
+                            if plan_diagnostics is None:
+                                plan_diagnostics = {}
+                            if isinstance(plan_diagnostics, dict):
+                                plan_diagnostics["trading_policy"] = {
+                                    "status": "error",
+                                    "reason": f"policy_error:{exc}",
+                                }
+
                     orders, exec_diag = _build_executable_orders_from_signals(
                         as_of_date=str(as_of_date),
                         cfg=cfg,

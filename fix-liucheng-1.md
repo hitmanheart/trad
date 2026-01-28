@@ -289,3 +289,8 @@
 
 - 结论（对赚钱目标）
   - 模拟盘可以更自动化，但“自动化 ≠ 无闸门”；最优路径是：先让 paper 自动进化跑出稳定收益曲线，再把“迁移到真实盘”的动作保留人工确认。
+
+- 已决策（当前项目）
+  - 频率：每周一次（随 `trading_plan_offline_eval` 周末证据任务之后）自动落地到 paper_active
+  - 最小样本：>=20 个交易日即可启动；<60 视为 early 阶段、提升阈值更严格
+  - 落地范围：仲裁权重沿用既有 weights_last SSOT 自动演进；TradingPolicy 由 paper_auto_evolution 自动写入 `runtime_data/paper_active/trading_policy_config.json`

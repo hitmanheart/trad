@@ -1,0 +1,406 @@
+"""
+文件路径：zservices/trading/paper_auto_evolution_service.py
+文件名：paper_auto_evolution_service.py
+主要功能/职责：paper lane 自动进化（周频）——基于离线评估/调参证据，自动把“更优候选”落地到 paper_active SSOT。
+
+设计原则：
+- 只影响 paper（通过 runtime_data/paper_active/ 生效），不改写 git 跟踪的生产配置；
+- 必须有闸门（最小样本/提升幅度/回撤不恶化/换手不爆炸）；
+- 必须可回滚/可审计：输出 last + history。
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+RUNTIME_DIR = Path("runtime_data")
+ACTIVE_DIR = RUNTIME_DIR / "paper_active"
+HIST_DIR = ACTIVE_DIR / "paper_auto_evolution_history"
+
+TUNING_LAST_PATH = RUNTIME_DIR / "trading_policy_tuning_last.json"
+ACTIVE_POLICY_PATH = ACTIVE_DIR / "trading_policy_config.json"
+STATE_LAST_PATH = ACTIVE_DIR / "paper_auto_evolution_last.json"
+
+CONFIG_PATH = Path("config/system/paper_auto_evolution_config.json")
+
+
+def _now_utc_iso() -> str:
+    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
+def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    try:
+        from zinfra.utils.atomic_file_writer import AtomicFileWriter
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        AtomicFileWriter.write_text(
+            path,
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            backup=False,
+        )
+    except Exception:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _load_config() -> dict[str, Any]:
+    """Load static config (git-tracked). Missing file is allowed (fallback defaults)."""
+    default: dict[str, Any] = {
+        "schema_version": 1,
+        "enabled": False,
+        "scope": "paper_only",
+        "schedule": "weekly_after_trading_plan_offline_eval",
+        "min_portfolio_days": 20,
+        "early_days_threshold": 60,
+        "min_rel_improve": 0.05,
+        "min_rel_improve_early": 0.10,
+        "max_turnover_ratio_rel": 1.15,
+        "max_drawdown_worsen_abs": 0.002,
+        "apply_trading_policy": True,
+    }
+
+    raw = _safe_read_json_dict(CONFIG_PATH)
+    if isinstance(raw, dict) and raw:
+        out = dict(default)
+        out.update(dict(raw))
+        return out
+    return dict(default)
+
+
+@dataclass(frozen=True)
+class _GateInputs:
+    portfolio_days: int
+    best_score: float
+    baseline_score: float
+    best_turnover_ratio: float
+    baseline_turnover_ratio: float
+    best_max_drawdown: float
+    baseline_max_drawdown: float
+
+
+def _find_baseline_row(results: list[dict[str, Any]]) -> dict[str, Any] | None:
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        c = r.get("candidate") if isinstance(r.get("candidate"), dict) else {}
+        try:
+            cash_shift = float(c.get("cash_shift") or 0.0)
+            turnover_scale = float(c.get("turnover_scale") or 0.0)
+            entry_delta_shift = float(c.get("entry_delta_shift") or 0.0)
+        except Exception:
+            continue
+        if cash_shift == 0.0 and turnover_scale == 1.0 and entry_delta_shift == 0.0:
+            return r
+    return None
+
+
+def _extract_gate_inputs(*, best: dict[str, Any], baseline: dict[str, Any]) -> _GateInputs | None:
+    try:
+        best_score = float(best.get("score") or 0.0)
+        base_score = float(baseline.get("score") or 0.0)
+    except Exception:
+        return None
+
+    best_exec = best.get("execution_diagnostics") if isinstance(best.get("execution_diagnostics"), dict) else {}
+    try:
+        portfolio_days = int(best_exec.get("portfolio_days") or 0)
+    except Exception:
+        portfolio_days = 0
+
+    def _md(row: dict[str, Any]) -> float:
+        mb = row.get("metrics_basic") if isinstance(row.get("metrics_basic"), dict) else {}
+        try:
+            return float(mb.get("max_drawdown") or 0.0)
+        except Exception:
+            return 0.0
+
+    def _to(row: dict[str, Any]) -> float:
+        try:
+            return float(row.get("turnover_ratio") or 0.0)
+        except Exception:
+            return 0.0
+
+    return _GateInputs(
+        portfolio_days=int(portfolio_days),
+        best_score=float(best_score),
+        baseline_score=float(base_score),
+        best_turnover_ratio=float(_to(best)),
+        baseline_turnover_ratio=float(_to(baseline)),
+        best_max_drawdown=float(_md(best)),
+        baseline_max_drawdown=float(_md(baseline)),
+    )
+
+
+def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[str, Any]]:
+    reasons: list[str] = []
+
+    min_days = int(cfg.get("min_portfolio_days", 20) or 20)
+    early_days = int(cfg.get("early_days_threshold", 60) or 60)
+    if int(g.portfolio_days) < int(min_days):
+        reasons.append(f"insufficient_portfolio_days:{g.portfolio_days}<{min_days}")
+
+    base = float(g.baseline_score)
+    best = float(g.best_score)
+    rel_improve = 0.0
+    if abs(base) > 1e-12:
+        rel_improve = float((best - base) / abs(base))
+    else:
+        rel_improve = 1.0 if best > 0.0 else 0.0
+
+    if int(g.portfolio_days) < int(early_days):
+        min_rel = float(cfg.get("min_rel_improve_early", 0.10) or 0.10)
+        tier = "early"
+    else:
+        min_rel = float(cfg.get("min_rel_improve", 0.05) or 0.05)
+        tier = "normal"
+
+    if rel_improve < float(min_rel):
+        reasons.append(f"insufficient_rel_improve:{rel_improve:.6f}<{min_rel} (tier={tier})")
+
+    # Drawdown: values are typically negative. Worsen means abs(dd) grows.
+    dd_best = float(g.best_max_drawdown)
+    dd_base = float(g.baseline_max_drawdown)
+    dd_worsen = float(abs(dd_best) - abs(dd_base))
+    max_dd_worsen = float(cfg.get("max_drawdown_worsen_abs", 0.002) or 0.002)
+    if dd_worsen > float(max_dd_worsen):
+        reasons.append(f"drawdown_worsened:{dd_worsen:.6f}>{max_dd_worsen}")
+
+    # Turnover ratio: must not explode vs baseline.
+    to_best = float(g.best_turnover_ratio)
+    to_base = float(g.baseline_turnover_ratio)
+    to_rel = float(to_best / to_base) if to_base > 1e-12 else (1.0 if to_best <= 0.0 else 999.0)
+    max_to_rel = float(cfg.get("max_turnover_ratio_rel", 1.15) or 1.15)
+    if to_rel > float(max_to_rel):
+        reasons.append(f"turnover_exploded:{to_rel:.6f}>{max_to_rel}")
+
+    ok = not reasons
+    diag = {
+        "ok": bool(ok),
+        "reasons": list(reasons),
+        "metrics": {
+            "portfolio_days": int(g.portfolio_days),
+            "baseline_score": float(base),
+            "best_score": float(best),
+            "rel_improve": float(rel_improve),
+            "baseline_max_drawdown": float(dd_base),
+            "best_max_drawdown": float(dd_best),
+            "drawdown_worsen_abs": float(dd_worsen),
+            "baseline_turnover_ratio": float(to_base),
+            "best_turnover_ratio": float(to_best),
+            "turnover_ratio_rel": float(to_rel),
+            "tier": str(tier),
+        },
+        "thresholds": {
+            "min_portfolio_days": int(min_days),
+            "early_days_threshold": int(early_days),
+            "min_rel_improve": float(cfg.get("min_rel_improve", 0.05) or 0.05),
+            "min_rel_improve_early": float(cfg.get("min_rel_improve_early", 0.10) or 0.10),
+            "max_drawdown_worsen_abs": float(max_dd_worsen),
+            "max_turnover_ratio_rel": float(max_to_rel),
+        },
+    }
+    return bool(ok), diag
+
+
+def maybe_apply_paper_auto_evolution(
+    *,
+    tuning_path: str | None = None,
+    active_policy_path: str | None = None,
+    state_last_path: str | None = None,
+    write: bool = True,
+) -> dict[str, Any]:
+    """Weekly paper auto-evolution entry.
+
+    Returns a summary dict suitable for scheduler task metadata (auditable, not huge).
+    """
+
+    cfg = _load_config()
+    enabled = bool(cfg.get("enabled"))
+
+    tuning_p = Path(tuning_path) if tuning_path else TUNING_LAST_PATH
+    active_p = Path(active_policy_path) if active_policy_path else ACTIVE_POLICY_PATH
+    state_p = Path(state_last_path) if state_last_path else STATE_LAST_PATH
+
+    out: dict[str, Any] = {
+        "run_id": uuid.uuid4().hex[:12],
+        "generated_at": _now_utc_iso(),
+        "status": "skipped",
+        "inputs": {
+            "config_path": str(CONFIG_PATH).replace("\\", "/"),
+            "tuning_path": str(tuning_p).replace("\\", "/"),
+            "active_policy_path": str(active_p).replace("\\", "/"),
+            "state_last_path": str(state_p).replace("\\", "/"),
+        },
+        "decision": {},
+        "artifacts": {},
+    }
+
+    if not enabled:
+        out["decision"] = {"apply": False, "reason": "disabled"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    report = _safe_read_json_dict(tuning_p)
+    if not isinstance(report, dict):
+        out["status"] = "error"
+        out["decision"] = {"apply": False, "reason": "tuning_report_missing_or_invalid"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    window_end = str(report.get("window_end") or "").strip()
+    out["window_end"] = window_end
+
+    if str(report.get("status") or "").strip().lower() != "ok":
+        out["status"] = "skipped"
+        out["decision"] = {"apply": False, "reason": f"tuning_status_not_ok:{report.get('status')}"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    # Idempotency: do not apply twice for the same window_end.
+    last_state = _safe_read_json_dict(state_p)
+    if isinstance(last_state, dict) and str(last_state.get("window_end") or "").strip() == window_end:
+        last_dec = last_state.get("decision") if isinstance(last_state.get("decision"), dict) else {}
+        if bool(last_dec.get("apply")):
+            out["status"] = "skipped"
+            out["decision"] = {"apply": False, "reason": "already_applied_for_window_end"}
+            if write:
+                _atomic_write_json(state_p, out)
+            return out
+
+    best = report.get("best") if isinstance(report.get("best"), dict) else {}
+    results = report.get("results") if isinstance(report.get("results"), list) else []
+    results = [r for r in results if isinstance(r, dict)]
+    baseline = _find_baseline_row(results)
+
+    if not best or not baseline:
+        out["status"] = "error"
+        out["decision"] = {"apply": False, "reason": "missing_best_or_baseline"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    g = _extract_gate_inputs(best=best, baseline=baseline)
+    if g is None:
+        out["status"] = "error"
+        out["decision"] = {"apply": False, "reason": "gate_input_parse_error"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    ok, gates = _passes_gates(cfg=cfg, g=g)
+    out["gates"] = dict(gates)
+
+    if not ok:
+        out["status"] = "skipped"
+        out["decision"] = {"apply": False, "reason": "gates_failed"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    # Build policy override from the best candidate.
+    cand = best.get("candidate") if isinstance(best.get("candidate"), dict) else {}
+    try:
+        cash_shift = float(cand.get("cash_shift") or 0.0)
+        turnover_scale = float(cand.get("turnover_scale") or 1.0)
+        entry_delta_shift = float(cand.get("entry_delta_shift") or 0.0)
+    except Exception:
+        out["status"] = "error"
+        out["decision"] = {"apply": False, "reason": "candidate_parse_error"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    if not bool(cfg.get("apply_trading_policy", True)):
+        out["status"] = "skipped"
+        out["decision"] = {"apply": False, "reason": "apply_trading_policy_disabled"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    try:
+        from zservices.trading.trading_plan_offline_evaluation_service import (
+            _build_policy_override_from_base,
+            _try_load_trading_policy_config_ssot,
+        )
+
+        base_cfg = _try_load_trading_policy_config_ssot()
+        override_cfg = _build_policy_override_from_base(
+            base_cfg=base_cfg,
+            cash_shift=float(cash_shift),
+            turnover_scale=float(turnover_scale),
+            entry_delta_shift=float(entry_delta_shift),
+        )
+
+        # Make paper-active version readable and stable.
+        pv = str(override_cfg.get("policy_version") or "tp_policy_v1")
+        override_cfg["policy_version"] = f"{pv}_paper_auto_{window_end or 'unknown'}"
+
+    except Exception as exc:
+        out["status"] = "error"
+        out["decision"] = {"apply": False, "reason": f"build_override_error:{exc}"}
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
+
+    out["status"] = "applied"
+    out["decision"] = {
+        "apply": True,
+        "policy": {
+            "cash_shift": float(cash_shift),
+            "turnover_scale": float(turnover_scale),
+            "entry_delta_shift": float(entry_delta_shift),
+        },
+    }
+    out["baseline"] = {
+        "score": float(g.baseline_score),
+        "max_drawdown": float(g.baseline_max_drawdown),
+        "turnover_ratio": float(g.baseline_turnover_ratio),
+    }
+    out["best"] = {
+        "score": float(g.best_score),
+        "max_drawdown": float(g.best_max_drawdown),
+        "turnover_ratio": float(g.best_turnover_ratio),
+    }
+
+    if write:
+        _atomic_write_json(active_p, dict(override_cfg))
+        _atomic_write_json(state_p, out)
+        try:
+            HIST_DIR.mkdir(parents=True, exist_ok=True)
+            hist = HIST_DIR / f"{window_end or 'unknown'}_{out['run_id']}_paper_auto_evolution.json"
+            _atomic_write_json(hist, out)
+            out["artifacts"] = {
+                "active_policy": str(active_p).replace("\\", "/"),
+                "history": str(hist).replace("\\", "/"),
+            }
+        except Exception:
+            out["artifacts"] = {"active_policy": str(active_p).replace("\\", "/")}
+
+    return out
+
+
+__all__ = [
+    "maybe_apply_paper_auto_evolution",
+    "ACTIVE_POLICY_PATH",
+    "STATE_LAST_PATH",
+    "TUNING_LAST_PATH",
+]

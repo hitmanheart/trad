@@ -3,6 +3,7 @@
 - 结论小结
   - 本仓库的目标不是“预测”，而是把“能否交易/为何交易/证据是什么”固化为可回放事实（SSOT），并通过离线对照/回测驱动可验证的迭代。
   - 当前生产语义：只生成次日交易计划（落盘为 SSOT），不自动下单；任何会改变交易行为的升级必须走发布级（代码+git），禁止 UI/运行时开关自动 enforce。
+    - 例外（paper lane）：允许在周末证据任务后自动落地到 `runtime_data/paper_active/`（可审计/可回滚，不改写 git 跟踪配置）。
   - 文档口径（按用途分层）：
     - 工作规范（跨项目通用）：`DESIGN.md`
     - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
@@ -51,7 +52,9 @@
   - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
   - `runtime_data/promotion_evidence_last.json`（+ history）
-  - runtime_data/trading_policy_tuning_last.json（+ history，facts-only：综合评分网格调参报告；不自动修改生产参数）
+  - `runtime_data/trading_policy_tuning_last.json`（+ history，facts-only：综合评分网格调参报告；不自动修改生产参数；paper 可基于该证据自动落地）
+  - `runtime_data/paper_active/trading_policy_config.json`（paper-active：由自动进化/人工确认写入；计划生成会优先读取）
+  - `runtime_data/paper_active/paper_auto_evolution_last.json`（paper 自动进化回执：apply/skip/原因/闸门）
   - `runtime_data/market_env_trader_weight_policy_last.json`（+ history，monitoring-only：MarketEnv→Trader 权重影响校准策略 SSOT）
   - `runtime_data/manual_review_ack.json`（KV 快照）
   - `runtime_data/promotion_ack_history.jsonl`（append-only）

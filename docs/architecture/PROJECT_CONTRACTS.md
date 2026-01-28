@@ -375,6 +375,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - 训练/优化/回测是“证据链路 + 产物链路”，默认不直接影响生产交易行为。
   - 任何会影响生产交易行为的变更，只允许通过 `preview -> governed_artifacts -> enforce`
     三阶段推进，并要求离线对照证据充分 + 人工 ack；禁止 UI/运行时开关自动晋升/回滚。
+    - 例外（paper lane）：允许基于周末证据任务自动落地到 `runtime_data/paper_active/`（可审计/可回滚，且不改写 git 跟踪配置）。
 
 - 数据真实性与随机性政策（强约束）
   - 禁止：在训练/评估/回测中生成“合成行情/合成基本面/随机收益率”作为事实输入（`tests/` 里的合成
@@ -388,6 +389,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - 训练 run 产物目录：`runtime_data/training_runs/<run_id>/`（manifest/metrics/artifacts 指针）。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
   - TradingPolicy 调参报告：runtime_data/trading_policy_tuning_last.json（+ history，facts-only：综合评分网格扫描；不自动修改生产参数）。
+  - paper 自动进化（周频，paper-only）
+    - paper-active TradingPolicy：`runtime_data/paper_active/trading_policy_config.json`
+    - 回执/闸门/原因：`runtime_data/paper_active/paper_auto_evolution_last.json`（+ history）
   - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
   - 约束：任何 governed/enforce 的启用，必须能指向上述 SSOT 并可回放验证。
 
