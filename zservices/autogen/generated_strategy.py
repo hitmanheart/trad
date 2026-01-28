@@ -2,6 +2,8 @@ import importlib
 from dataclasses import dataclass, field
 from typing import Any
 
+import pandas as pd
+
 from strategies.base_trader import BaseTrader
 
 
@@ -70,6 +72,7 @@ class GeneratedStrategy(BaseTrader):
         self.config = config
         # 初始化indicators容器
         self.indicators = {}
+        self._indicator_output_columns: dict[str, str] = {}
         self.buy_logic = self.parameters.get("buy_logic", {})
         self.sell_logic = self.parameters.get("sell_logic", {})
 
@@ -79,6 +82,10 @@ class GeneratedStrategy(BaseTrader):
         # 构建并初始化在策略中定义的指标实例
         for indicator_config in self.parameters.get("indicators", []):
             indicator_id = indicator_config.get("id")
+            if indicator_id:
+                out_col = indicator_config.get("output_column")
+                if isinstance(out_col, str) and out_col.strip():
+                    self._indicator_output_columns[str(indicator_id)] = out_col.strip()
             self.indicators[indicator_id] = self._create_indicator(indicator_config)
 
     def _create_indicator(self, config: dict):
@@ -107,30 +114,74 @@ class GeneratedStrategy(BaseTrader):
             self.logger.error(f"创建指标 '{indicator_name}' ({class_path}) 实例失败: {e}")
             return None
 
-    def _core_decision_logic(self, data, market_data=None, portfolio=None):
-        """每个时间切片上策略逻辑"""
-        # 如果没有指标配置,返回默认决策
+    def _core_decision_logic(self, data, market_data=None, portfolio=None, *, symbol: str | None = None):
+        """Per-slice decision logic (single-asset)."""
+        _ = (market_data, portfolio)
+
+        symbol_for_eval = str(symbol or (self.symbols[0] if self.symbols else "DEFAULT"))
+
+        # If no indicators are configured, return a deterministic neutral decision.
         if not self.indicators:
             return {
                 "action": "hold",
                 "position_size": 0.0,
                 "confidence": 0.5,
-                "symbol": self.symbols[0] if self.symbols else "DEFAULT",
+                "symbol": symbol_for_eval,
             }
-        indicator_values = {}
+
+        if not isinstance(data, pd.DataFrame) or data.empty:
+            return {
+                "action": "hold",
+                "position_size": 0.0,
+                "confidence": 0.0,
+                "symbol": symbol_for_eval,
+                "reason": "invalid_market_data",
+            }
+
+        indicator_values: dict[str, float | None] = {}
         for instance_id, indicator in self.indicators.items():
-            if indicator is not None:
+            if not instance_id or indicator is None:
+                continue
+            try:
+                base_cols = list(data.columns)
+                out = indicator.calculate(data.copy())
+                out_df = out if isinstance(out, pd.DataFrame) else None
+                if out_df is None or out_df.empty:
+                    indicator_values[str(instance_id)] = None
+                    continue
+
+                out_col = self._indicator_output_columns.get(str(instance_id))
+                if not out_col:
+                    # Best-effort inference: prefer newly added numeric columns.
+                    new_cols = [c for c in list(out_df.columns) if c not in set(base_cols)]
+                    name_hint = None
+                    try:
+                        name_hint = getattr(indicator, "__class__", None).__name__.lower()
+                    except Exception:
+                        name_hint = None
+                    candidates = new_cols or list(out_df.columns)
+                    if name_hint:
+                        pref = [c for c in candidates if str(c).lower().startswith(name_hint)]
+                        if pref:
+                            candidates = pref
+                    out_col = str(candidates[-1]) if candidates else None
+
+                if not out_col or out_col not in out_df.columns:
+                    indicator_values[str(instance_id)] = None
+                    continue
+
                 try:
-                    # 计算指标值
-                    indicator_values[instance_id] = indicator.calculate(data)
-                except Exception as e:
-                    self.logger.warning(f"指标 {instance_id} 计算失败: {e}")
-                    indicator_values[instance_id] = None
-        # 评估买入和卖出逻辑
-        symbol_for_eval = self.symbols[0] if self.symbols else "DEFAULT"
+                    v = out_df[out_col].iloc[-1]
+                    indicator_values[str(instance_id)] = float(v)
+                except Exception:
+                    indicator_values[str(instance_id)] = None
+            except Exception as e:
+                self.logger.warning(f"indicator {instance_id} calculate failed: {e}")
+                indicator_values[str(instance_id)] = None
+
         buy_signal = self._evaluate_logic(self.buy_logic, indicator_values, symbol_for_eval)
         sell_signal = self._evaluate_logic(self.sell_logic, indicator_values, symbol_for_eval)
-        # 根据信号生成决策
+
         if buy_signal:
             action = "buy"
             position_size = self.parameters.get("position_size", 0.1)
@@ -144,30 +195,51 @@ class GeneratedStrategy(BaseTrader):
             "action": action,
             "position_size": position_size,
             "confidence": 0.8 if action != "hold" else 0.5,
-            "symbol": self.symbols[0] if self.symbols else "DEFAULT",
+            "symbol": symbol_for_eval,
         }
 
     def _evaluate_logic(self, logic: dict, values: dict, symbol: str) -> bool:
-        """评估买入或卖出逻辑"""
+        """Evaluate buy/sell logic against scalar indicator values."""
         if not logic.get("conditions"):
             return False
         operator = logic.get("operator", "AND")
         results = []
         for cond in logic["conditions"]:
             instance_id, op, value = cond
-            current_value = values.get(instance_id)
-            if isinstance(current_value, dict):
-                current_value = current_value.get(symbol)
+            current_value = values.get(str(instance_id))
             if current_value is None:
                 continue
-            if op == "cross_above":
-                results.append(current_value > value)
-            elif op == "cross_below":
-                results.append(current_value < value)
-            elif op == "greater_than":
-                results.append(current_value > value)
-            elif op == "less_than":
-                results.append(current_value < value)
+
+            rhs = value
+            if isinstance(value, str) and value in values:
+                rhs = values.get(value)
+            if rhs is None:
+                continue
+
+            # Normalize operator aliases for generator compatibility.
+            if op in (">", "gt"):
+                op = "greater_than"
+            elif op in ("<", "lt"):
+                op = "less_than"
+            elif op in (">=", "gte"):
+                op = "greater_equal"
+            elif op in ("<=", "lte"):
+                op = "less_equal"
+
+            try:
+                lv = float(current_value)
+                rv = float(rhs)
+            except Exception:
+                continue
+
+            if op in {"cross_above", "greater_than"}:
+                results.append(lv > rv)
+            elif op in {"cross_below", "less_than"}:
+                results.append(lv < rv)
+            elif op == "greater_equal":
+                results.append(lv >= rv)
+            elif op == "less_equal":
+                results.append(lv <= rv)
         if not results:
             return False
         if operator == "AND":
@@ -231,21 +303,47 @@ class GeneratedStrategy(BaseTrader):
         Returns:
             dict: 交易信号字典,键为股票代码,值为持仓
         """
-        # 如果传入了多个参数,使用market_data作为主要数据
+        # Preferred: market_data
         if market_data is not None:
-            data = market_data
-        elif market_snapshot is not None:
-            data = market_snapshot
-        else:
-            # 兼容BaseTrader的单参数调用
-            data = timestamp if timestamp is not None else {}
-        # 调用核心决策逻辑
-        decision = self._core_decision_logic(data)
-        # 转换决策为信号格式
-        if decision is None:
+            # Multi-asset: dict[symbol, DataFrame]
+            if isinstance(market_data, dict):
+                out: dict[str, float] = {}
+                for sym, df in market_data.items():
+                    if not isinstance(sym, str) or not sym:
+                        continue
+                    if self.symbols and sym not in self.symbols:
+                        continue
+                    decision = self._core_decision_logic(df, symbol=sym)
+                    if not isinstance(decision, dict):
+                        continue
+                    action = str(decision.get("action") or "hold").lower()
+                    try:
+                        pos = float(decision.get("position_size") or 0.0)
+                    except Exception:
+                        pos = 0.0
+                    pos = max(0.0, min(1.0, pos))
+                    if action == "buy":
+                        out[sym] = float(pos)
+                    elif action == "sell":
+                        out[sym] = 0.0
+                return out
+
+            # Single-asset: DataFrame
+            decision = self._core_decision_logic(market_data)
+            if not isinstance(decision, dict):
+                return {}
+            return {str(decision.get("symbol") or "DEFAULT"): float(decision.get("position_size") or 0.0)}
+
+        # Backward compatibility: allow market_snapshot only
+        if market_snapshot is not None and isinstance(market_snapshot, dict):
+            # No OHLCV frame to evaluate; return empty signals.
             return {}
-        # 返回信号字典
-        return {decision["symbol"]: decision["position_size"]}
+
+        # Legacy: treat timestamp as market_data
+        decision = self._core_decision_logic(timestamp if timestamp is not None else {})
+        if not isinstance(decision, dict):
+            return {}
+        return {str(decision.get("symbol") or "DEFAULT"): float(decision.get("position_size") or 0.0)}
 
     def generate_signal(self, timestamp=None, market_snapshot=None, market_data=None, **kwargs):
         """generate_signals 的兼容别名（历史接口）。"""

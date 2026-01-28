@@ -132,7 +132,7 @@ def derive_policy_params(
     *,
     market_env_evidence: dict[str, Any] | None,
     policy_config_override: dict[str, Any] | None = None,
-) -> tuple[TradingPolicyParams, dict[str, Any]]:
+) -> tuple[TradingPolicyParams, dict[str, Any], dict[str, Any]]:
     if isinstance(policy_config_override, dict) and policy_config_override:
         cfg = dict(policy_config_override)
         cfg_diag = {"status": "success", "reason": "override"}
@@ -190,7 +190,49 @@ def derive_policy_params(
             "take_profit_ladder": list(params.take_profit_ladder),
         },
     }
-    return params, diag
+    return params, diag, cfg
+
+
+def _safe_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except Exception:
+        return int(default)
+
+
+def _compute_trend_evidence(
+    closes: list[float] | None,
+    *,
+    short_ma_days: int,
+    long_ma_days: int,
+    min_bars: int,
+) -> dict[str, Any]:
+    """Compute a simple, deterministic downtrend evidence from close series."""
+    if not closes:
+        return {"status": "missing", "reason": "no_close_series"}
+    series = [float(x) for x in closes if x is not None]
+    if len(series) < int(min_bars):
+        return {"status": "insufficient_history", "n": int(len(series)), "min_bars": int(min_bars)}
+
+    s = int(max(1, short_ma_days))
+    l = int(max(s + 1, long_ma_days))
+    if len(series) < l:
+        return {"status": "insufficient_history", "n": int(len(series)), "min_bars": int(l)}
+
+    short_ma = float(sum(series[-s:])) / float(s)
+    long_ma = float(sum(series[-l:])) / float(l)
+    first = float(series[0]) if float(series[0]) > 0.0 else None
+    last = float(series[-1])
+    slope = float((last / first) - 1.0) if first else 0.0
+    return {
+        "status": "success",
+        "short_ma_days": int(s),
+        "long_ma_days": int(l),
+        "short_ma": float(short_ma),
+        "long_ma": float(long_ma),
+        "slope": float(slope),
+        "downtrend": bool(short_ma < long_ma and slope < 0.0),
+    }
 
 
 def apply_trading_policy(
@@ -202,6 +244,8 @@ def apply_trading_policy(
     portfolio: dict[str, Any],
     shares_by_symbol: dict[str, float],
     cost_price_by_symbol: dict[str, float] | None = None,
+    closes_by_symbol: dict[str, list[float]] | None = None,
+    plan_context: str = "team",
     per_name_cap: float | None = None,
     policy_config_override: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
@@ -224,7 +268,7 @@ def apply_trading_policy(
         out_diag["reason"] = "no_signals"
         return dict(signals or {}), out_diag
 
-    params, params_diag = derive_policy_params(
+    params, params_diag, raw_cfg = derive_policy_params(
         market_env_evidence=market_env_evidence,
         policy_config_override=policy_config_override,
     )
@@ -340,6 +384,120 @@ def apply_trading_policy(
     out_diag["effects"]["take_profit_applied_symbols"] = int(tp_applied)
     out_diag["effects"]["take_profit_missing_cost_price_symbols"] = int(missing_cost)
 
+    # Stop-loss ladder (rule-based, deterministic). Stop-loss sells are treated as
+    # "forced sells" and are NOT limited by the max_daily_turnover_sell budget.
+    stop_loss_diag: dict[str, Any] = {"status": "skipped", "reason": "disabled"}
+    forced_sell_symbols: set[str] = set()
+    try:
+        sl_raw = raw_cfg.get("stop_loss_policy") if isinstance(raw_cfg, dict) else None
+        if isinstance(sl_raw, dict) and bool(sl_raw.get("enabled", False)):
+            stop_loss_diag = {
+                "status": "success",
+                "baseline_price": str(sl_raw.get("baseline_price") or "cost_price"),
+                "plan_context": str(plan_context or "team"),
+                "market_env": _safe_str((market_env_evidence or {}).get("environment"), "unknown"),
+                "applied_symbols": [],
+                "per_symbol": {},
+                "data_warnings": [],
+            }
+
+            # Parse knobs.
+            lookback_days = _safe_int(sl_raw.get("lookback_days"), 60)
+            min_bars = _safe_int(sl_raw.get("min_bars"), 20)
+            tw = sl_raw.get("trend_windows") if isinstance(sl_raw.get("trend_windows"), dict) else {}
+            short_ma_days = _safe_int(tw.get("short_ma_days"), 5)
+            long_ma_days = _safe_int(tw.get("long_ma_days"), 20)
+
+            ladders_raw = sl_raw.get("severity_ladders")
+            ladders: list[dict[str, Any]] = []
+            if isinstance(ladders_raw, list):
+                for row in ladders_raw:
+                    if not isinstance(row, dict):
+                        continue
+                    name = _safe_str(row.get("name"), "")
+                    lp = _safe_float(row.get("loss_pct"), 0.0)
+                    sf = _safe_float(row.get("sell_fraction"), 0.0)
+                    if not name or lp <= 0.0 or not (0.0 < sf <= 1.0):
+                        continue
+                    ladders.append({"name": name, "loss_pct": float(lp), "sell_fraction": float(sf)})
+            ladders.sort(key=lambda r: float(r.get("loss_pct", 0.0)))
+            if not ladders:
+                stop_loss_diag["status"] = "skipped"
+                stop_loss_diag["reason"] = "missing_ladders"
+            else:
+                env = stop_loss_diag.get("market_env") or "unknown"
+                ctx = sl_raw.get("thresholds_by_context") if isinstance(sl_raw.get("thresholds_by_context"), dict) else {}
+                ctx2 = ctx.get(str(plan_context or "team")) if isinstance(ctx, dict) else None
+                ctx2 = ctx2 if isinstance(ctx2, dict) else {}
+                env_cfg = ctx2.get(str(env)) if isinstance(ctx2.get(str(env)), dict) else None
+                if env_cfg is None:
+                    env_cfg = ctx2.get("default") if isinstance(ctx2.get("default"), dict) else {}
+                mult = _safe_float((env_cfg or {}).get("loss_pct_multiplier"), 1.0)
+                mult = float(max(0.5, min(2.0, mult)))
+
+                # Apply per holding.
+                cp_map = cost_price_by_symbol or {}
+                for sym, cur_weight in (cur_w or {}).items():
+                    price = float(price_by_symbol.get(sym, 0.0))
+                    cost = float(cp_map.get(sym, 0.0) or 0.0)
+                    if price <= 0.0 or cost <= 0.0:
+                        continue
+                    loss_pct = float((price - cost) / cost)
+                    if loss_pct >= 0.0:
+                        continue
+
+                    trend = _compute_trend_evidence(
+                        (closes_by_symbol or {}).get(sym),
+                        short_ma_days=short_ma_days,
+                        long_ma_days=long_ma_days,
+                        min_bars=min_bars,
+                    )
+                    if trend.get("status") != "success":
+                        stop_loss_diag["data_warnings"].append(f"{sym}:{trend.get('status')}")
+
+                    # Determine severity by threshold ladder (scaled by market env multiplier).
+                    severity_name = ""
+                    sell_fraction = 0.0
+                    abs_loss = float(-loss_pct)
+                    for rule in ladders:
+                        thr = float(rule.get("loss_pct", 0.0)) * float(mult)
+                        if abs_loss >= thr:
+                            severity_name = _safe_str(rule.get("name"), "")
+                            sell_fraction = float(rule.get("sell_fraction", 0.0))
+
+                    if not severity_name or sell_fraction <= 0.0:
+                        continue
+
+                    # Require downtrend evidence for stronger reductions; otherwise cap to mild.
+                    if severity_name in {"medium", "severe"} and not bool(trend.get("downtrend", False)):
+                        # Find mild ladder sell_fraction (fallback to 1/3).
+                        severity_name = "mild"
+                        sell_fraction = 1.0 / 3.0
+                        for rule in ladders:
+                            if _safe_str(rule.get("name"), "") == "mild":
+                                sell_fraction = float(rule.get("sell_fraction", sell_fraction))
+                                break
+
+                    desired_target = float(desired.get(sym, cur_weight))
+                    reduced_max = float(cur_weight) * float(max(0.0, 1.0 - float(sell_fraction)))
+                    if reduced_max < desired_target - 1e-12:
+                        desired[sym] = float(max(0.0, reduced_max))
+                        forced_sell_symbols.add(str(sym))
+
+                    stop_loss_diag["applied_symbols"].append(str(sym))
+                    stop_loss_diag["per_symbol"][str(sym)] = {
+                        "loss_pct": float(loss_pct),
+                        "severity": str(severity_name),
+                        "sell_fraction": float(sell_fraction),
+                        "threshold_multiplier": float(mult),
+                        "trend_evidence": dict(trend),
+                        "lookback_days": int(lookback_days),
+                    }
+    except Exception as exc:
+        stop_loss_diag = {"status": "error", "reason": f"stop_loss_error:{exc}"}
+
+    out_diag["stop_loss"] = dict(stop_loss_diag)
+
     # Exposure budget derived from target cash ratio.
     cfg_target_exposure = _safe_float(getattr(cfg, "target_gross_exposure", 1.0), 1.0)
     target_exposure = float(min(cfg_target_exposure, max(0.0, 1.0 - float(params.target_cash_ratio))))
@@ -369,6 +527,7 @@ def apply_trading_policy(
     deltas: dict[str, float] = {}
     buy_turn = 0.0
     sell_turn = 0.0
+    forced_sell_turn = 0.0
     for sym in sorted(union):
         d = float(desired.get(sym, 0.0)) - float(cur_w.get(sym, 0.0))
         deltas[sym] = float(d)
@@ -376,11 +535,16 @@ def apply_trading_policy(
             buy_turn += d
         elif d < 0.0:
             sell_turn += -d
+            if sym in forced_sell_symbols:
+                forced_sell_turn += -d
 
     max_buy = float(params.max_daily_turnover_buy)
     max_sell = float(params.max_daily_turnover_sell)
     scale_buy = float(min(1.0, max_buy / buy_turn)) if buy_turn > 1e-12 else 1.0
-    scale_sell = float(min(1.0, max_sell / sell_turn)) if sell_turn > 1e-12 else 1.0
+    regular_sell_turn = float(max(0.0, sell_turn - forced_sell_turn))
+    scale_sell_regular = (
+        float(min(1.0, max_sell / regular_sell_turn)) if regular_sell_turn > 1e-12 else 1.0
+    )
 
     target: dict[str, float] = {}
     for sym in sorted(union):
@@ -388,7 +552,8 @@ def apply_trading_policy(
         if d > 0.0:
             d *= scale_buy
         elif d < 0.0:
-            d *= scale_sell
+            if sym not in forced_sell_symbols:
+                d *= scale_sell_regular
         w = float(cur_w.get(sym, 0.0)) + float(d)
         if w < 0.0:
             w = 0.0
@@ -407,11 +572,12 @@ def apply_trading_policy(
     out_diag["effects"]["gross_exposure_after"] = float(sum(target.values()))
     out_diag["effects"]["turnover_estimated"] = {
         "buy": float(min(buy_turn, max_buy)),
-        "sell": float(min(sell_turn, max_sell)),
+        "sell": float(min(regular_sell_turn, max_sell) + forced_sell_turn),
         "buy_raw": float(buy_turn),
         "sell_raw": float(sell_turn),
         "scale_buy": float(scale_buy),
-        "scale_sell": float(scale_sell),
+        "scale_sell_regular": float(scale_sell_regular),
+        "sell_forced": float(forced_sell_turn),
     }
 
     # Emit adjusted signals for all relevant symbols.

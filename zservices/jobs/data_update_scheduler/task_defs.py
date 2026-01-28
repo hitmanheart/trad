@@ -75,6 +75,12 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "触发 Trader 级 RL 训练任务",
     },
+    # AutoGen 冠军策略刷新（evidence lane；只写 SSOT，不改变生产交易语义）
+    DataUpdateTaskType.AUTOGEN_CHAMPION_REFRESH: {
+        "data_type": "autogen",
+        "use_full_market": False,
+        "description": "AutoGen 冠军策略刷新（facts-only artifacts）",
+    },
     # MarketEnv 模型训练任务（通过调度触发市场环境模型离线训练）
     DataUpdateTaskType.MARKET_ENV_TRAINING: {
         "data_type": "index_daily",

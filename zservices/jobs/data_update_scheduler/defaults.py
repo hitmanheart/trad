@@ -55,6 +55,8 @@ DEFAULT_SCHEDULE_CONFIG = {
     "weekly_trading_calendar_update": "50 3 * * sun",
     # MarketEnv 环境模型训练：weekly 刷新（纯本地指数 SSOT），为 cap_factor/governed artifacts 提供证据来源
     "market_env_training": "40 3 * * sun",
+    # AutoGen 冠军策略刷新：weekly 刷新（evidence lane；仅写 SSOT，不改变生产交易行为）
+    "autogen_champion_refresh": "20 5 * * sun",
     # RL / MoE 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
     # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
     "training_schedule_runner": "0 4 * * *",

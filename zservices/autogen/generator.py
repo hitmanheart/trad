@@ -131,6 +131,24 @@ class StrategyGenerator:
                     if not values:
                         continue
                     indicator_params[param_name] = self._rng.choice(values)
+
+                # Optional: make the indicator output column explicit for deterministic evaluation.
+                # This avoids guessing when indicators add multiple columns (e.g. MACD).
+                try:
+                    out_col = None
+                    if name == "RSI" and "period" in indicator_params:
+                        out_col = f"rsi_{int(indicator_params['period'])}"
+                    elif name == "CCI" and "period" in indicator_params:
+                        out_col = f"cci_{int(indicator_params['period'])}"
+                    elif name == "MACD":
+                        fp = int(indicator_params.get("fast_period", 12))
+                        sp = int(indicator_params.get("slow_period", 26))
+                        sig = int(indicator_params.get("signal_period", 9))
+                        out_col = f"macd_{fp}_{sp}_{sig}"
+                    if out_col:
+                        indicator_params["output_column"] = out_col
+                except Exception:
+                    pass
                 indicators_config.append(indicator_params)
                 if name not in indicator_map:
                     indicator_map[name] = []

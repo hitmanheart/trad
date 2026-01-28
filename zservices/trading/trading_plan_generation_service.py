@@ -3562,6 +3562,37 @@ def generate_trading_plan_for_date(
                                         if cp > 0.0:
                                             cost_price_by_symbol[str(_sym)] = float(cp)
 
+                        # Stop-loss trend evidence input: best-effort recent close series for current holdings.
+                        closes_by_symbol: dict[str, list[float]] = {}
+                        try:
+                            dm2 = _get_unified_data_manager()
+                        except Exception:
+                            dm2 = None
+                        if dm2 is not None:
+                            try:
+                                # Keep this bounded: only load history for current holdings.
+                                lookback_days = 120
+                                start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
+                                for _sym in list((shares_by_symbol or {}).keys()):
+                                    if not _sym:
+                                        continue
+                                    df = _try_load_local_ohlcv(
+                                        data_manager=dm2,
+                                        symbol=str(_sym),
+                                        start_date=str(start_date),
+                                        end_date=str(as_of_date),
+                                    )
+                                    if df is None or getattr(df, "empty", True) or "close" not in df.columns:
+                                        continue
+                                    try:
+                                        series = [float(x) for x in df["close"].dropna().astype(float).tolist()]
+                                    except Exception:
+                                        continue
+                                    if series:
+                                        closes_by_symbol[str(_sym)] = series
+                            except Exception:
+                                closes_by_symbol = {}
+
                         per_name_cap: float | None = None
                         if isinstance(risk_hard_limits, dict) and str(
                             risk_hard_limits.get("status") or ""
@@ -3583,6 +3614,8 @@ def generate_trading_plan_for_date(
                             portfolio=dict(portfolio),
                             shares_by_symbol=dict(shares_by_symbol),
                             cost_price_by_symbol=dict(cost_price_by_symbol),
+                            closes_by_symbol=dict(closes_by_symbol),
+                            plan_context="team",
                             per_name_cap=per_name_cap,
                             policy_config_override=policy_override,
                         )

@@ -4,26 +4,99 @@
   "turnover_definition": "daily_turnover = trade_value / nav",
   "risk_level_defaults": {
     "low": {
-      "target_cash_ratio": 0.10,
-      "max_daily_turnover_buy": 0.20,
+      "target_cash_ratio": 0.1,
+      "max_daily_turnover_buy": 0.2,
       "max_daily_turnover_sell": 0.25,
       "entry_delta_score": 0.05
     },
     "medium": {
-      "target_cash_ratio": 0.20,
+      "target_cash_ratio": 0.2,
       "max_daily_turnover_buy": 0.15,
-      "max_daily_turnover_sell": 0.20,
+      "max_daily_turnover_sell": 0.2,
       "entry_delta_score": 0.07
     },
     "high": {
       "target_cash_ratio": 0.35,
-      "max_daily_turnover_buy": 0.10,
+      "max_daily_turnover_buy": 0.1,
       "max_daily_turnover_sell": 0.15,
-      "entry_delta_score": 0.10
+      "entry_delta_score": 0.1
     }
   },
   "take_profit_ladder": [
-    {"profit_pct": 0.15, "sell_fraction": 0.3333333333},
-    {"profit_pct": 0.30, "sell_fraction": 0.5}
-  ]
+    {
+      "profit_pct": 0.15,
+      "sell_fraction": 0.3333333333
+    },
+    {
+      "profit_pct": 0.3,
+      "sell_fraction": 0.5
+    }
+  ],
+  "stop_loss_policy": {
+    "enabled": true,
+    "baseline_price": "cost_price",
+    "lookback_days": 60,
+    "min_bars": 20,
+    "trend_windows": {
+      "short_ma_days": 5,
+      "long_ma_days": 20
+    },
+    "severity_ladders": [
+      {
+        "name": "mild",
+        "loss_pct": 0.05,
+        "sell_fraction": 0.3333333333
+      },
+      {
+        "name": "medium",
+        "loss_pct": 0.08,
+        "sell_fraction": 0.5
+      },
+      {
+        "name": "severe",
+        "loss_pct": 0.12,
+        "sell_fraction": 1.0
+      }
+    ],
+    "thresholds_by_context": {
+      "team": {
+        "default": {
+          "loss_pct_multiplier": 1.0
+        },
+        "bull_market": {
+          "loss_pct_multiplier": 1.2
+        },
+        "trend_up": {
+          "loss_pct_multiplier": 1.2
+        },
+        "low_volatility": {
+          "loss_pct_multiplier": 1.1
+        },
+        "calm_sideways": {
+          "loss_pct_multiplier": 1.0
+        },
+        "range_bound": {
+          "loss_pct_multiplier": 1.0
+        },
+        "neutral": {
+          "loss_pct_multiplier": 1.0
+        },
+        "volatile_sideways": {
+          "loss_pct_multiplier": 0.85
+        },
+        "high_volatility": {
+          "loss_pct_multiplier": 0.85
+        },
+        "trend_down": {
+          "loss_pct_multiplier": 0.8
+        },
+        "bear_market": {
+          "loss_pct_multiplier": 0.8
+        },
+        "unknown": {
+          "loss_pct_multiplier": 1.0
+        }
+      }
+    }
+  }
 }

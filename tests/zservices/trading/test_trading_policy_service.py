@@ -121,3 +121,123 @@ def test_policy_take_profit_ladder_reduces_target() -> None:
 
     tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
     assert tgt < 0.6
+
+
+def test_policy_stop_loss_caps_to_mild_without_trend_evidence() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 10000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.5},
+        'market_data': {'AAA': {'close': 9.0, 'last_price': 9.0}},
+    }
+    signals = {'AAA': {'target_position': 0.5, 'team_score': 0.9}}
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 0.01,  # very tight, should not cap forced stop-loss sells
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'stop_loss_policy': {
+            'enabled': True,
+            'baseline_price': 'cost_price',
+            'lookback_days': 60,
+            'min_bars': 20,
+            'trend_windows': {'short_ma_days': 5, 'long_ma_days': 20},
+            'severity_ladders': [
+                {'name': 'mild', 'loss_pct': 0.05, 'sell_fraction': 0.3333333333},
+                {'name': 'medium', 'loss_pct': 0.08, 'sell_fraction': 0.5},
+                {'name': 'severe', 'loss_pct': 0.12, 'sell_fraction': 1.0},
+            ],
+            'thresholds_by_context': {'team': {'default': {'loss_pct_multiplier': 1.0}}},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'environment': 'neutral', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert diag.get('status') == 'success'
+    sl = diag.get('stop_loss') if isinstance(diag.get('stop_loss'), dict) else {}
+    assert sl.get('status') == 'success'
+
+    # Loss is 10%, but without trend evidence we cap to "mild" (1/3 sell).
+    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    assert abs(tgt - (0.5 * (1.0 - 1.0 / 3.0))) < 1e-6
+
+
+def test_policy_stop_loss_allows_stronger_reduction_with_downtrend_evidence() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 10000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.5},
+        'market_data': {'AAA': {'close': 9.0, 'last_price': 9.0}},
+    }
+    signals = {'AAA': {'target_position': 0.5, 'team_score': 0.9}}
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'stop_loss_policy': {
+            'enabled': True,
+            'baseline_price': 'cost_price',
+            'lookback_days': 60,
+            'min_bars': 5,
+            'trend_windows': {'short_ma_days': 2, 'long_ma_days': 4},
+            'severity_ladders': [
+                {'name': 'mild', 'loss_pct': 0.05, 'sell_fraction': 0.3333333333},
+                {'name': 'medium', 'loss_pct': 0.08, 'sell_fraction': 0.5},
+                {'name': 'severe', 'loss_pct': 0.12, 'sell_fraction': 1.0},
+            ],
+            'thresholds_by_context': {'team': {'default': {'loss_pct_multiplier': 1.0}}},
+        },
+    }
+
+    closes = [10.5, 10.2, 10.0, 9.8, 9.6, 9.4, 9.2]
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'environment': 'trend_down', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        closes_by_symbol={'AAA': closes},
+        policy_config_override=policy_override,
+    )
+
+    assert diag.get('status') == 'success'
+    sl = diag.get('stop_loss') if isinstance(diag.get('stop_loss'), dict) else {}
+    assert sl.get('status') == 'success'
+
+    # With downtrend evidence, the 10% loss can trigger "medium" (1/2 sell).
+    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    assert abs(tgt - (0.5 * (1.0 - 0.5))) < 1e-6

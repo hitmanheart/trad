@@ -114,6 +114,7 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_autogen_champion_refresh_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_moe_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_moe_canary_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
@@ -190,6 +191,10 @@ class DataUpdateSchedulerCoreMixin:
         # RL 训练任务: 通过统一调度入口触发 Trader 内 RL 训练
         handlers[DataUpdateTaskType.RL_TRAINING] = _make_business_handler(
             self._execute_rl_training_task
+        )
+        # AutoGen 冠军策略刷新（一级火箭，evidence lane）
+        handlers[DataUpdateTaskType.AUTOGEN_CHAMPION_REFRESH] = _make_business_handler(
+            self._execute_autogen_champion_refresh_task
         )
         # MarketEnv 模型训练任务: 触发 MarketEnv 环境模型离线训练
         handlers[DataUpdateTaskType.MARKET_ENV_TRAINING] = _make_business_handler(
@@ -330,6 +335,7 @@ class DataUpdateSchedulerCoreMixin:
             "news_data_update": DataUpdateTaskType.NEWS_DATA,
             "stock_basic_refresh": DataUpdateTaskType.STOCK_BASIC,
             "weekly_redownload": DataUpdateTaskType.STOCK_PRICE,
+            "autogen_champion_refresh": DataUpdateTaskType.AUTOGEN_CHAMPION_REFRESH,
             "market_env_training": DataUpdateTaskType.MARKET_ENV_TRAINING,
             "weekly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,

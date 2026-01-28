@@ -141,6 +141,188 @@ class DataUpdateSchedulerTrainingMixin:
             task.error_message = str(e)
             return False
 
+    def _execute_autogen_champion_refresh_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """Refresh AutoGen champions (evidence lane only; does not change production trading behavior)."""
+        try:
+            from datetime import date as _date, datetime as _dt, timedelta as _timedelta
+            import json
+            from pathlib import Path
+
+            from backtest.engine.backtest_engine import BacktestEngine
+            from zservices.autogen.evaluator import StrategyEvaluator
+            from zservices.autogen.generator import StrategyGenerator
+            from zservices.autogen.search_space import get_default_search_space
+
+            end_date = task.metadata.get("as_of_date")
+            if not isinstance(end_date, str) or not end_date.strip():
+                end_date = _date.today().isoformat()
+            end_date = str(end_date).strip()
+
+            window_days = int(task.metadata.get("window_calendar_days", 365) or 365)
+            if window_days <= 0:
+                window_days = 365
+            start_date = (_date.fromisoformat(end_date) - _timedelta(days=window_days)).isoformat()
+
+            population_size = int(task.metadata.get("population_size", 20) or 20)
+            population_size = max(5, min(50, population_size))
+
+            max_symbols = int(task.metadata.get("max_symbols_per_trader", 40) or 40)
+            max_symbols = max(5, min(80, max_symbols))
+
+            seed = task.metadata.get("seed")
+            try:
+                seed_int = int(seed) if seed is not None else int(end_date.replace("-", ""))  # YYYYMMDD
+            except Exception:
+                seed_int = 0
+
+            # Candidate universe SSOT (preferred): runtime_data/candidate_symbols_by_trader.json
+            cand_path = Path("runtime_data") / "candidate_symbols_by_trader.json"
+            cand_by_trader: dict[str, list[str]] = {}
+            if cand_path.exists():
+                try:
+                    obj = json.loads(cand_path.read_text(encoding="utf-8"))
+                    raw = obj.get("candidate_symbols_by_trader") if isinstance(obj, dict) else None
+                    if isinstance(raw, dict):
+                        for k, v in raw.items():
+                            if isinstance(k, str) and isinstance(v, list):
+                                syms = [str(s) for s in v if isinstance(s, str) and s]
+                                if syms:
+                                    cand_by_trader[k.lower()] = syms
+                except Exception:
+                    cand_by_trader = {}
+
+            trader_types = ["stable", "trend", "opportunistic", "explorer"]
+            for t in trader_types:
+                cand_by_trader.setdefault(t, [])
+
+            # Fitness weights (same as zservices/autogen/run_autogen.py).
+            fitness_weights = {
+                "stable": {"total_return": 0.3, "sharpe_ratio": 0.4, "max_drawdown": -0.3, "novelty_score": 0.1},
+                "trend": {"total_return": 0.5, "sharpe_ratio": 0.2, "max_drawdown": -0.2, "novelty_score": 0.1},
+                "opportunistic": {"total_return": 0.4, "sharpe_ratio": 0.3, "max_drawdown": -0.2, "novelty_score": 0.1},
+                "explorer": {"total_return": 0.2, "sharpe_ratio": 0.2, "max_drawdown": -0.1, "novelty_score": 0.5},
+            }
+
+            backtesting_engine = BacktestEngine()
+            evaluator = StrategyEvaluator(backtesting_engine, fitness_weights)
+
+            generated_at = _dt.utcnow().isoformat()
+            run_id = f"autogen_{end_date.replace('-', '')}_{trace_id}"
+
+            champions: dict[str, dict[str, Any]] = {}
+            errors: dict[str, list[str]] = {}
+
+            search_space = get_default_search_space()
+
+            for trader in trader_types:
+                syms = list(cand_by_trader.get(trader, []) or [])
+                syms = syms[:max_symbols]
+                if not syms:
+                    errors.setdefault(trader, []).append("no_candidate_symbols")
+                    continue
+
+                # Deterministic seed per trader type.
+                g = StrategyGenerator(
+                    search_space=search_space,
+                    symbols=syms,
+                    seed=int(seed_int) + (trader_types.index(trader) * 1000),
+                )
+
+                best: dict[str, Any] | None = None
+                best_fitness = float("-inf")
+                eval_ok = 0
+                eval_fail = 0
+
+                for i in range(population_size):
+                    try:
+                        sid = f"{run_id}:{trader}:p{i+1}"
+                        strat = g.generate(sid)
+                        ev = evaluator.evaluate(strat, start_date, end_date, {})
+                        fit = 0.0
+                        try:
+                            tf = ev.get("trader_fitness") if isinstance(ev, dict) else None
+                            fit = float(tf.get(trader, 0.0)) if isinstance(tf, dict) else 0.0
+                        except Exception:
+                            fit = 0.0
+                        if fit > best_fitness:
+                            best_fitness = float(fit)
+                            best = {"strategy": strat, "evaluation": ev, "fitness": float(fit)}
+                        eval_ok += 1
+                    except Exception as e:
+                        eval_fail += 1
+                        errors.setdefault(trader, []).append(str(e))
+
+                if best is None:
+                    errors.setdefault(trader, []).append("no_successful_evaluations")
+                    continue
+
+                strat = best["strategy"]
+                ev = best["evaluation"] if isinstance(best.get("evaluation"), dict) else {}
+                gp = ev.get("general_performance") if isinstance(ev.get("general_performance"), dict) else {}
+                champions[trader] = {
+                    "strategy_id": getattr(strat, "strategy_id", None) or getattr(strat, "id", None) or "",
+                    "parameters_summary": getattr(strat, "parameters", None),
+                    "overall_fitness": float(best_fitness),
+                    "metrics_summary": dict(gp),
+                    "novelty_score": float(ev.get("novelty_score", 0.0) or 0.0),
+                    "universe_size": int(len(syms)),
+                    "evaluation_window": {"start_date": str(start_date), "end_date": str(end_date)},
+                    "evaluation_counts": {"ok": int(eval_ok), "failed": int(eval_fail)},
+                }
+
+            status = "success" if champions else "failed"
+            payload: dict[str, Any] = {
+                "status": status,
+                "generated_at": generated_at,
+                "run_id": run_id,
+                "start_date": str(start_date),
+                "end_date": str(end_date),
+                "champions_by_trader_type": champions,
+                "universe_by_trader_type": {k: v[:max_symbols] for k, v in cand_by_trader.items()},
+                "metadata": {
+                    "population_size": int(population_size),
+                    "max_symbols_per_trader": int(max_symbols),
+                    "seed": int(seed_int),
+                    "source_candidate_symbols": str(cand_path).replace("\\", "/") if cand_path.exists() else None,
+                },
+                "errors": {k: v[:3] for k, v in errors.items()} if errors else {},
+                "is_stub": False,
+            }
+
+            out_last = Path("runtime_data") / "autogen_champions_last.json"
+            out_hist_dir = Path("runtime_data") / "autogen_champions_history"
+            out_hist_dir.mkdir(parents=True, exist_ok=True)
+            out_hist = out_hist_dir / f"{run_id}.json"
+
+            tmp = out_last.with_suffix(out_last.suffix + ".tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            tmp.replace(out_last)
+            out_hist.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+            task.metadata["autogen_champion_refresh"] = {
+                "status": status,
+                "run_id": run_id,
+                "generated_at": generated_at,
+                "champion_trader_types": sorted(list(champions.keys())),
+                "output_last_path": str(out_last).replace("\\", "/"),
+            }
+
+            if status != "success":
+                task.error_message = "AutoGen champions refresh failed (no champions)"
+                return False
+
+            logger.info(
+                "[%s] AutoGen champions refreshed: %s",
+                trace_id,
+                ",".join(sorted(list(champions.keys()))),
+            )
+            return True
+
+        except Exception as e:  # pragma: no cover - defensive fallback
+            logger.error(f"[{trace_id}] AutoGen champions refresh failed: {e}", exc_info=True)
+            task.error_message = str(e)
+            return False
+
     def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行 MarketEnv 环境模型训练任务。
 

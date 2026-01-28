@@ -7,6 +7,9 @@ import numpy as np
 import pandas as pd
 
 from backtest.engine.backtest_engine import BacktestEngine
+from share.contracts.evaluation_contracts import EvaluationConfig
+from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+from zservices.autogen.generated_strategy import GeneratedStrategy
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +41,7 @@ class StrategyEvaluator:
 
     def evaluate(
         self,
-        strategy_config: dict,
+        strategy_config: Any,
         start_date: str,
         end_date: str,
         all_data: dict,
@@ -63,15 +66,17 @@ class StrategyEvaluator:
         portfolio_history_df = results.get("portfolio_history")
         trade_history = results.get("trade_history", [])
         if (
-            portfolio_history_df is None
+            (not isinstance(portfolio_history_df, pd.DataFrame))
             or portfolio_history_df.empty
             or len(portfolio_history_df) < 2
         ):
             return self._get_default_evaluation()
         # 2. 计算通用性能指标
-        general_performance = self._calculate_general_performance(
-            portfolio_history_df, trade_history
-        )
+        general_performance = results.get("general_performance")
+        if not isinstance(general_performance, dict) or not general_performance:
+            general_performance = self._calculate_general_performance(
+                portfolio_history_df, trade_history
+            )
         # 3. 计算情境表现
         contextual_performance = self._calculate_contextual_performance(
             portfolio_history_df, market_env_history
@@ -98,31 +103,142 @@ class StrategyEvaluator:
         }
 
     def _run_backtest(self, strategy_config, start_date, end_date, all_data):
-        """封装回测逻辑"""
+        """Run local daily backtest(s) via BacktestEngine (RealDailyBacktestEngine).
+
+        Contract:
+        - local SSOT only (UnifiedDataManager)
+        - fail-fast on missing/invalid data; no simulated fallback results
+        """
+        _ = all_data  # legacy arg; real engine loads local SSOT
+
         if isinstance(strategy_config, dict):
             symbols = strategy_config.get("symbols", [])
         else:
             symbols = getattr(strategy_config, "symbols", None)
 
-        if not symbols:
+        if not isinstance(symbols, list) or not symbols:
             return None
 
-        strategy_data = {symbol: data for symbol, data in all_data.items() if symbol in symbols}
-        if not strategy_data:
+        # Evaluate per-symbol to avoid multi-asset calendar-alignment failure cascades.
+        # Business policy: allow a small number of missing symbols, but fail-fast when too many fail.
+        max_failed = 2
+        failures: list[str] = []
+        per_symbol_perf: list[dict[str, float]] = []
+        trade_history_all: list[dict[str, Any]] = []
+        first_df: pd.DataFrame | None = None
+
+        for sym in [str(s) for s in symbols if isinstance(s, str) and s]:
+            try:
+                # Build a single-asset GeneratedStrategy instance.
+                if isinstance(strategy_config, dict):
+                    cfg_dict = dict(strategy_config)
+                else:
+                    cfg_dict = {
+                        "strategy_id": getattr(strategy_config, "strategy_id", ""),
+                        "parameters": getattr(strategy_config, "parameters", {}) or {},
+                        "language": getattr(strategy_config, "language", "python"),
+                    }
+                cfg_dict["symbols"] = [sym]
+
+                strat = GeneratedStrategy(cfg_dict)
+                try:
+                    strat.initialize()
+                except Exception:
+                    # If BaseTrader.initialize is not available/compatible, keep running.
+                    pass
+
+                cfg = EvaluationConfig(
+                    evaluator_type=EvaluatorType.BACKTEST,
+                    evaluation_mode=EvaluationMode.BACKTEST,
+                    symbol=sym,
+                    start_date=str(start_date),
+                    end_date=str(end_date),
+                    strategy_config={"universe": [sym]},
+                    metadata={"source": "autogen_evaluator", "symbol": sym},
+                )
+
+                raw = self.backtesting_engine.run_backtest(cfg, strategy_instance=strat)
+                ph = raw.get("portfolio_history") if isinstance(raw, dict) else None
+                th = raw.get("trade_history") if isinstance(raw, dict) else None
+                th_list: list[dict[str, Any]] = []
+                if isinstance(th, list):
+                    for item in th:
+                        if isinstance(item, dict):
+                            th_list.append(dict(item))
+
+                if not isinstance(ph, list) or len(ph) < 2:
+                    raise ValueError("portfolio_history_missing_or_too_short")
+
+                df = pd.DataFrame(ph)
+                if "portfolio_value" in df.columns and "total_value" not in df.columns:
+                    df = df.rename(columns={"portfolio_value": "total_value"})
+                if "total_value" not in df.columns:
+                    raise ValueError("missing_total_value")
+
+                if "date" in df.columns:
+                    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+                    df = df.dropna(subset=["date"]).set_index("date")
+
+                if df.empty or len(df) < 2:
+                    raise ValueError("portfolio_history_df_too_short")
+
+                gp = self._calculate_general_performance(df, th_list)
+                # Only keep numeric keys we know how to aggregate.
+                per_symbol_perf.append({
+                    "total_return": float(gp.get("total_return", 0.0) or 0.0),
+                    "sharpe_ratio": float(gp.get("sharpe_ratio", 0.0) or 0.0),
+                    "max_drawdown": float(gp.get("max_drawdown", 0.0) or 0.0),
+                    "win_rate": float(gp.get("win_rate", 0.0) or 0.0),
+                    "avg_win": float(gp.get("avg_win", 0.0) or 0.0),
+                    "avg_loss": float(gp.get("avg_loss", 0.0) or 0.0),
+                    "total_trades": float(gp.get("total_trades", 0.0) or 0.0),
+                })
+
+                trade_history_all.extend(th_list)
+                if first_df is None:
+                    first_df = df
+
+            except Exception as e:
+                failures.append(f"{sym}:{e}")
+                if len(failures) > max_failed:
+                    logger.error("autogen backtest failed too many symbols: %s", failures[:3])
+                    return None
+
+        if first_df is None or not per_symbol_perf:
             return None
 
-        # 构建临时的策略实例和市场数据对象
-        # 注意:这里需要根据实际的策略类型和市场数据类进行适配
-        try:
-            # 使用默认参数调用回测引擎
-            raise RuntimeError(
-                "AutoGen StrategyEvaluator._run_backtest 尚未接入逐日回测引擎；"
-                "为避免业务误导，已禁止返回任何模拟/兜底结果。"
-            )
+        # Aggregate general performance across successful symbols.
+        def _mean(key: str) -> float:
+            vals = [float(x.get(key, 0.0) or 0.0) for x in per_symbol_perf]
+            return float(sum(vals) / len(vals)) if vals else 0.0
 
-        except Exception as e:
-            logger.error("回测失败: %s", e)
-            return None
+        def _min(key: str) -> float:
+            vals = [float(x.get(key, 0.0) or 0.0) for x in per_symbol_perf]
+            return float(min(vals)) if vals else 0.0
+
+        def _sum(key: str) -> float:
+            vals = [float(x.get(key, 0.0) or 0.0) for x in per_symbol_perf]
+            return float(sum(vals)) if vals else 0.0
+
+        general = {
+            "total_return": _mean("total_return"),
+            "sharpe_ratio": _mean("sharpe_ratio"),
+            # drawdown is negative; min() captures the worst case
+            "max_drawdown": _min("max_drawdown"),
+            "win_rate": _mean("win_rate"),
+            "avg_win": _mean("avg_win"),
+            "avg_loss": _mean("avg_loss"),
+            "total_trades": int(_sum("total_trades")),
+        }
+
+        return {
+            "portfolio_history": first_df,
+            "trade_history": trade_history_all,
+            "general_performance": general,
+            "symbols_success": int(len(per_symbol_perf)),
+            "symbols_failed": int(len(failures)),
+            "failures_sample": failures[:3],
+        }
 
     def _calculate_general_performance(
         self, portfolio_history_df: pd.DataFrame, trade_history: list

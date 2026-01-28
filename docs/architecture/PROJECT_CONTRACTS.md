@@ -413,3 +413,63 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - 注意：这不是 runtime 开关；属于发布级（代码+git）行为变更，且必须可用离线对照/回测复现其收益与成本。
   - governed_artifacts：可并行输出 `trading_plan_governed_*.json`，将 MarketEnv 建议转换为 `governance.cap_factor/position_size`（证据明细必须落盘）。
   - enforce：仅在离线对照证据充分且人工 ack 后，才允许发布级切换默认消费者到 governed 口径（例如自动替换 baseline 的 policy 参数来源）。
+
+14. TradingPolicy StopLoss + AutoGen Champions（Phase C2，强约束）
+
+14.1 TradingPolicy（赚钱语义基线）— StopLoss 契约
+
+目标：把“止损/减仓”从零散规则/孤岛代码，收敛为 default/team plan 的确定性基线，并把证据写入计划 diagnostics，便于回放/离线对照/调参。
+
+- 唯一 SSOT（配置，git 跟踪）
+  - `config/system/trading_policy_config.json`
+- 消费入口（生产语义）
+  - `zservices/trading/trading_policy_service.py::apply_trading_policy`
+  - 计划生成默认仅对 `default/team plan` 生效（避免影响 per-trader evidence 口径）。
+
+- StopLoss 口径（必须统一）
+  - 基准价：`cost_price`（持仓加权平均成本价，来自 `account_snapshot_last.json` / plan generation account_config）
+  - 触发依据：`loss_pct = (current_price - cost_price) / cost_price`
+  - “趋势延续概率”在生产链路 **不允许返回模拟值**：只能使用本地 OHLCV 的确定性特征（例如 lookback 均线/斜率/回撤），并把计算证据落盘到 diagnostics。
+
+- TradingPolicy.stop_loss_policy JSON schema（稳定字段；允许扩展但不得改语义）
+  - `stop_loss_policy.enabled: bool`
+  - `stop_loss_policy.baseline_price: "cost_price"`（固定枚举）
+  - `stop_loss_policy.lookback_days: int`
+  - `stop_loss_policy.min_bars: int`（历史不足时降级：只用 loss_pct；必须写 diagnostics）
+  - `stop_loss_policy.severity_ladders: list[{"name": str, "loss_pct": float, "sell_fraction": float}]`
+  - `stop_loss_policy.thresholds_by_context: dict`
+    - key 维度（两层）：`{plan_context}/{market_env}`
+    - `plan_context`：`team`（当前生产只消费 team；预留 future：`trend/stable/opportunistic/explorer`）
+    - `market_env`：必须使用 `MarketEnvironment.value`（见 `share/types/market_environment_types.py`）
+
+- 输出契约（计划 diagnostics，facts-only）
+  - `diagnostics.trading_policy.stop_loss`
+    - `status: success|skipped|partial`
+    - `baseline_price: cost_price`
+    - `applied_symbols: list[str]`
+    - `per_symbol: {symbol: {loss_pct, severity, sell_fraction, trend_evidence, reason}}`
+    - `data_warnings: list[str]`
+
+14.2 AutoGen（一级火箭：冠军策略）SSOT 契约
+
+目标：让“策略群生成/评估/冠军策略”具备可回放事实链，且 **不允许返回任何模拟/兜底结果**，避免业务误导。
+
+- 唯一 SSOT（产物）
+  - `runtime_data/autogen_champions_last.json`（最新一次冠军策略快照）
+  - `runtime_data/autogen_champions_history/*.json`（history）
+- 生成入口（调度器任务）
+  - `DataUpdateTaskType.AUTOGEN_CHAMPION_REFRESH`（weekly 或按需触发）
+
+- `autogen_champions_last.json` schema（稳定字段）
+  - `status: success|failed`
+  - `generated_at: str`（UTC ISO8601）
+  - `run_id: str`
+  - `start_date/end_date: str`（回测窗口）
+  - `universe: list[str]`
+  - `champions_by_trader_type: {trader_type: {strategy_id, parameters_summary, overall_fitness, metrics_summary}}`
+  - `artifacts: {path_or_ref: ...}`（例如候选集、评估报告、失败原因）
+  - `is_stub: false`（强约束）
+
+- 评估语义（强约束）
+  - AutoGen 回测必须接入 `backtest/engine/real_daily_backtest.py`（T+1 open，强防 lookahead）。
+  - 若数据缺失/回测无法执行：必须 fail-fast，champions SSOT 记为 `failed` 并写明 `reason`；禁止返回空洞“看起来像真的”指标。

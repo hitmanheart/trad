@@ -405,6 +405,7 @@ class DataUpdateTaskType(Enum):
     TRADING_CALENDAR = "trading_calendar"  # 刷新交易日历
     TRADER_PLAN_EXPORT = "trader_plan_export"  # 导出 Trader 交易计划
     RL_TRAINING = "rl_training"  # 触发 Trader/RL 训练任务
+    AUTOGEN_CHAMPION_REFRESH = "autogen_champion_refresh"  # AutoGen 冠军策略刷新（evidence lane）
     MARKET_ENV_TRAINING = "market_env_training"  # 触发 MarketEnv 模型训练
     MOE_TRAINING = "moe_training"  # 触发 MoE 训练任务
     MOE_CANARY_GOVERNANCE = "moe_canary_governance"  # MoE Canary 治理评估
