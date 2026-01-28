@@ -10,6 +10,19 @@ from unittest.mock import patch
 from zui.pages.trading_plan_page import TradingPlanPage
 
 
+class _FakeSessionState(dict):
+    """Streamlit SessionState-lite: supports both dict-style and attribute-style access."""
+
+    def __getattr__(self, key: str):  # noqa: ANN204
+        try:
+            return self[key]
+        except KeyError as e:  # pragma: no cover - parity with streamlit behavior isn't critical
+            raise AttributeError(key) from e
+
+    def __setattr__(self, key: str, value):  # noqa: ANN001, ANN204
+        self[key] = value
+
+
 def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
     page = TradingPlanPage()
     assert not hasattr(page, "_generate_trading_signals")
@@ -67,6 +80,7 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
         "上升趋势",
         "下降趋势",
         "震荡市",
+        "震荡（无明显趋势）",
         "高波动",
         "低波动",
         "中性",
@@ -77,6 +91,7 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
         "上升趋势",
         "下降趋势",
         "震荡市",
+        "震荡（无明显趋势）",
         "高波动",
         "低波动",
         "中性",
@@ -91,71 +106,81 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
     assert isinstance(e2.get("features"), dict)
 
 
-def test_trading_plan_page_generate_uses_generation_service(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Path) -> None:
+    """Plan B: UI only writes inbox request; scheduler is the only executor."""
 
     plan_root = tmp_path / "reports" / "trader_plans"
-    snapshot_path = tmp_path / "runtime_data" / "stock_selection_history" / "dummy_stock_selection_by_trader.json"
+    snapshot_path = (
+        tmp_path
+        / "runtime_data"
+        / "stock_selection_history"
+        / "2026-01-07_stock_selection_by_trader.json"
+    )
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
     snapshot_path.write_text("{}", encoding="utf-8")
 
-    def _fake_generate_trading_plan_for_date(*, as_of_date, trader_types, account_config, output_dir, plan_inputs, prefer_governed_output):  # noqa: ANN001
-        _ = account_config
-        _ = prefer_governed_output
-        assert trader_types is None
-        assert isinstance(plan_inputs, dict) and "default" in plan_inputs
-        cp = (plan_inputs.get("default") or {}).get("candidate_pool") or {}
-        sp = (cp.get("stock_selection_snapshot_paths") or {}).get("runtime_history") or ""
-        assert str(sp) == str(snapshot_path.as_posix())
-        out = Path(output_dir)
-        assert out.name == as_of_date
-        assert out.parent.name == "trader_plans"
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "trading_plan_default.json").write_text(
-            json.dumps(
-                {
-                    "plan_metadata": {"as_of_date": as_of_date, "trader_type": "default"},
-                    "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},
-                    "signals": [],
-                    "diagnostics": {"test": True},
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
+    # Pre-create a plan file to simulate "scheduler already generated output".
+    out = plan_root / "2026-01-07"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "plan_metadata": {"as_of_date": "2026-01-07", "trader_type": "default"},
+                "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},
+                "signals": [],
+                "diagnostics": {"test": True},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
 
     with patch("zui.pages.trading_plan_page.st") as mock_st:
-        mock_st.session_state = SimpleNamespace()
+        mock_st.session_state = _FakeSessionState()
         mock_st.spinner.return_value = nullcontext()
         mock_st.error.return_value = None
         mock_st.success.return_value = None
         mock_st.caption.return_value = None
         mock_st.markdown.return_value = None
+        mock_st.subheader.return_value = None
+        mock_st.info.return_value = None
+        mock_st.write.return_value = None
 
         with patch(
             "zui.pages.trading_plan_page._load_latest_stock_selection_snapshot",
             return_value={"_snapshot_path": str(snapshot_path.as_posix())},
         ):
             with patch(
-                "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
-                side_effect=_fake_generate_trading_plan_for_date,
-            ) as mock_generate:
-                page = TradingPlanPage()
-                page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+                "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+                return_value={"request_id": "rid_test"},
+            ) as mock_submit:
+                with patch(
+                    "zservices.jobs.data_update_scheduler.task_request_inbox.try_read_task_request_receipt",
+                    return_value={
+                        "status": "accepted",
+                        "resolved": {"plan_generation": {"mode": "generate_if_missing"}},
+                    },
+                ):
+                    page = TradingPlanPage()
+                    page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
 
-                with patch.object(page, "_render_plan") as mock_render_plan:
-                    default_total_value = float(
-                        TradingPlanGenerationConfig().total_value_default
-                    )
-                    page._generate_and_display_plan(
-                        plan_date=date(2026, 1, 7),
-                        portfolio={
-                            "total_value": default_total_value,
-                            "available_cash": default_total_value,
-                            "position_value": 0.0,
-                            "current_position_ratio": 0.0,
-                            "positions": {},
-                        },
-                    )
-                    assert mock_generate.called
-                    mock_render_plan.assert_called_once()
+                    with patch.object(page, "_render_plan") as mock_render_plan:
+                        page._generate_and_display_plan(
+                            plan_date=date(2026, 1, 7),
+                            portfolio={
+                                "total_value": 100000.0,
+                                "available_cash": 100000.0,
+                                "position_value": 0.0,
+                                "current_position_ratio": 0.0,
+                                "positions": {},
+                            },
+                        )
+
+                        assert mock_submit.called
+                        _args, kwargs = mock_submit.call_args
+                        assert kwargs.get("request_type") == "trader_plan_export"
+                        payload = kwargs.get("payload") or {}
+                        assert (payload.get("plan_generation") or {}).get("mode") == "generate_if_missing"
+                        assert payload.get("as_of_date_mode") == "latest_snapshot"
+
+                        mock_render_plan.assert_called_once()

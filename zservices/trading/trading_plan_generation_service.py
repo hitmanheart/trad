@@ -2466,6 +2466,29 @@ def _try_get_market_env_evidence(
         if any(c not in df.columns for c in required):
             out["reason"] = f"index_data_missing_columns:{[c for c in required if c not in df.columns]}"
             return out
+        # Observability/fail-fast: distinguish 'neutral' vs 'no/short data' explicitly.
+        try:
+            out['input_rows'] = int(len(df))
+            td = df['trade_date'].dropna().astype(str)
+            out['input_trade_date_min'] = str(td.min()) if len(td) else None
+            out['input_trade_date_max'] = str(td.max()) if len(td) else None
+            min_bars = 20
+            warn_bars = 60
+            out['min_required_bars'] = int(min_bars)
+            out['warn_short_history_bars'] = int(warn_bars)
+            if int(len(df)) < int(min_bars):
+                out['status'] = 'failed'
+                out['reason'] = f"index_data_too_short:{len(df)}<{min_bars}"
+                return out
+            warnings = []
+            if int(len(df)) < int(warn_bars):
+                warnings.append(f"short_history:{len(df)}<{warn_bars}")
+            if warnings:
+                out['warnings'] = warnings
+        except Exception:
+            # Never block plan generation on observability-only fields.
+            pass
+
     except Exception as exc:
         out["reason"] = f"index_data_prepare_error: {exc}"
         return out
@@ -2492,7 +2515,7 @@ def _try_get_market_env_evidence(
         except Exception:
             prob = {}
 
-        out = {
+        out.update({
             "status": "success",
             "as_of_date": str(as_of_date),
             "index_symbol": str(index_symbol),
@@ -2507,7 +2530,7 @@ def _try_get_market_env_evidence(
             "model_version": getattr(state, "model_version", None),
             "processing_time_ms": getattr(state, "processing_time_ms", None),
             "risk_level": risk_level,
-        }
+        })
         return out
     except Exception as exc:
         out["reason"] = f"market_env_judge_error: {exc}"
