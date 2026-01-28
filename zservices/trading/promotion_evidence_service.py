@@ -129,17 +129,23 @@ class TraderCompareRow:
     horizon_used: int | None
     cand_ret: float | None
     gov_ret: float | None
+    autogen_preview_ret: float | None
     eq_ret: float | None
     gov_minus_cand_ret: float | None
     gov_minus_eq_ret: float | None
     cand_minus_eq_ret: float | None
+    autogen_preview_minus_cand_ret: float | None
+    autogen_preview_minus_eq_ret: float | None
     # B-line (monitoring-only): unified fitness score derived from evidence metrics.
     cand_fitness: float | None
     gov_fitness: float | None
+    autogen_preview_fitness: float | None
     eq_fitness: float | None
     gov_minus_cand_fitness: float | None
     gov_minus_eq_fitness: float | None
     cand_minus_eq_fitness: float | None
+    autogen_preview_minus_cand_fitness: float | None
+    autogen_preview_minus_eq_fitness: float | None
     reason: str
 
 
@@ -614,6 +620,7 @@ def generate_promotion_evidence_report(
     offline_eval_history_dir: str | Path = OFFLINE_EVAL_HIST_DIR,
     preferred_horizon: int = 60,
     min_traders_with_governed: int = 2,
+    min_traders_with_autogen_preview: int = 2,
     profit_gate_min_weeks: int = 4,
     profit_gate_horizons: list[int] | None = None,
     profit_gate_epsilon_ret: float = 0.0,
@@ -672,16 +679,22 @@ def generate_promotion_evidence_report(
                     horizon_used=h_used,
                     cand_ret=None,
                     gov_ret=None,
+                    autogen_preview_ret=None,
                     eq_ret=None,
                     gov_minus_cand_ret=None,
                     gov_minus_eq_ret=None,
                     cand_minus_eq_ret=None,
+                    autogen_preview_minus_cand_ret=None,
+                    autogen_preview_minus_eq_ret=None,
                     cand_fitness=None,
                     gov_fitness=None,
+                    autogen_preview_fitness=None,
                     eq_fitness=None,
                     gov_minus_cand_fitness=None,
                     gov_minus_eq_fitness=None,
                     cand_minus_eq_fitness=None,
+                    autogen_preview_minus_cand_fitness=None,
+                    autogen_preview_minus_eq_fitness=None,
                     reason="missing_result_item",
                 )
             )
@@ -689,21 +702,26 @@ def generate_promotion_evidence_report(
 
         cand = _extract_metrics(item, block_key="candidate")
         gov = _extract_metrics(item, block_key="candidate_governed")
+        ap = _extract_metrics(item, block_key="candidate_autogen_preview")
         eq = _extract_eq_metrics(item)
 
         m_cand = cand if isinstance(cand, dict) and bool(cand.get("success")) else None
         m_gov = gov if isinstance(gov, dict) and bool(gov.get("success")) else None
+        m_ap = ap if isinstance(ap, dict) and bool(ap.get("success")) else None
         m_eq = eq if isinstance(eq, dict) and bool(eq.get("success")) else None
 
         cand_ret = _safe_float(m_cand.get("total_return") if m_cand else None)
         gov_ret = _safe_float(m_gov.get("total_return") if m_gov else None)
+        ap_ret = _safe_float(m_ap.get("total_return") if m_ap else None)
         eq_ret = _safe_float(m_eq.get("total_return") if m_eq else None)
 
         cand_fit_res = compute_trading_fitness(m_cand, policy=fitness_policy)
         gov_fit_res = compute_trading_fitness(m_gov, policy=fitness_policy)
+        ap_fit_res = compute_trading_fitness(m_ap, policy=fitness_policy)
         eq_fit_res = compute_trading_fitness(m_eq, policy=fitness_policy)
         cand_fitness = cand_fit_res.score if cand_fit_res.status == "ok" else None
         gov_fitness = gov_fit_res.score if gov_fit_res.status == "ok" else None
+        ap_fitness = ap_fit_res.score if ap_fit_res.status == "ok" else None
         eq_fitness = eq_fit_res.score if eq_fit_res.status == "ok" else None
 
         reason = ""
@@ -715,28 +733,44 @@ def generate_promotion_evidence_report(
             reason = "governed_missing"
         elif m_gov is None:
             reason = "governed_missing_or_failed"
+        elif ap is None or (isinstance(ap, dict) and (ap.get("metrics") or {}).get("reason") == "autogen_preview_missing_or_insufficient_coverage"):
+            reason = "autogen_preview_missing"
+        elif m_ap is None:
+            reason = "autogen_preview_missing_or_failed"
         else:
             reason = "ok"
 
         gov_minus_cand = None
         gov_minus_eq = None
         cand_minus_eq = None
+        ap_minus_cand = None
+        ap_minus_eq = None
         if cand_ret is not None and gov_ret is not None:
             gov_minus_cand = float(gov_ret - cand_ret)
         if eq_ret is not None and gov_ret is not None:
             gov_minus_eq = float(gov_ret - eq_ret)
         if eq_ret is not None and cand_ret is not None:
             cand_minus_eq = float(cand_ret - eq_ret)
+        if cand_ret is not None and ap_ret is not None:
+            ap_minus_cand = float(ap_ret - cand_ret)
+        if eq_ret is not None and ap_ret is not None:
+            ap_minus_eq = float(ap_ret - eq_ret)
 
         gov_minus_cand_fitness = None
         gov_minus_eq_fitness = None
         cand_minus_eq_fitness = None
+        ap_minus_cand_fitness = None
+        ap_minus_eq_fitness = None
         if cand_fitness is not None and gov_fitness is not None:
             gov_minus_cand_fitness = float(gov_fitness - cand_fitness)
         if eq_fitness is not None and gov_fitness is not None:
             gov_minus_eq_fitness = float(gov_fitness - eq_fitness)
         if eq_fitness is not None and cand_fitness is not None:
             cand_minus_eq_fitness = float(cand_fitness - eq_fitness)
+        if cand_fitness is not None and ap_fitness is not None:
+            ap_minus_cand_fitness = float(ap_fitness - cand_fitness)
+        if eq_fitness is not None and ap_fitness is not None:
+            ap_minus_eq_fitness = float(ap_fitness - eq_fitness)
 
         rows.append(
             TraderCompareRow(
@@ -744,16 +778,22 @@ def generate_promotion_evidence_report(
                 horizon_used=h_used,
                 cand_ret=cand_ret,
                 gov_ret=gov_ret,
+                autogen_preview_ret=ap_ret,
                 eq_ret=eq_ret,
                 gov_minus_cand_ret=gov_minus_cand,
                 gov_minus_eq_ret=gov_minus_eq,
                 cand_minus_eq_ret=cand_minus_eq,
+                autogen_preview_minus_cand_ret=ap_minus_cand,
+                autogen_preview_minus_eq_ret=ap_minus_eq,
                 cand_fitness=cand_fitness,
                 gov_fitness=gov_fitness,
+                autogen_preview_fitness=ap_fitness,
                 eq_fitness=eq_fitness,
                 gov_minus_cand_fitness=gov_minus_cand_fitness,
                 gov_minus_eq_fitness=gov_minus_eq_fitness,
                 cand_minus_eq_fitness=cand_minus_eq_fitness,
+                autogen_preview_minus_cand_fitness=ap_minus_cand_fitness,
+                autogen_preview_minus_eq_fitness=ap_minus_eq_fitness,
                 reason=reason,
             )
         )
@@ -770,6 +810,21 @@ def generate_promotion_evidence_report(
         sum(float(r.gov_minus_cand_fitness or 0.0) for r in valid_fit)
         / float(len(valid_fit))
         if valid_fit
+        else None
+    )
+
+    valid_ap = [r for r in rows if r.autogen_preview_minus_cand_ret is not None]
+    avg_ap_minus_cand = (
+        sum(float(r.autogen_preview_minus_cand_ret or 0.0) for r in valid_ap) / float(len(valid_ap))
+        if valid_ap
+        else None
+    )
+
+    valid_ap_fit = [r for r in rows if r.autogen_preview_minus_cand_fitness is not None]
+    avg_ap_minus_cand_fitness = (
+        sum(float(r.autogen_preview_minus_cand_fitness or 0.0) for r in valid_ap_fit)
+        / float(len(valid_ap_fit))
+        if valid_ap_fit
         else None
     )
 
@@ -854,6 +909,40 @@ def generate_promotion_evidence_report(
         execution_sanity.get("status") if isinstance(execution_sanity, dict) else "unknown"
     )
 
+    # AutoGen preview lane recommendation (shadow consumption; facts-only, no auto switch).
+    autogen_preview_recommendation: dict[str, Any] = {
+        "status": "insufficient_data",
+        "decision": "no_action",
+        "reason": "",
+        "min_traders_with_autogen_preview": int(min_traders_with_autogen_preview),
+        "traders_with_autogen_preview": int(len(valid_ap)),
+    }
+    if len(valid_ap) < int(min_traders_with_autogen_preview):
+        autogen_preview_recommendation["reason"] = "insufficient_autogen_preview_metrics"
+    else:
+        autogen_preview_recommendation["status"] = "pending_review"
+        if avg_ap_minus_cand is not None and avg_ap_minus_cand > 0:
+            autogen_preview_recommendation["decision"] = "propose_promote_autogen_preview"
+            autogen_preview_recommendation["reason"] = "autogen_preview_outperforms_default_on_average"
+        else:
+            autogen_preview_recommendation["decision"] = "propose_keep_default"
+            autogen_preview_recommendation["reason"] = "autogen_preview_not_better_than_default_on_average"
+        autogen_preview_recommendation["avg_autogen_preview_minus_cand_ret"] = avg_ap_minus_cand
+
+    # Apply the same conservative blockers as governed promotion.
+    if blockers:
+        autogen_preview_recommendation["status"] = "pending_review"
+        autogen_preview_recommendation["decision"] = "propose_pause_and_investigate"
+        autogen_preview_recommendation["reason"] = blockers[0]
+        autogen_preview_recommendation["blockers"] = list(blockers)
+
+    autogen_preview_recommendation["profitability_gate_status"] = str(
+        profitability_gate.get("status") if isinstance(profitability_gate, dict) else "unknown"
+    )
+    autogen_preview_recommendation["execution_sanity_status"] = str(
+        execution_sanity.get("status") if isinstance(execution_sanity, dict) else "unknown"
+    )
+
     out: dict[str, Any] = {
         "run_id": f"promotion_evidence_{run_id or 'last'}",
         "generated_at": _utc_now_iso(),
@@ -887,6 +976,9 @@ def generate_promotion_evidence_report(
                 "rejected_ratio_fail": float(execution_sanity_rejected_ratio_fail),
                 "min_total_orders_for_ratio": int(execution_sanity_min_total_orders_for_ratio),
             },
+            "autogen_preview": {
+                "min_traders_with_autogen_preview": int(min_traders_with_autogen_preview),
+            },
         },
         "profitability_gate": profitability_gate,
         "execution_sanity": execution_sanity,
@@ -896,9 +988,13 @@ def generate_promotion_evidence_report(
             "avg_gov_minus_cand_fitness": avg_gov_minus_cand_fitness,
             "traders_with_governed": int(len(valid)),
             "traders_total": int(len(rows)),
+            "avg_autogen_preview_minus_cand_ret": avg_ap_minus_cand,
+            "avg_autogen_preview_minus_cand_fitness": avg_ap_minus_cand_fitness,
+            "traders_with_autogen_preview": int(len(valid_ap)),
         },
         "rows": [r.__dict__ for r in rows],
         "recommendation": recommendation,
+        "autogen_preview_recommendation": autogen_preview_recommendation,
     }
 
     if trader_evidence_complete is not None:

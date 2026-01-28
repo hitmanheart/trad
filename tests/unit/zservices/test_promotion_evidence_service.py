@@ -209,3 +209,50 @@ def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monke
     assert rec["decision"] == "propose_pause_and_investigate"
     assert rec["reason"] == "execution_sanity_failed"
     assert rec.get("execution_sanity_status") == "fail"
+
+
+def test_autogen_preview_recommendation_smoke(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "results": {
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
+                    "candidate_autogen_preview": {"metrics": {"success": True, "total_return": 0.20}},
+                },
+                "trend__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.06}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
+                    "candidate_autogen_preview": {"metrics": {"success": True, "total_return": 0.12}},
+                },
+            },
+        },
+    )
+
+    # Provide offline-eval history to satisfy profitability gate (PASS).
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(
+        offline_eval_last_path=offline_eval_last,
+        preferred_horizon=60,
+        min_traders_with_governed=2,
+        min_traders_with_autogen_preview=2,
+        write=False,
+    )
+    rec_ap = out.get("autogen_preview_recommendation") if isinstance(out.get("autogen_preview_recommendation"), dict) else {}
+    assert rec_ap.get("status") == "pending_review"
+    assert rec_ap.get("decision") == "propose_promote_autogen_preview"

@@ -360,15 +360,44 @@ class StrategyEvaluator:
         return fitness_scores
 
     def _get_strategy_phenotype(
-        self, strategy_config: dict[str, Any], portfolio_history: pd.DataFrame | None = None
+        self, strategy_config: Any, portfolio_history: pd.DataFrame | None = None
     ) -> dict[str, Any]:
-        """获取策略表型特征"""
-        params = strategy_config.get("params", {})
-        indicators = params.get("indicators", {})
+        """获取策略表型特征（best-effort, facts-only）。
 
-        indicator_features = {}
-        for _, ind_cfg in indicators.items():
-            indicator_features[ind_cfg["class"]] = {"class": ind_cfg["class"]}
+        Notes:
+        - AutoGen 评估链路传入的 strategy_config 可能是 `GeneratedStrategy` 实例；
+          此时不能假设 dict.get("params") 的旧结构。
+        - 当前版本的新颖度仅用于 monitoring/facts，不应影响生产交易语义。
+        """
+        params: dict[str, Any] = {}
+        if isinstance(strategy_config, dict):
+            raw = strategy_config.get("params") or strategy_config.get("parameters") or {}
+            params = raw if isinstance(raw, dict) else {}
+        else:
+            raw = getattr(strategy_config, "parameters", None) or {}
+            params = raw if isinstance(raw, dict) else {}
+
+        indicators = params.get("indicators") if isinstance(params, dict) else None
+
+        indicator_features: dict[str, Any] = {}
+        # New schema (AutoGen): indicators is a list of configs with `indicator_class`.
+        if isinstance(indicators, list):
+            for cfg in indicators:
+                if not isinstance(cfg, dict):
+                    continue
+                cls = str(cfg.get("indicator_class") or cfg.get("class") or "").strip()
+                if not cls:
+                    continue
+                indicator_features.setdefault(cls, {"class": cls})
+        # Legacy schema: indicators is a dict.
+        elif isinstance(indicators, dict):
+            for _k, ind_cfg in indicators.items():
+                if not isinstance(ind_cfg, dict):
+                    continue
+                cls = str(ind_cfg.get("class") or "").strip()
+                if not cls:
+                    continue
+                indicator_features.setdefault(cls, {"class": cls})
 
         # 2. 行为特征(Phenotype from Behavior)
         behavioral_features = {}

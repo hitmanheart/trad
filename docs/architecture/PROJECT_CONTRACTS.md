@@ -465,11 +465,22 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - `generated_at: str`（UTC ISO8601）
   - `run_id: str`
   - `start_date/end_date: str`（回测窗口）
-  - `universe: list[str]`
   - `champions_by_trader_type: {trader_type: {strategy_id, parameters_summary, overall_fitness, metrics_summary}}`
+  - `universe_by_trader_type: {trader_type: list[str]}`（冠军评估使用的候选集快照；facts-only）
   - `artifacts: {path_or_ref: ...}`（例如候选集、评估报告、失败原因）
   - `is_stub: false`（强约束）
 
 - 评估语义（强约束）
   - AutoGen 回测必须接入 `backtest/engine/real_daily_backtest.py`（T+1 open，强防 lookahead）。
   - 若数据缺失/回测无法执行：必须 fail-fast，champions SSOT 记为 `failed` 并写明 `reason`；禁止返回空洞“看起来像真的”指标。
+
+- 影子消费（Shadow Consumption，强约束：不影响生产交易语义）
+  - 目标：让 AutoGen champions **先产出 preview trading plan**，并在周末离线评估里对照 current plan，形成“可回放晋升证据”，而不是直接替换生产策略。
+  - Preview Plan SSOT（按日落盘，facts-only）
+    - 路径：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_autogen_preview_{trader_type}.json`
+    - 语义：只包含 signals（目标仓位），不作为 production 执行输入；缺失时视为 `skipped`（不得伪造）。
+  - Offline Eval SSOT（周末对照报告扩展）
+    - `runtime_data/trading_plan_offline_eval_last.json` 的 `results[*]` 增加 `candidate_autogen_preview`（结构与 `candidate`/`candidate_governed` 一致）
+    - 若 preview 覆盖不足：`candidate_autogen_preview.metrics.success=false` 且 `reason=autogen_preview_missing_or_insufficient_coverage`
+  - 晋升证据（只读建议，不做自动切换）
+    - `runtime_data/promotion_evidence_last.json` 增加 `autogen_preview_recommendation`（facts-only），用于 UI 人工审核中心提示

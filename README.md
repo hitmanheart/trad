@@ -48,6 +48,7 @@
     - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/migrate_stock_selection_snapshots_to_v2.py"`
 - 交易计划落盘（次日计划）
   - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
+  - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_autogen_preview_*.json`（shadow lane：只用于离线对照/晋升证据，不影响生产交易语义）
 - 离线评估/对照/晋升证据
   - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - `runtime_data/trade_gate_offline_compare_last.json`（+ history）

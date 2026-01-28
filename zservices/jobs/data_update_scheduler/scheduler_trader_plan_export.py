@@ -970,6 +970,50 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 if p not in plan_files:
                     plan_files.append(p)
 
+        # Shadow lane (facts-only): AutoGen champions -> preview plan signals.
+        # NOTE:
+        # - This must NOT change production trading behavior.
+        # - It writes only `trading_plan_autogen_preview_*.json` for offline compare/evidence.
+        try:
+            from zservices.trading.trading_plan_generation_service import (
+                generate_autogen_preview_plans_for_date,
+            )
+
+            res = generate_autogen_preview_plans_for_date(
+                as_of_date=str(as_of_date),
+                trader_types=list(trader_types) if trader_types else ["stable", "trend", "opportunistic", "explorer"],
+                output_dir=str(plan_dir),
+                overwrite=False,
+            )
+            per = res.get("per_trader") if isinstance(res, dict) else {}
+            summary_per: dict[str, Any] = {}
+            if isinstance(per, dict):
+                for k, v in per.items():
+                    info = v if isinstance(v, dict) else {}
+                    summary_per[str(k)] = {
+                        "status": str(info.get("status") or ""),
+                        "reason": str(info.get("reason") or ""),
+                        "output_path": str(info.get("output_path") or ""),
+                    }
+            task.metadata["autogen_preview_plan"] = {
+                "status": str(res.get("status") if isinstance(res, dict) else ""),
+                "as_of_date": str(as_of_date),
+                "output_dir": str(plan_dir),
+                "per_trader": summary_per,
+            }
+        except Exception as exc:  # pragma: no cover - best-effort only
+            logger.warning(
+                "[%s] AutoGen preview plan 生成失败（将忽略，不影响主流程）: %s",
+                trace_id,
+                exc,
+                exc_info=True,
+            )
+            task.metadata["autogen_preview_plan"] = {
+                "status": "error",
+                "as_of_date": str(as_of_date),
+                "error": str(exc),
+            }
+
         # Monitoring-only: paper_trading replay summary (local SSOT only).
         # - Does NOT affect plan generation or TradeGate decisions.
         # - If data is missing, the artifact is written as status=no_data/error (fail-fast),

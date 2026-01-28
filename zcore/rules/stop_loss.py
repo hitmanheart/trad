@@ -14,9 +14,21 @@ class ATRStopLoss(BaseIndicator):
         """使用预先计算的 ATR 值来计算止损线。
         期望 data DataFrame 中包含 'high', 'low', 'close', 和 'atr' 列。
         """
+        # NOTE:
+        # - AutoGen/回测链路可能只提供基础 OHLCV，不一定预先计算 atr。
+        # - 为避免在上层“策略生成/评估”阶段出现大量噪声失败，这里做确定性的
+        #   本地计算（不触网、无随机），并保留 `atr` 列作为事实证据。
         atr_col = "atr"
         if atr_col not in data.columns:
-            raise ValueError(f"{atr_col} not found in data. Please calculate ATR first.")
+            # True Range (TR) + rolling mean ATR (simple, deterministic).
+            if not {"high", "low", "close"}.issubset(set(getattr(data, "columns", []))):
+                raise ValueError("ATRStopLoss requires columns: high, low, close (or precomputed atr).")
+            prev_close = data["close"].shift(1)
+            tr1 = (data["high"] - data["low"]).abs()
+            tr2 = (data["high"] - prev_close).abs()
+            tr3 = (data["low"] - prev_close).abs()
+            tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+            data[atr_col] = tr.rolling(window=int(self.atr_period), min_periods=1).mean()
 
         # 计算 ATR 止损
         # 注意：这是一个简单的示例，实际的 ATR 止损通常是状态相关的，

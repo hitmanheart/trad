@@ -142,12 +142,18 @@ def _render_fitness_summary(payload: dict[str, Any]) -> None:
     st.subheader("统一评分（FitnessPolicy，monitoring-only）")
     avg_ret = summary.get("avg_gov_minus_cand_ret")
     avg_fit = summary.get("avg_gov_minus_cand_fitness")
+    avg_ap_ret = summary.get("avg_autogen_preview_minus_cand_ret")
+    avg_ap_fit = summary.get("avg_autogen_preview_minus_cand_fitness")
 
-    c1, c2 = st.columns(2)
+    c1, c2, c3, c4 = st.columns(4)
     with c1:
         st.metric("avg_gov_minus_cand_ret", _fmt_float(avg_ret))
     with c2:
         st.metric("avg_gov_minus_cand_fitness", _fmt_float(avg_fit))
+    with c3:
+        st.metric("avg_autogen_preview_minus_cand_ret", _fmt_float(avg_ap_ret))
+    with c4:
+        st.metric("avg_autogen_preview_minus_cand_fitness", _fmt_float(avg_ap_fit))
 
     inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
     fp = inputs.get("fitness_policy") if isinstance(inputs.get("fitness_policy"), dict) else {}
@@ -171,6 +177,8 @@ def _render_fitness_summary(payload: dict[str, Any]) -> None:
                 "horizon_used": r.get("horizon_used"),
                 "gov_minus_cand_ret": r.get("gov_minus_cand_ret"),
                 "gov_minus_cand_fitness": r.get("gov_minus_cand_fitness"),
+                "autogen_preview_minus_cand_ret": r.get("autogen_preview_minus_cand_ret"),
+                "autogen_preview_minus_cand_fitness": r.get("autogen_preview_minus_cand_fitness"),
                 "reason": r.get("reason"),
             }
         )
@@ -219,12 +227,23 @@ class PromotionReviewPage(ZBasePage):
         st.subheader("摘要（只读）")
         cols = st.columns(3)
         rec = payload.get("recommendation") if isinstance(payload.get("recommendation"), dict) else {}
+        rec_ap = (
+            payload.get("autogen_preview_recommendation")
+            if isinstance(payload.get("autogen_preview_recommendation"), dict)
+            else {}
+        )
         cols[0].metric("decision", str(rec.get("decision") or "N/A"))
         cols[1].metric("status", str(rec.get("status") or "N/A"))
         cols[2].metric("generated_at(UTC)", str(payload.get("generated_at") or "N/A"))
 
         if rec.get("reason"):
             st.write(f"reason: `{rec.get('reason')}`")
+
+        if rec_ap:
+            st.caption(
+                "AutoGen preview（shadow lane）: "
+                f"decision={rec_ap.get('decision')}, status={rec_ap.get('status')}, reason={rec_ap.get('reason')}"
+            )
 
         inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
         pg = inputs.get("profitability_gate") if isinstance(inputs.get("profitability_gate"), dict) else {}

@@ -323,6 +323,441 @@ def _governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
     return os.path.join(output_dir, f"trading_plan_governed_{label}.json")
 
 
+def _autogen_preview_plan_path_for(output_dir: str, trader_type: str | None) -> str:
+    """Shadow lane artifact path: AutoGen champions -> preview plan signals (facts-only).
+
+    Important:
+    - This artifact MUST NOT be used as production execution input.
+    - It exists to enable offline replay/compare and promotion evidence generation.
+    """
+    label = trader_type if trader_type else "default"
+    return os.path.join(output_dir, f"trading_plan_autogen_preview_{label}.json")
+
+
+def _try_read_json_dict(path: str) -> dict[str, Any] | None:
+    try:
+        from pathlib import Path
+
+        p = Path(str(path))
+        if not p.exists():
+            return None
+        raw = p.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _compute_auto_exclusions_for_symbol_list(
+    *,
+    symbols: list[str],
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    data_manager: Any | None,
+    context: dict[str, Any],
+) -> tuple[set[str], dict[str, Any]]:
+    """Local-only, facts-only exclusions for a plain symbol list.
+
+    Reuse the same D1/D2 semantics as snapshot preflight:
+    - short-history gate (180 calendar days lookback; allow <=N exclusions; else fail-fast)
+    - as_of tradability gate (missing bar / volume<=0 => exclude)
+    """
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "as_of_date": str(as_of_date),
+        "symbols_checked": 0,
+        "excluded_total": 0,
+        "excluded_insufficient_history": 0,
+        "excluded_not_tradable_as_of": 0,
+        "excluded_preview": [],
+        "facts_only": True,
+        "source": "zservices.trading.trading_plan_generation_service",
+        "context": dict(context or {}),
+    }
+
+    if data_manager is None:
+        diag["status"] = "skipped"
+        diag["reason"] = "data_manager_missing"
+        return set(), diag
+
+    as_of_iso = _normalize_iso_ymd(str(as_of_date))
+    if as_of_iso is None:
+        diag["status"] = "skipped"
+        diag["reason"] = "invalid_as_of_date"
+        return set(), diag
+
+    candidates = _dedup_keep_order([str(s).strip() for s in (symbols or []) if str(s).strip()])
+    diag["symbols_checked"] = int(len(candidates))
+    if not candidates:
+        diag["status"] = "skipped"
+        diag["reason"] = "empty_symbols"
+        return set(), diag
+
+    excluded: set[str] = set()
+
+    # 1) Short-history gate (same as snapshot preflight).
+    if bool(getattr(cfg, "enable_local_market_data_preflight", True)):
+        try:
+            from zservices.preflight.local_data_coverage_service import (
+                LocalMarketDataCoverageError,
+                ensure_local_stock_daily_covers_trading_day_window,
+            )
+
+            pre = ensure_local_stock_daily_covers_trading_day_window(
+                symbols=list(candidates),
+                window_end=str(as_of_iso),
+                horizon_trading_days=int(cfg.offline_eval_horizon),
+                calendar_lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+                max_insufficient_history_symbols=int(cfg.local_market_data_max_insufficient_history_symbols),
+                sample_limit=max(200, int(len(candidates))),
+                use_cache=True,
+                write_report=True,
+            )
+            excluded_short = pre.get("excluded_symbols") or []
+            if isinstance(excluded_short, list):
+                excluded_short_set = {str(s).strip() for s in excluded_short if str(s).strip()}
+                excluded.update(excluded_short_set)
+                diag["excluded_insufficient_history"] = int(len(excluded_short_set))
+            diag["preflight"] = {
+                "status": str(pre.get("status") or ""),
+                "need_start_yyyymmdd": pre.get("need_start_yyyymmdd"),
+                "need_end_yyyymmdd": pre.get("need_end_yyyymmdd"),
+                "insufficient_history": pre.get("insufficient_history"),
+                "excluded_symbols_count": pre.get("excluded_symbols_count"),
+                "max_allowed": int(cfg.local_market_data_max_insufficient_history_symbols),
+                "degraded": bool(pre.get("degraded")),
+            }
+        except LocalMarketDataCoverageError as exc:
+            diag["status"] = "error"
+            diag["reason"] = "local_market_data_preflight_failed"
+            diag["preflight_error"] = getattr(exc, "diag", {"error": str(exc)})
+            return set(), diag
+        except Exception as exc:
+            diag["status"] = "error"
+            diag["reason"] = f"local_market_data_preflight_error:{exc}"
+            return set(), diag
+
+    # 2) Tradability gate on as_of_date.
+    not_tradable: list[str] = []
+    for sym in candidates:
+        if sym in excluded:
+            continue
+        try:
+            df = data_manager.get_stock_data(symbol=str(sym), start_date=str(as_of_iso), end_date=str(as_of_iso))
+        except Exception:
+            df = None
+        if df is None or getattr(df, "empty", True):
+            not_tradable.append(str(sym))
+            continue
+        vol = None
+        try:
+            if hasattr(df, "columns") and "volume" in df.columns:
+                vol = float(df["volume"].iloc[-1])
+        except Exception:
+            vol = None
+        if vol is not None and vol <= 0.0:
+            not_tradable.append(str(sym))
+    if not_tradable:
+        excluded.update({str(s).strip() for s in not_tradable if str(s).strip()})
+        diag["excluded_not_tradable_as_of"] = int(len(not_tradable))
+
+    diag["excluded_total"] = int(len(excluded))
+    diag["excluded_preview"] = sorted(list(excluded))[:10]
+    diag["status"] = "success"
+    return excluded, diag
+
+
+def _build_autogen_preview_plan_payload(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    output_dir: str,
+    cfg: TradingPlanGenerationConfig,
+    data_manager: Any | None,
+    overwrite: bool = False,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Build a facts-only AutoGen preview plan payload for a single trader_type.
+
+    Contract:
+    - Produces ONLY signals (target_position) based on current local OHLCV.
+    - Does NOT produce executable orders and must NOT influence production execution.
+    - Missing champions/data => returns (None, diag) and must not fabricate signals.
+    """
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "as_of_date": str(as_of_date),
+        "trader_type": str(trader_type),
+        "output_path": _autogen_preview_plan_path_for(output_dir, trader_type),
+        "facts_only": True,
+        "source": "zservices.trading.trading_plan_generation_service",
+    }
+
+    out_path = diag["output_path"]
+    if not overwrite and os.path.exists(str(out_path)):
+        diag["status"] = "skipped"
+        diag["reason"] = "already_exists"
+        return None, diag
+
+    champions = _try_read_json_dict("runtime_data/autogen_champions_last.json")
+    if not isinstance(champions, dict):
+        diag["status"] = "skipped"
+        diag["reason"] = "autogen_champions_missing"
+        return None, diag
+    if str(champions.get("status") or "").lower() != "success":
+        diag["status"] = "skipped"
+        diag["reason"] = f"autogen_champions_status:{champions.get('status')}"
+        return None, diag
+    if champions.get("is_stub") is True:
+        diag["status"] = "skipped"
+        diag["reason"] = "autogen_champions_is_stub"
+        return None, diag
+
+    by_trader = champions.get("champions_by_trader_type")
+    if not isinstance(by_trader, dict):
+        diag["status"] = "skipped"
+        diag["reason"] = "champions_by_trader_type_missing"
+        return None, diag
+
+    tr_key = str(trader_type).strip().lower()
+    entry = by_trader.get(tr_key)
+    if not isinstance(entry, dict):
+        diag["status"] = "skipped"
+        diag["reason"] = "no_champion_for_trader"
+        return None, diag
+
+    params = entry.get("parameters_summary")
+    if not isinstance(params, dict):
+        diag["status"] = "skipped"
+        diag["reason"] = "champion_parameters_missing_or_invalid"
+        return None, diag
+
+    uni_by_trader = champions.get("universe_by_trader_type")
+    universe_raw = uni_by_trader.get(tr_key) if isinstance(uni_by_trader, dict) else None
+    universe = [str(s).strip() for s in (universe_raw or []) if str(s).strip()] if isinstance(universe_raw, list) else []
+    if not universe:
+        diag["status"] = "skipped"
+        diag["reason"] = "champion_universe_missing"
+        return None, diag
+
+    excluded, excl_diag = _compute_auto_exclusions_for_symbol_list(
+        symbols=list(universe),
+        as_of_date=str(as_of_date),
+        cfg=cfg,
+        data_manager=data_manager,
+        context={"lane": "autogen_preview", "trader_type": tr_key},
+    )
+    if str(excl_diag.get("status") or "").lower() == "error":
+        diag["status"] = "skipped"
+        diag["reason"] = "local_market_data_preflight_failed"
+        diag["preflight"] = dict(excl_diag)
+        return None, diag
+    diag["preflight"] = dict(excl_diag)
+
+    kept = [s for s in universe if s not in excluded]
+    if not kept:
+        diag["status"] = "skipped"
+        diag["reason"] = "all_symbols_excluded"
+        return None, diag
+
+    # Load local OHLCV window to allow indicator computation inside GeneratedStrategy.
+    as_of_iso = _normalize_iso_ymd(str(as_of_date)) or str(as_of_date)
+    start_date = _shift_ymd(as_of_iso, int(max(60, int(cfg.candidate_ohlcv_lookback_days))))
+    frames: dict[str, Any] = {}
+    missing_data: list[str] = []
+    if data_manager is None:
+        diag["status"] = "skipped"
+        diag["reason"] = "data_manager_missing"
+        return None, diag
+    for sym in kept:
+        try:
+            df = data_manager.load_stock_data(
+                symbol=str(sym),
+                start_date=str(start_date),
+                end_date=str(as_of_iso),
+                with_indicators=False,
+                use_cache=True,
+                force_refresh=False,
+            )
+        except Exception:
+            df = None
+        if df is None or getattr(df, "empty", True):
+            missing_data.append(str(sym))
+            continue
+        frames[str(sym)] = df
+
+    if missing_data:
+        diag["missing_ohlcv_count"] = int(len(missing_data))
+        diag["missing_ohlcv_preview"] = missing_data[:10]
+    if not frames:
+        diag["status"] = "skipped"
+        diag["reason"] = "no_ohlcv_frames"
+        return None, diag
+
+    try:
+        from zservices.autogen.generated_strategy import GeneratedStrategy
+    except Exception as exc:
+        diag["status"] = "skipped"
+        diag["reason"] = f"import_generated_strategy_failed:{exc}"
+        return None, diag
+
+    strat_id = str(entry.get("strategy_id") or "").strip() or f"autogen_preview:{tr_key}"
+    strategy_content = {
+        "class": "zservices.autogen.generated_strategy.GeneratedStrategy",
+        "symbols": list(frames.keys()),
+        "params": dict(params),
+    }
+    strat = GeneratedStrategy(
+        strategy_id=strat_id,
+        content=strategy_content,
+        language="python",
+        parameters=dict(params),
+        symbols=list(frames.keys()),
+    )
+
+    try:
+        raw_pos = strat.generate_signals(market_data=dict(frames))
+    except Exception as exc:
+        diag["status"] = "skipped"
+        diag["reason"] = f"generate_signals_failed:{exc}"
+        return None, diag
+
+    pos_by_symbol: dict[str, float] = {}
+    if isinstance(raw_pos, dict):
+        for sym, v in raw_pos.items():
+            if not isinstance(sym, str) or not sym.strip():
+                continue
+            try:
+                w = float(v or 0.0)
+            except Exception:
+                w = 0.0
+            if w <= 0.0:
+                continue
+            pos_by_symbol[str(sym).strip()] = float(max(0.0, min(1.0, w)))
+
+    if not pos_by_symbol:
+        diag["status"] = "success"
+        diag["reason"] = "no_signals"
+        payload = {
+            "plan_metadata": {
+                "as_of_date": str(as_of_date),
+                "trader_type": str(tr_key),
+                "generator_id": "zservices.trading.trading_plan_generation_service:autogen_preview_v1",
+                "source_run_id": str(champions.get("run_id") or ""),
+                "source_generated_at": str(champions.get("generated_at") or ""),
+            },
+            "trading_plan": {"orders": [], "total_value": 0.0, "status": "signals_only", "reason": "no_signals"},
+            "signals": [],
+            "diagnostics": dict(diag),
+            "facts_only": True,
+        }
+        return _to_jsonable(payload), diag
+
+    # Normalize to a portfolio-like constraint to keep replay comparable/stable.
+    max_pos = float(cfg.max_position_size)
+    tgt_gross = float(cfg.target_gross_exposure)
+    clipped: dict[str, float] = {s: min(max_pos, float(w)) for s, w in pos_by_symbol.items() if float(w) > 0.0}
+    total = float(sum(clipped.values()))
+    scale = 1.0
+    if tgt_gross > 0.0 and total > tgt_gross:
+        scale = float(tgt_gross) / float(total)
+    scaled: dict[str, float] = {s: float(w) * float(scale) for s, w in clipped.items()}
+
+    diag["signals_raw_count"] = int(len(pos_by_symbol))
+    diag["signals_kept_count"] = int(len(scaled))
+    diag["signals_total_weight_before_scale"] = float(total)
+    diag["signals_scale_factor"] = float(scale)
+    diag["signals_total_weight_after_scale"] = float(sum(scaled.values()))
+    diag["status"] = "success"
+
+    signals_list: list[dict[str, Any]] = []
+    for sym, w in sorted(scaled.items(), key=lambda kv: kv[1], reverse=True):
+        if w <= 0.0:
+            continue
+        signals_list.append(
+            {
+                "symbol": str(sym),
+                "target_position": float(w),
+                "source": "autogen_champions",
+                "strategy_id": str(strat_id),
+            }
+        )
+
+    payload = {
+        "plan_metadata": {
+            "as_of_date": str(as_of_date),
+            "trader_type": str(tr_key),
+            "generator_id": "zservices.trading.trading_plan_generation_service:autogen_preview_v1",
+            "source_run_id": str(champions.get("run_id") or ""),
+            "source_generated_at": str(champions.get("generated_at") or ""),
+        },
+        # Keep a shallow trading_plan stub for downstream tooling/UI (signals-only).
+        "trading_plan": {"orders": [], "total_value": 0.0, "status": "signals_only"},
+        "signals": signals_list,
+        "diagnostics": dict(diag),
+        "facts_only": True,
+    }
+    return _to_jsonable(payload), diag
+
+
+def generate_autogen_preview_plans_for_date(
+    *,
+    as_of_date: str,
+    trader_types: list[str] | None,
+    output_dir: str,
+    config: TradingPlanGenerationConfig | None = None,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Generate shadow-lane AutoGen preview plans (signals-only) for a given day.
+
+    This function is intentionally side-effect limited:
+    - It writes ONLY `trading_plan_autogen_preview_*.json` files (facts-only).
+    - It does not touch `trading_plan_*.json` canonical production artifacts.
+    """
+    cfg = config or TradingPlanGenerationConfig()
+    tts = trader_types or ["stable", "trend", "opportunistic", "explorer"]
+
+    out: dict[str, Any] = {
+        "facts_only": True,
+        "as_of_date": str(as_of_date),
+        "output_dir": str(output_dir),
+        "status": "ok",
+        "per_trader": {},
+    }
+
+    try:
+        dm = _get_unified_data_manager()
+    except Exception:
+        dm = None
+
+    for tt in tts:
+        t = str(tt).strip().lower()
+        if not t:
+            continue
+        payload, diag = _build_autogen_preview_plan_payload(
+            as_of_date=str(as_of_date),
+            trader_type=str(t),
+            output_dir=str(output_dir),
+            cfg=cfg,
+            data_manager=dm,
+            overwrite=bool(overwrite),
+        )
+        out["per_trader"][t] = dict(diag)
+        if payload is None:
+            continue
+        try:
+            with open(_autogen_preview_plan_path_for(str(output_dir), t), "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+        except Exception as exc:
+            out["per_trader"][t] = dict(diag)
+            out["per_trader"][t]["status"] = "error"
+            out["per_trader"][t]["reason"] = f"write_failed:{exc}"
+            out["status"] = "partial_error"
+
+    return _to_jsonable(out)
+
+
 def _dedup_keep_order(symbols: list[str]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
@@ -4219,4 +4654,5 @@ class TeamDecisionCoordinator:
 __all__ = [
     "TradingPlanGenerationConfig",
     "generate_trading_plan_for_date",
+    "generate_autogen_preview_plans_for_date",
 ]

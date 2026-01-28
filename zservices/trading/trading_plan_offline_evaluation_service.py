@@ -278,6 +278,18 @@ def _governed_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -
     return dirname / f"trading_plan_governed_{trader_type}.json"
 
 
+def _autogen_preview_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
+    """Shadow lane: AutoGen champions preview plan (signals-only).
+
+    Contract: this file may be missing; missing MUST be treated as insufficient data,
+    and the offline-eval report must not fabricate metrics.
+    """
+    dirname = plan_root / as_of.isoformat()
+    if trader_type == "default":
+        return dirname / "trading_plan_autogen_preview_default.json"
+    return dirname / f"trading_plan_autogen_preview_{trader_type}.json"
+
+
 def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         if not path.exists():
@@ -1548,10 +1560,14 @@ def generate_trading_plan_offline_evaluation_report(
                 # Optional governed artifacts replay (cap_factor/position_sizing evidence).
                 "candidate_governed": {},
                 "governed_days_present": 0,
+                # Optional autogen preview replay (shadow lane; signals-only).
+                "candidate_autogen_preview": {},
+                "autogen_preview_days_present": 0,
             }
 
             signals_by_date: dict[str, list[dict[str, Any]]] = {}
             signals_by_date_governed: dict[str, list[dict[str, Any]]] = {}
+            signals_by_date_autogen_preview: dict[str, list[dict[str, Any]]] = {}
             uni_syms: list[str] = []
             for d in days2:
                 p = _plan_path_for(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=trader_type)
@@ -1560,6 +1576,7 @@ def generate_trading_plan_offline_evaluation_report(
                     per["missing_days"].append(d)
                     signals_by_date[d] = []
                     signals_by_date_governed[d] = []
+                    signals_by_date_autogen_preview[d] = []
                     continue
                 sig_list = _extract_signals_list(payload)
                 s_engine = _signals_to_engine_format(sig_list)
@@ -1575,12 +1592,30 @@ def generate_trading_plan_offline_evaluation_report(
                 )
                 if gov_payload is None:
                     signals_by_date_governed[d] = []
-                    continue
-                per["governed_days_present"] = int(per.get("governed_days_present") or 0) + 1
-                gov_sig_list = _extract_signals_list(gov_payload)
-                gov_engine = _signals_to_engine_format(gov_sig_list)
-                signals_by_date_governed[d] = gov_engine
-                uni_syms.extend([str(x.get("symbol") or "") for x in gov_engine])
+                else:
+                    per["governed_days_present"] = int(per.get("governed_days_present") or 0) + 1
+                    gov_sig_list = _extract_signals_list(gov_payload)
+                    gov_engine = _signals_to_engine_format(gov_sig_list)
+                    signals_by_date_governed[d] = gov_engine
+                    uni_syms.extend([str(x.get("symbol") or "") for x in gov_engine])
+
+                ap_payload = _try_read_json_dict(
+                    _autogen_preview_plan_path_for(
+                        plan_root=plan_root_path,
+                        as_of=date.fromisoformat(d),
+                        trader_type=trader_type,
+                    )
+                )
+                if ap_payload is None:
+                    signals_by_date_autogen_preview[d] = []
+                else:
+                    per["autogen_preview_days_present"] = int(
+                        per.get("autogen_preview_days_present") or 0
+                    ) + 1
+                    ap_sig_list = _extract_signals_list(ap_payload)
+                    ap_engine = _signals_to_engine_format(ap_sig_list)
+                    signals_by_date_autogen_preview[d] = ap_engine
+                    uni_syms.extend([str(x.get("symbol") or "") for x in ap_engine])
 
             expected_days = int(len(days2))
             missing_cnt = int(len(per.get("missing_days") or []))
@@ -1617,7 +1652,7 @@ def generate_trading_plan_offline_evaluation_report(
             drop_n = int(per.get("universe_dropped_count") or 0)
             per["universe_drop_ratio"] = float(drop_n) / float(max(1, base_n))
 
-            if kept and (signals_by_date or signals_by_date_governed):
+            if kept and (signals_by_date or signals_by_date_governed or signals_by_date_autogen_preview):
                 for k_day, sigs in list(signals_by_date.items()):
                     if not isinstance(sigs, list) or not sigs:
                         continue
@@ -1626,6 +1661,12 @@ def generate_trading_plan_offline_evaluation_report(
                     if not isinstance(sigs, list) or not sigs:
                         continue
                     signals_by_date_governed[k_day] = [row for row in sigs if str(row.get("symbol") or "") in kept]
+                for k_day, sigs in list(signals_by_date_autogen_preview.items()):
+                    if not isinstance(sigs, list) or not sigs:
+                        continue
+                    signals_by_date_autogen_preview[k_day] = [
+                        row for row in sigs if str(row.get("symbol") or "") in kept
+                    ]
 
             universe = list(filtered_universe)
             per["universe"] = universe
@@ -1705,6 +1746,30 @@ def generate_trading_plan_offline_evaluation_report(
                 per["candidate_governed"] = {
                     "raw": {},
                     "metrics": {"success": False, "reason": "governed_missing"},
+                }
+
+            # AutoGen preview (shadow lane): require sufficient per-day coverage, otherwise mark as missing.
+            ap_present = int(per.get("autogen_preview_days_present") or 0)
+            ap_expected = int(per.get("plan_days_expected") or 0)
+            ap_ratio = float(ap_present) / float(ap_expected) if ap_expected > 0 else 0.0
+            per["autogen_preview_coverage_ratio"] = float(ap_ratio)
+            min_ratio = 0.8  # keep conservative: avoid mixing empty-signal days into replay silently
+            if ap_present > 0 and ap_ratio >= float(min_ratio):
+                per["candidate_autogen_preview"] = _run_safe(
+                    "TradingPlanSignalsAutogenPreview",
+                    signals_by_date_autogen_preview,
+                )
+            else:
+                per["candidate_autogen_preview"] = {
+                    "raw": {},
+                    "metrics": {
+                        "success": False,
+                        "reason": "autogen_preview_missing_or_insufficient_coverage",
+                        "coverage_ratio": float(ap_ratio),
+                        "days_present": int(ap_present),
+                        "days_expected": int(ap_expected),
+                        "min_ratio": float(min_ratio),
+                    },
                 }
 
             # optional index baseline (no cost model)

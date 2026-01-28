@@ -43,6 +43,7 @@
 - 交易计划（当日计划 SSOT）
   - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_default.json`
   - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_{trader_type}.json`
+  - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_autogen_preview_{trader_type}.json`（shadow lane：只用于离线对照/晋升证据，不影响生产交易语义）
 
 - 交易策略约束（TradingPolicy SSOT）
   - `config/system/trading_policy_config.json`

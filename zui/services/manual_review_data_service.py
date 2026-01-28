@@ -255,6 +255,46 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                 )
             )
 
+        # AutoGen preview lane recommendation (shadow consumption)
+        rec_ap = (
+            pe.get("autogen_preview_recommendation")
+            if isinstance(pe.get("autogen_preview_recommendation"), dict)
+            else {}
+        )
+        status3 = str(rec_ap.get("status") or "").strip().lower() or "unknown"
+        decision3 = str(rec_ap.get("decision") or "").strip().lower()
+        if status3 in {"pending_review"} and decision3 in {
+            "propose_promote_autogen_preview",
+            "propose_keep_default",
+        }:
+            report_id = (
+                str(pe.get("run_id") or "").strip()
+                or str(pe.get("generated_at") or "").strip()
+                or "last"
+            )
+            item_id = f"promotion_evidence:autogen_preview:{report_id}"
+            updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
+            reason = str(rec_ap.get("reason") or "").strip()
+            summary = reason or "存在新的 AutoGen preview 晋升证据（需人工确认）"
+            severity = "warning" if decision3 == "propose_promote_autogen_preview" else "info"
+            title = (
+                "TradingPlan 晋升证据：建议纳入 AutoGen preview"
+                if decision3 == "propose_promote_autogen_preview"
+                else "TradingPlan 晋升证据：AutoGen preview 建议保持默认"
+            )
+            items.append(
+                ManualReviewItem(
+                    item_id=item_id,
+                    title=title,
+                    status="pending",
+                    severity=severity,
+                    updated_at_utc=updated,
+                    page_key="promotion_review",
+                    summary=summary,
+                    detail_hint=str(PROMOTION_EVIDENCE_LAST).replace("\\", "/"),
+                )
+            )
+
     return items
 
 
