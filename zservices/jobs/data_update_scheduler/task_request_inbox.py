@@ -345,8 +345,15 @@ def process_task_request_inbox(
                 mode = str(payload.get("download_mode") or "daily").strip() or "daily"
                 years = payload.get("years")
                 data_types = payload.get("data_types")
+                mode_label_map = {
+                    "daily": "当日增量（交易日；非交易日将跳过）",
+                    "initial_download": "初始/历史下载（后台长任务）",
+                    # NOTE: weekly_redownload 的自动 cron 已默认关闭；此模式用于应急回填或被 daily handler 自动触发。
+                    "weekly_redownload": "应急回填：最近N个交易日 force 重拉（无 cron）",
+                }
                 md: dict[str, Any] = {
                     "download_mode": mode,
+                    "download_mode_label": mode_label_map.get(mode, "unknown"),
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                 }

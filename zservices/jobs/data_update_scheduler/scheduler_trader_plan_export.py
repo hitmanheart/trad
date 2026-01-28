@@ -847,11 +847,12 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             )
             try:
                 if int(missing_files or 0) == 0 and int(behind_count or 0) == 0 and int(insufficient_history or 0) > 0:
-                    hint = (
-                        "Hint: local history is insufficient for the configured lookback window. "
-                        "Consider running UI/data_download(initial_download or weekly_redownload) to backfill history, "
-                        "or reduce the candidate universe / adjust thresholds, then retry."
-                    )
+                     hint = (
+                         "Hint: local history is insufficient for the configured lookback window. "
+                         "Consider running UI/data_download(initial_download) to backfill history "
+                         "(weekly_redownload is emergency re-download for recent days only; no cron), "
+                         "or reduce the candidate universe / adjust thresholds, then retry."
+                     )
             except Exception:
                 pass
             raise RuntimeError(

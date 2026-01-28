@@ -95,9 +95,20 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `plan_metadata.cost_model` 必须记录本次计划生成所使用的成本口径快照（至少包含 `commission` 与 `slippage`）。
         - `runtime_data/trading_plan_offline_eval_last.json` 的回放/评估必须优先复用该 `cost_model`，避免“线上计划 vs 离线评估/回测”口径不一致的脑裂。
         - 若缺失 cost_model：允许回退默认费率，但必须在评估报告中记录 `cost_model_source`（例如 defaults）。
-      - 证据字段允许扩展 `diagnostics`（dict）：必须为本地 SSOT 可回放事实；不得触网取数；不得改变默认交易行为。
+      - 证据字段允许扩展 `diagnostics`（dict）：必须为本地 SSOT 可回放事实；不得触网取数。
         - 推荐包含：`diagnostics.market_env`（MarketEnvJudge 概率输出摘要）与 `diagnostics.data_freshness`（本地 OHLCV 覆盖/最新日期）。
-        - `market_env` 若用于风险预算，只允许作为 governed artifacts 的 `cap_factor` 建议来源（不覆盖默认消费者产物）。
+        - 行为变更只允许通过显式 policy 字段驱动（例如 `diagnostics.trading_policy`），并且必须落盘：`version` + 参数快照 + 触发原因；禁止隐式“兜底/猜测”改变 orders。
+        - `diagnostics.market_env` 可以作为 TradingPolicy 的输入证据之一；其映射必须 deterministic 且可回放，避免“中性=缺数据”的误解。
+        - TradingPolicy 仅允许作用于 default/team plan；各 trader 单独计划（per-trader artifacts）保持 evidence-only（避免重复换手/重复清仓）。
+        - `market_env` 的 `cap_factor` 仍保留为 governed artifacts 建议来源；当 TradingPolicy 启用时，风险预算以 `diagnostics.trading_policy` 的落盘参数快照为准（而非隐式推断）。
+        - `diagnostics.trading_policy`（schema_version=1，最小稳定口径建议）
+          - `status`: success/skipped/error（必须受控；skipped 必须给出 reason）
+          - `policy_version`: 例如 `tp_policy_v1`
+          - `turnover_definition`: `daily_turnover = trade_value / nav`（买入/卖出分别计入 budgets）
+          - `inputs`: market_env 摘要 + 账户快照摘要（cash/total_value/positions_count）+ signals 摘要
+          - `budgets`: `target_cash_ratio`, `max_daily_turnover_buy`, `max_daily_turnover_sell`（可选 `max_daily_turnover_total`）
+          - `thresholds`: `entry_delta_score`, `take_profit_ladder`（规则版止盈分批卖）
+          - `effects`: `turnover_estimated`, `gross_exposure_before/after`, `holdings_changed_symbols` 等 facts-only 汇总
       - 本地行情读取（强约束，D1/D2）
         - 回测/对照/离线评估链路禁止触发隐式下载；必须只读取本地落盘行情 SSOT（`trad_data/unified/raw/...`）。
         - 统一入口：`zinfra.persistence.unified_data_manager.get_local_unified_data_manager()`（不得在上述链路中使用默认 `get_unified_data_manager()`）。
@@ -376,6 +387,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - 训练历史：`runtime_data/training_history.json`（事实汇总）+ 可选 history。
   - 训练 run 产物目录：`runtime_data/training_runs/<run_id>/`（manifest/metrics/artifacts 指针）。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
+  - TradingPolicy 调参报告：runtime_data/trading_policy_tuning_last.json（+ history，facts-only：综合评分网格扫描；不自动修改生产参数）。
   - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
   - 约束：任何 governed/enforce 的启用，必须能指向上述 SSOT 并可回放验证。
 
@@ -392,6 +404,8 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 训练元数据（seed/采样上限/阶段 timesteps 等）允许通过 task.metadata 透传并写入 manifest（用于可复现）。
 
 - MarketEnv → 风险预算/仓位（强约束）
-  - facts-only：只写入 `trading_plan*.json` 的 `diagnostics.market_env` 与建议值（不改变 orders）。
+  - facts-only：必须写入 `trading_plan*.json` 的 `diagnostics.market_env`（本地指数 SSOT 推导，缺失则显式 `skipped/unknown`）。
+  - consumer baseline（允许的确定性行为）：default/team plan 允许使用 MarketEnv 作为 TradingPolicy 输入之一，产生“现金比例/换手预算/入场阈值”等**显式**风险预算，并写入 `diagnostics.trading_policy` 参数快照（可回放、可审计）。
+    - 注意：这不是 runtime 开关；属于发布级（代码+git）行为变更，且必须可用离线对照/回测复现其收益与成本。
   - governed_artifacts：可并行输出 `trading_plan_governed_*.json`，将 MarketEnv 建议转换为 `governance.cap_factor/position_size`（证据明细必须落盘）。
-  - enforce：仅在离线对照证据充分且人工 ack 后，才允许发布级切换默认消费者到 governed 口径。
+  - enforce：仅在离线对照证据充分且人工 ack 后，才允许发布级切换默认消费者到 governed 口径（例如自动替换 baseline 的 policy 参数来源）。

@@ -835,6 +835,32 @@ class DataUpdateSchedulerTrainingMixin:
                 "evolution_monitor": evo_diag,
             }
 
+            # TradingPolicy 调参报告（facts-only）：综合评分网格扫描；不自动修改生产参数。
+            # 目的：用同一套回放引擎（T+1 open）评估“现金/换手/入场阈值”等参数的收益-风险-成本权衡。
+            try:
+                from zservices.trading.trading_plan_offline_evaluation_service import (
+                    POLICY_TUNING_OUT_LAST,
+                    generate_trading_policy_tuning_report,
+                )
+
+                max_h = max(horizons) if horizons else 60
+                rep = generate_trading_policy_tuning_report(
+                    horizon_trading_days=int(max_h),
+                    write=True,
+                )
+                task.metadata["trading_policy_tuning"] = {
+                    "generated": True,
+                    "output_path": str(POLICY_TUNING_OUT_LAST).replace("\\", "/"),
+                    "window_end": rep.get("window_end"),
+                    "summary": str(rep.get("summary") or ""),
+                    "best": rep.get("best"),
+                }
+            except Exception as exc:  # pragma: no cover - 证据增强兜底
+                task.metadata["trading_policy_tuning"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
+
             # 晋升/切换证据（facts-only）：从离线评估 SSOT 派生 promotion_evidence_last.json
             try:
                 from zservices.trading.promotion_evidence_service import (

@@ -292,7 +292,11 @@ def render_simplified_download_tab() -> None:
                             error = detail.get("error", "未知错误")
                             st.error(f"❌ {data_type}: {error}")
 
-            st.caption("💡 每交易日17:30自动触发当日数据更新")
+            st.caption(
+                "💡 每交易日17:30自动触发当日数据更新；非交易日自动跳过。"
+                "若上一交易日下载不完整，会在拉取今天前先补拉上一交易日；"
+                "若连续两天不完整，会自动回填最近5个交易日（应急回填，无cron）。"
+            )
 
         st.markdown("---")
 

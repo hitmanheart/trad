@@ -3,47 +3,11 @@
 文件名：scheduler_handlers_mixin.py
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 """
-
-
-"""数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。"""
-
-
-import datetime
-import json
 import logging
-import math
-import os
 import threading
-import uuid
-from collections import deque
-from pathlib import Path
 from typing import Any
 
-from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.cron import CronTrigger
-
-from config.path_manager import get_path_manager
-from share.tasks.task_scheduler import BaseTaskScheduler
-from share.types import TaskStatus
-from zservices.governance.service_orchestrator import ServiceOrchestrator
-
-from .context_utils import dedup_keep_order, find_completed_task_metadata
-from .defaults import (
-    DEFAULT_HISTORY_DIR,
-    DEFAULT_HISTORY_RETENTION_DAYS,
-    DEFAULT_MAX_CONCURRENT_TASKS,
-    DEFAULT_MAX_FUNDAMENTAL_SYMBOLS,
-    DEFAULT_QUEUE_CHECK_INTERVAL,
-    DEFAULT_RETRY_DELAY,
-    DEFAULT_SCHEDULE_CONFIG,
-    DEFAULT_SIGNAL_OUTPUT_DIR,
-    DEFAULT_TASK_TIMEOUT,
-    DEFAULT_TOP_N_SELECTIONS,
-)
-from .runner import enqueue_task, get_runnable_tasks, start_task_execution
-from .scheduler_settings_service import is_daily_scheduler_enabled
 from .state_store import DataUpdateTask
-from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +156,157 @@ class DataUpdateSchedulerHandlersMixin:
                 return
 
             # Default: daily (today incremental)
-            today = datetime.now().strftime("%Y-%m-%d")
+            today_raw = task.metadata.get("date")
+            today = (
+                str(today_raw).strip()
+                if isinstance(today_raw, str) and str(today_raw).strip()
+                else datetime.now().strftime("%Y-%m-%d")
+            )
+
+            # Non-trading day: skip (do not count as failure). This avoids noisy
+            # "snapshot file not found" failures for weekends/holidays.
+            if not bool(svc.calendar.is_trading_day(today)):
+                task.metadata.setdefault("data_collection", {})
+                task.metadata["data_collection"].update(
+                    {
+                        "mode": mode,
+                        "date": today,
+                        "skipped": True,
+                        "reason": "non_trading_day",
+                        # Skipped is considered successful execution of the handler.
+                        "success": True,
+                    }
+                )
+                return
+
+            # If the previous trading day had any failures for DAILY_UPDATE_DATA_TYPES,
+            # re-download it with force=True before downloading today. This keeps the
+            # default "only download today" behavior unchanged for healthy days, while
+            # providing a cheap backfill mechanism for 1-day holes.
+            prev_retry: dict[str, Any] = {"attempted": False}
+            auto_weekly: dict[str, Any] = {"attempted": False}
+            try:
+                # Use calendar days for range query, but only operate on trading days.
+                start = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=30)).strftime(
+                    "%Y-%m-%d"
+                )
+                trading_days = svc.calendar.get_trading_dates(start, today)
+                prev_candidates = [d for d in trading_days if isinstance(d, str) and d < today]
+                prev_day = prev_candidates[-1] if prev_candidates else None
+                prev2_day = prev_candidates[-2] if len(prev_candidates) >= 2 else None
+            except Exception:
+                prev_day = None
+                prev2_day = None
+
+            # Auto weekly redownload (without cron):
+            # If two consecutive previous trading days are incomplete, run a bounded
+            # forced backfill for the last N trading days (default 5).
+            already = (
+                isinstance(task.metadata.get("data_collection"), dict)
+                and isinstance(task.metadata["data_collection"].get("auto_weekly_redownload"), dict)
+                and bool(task.metadata["data_collection"]["auto_weekly_redownload"].get("attempted"))
+            )
+            if (
+                not already
+                and isinstance(prev_day, str)
+                and prev_day
+                and isinstance(prev2_day, str)
+                and prev2_day
+            ):
+                try:
+                    from zservices.data.download_status_manager import DownloadStatusManager
+
+                    status_mgr = DownloadStatusManager()
+
+                    def _is_incomplete(day: str) -> bool:
+                        st = status_mgr.get_today_status(day)
+                        if not isinstance(st, dict) or not st:
+                            return True
+                        return int(st.get("failed_types") or 0) > 0
+
+                    p1_bad = _is_incomplete(prev_day)
+                    p2_bad = _is_incomplete(prev2_day)
+                    auto_weekly.update(
+                        {
+                            "prev_day": prev_day,
+                            "prev2_day": prev2_day,
+                            "prev_day_incomplete": bool(p1_bad),
+                            "prev2_day_incomplete": bool(p2_bad),
+                        }
+                    )
+                    if bool(p1_bad) and bool(p2_bad):
+                        lookback = 5
+                        days = prev_candidates[-lookback:] if prev_candidates else []
+                        ok = 0
+                        results: list[dict[str, Any]] = []
+                        for d in days:
+                            rr = svc.download_single_day(
+                                date=d,
+                                data_types=DAILY_UPDATE_DATA_TYPES,
+                                force=True,
+                                post_process_symbol=True,
+                            )
+                            results.append(rr)
+                            if rr.get("status") == "completed" and all(
+                                x.get("status") == "success" for x in rr.get("results", [])
+                            ):
+                                ok += 1
+                        auto_weekly.update(
+                            {
+                                "attempted": True,
+                                "lookback_trading_days": lookback,
+                                "trading_days": list(days),
+                                "success": ok == len(days),
+                                "success_days": ok,
+                                "total_days": len(days),
+                                "results": results,
+                                "reason": "two_consecutive_incomplete_trading_days",
+                            }
+                        )
+                except Exception as exc:  # pragma: no cover - best-effort fallback
+                    auto_weekly.update({"attempted": True, "success": False, "error": str(exc)})
+
+            # Persist auto-weekly attempt early so task retries won't repeatedly trigger it.
+            task.metadata.setdefault("data_collection", {})
+            if isinstance(task.metadata.get("data_collection"), dict):
+                task.metadata["data_collection"]["auto_weekly_redownload"] = dict(auto_weekly)
+
+            if bool(auto_weekly.get("attempted")) and bool(auto_weekly.get("success")):
+                prev_retry.update(
+                    {"attempted": False, "skipped": True, "reason": "auto_weekly_redownload"}
+                )
+            elif isinstance(prev_day, str) and prev_day:
+                try:
+                    from zservices.data.download_status_manager import DownloadStatusManager
+
+                    status_mgr = DownloadStatusManager()
+                    st = status_mgr.get_today_status(prev_day)
+                    # Missing record counts as incomplete (e.g., scheduler downtime).
+                    prev_failed = True
+                    if isinstance(st, dict):
+                        prev_failed = int(st.get("failed_types") or 0) > 0
+
+                    prev_retry.update({"date": prev_day, "previous_failed": bool(prev_failed)})
+                    if bool(prev_failed):
+                        r_prev = svc.download_single_day(
+                            date=prev_day,
+                            data_types=DAILY_UPDATE_DATA_TYPES,
+                            force=True,
+                            post_process_symbol=True,
+                        )
+                        prev_ok = r_prev.get("status") == "completed" and all(
+                            x.get("status") == "success" for x in r_prev.get("results", [])
+                        )
+                        prev_retry.update(
+                            {
+                                "attempted": True,
+                                "result": r_prev,
+                                "success": bool(prev_ok),
+                            }
+                        )
+                except Exception as exc:  # pragma: no cover - depends on persistence state
+                    prev_retry.update({"date": prev_day, "error": str(exc)})
+
             r = svc.download_single_day(
                 date=today,
                 data_types=DAILY_UPDATE_DATA_TYPES,
@@ -208,6 +322,9 @@ class DataUpdateSchedulerHandlersMixin:
                     "mode": mode,
                     "date": today,
                     "success": bool(day_ok),
+                    "skipped": False,
+                    "prev_trading_day_retry": prev_retry,
+                    "auto_weekly_redownload": auto_weekly,
                 }
             )
         except Exception as e:  # pragma: no cover - depends on external services

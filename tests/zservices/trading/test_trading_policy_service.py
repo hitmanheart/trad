@@ -1,0 +1,123 @@
+'''
+文件路径: tests/zservices/trading/test_trading_policy_service.py
+文件名: test_trading_policy_service.py
+主要功能/职责: 验证 TradingPolicy 的赚钱语义基线：
+- 不机械清仓：持仓默认可 carry-forward，仅在预算/约束触发时卖出
+- 买入更严格：入场阈值 + 买入换手预算
+- 卖出稍宽松：卖出预算独立于买入
+- 规则版止盈分批卖：根据成本价与最新价下调目标仓位
+'''
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from zservices.trading.trading_policy_service import apply_trading_policy
+
+
+@dataclass(frozen=True)
+class _Cfg:
+    max_position_size: float = 0.6
+    target_gross_exposure: float = 1.0
+
+
+def test_policy_carry_forward_holdings_and_entry_threshold() -> None:
+    cfg = _Cfg()
+
+    portfolio = {
+        'cash': 20000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.5, 'BBB': 0.3},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'BBB': {'close': 10.0, 'last_price': 10.0},
+            'DDD': {'close': 10.0, 'last_price': 10.0},
+            'CCC': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    signals = {
+        'AAA': {'target_position': 0.5, 'team_score': 0.50},
+        'DDD': {'target_position': 0.1, 'team_score': 0.90},
+        'CCC': {'target_position': 0.1, 'team_score': 0.01},
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 0.15,
+                'max_daily_turnover_sell': 0.20,
+                'entry_delta_score': 0.07,
+            }
+        },
+        'take_profit_ladder': [],
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'medium'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0, 'BBB': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0, 'BBB': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert isinstance(diag, dict)
+    assert diag.get('status') == 'success'
+
+    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
+    assert float(adjusted.get('CCC', {}).get('target_position') or 0.0) == 0.0
+    assert float(adjusted.get('DDD', {}).get('target_position') or 0.0) > 0.0
+
+    bud = diag.get('budgets') if isinstance(diag.get('budgets'), dict) else {}
+    assert float(bud.get('max_daily_turnover_buy') or 0.0) <= float(bud.get('max_daily_turnover_sell') or 0.0)
+
+
+def test_policy_take_profit_ladder_reduces_target() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 10000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.6},
+        'market_data': {'AAA': {'close': 12.0, 'last_price': 12.0}},
+    }
+    signals = {'AAA': {'target_position': 0.6, 'team_score': 0.9}}
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [{'profit_pct': 0.15, 'sell_fraction': 0.3333333333}],
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert isinstance(diag, dict)
+    assert diag.get('status') == 'success'
+
+    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    assert tgt < 0.6

@@ -3361,6 +3361,61 @@ def generate_trading_plan_for_date(
                     }
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
+                    # TradingPolicy (赚钱语义基线): apply to default/team plan only.
+                    # - Deterministic, local-only, and fully observable in diagnostics.
+                    # - Avoid mechanical liquidation: holdings can be carried forward unless budgets require selling.
+                    try:
+                        from zservices.trading.trading_policy_service import apply_trading_policy
+
+                        cost_price_by_symbol: dict[str, float] = {}
+                        if isinstance(account_config, dict):
+                            pos = account_config.get("positions")
+                            if isinstance(pos, dict):
+                                for _sym, row in pos.items():
+                                    if not _sym or not isinstance(row, dict):
+                                        continue
+                                    if "cost_price" in row:
+                                        try:
+                                            cp = float(row.get("cost_price") or 0.0)
+                                        except Exception:
+                                            cp = 0.0
+                                        if cp > 0.0:
+                                            cost_price_by_symbol[str(_sym)] = float(cp)
+
+                        per_name_cap: float | None = None
+                        if isinstance(risk_hard_limits, dict) and str(
+                            risk_hard_limits.get("status") or ""
+                        ).lower() == "ok":
+                            try:
+                                per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
+                            except Exception:
+                                per_name_cap = None
+                            if per_name_cap is not None and per_name_cap < 0.0:
+                                per_name_cap = None
+
+                        signals, policy_diag = apply_trading_policy(
+                            as_of_date=str(as_of_date),
+                            cfg=cfg,
+                            signals=dict(signals or {}),
+                            market_env_evidence=dict(market_env_evidence or {}),
+                            portfolio=dict(portfolio),
+                            shares_by_symbol=dict(shares_by_symbol),
+                            cost_price_by_symbol=dict(cost_price_by_symbol),
+                            per_name_cap=per_name_cap,
+                        )
+                        if plan_diagnostics is None:
+                            plan_diagnostics = {}
+                        if isinstance(plan_diagnostics, dict):
+                            plan_diagnostics["trading_policy"] = dict(policy_diag)
+                    except Exception as exc:
+                        if plan_diagnostics is None:
+                            plan_diagnostics = {}
+                        if isinstance(plan_diagnostics, dict):
+                            plan_diagnostics["trading_policy"] = {
+                                "status": "error",
+                                "reason": f"policy_error:{exc}",
+                            }
+
                     orders, exec_diag = _build_executable_orders_from_signals(
                         as_of_date=str(as_of_date),
                         cfg=cfg,

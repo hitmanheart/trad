@@ -285,6 +285,40 @@ class RealDailyBacktestEngine:
                 pending_orders = []
                 continue
 
+            # Portfolio snapshot for strategy adaptation (facts-only; deterministic).
+            # This enables portfolio-aware policies (e.g., turnover/cash budgets) without
+            # changing default behavior for strategies that do not accept this argument.
+            cost_price_by_symbol: dict[str, float] = {}
+            try:
+                lots_map = getattr(venue.portfolio, "positions", None)
+                if isinstance(lots_map, dict):
+                    for sym, lots in lots_map.items():
+                        if not sym or not isinstance(lots, list):
+                            continue
+                        qty_sum = 0.0
+                        cost_sum = 0.0
+                        for lot in lots:
+                            try:
+                                qty = float(getattr(lot, "quantity", 0.0) or 0.0)
+                                cp = float(getattr(lot, "cost_price", 0.0) or 0.0)
+                            except Exception:
+                                continue
+                            if qty <= 0.0 or cp <= 0.0:
+                                continue
+                            qty_sum += qty
+                            cost_sum += qty * cp
+                        if qty_sum > 0.0:
+                            cost_price_by_symbol[str(sym)] = float(cost_sum / qty_sum)
+            except Exception:
+                cost_price_by_symbol = {}
+
+            portfolio_snapshot: dict[str, Any] = {
+                "cash": float(venue.portfolio.get_cash()),
+                "total_value": float(value_dt),
+                "positions": {sym: float(venue.portfolio.get_total_position(sym)) for sym in universe},
+                "cost_price_by_symbol": dict(cost_price_by_symbol),
+            }
+
             snapshot = {
                 sym: {
                     "open": float(data_by_symbol[sym].loc[dt]["open"]),
@@ -310,6 +344,7 @@ class RealDailyBacktestEngine:
                 as_of=dt,
                 market_data=market_data_slice,
                 market_snapshot=snapshot,
+                portfolio_snapshot=portfolio_snapshot,
             )
             self._ensure_targets_within_universe(target_positions, universe=universe)
             signals = self._to_signals(default_symbol, target_positions)
@@ -460,18 +495,27 @@ class RealDailyBacktestEngine:
         as_of: pd.Timestamp,
         market_data: pd.DataFrame,
         market_snapshot: dict[str, dict[str, Any]],
+        portfolio_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, float]:
         if strategy_instance is None:
             target = float((config.strategy_config or {}).get("target_position", 1.0) or 1.0)
             return {symbol: self._clamp_long_only(target)}
 
-        # Preferred interface: BaseStrategy.generate_signals(timestamp, market_snapshot, market_data)
+        # Preferred interface: BaseStrategy.generate_signals(timestamp, market_snapshot, market_data, portfolio_snapshot)
+        # Backward compatible:
+        # - generate_signals(timestamp, market_snapshot, market_data)
+        # - generate_signals(market_data)
         if hasattr(strategy_instance, "generate_signals"):
             try:
-                out = strategy_instance.generate_signals(as_of.to_pydatetime(), market_snapshot, market_data)
+                out = strategy_instance.generate_signals(
+                    as_of.to_pydatetime(), market_snapshot, market_data, portfolio_snapshot
+                )
             except TypeError:
-                # Fallback: generate_signals(market_data)
-                out = strategy_instance.generate_signals(market_data)
+                try:
+                    out = strategy_instance.generate_signals(as_of.to_pydatetime(), market_snapshot, market_data)
+                except TypeError:
+                    # Fallback: generate_signals(market_data)
+                    out = strategy_instance.generate_signals(market_data)
         elif hasattr(strategy_instance, "generate_trading_signals"):
             out = strategy_instance.generate_trading_signals(market_data)
         else:

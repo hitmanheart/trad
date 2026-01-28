@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
+POLICY_TUNING_OUT_LAST = RUNTIME_DIR / "trading_policy_tuning_last.json"
+POLICY_TUNING_OUT_HIST_DIR = RUNTIME_DIR / "trading_policy_tuning_history"
 PAPER_OUT_LAST = RUNTIME_DIR / "paper_trading_last.json"
 PAPER_OUT_HIST_DIR = RUNTIME_DIR / "paper_trading_history"
 ACCOUNTING_DIR = RUNTIME_DIR / "accounting"
@@ -1735,10 +1737,511 @@ def generate_trading_plan_offline_evaluation_report(
     return out
 
 
+@dataclass(frozen=True)
+class TradingPolicyTuningConfig:
+    horizon_trading_days: int = 60
+    cash_shift_options: tuple[float, ...] = (0.0, 0.05)
+    turnover_scale_options: tuple[float, ...] = (0.8, 1.0)
+    entry_delta_shift_options: tuple[float, ...] = (0.0, 0.03)
+    drawdown_penalty: float = 0.5
+    turnover_penalty: float = 0.02
+    max_candidates: int = 12
+
+
+def _avg_nav(portfolio_history: list[dict[str, Any]]) -> float | None:
+    vals: list[float] = []
+    for row in portfolio_history or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            vals.append(float(row.get("portfolio_value") or 0.0))
+        except Exception:
+            continue
+    vals = [v for v in vals if v > 0.0]
+    if not vals:
+        return None
+    return float(sum(vals) / float(len(vals)))
+
+
+def _try_load_trading_policy_config_ssot() -> dict[str, Any]:
+    p = Path("config") / "system" / "trading_policy_config.json"
+    raw = _try_read_json_dict(p)
+    if isinstance(raw, dict) and raw:
+        return dict(raw)
+    # Keep a deterministic fallback aligned with trading_policy_service.py
+    return {
+        "schema_version": 1,
+        "policy_version": "tp_policy_v1",
+        "turnover_definition": "daily_turnover = trade_value / nav",
+        "risk_level_defaults": {
+            "low": {"target_cash_ratio": 0.10, "max_daily_turnover_buy": 0.20, "max_daily_turnover_sell": 0.25, "entry_delta_score": 0.05},
+            "medium": {"target_cash_ratio": 0.20, "max_daily_turnover_buy": 0.15, "max_daily_turnover_sell": 0.20, "entry_delta_score": 0.07},
+            "high": {"target_cash_ratio": 0.35, "max_daily_turnover_buy": 0.10, "max_daily_turnover_sell": 0.15, "entry_delta_score": 0.10},
+        },
+        "take_profit_ladder": [{"profit_pct": 0.15, "sell_fraction": 0.3333333333}, {"profit_pct": 0.30, "sell_fraction": 0.5}],
+    }
+
+
+def _build_policy_override_from_base(
+    *,
+    base_cfg: dict[str, Any],
+    cash_shift: float,
+    turnover_scale: float,
+    entry_delta_shift: float,
+) -> dict[str, Any]:
+    out = dict(base_cfg or {})
+    rld = out.get("risk_level_defaults")
+    if not isinstance(rld, dict):
+        rld = {}
+    new_rld: dict[str, Any] = {}
+    for k, v in rld.items():
+        if not isinstance(v, dict):
+            continue
+        bucket = dict(v)
+        # cash ratio: additive
+        bucket["target_cash_ratio"] = float(
+            min(0.95, max(0.0, float(bucket.get("target_cash_ratio") or 0.0) + float(cash_shift)))
+        )
+        # turnover: multiplicative
+        bucket["max_daily_turnover_buy"] = float(
+            min(1.0, max(0.0, float(bucket.get("max_daily_turnover_buy") or 0.0) * float(turnover_scale)))
+        )
+        bucket["max_daily_turnover_sell"] = float(
+            min(1.0, max(0.0, float(bucket.get("max_daily_turnover_sell") or 0.0) * float(turnover_scale)))
+        )
+        # entry delta: additive
+        bucket["entry_delta_score"] = float(
+            max(0.0, float(bucket.get("entry_delta_score") or 0.0) + float(entry_delta_shift))
+        )
+        new_rld[str(k)] = bucket
+    out["risk_level_defaults"] = new_rld
+    out["policy_version"] = str(out.get("policy_version") or "tp_policy_v1") + "_tuned_candidate"
+    return out
+
+
+class ReplaySignalsWithTradingPolicyStrategy:
+    """BacktestEngine adapter: replay recorded pre-policy signals, then apply TradingPolicy per day."""
+
+    def __init__(
+        self,
+        *,
+        signals_by_date: dict[str, list[dict[str, Any]]],
+        market_env_by_date: dict[str, dict[str, Any]],
+        policy_cfg_override: dict[str, Any],
+        name: str,
+        max_position_size: float = 0.1,
+        target_gross_exposure: float = 1.0,
+    ) -> None:
+        self._signals_by_date = signals_by_date
+        self._market_env_by_date = market_env_by_date
+        self._policy_cfg_override = policy_cfg_override
+        self.name = name
+
+        @dataclass(frozen=True)
+        class _Cfg:
+            max_position_size: float
+            target_gross_exposure: float
+
+        self._cfg = _Cfg(max_position_size=float(max_position_size), target_gross_exposure=float(target_gross_exposure))
+
+    def generate_signals(
+        self,
+        ts: datetime,
+        market_snapshot: dict[str, dict[str, Any]],
+        market_data: Any,
+        portfolio_snapshot: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        key = ts.date().isoformat()
+        raw_list = list(self._signals_by_date.get(key, []))
+        if not raw_list:
+            return []
+
+        # If the engine doesn't provide portfolio state, fall back to raw signals (still deterministic).
+        if not isinstance(portfolio_snapshot, dict) or not portfolio_snapshot:
+            return list(raw_list)
+
+        # Convert list -> dict signals for policy.
+        signals: dict[str, dict[str, Any]] = {}
+        for row in raw_list:
+            if not isinstance(row, dict):
+                continue
+            sym = str(row.get("symbol") or "").strip()
+            if not sym:
+                continue
+            try:
+                tp = float(row.get("target_position") or 0.0)
+            except Exception:
+                tp = 0.0
+            meta = dict(row)
+            meta["target_position"] = float(max(0.0, tp))
+            signals[sym] = meta
+        if not signals:
+            return []
+
+        # Build policy portfolio view from engine snapshot + market_snapshot.
+        cash = float(portfolio_snapshot.get("cash") or 0.0)
+        total_value = float(portfolio_snapshot.get("total_value") or 0.0)
+        shares_obj = portfolio_snapshot.get("positions")
+        shares_by_symbol: dict[str, float] = {}
+        if isinstance(shares_obj, dict):
+            for sym, qty in shares_obj.items():
+                s = str(sym or "").strip()
+                if not s:
+                    continue
+                try:
+                    q = float(qty or 0.0)
+                except Exception:
+                    q = 0.0
+                if q > 0.0:
+                    shares_by_symbol[s] = float(q)
+
+        market_data_map: dict[str, dict[str, Any]] = {}
+        positions_w: dict[str, float] = {}
+        if total_value > 0.0 and isinstance(market_snapshot, dict):
+            for sym, bar in market_snapshot.items():
+                s = str(sym or "").strip()
+                if not s or not isinstance(bar, dict):
+                    continue
+                try:
+                    px = float(bar.get("close") or bar.get("last_price") or 0.0)
+                except Exception:
+                    px = 0.0
+                if px <= 0.0:
+                    continue
+                market_data_map[s] = {"close": float(px), "last_price": float(px)}
+                qty = float(shares_by_symbol.get(s, 0.0))
+                if qty > 0.0:
+                    mv = float(qty) * float(px)
+                    positions_w[s] = float(mv / float(total_value))
+
+        portfolio = {
+            "cash": float(cash),
+            "total_value": float(total_value),
+            "positions": dict(positions_w),
+            "market_data": dict(market_data_map),
+        }
+
+        cp_obj = portfolio_snapshot.get("cost_price_by_symbol")
+        cost_price_by_symbol = dict(cp_obj) if isinstance(cp_obj, dict) else {}
+        market_env = self._market_env_by_date.get(key) or {}
+
+        from zservices.trading.trading_policy_service import apply_trading_policy
+
+        adjusted, _diag = apply_trading_policy(
+            as_of_date=str(key),
+            cfg=self._cfg,
+            signals=signals,
+            market_env_evidence=dict(market_env),
+            portfolio=dict(portfolio),
+            shares_by_symbol=dict(shares_by_symbol),
+            cost_price_by_symbol=dict(cost_price_by_symbol),
+            policy_config_override=dict(self._policy_cfg_override),
+        )
+
+        out: list[dict[str, Any]] = []
+        for sym, meta in (adjusted or {}).items():
+            try:
+                tp = float((meta or {}).get("target_position") or 0.0)
+            except Exception:
+                tp = 0.0
+            if tp <= 0.0:
+                continue
+            out.append({"symbol": str(sym), "target_position": float(tp)})
+        return out
+
+
+def generate_trading_policy_tuning_report(
+    *,
+    plan_root: str = "reports/trader_plans",
+    horizon_trading_days: int = 60,
+    write: bool = True,
+    tuning: TradingPolicyTuningConfig | None = None,
+) -> dict[str, Any]:
+    """Generate a facts-only TradingPolicy tuning report (composite score grid scan).
+
+    The report does NOT automatically modify production parameters.
+    """
+    plan_root_path = Path(plan_root)
+    days = _list_plan_days(plan_root_path)
+    if not days:
+        raise RuntimeError(f"No plan day directories found under: {plan_root_path}")
+
+    cfg_t = tuning or TradingPolicyTuningConfig(horizon_trading_days=int(horizon_trading_days))
+    hz = int(cfg_t.horizon_trading_days)
+    window_end_day = days[-1]
+    window_end = window_end_day.isoformat()
+    window_days = days[-hz:] if len(days) >= hz else list(days)
+    window_start = window_days[0].isoformat()
+
+    run_id = uuid.uuid4().hex[:12]
+    out: dict[str, Any] = {
+        "run_id": run_id,
+        "generated_at": _utc_now_iso(),
+        "window_end": window_end,
+        "inputs": {
+            "plan_root": str(plan_root),
+            "window_start": str(window_start),
+            "window_end": str(window_end),
+            "horizon_trading_days": int(hz),
+        },
+        "scoring": {
+            "objective": "composite",
+            "score_formula": "total_return - drawdown_penalty*abs(max_drawdown) - turnover_penalty*(turnover/avg_nav)",
+            "drawdown_penalty": float(cfg_t.drawdown_penalty),
+            "turnover_penalty": float(cfg_t.turnover_penalty),
+        },
+        "results": [],
+        "best": None,
+        "facts_only": True,
+    }
+
+    # Load per-day raw signals and market_env evidence from plan SSOT.
+    signals_by_date: dict[str, list[dict[str, Any]]] = {}
+    market_env_by_date: dict[str, dict[str, Any]] = {}
+    universe_set: set[str] = set()
+
+    for d in window_days:
+        key = d.isoformat()
+        p_plan = _plan_path_for(plan_root=plan_root_path, as_of=d, trader_type="default")
+        payload = _try_read_json_dict(p_plan)
+        if not isinstance(payload, dict):
+            continue
+        diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+        me = diag.get("market_env") if isinstance(diag.get("market_env"), dict) else {}
+        market_env_by_date[key] = dict(me)
+
+        pre = None
+        tp_diag = diag.get("trading_policy") if isinstance(diag.get("trading_policy"), dict) else None
+        if isinstance(tp_diag, dict):
+            pre_obj = tp_diag.get("pre_policy_signals")
+            if isinstance(pre_obj, list):
+                rows: list[dict[str, Any]] = []
+                for it in pre_obj:
+                    if isinstance(it, dict):
+                        rows.append(dict(it))
+                pre = rows if rows else None
+
+        rows2 = pre if isinstance(pre, list) else _extract_signals_list(payload)
+        if not rows2:
+            continue
+        rows3: list[dict[str, Any]] = []
+        for row in rows2:
+            if not isinstance(row, dict):
+                continue
+            sym = str(row.get("symbol") or "").strip()
+            if not sym:
+                continue
+            try:
+                tp = float(row.get("target_position") or 0.0)
+            except Exception:
+                tp = 0.0
+            if tp < 0.0:
+                tp = 0.0
+            r = dict(row)
+            r["symbol"] = sym
+            r["target_position"] = float(tp)
+            rows3.append(r)
+            universe_set.add(sym)
+        signals_by_date[key] = rows3
+
+    universe = sorted(universe_set)
+    out["inputs"]["universe_size_raw"] = int(len(universe))
+    if not universe:
+        out["status"] = "error"
+        out["reason"] = "no_universe_from_plans"
+        if write:
+            _safe_write_json(POLICY_TUNING_OUT_LAST, out)
+        return out
+
+    # Filter universe for calendar alignment & market data readiness (fail-fast if systematic missing).
+    filtered_universe, dropped = _filter_universe_for_calendar_alignment(
+        universe=universe,
+        window_start=str(window_start),
+        window_end=str(window_end),
+        context={"service": "trading_policy_tuning"},
+    )
+    dropped_sym = [x for x in (dropped or []) if isinstance(x, dict) and x.get("symbol")]
+    # NOTE: tuning report is a diagnostic artifact (facts-only). We allow a bounded
+    # drop ratio so that a few suspended/newly-listed symbols won't block the whole
+    # report, while still failing fast if data issues are systematic.
+    base_n = int(len(universe))
+    # Default threshold: max(2, ceil(25% of universe)).
+    max_drop = max(2, (base_n + 3) // 4)
+    out["universe_filter"] = {
+        "universe_original_size": base_n,
+        "universe_filtered_size": int(len(filtered_universe)),
+        "dropped": list(dropped or []),
+        "dropped_count": int(len(dropped_sym)),
+        "max_dropped_symbols": int(max_drop),
+    }
+    if any(str(x.get("reason") or "").startswith("universe_filter_error") for x in (dropped or []) if isinstance(x, dict)):
+        out["status"] = "error"
+        out["reason"] = "universe_filter_error"
+        if write:
+            _safe_write_json(POLICY_TUNING_OUT_LAST, out)
+        return out
+    if int(out["universe_filter"]["dropped_count"] or 0) > int(out["universe_filter"]["max_dropped_symbols"] or 0):
+        out["status"] = "error"
+        out["reason"] = "universe_dropped_too_many"
+        if write:
+            _safe_write_json(POLICY_TUNING_OUT_LAST, out)
+        return out
+
+    universe2 = list(filtered_universe)
+    out["inputs"]["universe"] = universe2
+    out["inputs"]["universe_size"] = int(len(universe2))
+    if not universe2:
+        out["status"] = "error"
+        out["reason"] = "universe_empty_after_filter"
+        if write:
+            _safe_write_json(POLICY_TUNING_OUT_LAST, out)
+        return out
+
+    # Keep signals aligned with filtered universe.
+    kept = set(str(s) for s in universe2)
+    if signals_by_date:
+        for k_day, sigs in list(signals_by_date.items()):
+            if not isinstance(sigs, list) or not sigs:
+                continue
+            signals_by_date[k_day] = [row for row in sigs if str(row.get("symbol") or "") in kept]
+    # Use SSOT cost model defaults.
+    cost = _get_ssot_default_cost_model()
+    engine = RealDailyBacktestEngine()
+
+    base_cfg = _try_load_trading_policy_config_ssot()
+    candidates: list[tuple[float, float, float]] = []
+    for cs in cfg_t.cash_shift_options:
+        for ts in cfg_t.turnover_scale_options:
+            for ds in cfg_t.entry_delta_shift_options:
+                candidates.append((float(cs), float(ts), float(ds)))
+    candidates = candidates[: int(max(1, cfg_t.max_candidates))]
+
+    best_row: dict[str, Any] | None = None
+    best_score: float | None = None
+
+    for cash_shift, turn_scale, delta_shift in candidates:
+        override_cfg = _build_policy_override_from_base(
+            base_cfg=base_cfg,
+            cash_shift=float(cash_shift),
+            turnover_scale=float(turn_scale),
+            entry_delta_shift=float(delta_shift),
+        )
+
+        eval_cfg = EvaluationConfig(
+            evaluator_type=EvaluatorType.BACKTEST,
+            evaluation_mode=EvaluationMode.PAPER_TRADING,
+            symbol=universe2[0],
+            start_date=str(window_start),
+            end_date=str(window_end),
+            initial_capital=float(100000.0),
+            commission=float(cost.commission),
+            slippage=float(cost.slippage),
+            evaluator_specific_config={
+                "universe": list(universe2),
+                "cash_events_by_date": _load_cash_events_by_date(start_date=str(window_start), end_date=str(window_end)),
+            },
+            metadata={
+                "source": "zservices.trading.trading_plan_offline_evaluation_service",
+                "purpose": "trading_policy_tuning_facts_only",
+                "horizon": int(hz),
+                "universe_size": int(len(universe2)),
+            },
+        )
+
+        try:
+            from zinfra.utils.offline_mode import enforce_offline_env
+
+            with enforce_offline_env(reason="trading_policy_tuning", enabled=True):
+                res = engine.run_backtest(
+                    eval_cfg,
+                    strategy_instance=ReplaySignalsWithTradingPolicyStrategy(
+                        signals_by_date=signals_by_date,
+                        market_env_by_date=market_env_by_date,
+                        policy_cfg_override=override_cfg,
+                        name="TradingPolicyTuningReplay",
+                    ),
+                )
+        except Exception as exc:
+            row = {
+                "candidate": {"cash_shift": cash_shift, "turnover_scale": turn_scale, "entry_delta_shift": delta_shift},
+                "status": "error",
+                "reason": str(exc),
+            }
+            out["results"].append(row)
+            continue
+
+        ph = res.get("portfolio_history") if isinstance(res, dict) else None
+        th = res.get("trade_history") if isinstance(res, dict) else None
+        oh = res.get("order_history") if isinstance(res, dict) else None
+        portfolio_history = ph if isinstance(ph, list) else []
+        trade_history = th if isinstance(th, list) else []
+        order_history = oh if isinstance(oh, list) else []
+
+        metrics = compute_basic_metrics(res if isinstance(res, dict) else {})
+        exec_diag = _extract_execution_diagnostics(
+            result=res if isinstance(res, dict) else {},
+            signals_by_date=signals_by_date,
+            window_end=window_end,
+        )
+        avg_nav = _avg_nav(portfolio_history) or 0.0
+        turnover = 0.0
+        try:
+            cost_obj = exec_diag.get("cost") if isinstance(exec_diag.get("cost"), dict) else {}
+            turnover = float(cost_obj.get("turnover") or 0.0)
+        except Exception:
+            turnover = 0.0
+        turnover_ratio = float(turnover / avg_nav) if avg_nav > 0.0 else None
+
+        score: float | None = None
+        if bool(metrics.get("success")):
+            try:
+                total_return = float(metrics.get("total_return") or 0.0)
+                max_dd = float(metrics.get("max_drawdown") or 0.0)
+                dd_pen = float(cfg_t.drawdown_penalty)
+                to_pen = float(cfg_t.turnover_penalty)
+                tr = float(turnover_ratio) if turnover_ratio is not None else 0.0
+                score = float(total_return) - dd_pen * abs(float(max_dd)) - to_pen * float(tr)
+            except Exception:
+                score = None
+
+        row = {
+            "candidate": {"cash_shift": cash_shift, "turnover_scale": turn_scale, "entry_delta_shift": delta_shift},
+            "status": "ok",
+            "score": score,
+            "metrics_basic": dict(metrics),
+            "execution_diagnostics": dict(exec_diag),
+            "avg_nav": float(avg_nav) if avg_nav > 0.0 else None,
+            "turnover_ratio": float(turnover_ratio) if turnover_ratio is not None else None,
+            "facts_only": True,
+        }
+        out["results"].append(row)
+
+        if score is not None and (best_score is None or score > best_score):
+            best_score = float(score)
+            best_row = row
+
+    out["best"] = dict(best_row) if isinstance(best_row, dict) else None
+    out["status"] = "ok"
+    out["summary"] = f"trading_policy_tuning: window_end={window_end}, candidates={len(out.get('results') or [])}"
+
+    if write:
+        POLICY_TUNING_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+        _safe_write_json(POLICY_TUNING_OUT_LAST, out)
+        hist_path = POLICY_TUNING_OUT_HIST_DIR / f"{window_end}_{run_id}_trading_policy_tuning.json"
+        _safe_write_json(hist_path, out)
+        out.setdefault("artifacts", {})
+        if isinstance(out["artifacts"], dict):
+            out["artifacts"]["last"] = str(POLICY_TUNING_OUT_LAST).replace("\\\\", "/")
+            out["artifacts"]["history"] = str(hist_path).replace("\\\\", "/")
+
+    return out
+
+
 __all__ = [
     "EqualWeightConfig",
     "get_latest_plan_window_end",
     "generate_paper_trading_last_report",
     "generate_trading_plan_offline_evaluation_report",
+    "generate_trading_policy_tuning_report",
     "should_generate_new_offline_eval",
 ]

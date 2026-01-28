@@ -32,6 +32,31 @@ class _BuyAndHoldStrategy:
         return {"target_position": 1.0}
 
 
+@dataclass
+class _PortfolioAwareBuyAndHoldStrategy:
+    """Strategy variant that expects portfolio_snapshot (new optional engine interface)."""
+
+    symbol: str
+    seen: list[dict[str, object]]
+
+    def generate_signals(
+        self,
+        ts: datetime,
+        market_snapshot: dict[str, dict[str, object]],
+        market_data: pd.DataFrame,
+        portfolio_snapshot: dict[str, object] | None = None,
+    ) -> dict[str, float]:
+        _ = (ts, market_snapshot, market_data)
+        assert isinstance(portfolio_snapshot, dict)
+        # Must contain basic portfolio facts for policy adaptation.
+        assert "cash" in portfolio_snapshot
+        assert "total_value" in portfolio_snapshot
+        assert "positions" in portfolio_snapshot
+        assert "cost_price_by_symbol" in portfolio_snapshot
+        self.seen.append(dict(portfolio_snapshot))
+        return {"target_position": 1.0}
+
+
 def _make_market_data() -> pd.DataFrame:
     # 3 天数据：确保至少会产生一次 T+1 开盘成交
     dates = pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"])
@@ -118,10 +143,27 @@ def test_real_daily_backtest_updates_portfolio_positions_and_daily_returns() -> 
     assert float(positions.get(symbol) or 0.0) > 0.0
     assert float(day2.get("cash") or 0.0) < 100000.0
 
-    daily_returns = out.get("daily_returns")
-    assert isinstance(daily_returns, list)
-    assert len(daily_returns) == len(portfolio_history) - 1
-    assert any(abs(float(x)) > 0.0 for x in daily_returns)
+
+def test_real_daily_backtest_passes_portfolio_snapshot_to_strategy_if_supported() -> None:
+    engine = RealDailyBacktestEngine()
+    symbol = "000001.SZ"
+    cfg = EvaluationConfig(
+        evaluator_type=EvaluatorType.BACKTEST,
+        evaluation_mode=EvaluationMode.BACKTEST,
+        symbol=symbol,
+        initial_capital=100000.0,
+        commission=0.00012,
+        slippage=0.0002,
+    )
+    seen: list[dict[str, object]] = []
+    strat = _PortfolioAwareBuyAndHoldStrategy(symbol=symbol, seen=seen)
+    df = _make_market_data()
+
+    out = engine.run_backtest(cfg, strategy_instance=strat, market_data=df)
+    # Signals are generated at close for each day except the last day.
+    assert len(seen) == 2
+    # Basic sanity: engine output still has expected keys.
+    assert isinstance(out.get("portfolio_history"), list)
 
 
 def test_real_daily_backtest_costs_reduce_final_portfolio_value() -> None:

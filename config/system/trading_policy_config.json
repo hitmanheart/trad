@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "policy_version": "tp_policy_v1",
+  "turnover_definition": "daily_turnover = trade_value / nav",
+  "risk_level_defaults": {
+    "low": {
+      "target_cash_ratio": 0.10,
+      "max_daily_turnover_buy": 0.20,
+      "max_daily_turnover_sell": 0.25,
+      "entry_delta_score": 0.05
+    },
+    "medium": {
+      "target_cash_ratio": 0.20,
+      "max_daily_turnover_buy": 0.15,
+      "max_daily_turnover_sell": 0.20,
+      "entry_delta_score": 0.07
+    },
+    "high": {
+      "target_cash_ratio": 0.35,
+      "max_daily_turnover_buy": 0.10,
+      "max_daily_turnover_sell": 0.15,
+      "entry_delta_score": 0.10
+    }
+  },
+  "take_profit_ladder": [
+    {"profit_pct": 0.15, "sell_fraction": 0.3333333333},
+    {"profit_pct": 0.30, "sell_fraction": 0.5}
+  ]
+}
