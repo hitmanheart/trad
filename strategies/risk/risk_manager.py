@@ -3,11 +3,11 @@ import json
 import logging
 import os
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from config.unified_config_v2 import get_risk_management_config
 from share.exceptions import StrategyError as RiskException
-from strategies.risk.optimizer import RiskParameterOptimizer
 from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
 
 
@@ -20,6 +20,7 @@ class RiskManager:
         """初始化风险管理器。
         :param config: (可选) 配置字典，用于覆盖默认配置。
         """
+        self._explicit_config_provided = bool(config)
         if config:
             self.config = config
         else:
@@ -53,11 +54,13 @@ class RiskManager:
 
         self.logger.info("初始化风险管理模块")
 
-        try:
-            self.optimizer = RiskParameterOptimizer(self.config)
-        except Exception as e:
-            self.logger.warning(f"优化器初始化失败，使用默认策略: {e!s}")
-            self.optimizer = None
+        # NOTE:
+        # - We intentionally do NOT initialize any ML-based risk optimizer here.
+        # - Historical RiskParameterOptimizer was a stub / contract-mismatched and could mislead ops.
+        # - Risk parameter evolution should be done via paper-only SSOT overrides with gates/audit.
+        self.optimizer = None
+        self._paper_active_override_diag: dict[str, Any] | None = None
+        self._try_apply_paper_active_overrides()
 
         self.original_risk_params = self.config.copy()
         self.risk_params: dict[str, Any] = {}
@@ -70,6 +73,81 @@ class RiskManager:
         self.current_cvar = 0.0
 
         self.logger.info("风险管理器初始化完成")
+
+    PAPER_ACTIVE_RISK_OVERRIDES_PATH = (
+        Path("runtime_data") / "paper_active" / "risk_management_overrides.json"
+    )
+    _ALLOWED_PAPER_ACTIVE_OVERRIDE_KEYS: set[str] = {
+        # Keep this whitelist small and business-owned; avoid "everything configurable".
+        "max_position_size",
+        "max_peak_drawdown",
+        "max_daily_drawdown",
+        "max_daily_loss",
+        "max_consecutive_losses",
+        # Optional: thresholds used by this module
+        "stop_loss_threshold",
+        "take_profit_threshold",
+    }
+
+    def _try_apply_paper_active_overrides(self) -> None:
+        """Best-effort: apply paper-active risk parameter overrides.
+
+        Contract:
+        - Paper-only scope: do NOT change git-tracked configs.
+        - Explicit config passed by caller wins (tests/experiments); do not override it.
+        - Missing/invalid file => no-op.
+        """
+        if getattr(self, "_explicit_config_provided", False):
+            return
+
+        p = self.PAPER_ACTIVE_RISK_OVERRIDES_PATH
+        if not p.exists():
+            return
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or not raw:
+                return
+            if str(raw.get("scope") or "").strip().lower() != "paper_only":
+                return
+            params = raw.get("params")
+            if not isinstance(params, dict) or not params:
+                return
+
+            applied: dict[str, Any] = {}
+            for k, v in params.items():
+                key = str(k).strip()
+                if key not in self._ALLOWED_PAPER_ACTIVE_OVERRIDE_KEYS:
+                    continue
+                try:
+                    if key == "max_consecutive_losses":
+                        applied[key] = int(v)
+                    else:
+                        applied[key] = float(v)
+                except Exception:
+                    continue
+
+            if not applied:
+                return
+
+            self.config.update(applied)
+            self._paper_active_override_diag = {
+                "status": "applied",
+                "path": str(p).replace("\\", "/"),
+                "schema_version": raw.get("schema_version"),
+                "generated_at": raw.get("generated_at"),
+                "reason": raw.get("reason"),
+                "applied_keys": sorted(list(applied.keys())),
+            }
+            try:
+                self.audit_logger.info(
+                    "paper_active_risk_overrides_applied path=%s keys=%s",
+                    str(p).replace("\\", "/"),
+                    ",".join(sorted(list(applied.keys()))),
+                )
+            except Exception:
+                pass
+        except Exception:
+            return
 
     @exception_handler(
         "update_risk_parameters",
@@ -182,16 +260,7 @@ class RiskManager:
         :param market_state: 市场状态
         :return: 优化后的风险参数
         """
-        if self.optimizer is not None:
-            features = [
-                market_state.get("market_volatility", 0),
-                market_state.get("liquidity", 0),
-                market_state.get("trend_strength", 0),
-            ]
-            optimized_params = self.optimizer.predict(features)
-            self.logger.info(f"优化风险参数: {optimized_params}")
-            return optimized_params
-        # 退化策略
+        # NOTE: ML-based optimizer is intentionally removed. Keep a deterministic fallback.
         vol = market_state.get("market_volatility", 0)
         if vol > 0.3:
             return {"max_position_size": 0.05, "stop_loss_threshold": 0.03}
@@ -517,6 +586,7 @@ class RiskManager:
                     "evidence": {
                         "missing_keys": list(missing),
                         "seen_keys": sorted([str(k) for k in (market_data or {}).keys()]),
+                        "paper_active_overrides": self._paper_active_override_diag,
                     },
                 }
 
@@ -589,6 +659,7 @@ class RiskManager:
                         "max_position_size": float(cfg_max_pos),
                         "max_consecutive_losses": int(cfg_consec),
                     },
+                    "paper_active_overrides": self._paper_active_override_diag,
                 },
             }
         except Exception as e:
