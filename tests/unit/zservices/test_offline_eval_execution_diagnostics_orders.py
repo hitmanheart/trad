@@ -65,3 +65,10 @@ def test_execution_diagnostics_includes_orders_summary_and_cost() -> None:
     assert diag["orders"]["rejection_reasons"]["Insufficient cash"] == 1
     assert diag["cost"]["fees_total"] == 1.0
     assert diag["cost"]["turnover"] == 100.0 * 10.0
+
+    # Plan-derived exposure summary (helps explain profitability gate outcomes).
+    assert diag["signals_window"]["facts_only"] is True
+    assert diag["signals_window"]["days_total"] == 1
+    assert diag["signals_window"]["days_with_any_signal"] == 1
+    assert diag["signals_window"]["avg_nonzero_count"] == 1.0
+    assert diag["signals_window"]["avg_sum_target_position"] == 0.1

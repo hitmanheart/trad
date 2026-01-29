@@ -450,6 +450,79 @@ def _signals_summary_for_day(signals: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _signals_summary_for_window(signals_by_date: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """Summarize planned exposure & concentration across a window (facts-only).
+
+    This intentionally stays "plan-derived" (not execution-derived) so it can explain
+    profitability gate outcomes like "candidate under-invests vs equal-weight".
+    """
+
+    if not isinstance(signals_by_date, dict) or not signals_by_date:
+        return {
+            "days_total": 0,
+            "days_with_any_signal": 0,
+            "avg_nonzero_count": 0.0,
+            "avg_sum_target_position": 0.0,
+            "avg_max_weight": 0.0,
+            "avg_top3_weight_sum": 0.0,
+            "min_sum_target_position": 0.0,
+            "max_sum_target_position": 0.0,
+            "facts_only": True,
+        }
+
+    days = sorted([str(k) for k in signals_by_date.keys() if str(k)])
+    per_day_nonzero: list[int] = []
+    per_day_sum_w: list[float] = []
+    per_day_max_w: list[float] = []
+    per_day_top3: list[float] = []
+
+    for d in days:
+        sigs = signals_by_date.get(d)
+        weights: list[float] = []
+        if isinstance(sigs, list):
+            for row in sigs:
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    w = float(row.get("target_position") or 0.0)
+                except Exception:
+                    w = 0.0
+                if w > 0.0:
+                    weights.append(w)
+        weights.sort(reverse=True)
+        per_day_nonzero.append(int(len(weights)))
+        per_day_sum_w.append(float(sum(weights)) if weights else 0.0)
+        per_day_max_w.append(float(weights[0]) if weights else 0.0)
+        per_day_top3.append(float(sum(weights[:3])) if weights else 0.0)
+
+    n = float(len(per_day_nonzero)) if per_day_nonzero else 0.0
+    if n <= 0.0:
+        return {
+            "days_total": 0,
+            "days_with_any_signal": 0,
+            "avg_nonzero_count": 0.0,
+            "avg_sum_target_position": 0.0,
+            "avg_max_weight": 0.0,
+            "avg_top3_weight_sum": 0.0,
+            "min_sum_target_position": 0.0,
+            "max_sum_target_position": 0.0,
+            "facts_only": True,
+        }
+
+    days_with_any_signal = int(sum(1 for x in per_day_nonzero if int(x) > 0))
+    return {
+        "days_total": int(len(per_day_nonzero)),
+        "days_with_any_signal": days_with_any_signal,
+        "avg_nonzero_count": float(sum(per_day_nonzero)) / n,
+        "avg_sum_target_position": float(sum(per_day_sum_w)) / n,
+        "avg_max_weight": float(sum(per_day_max_w)) / n,
+        "avg_top3_weight_sum": float(sum(per_day_top3)) / n,
+        "min_sum_target_position": float(min(per_day_sum_w)) if per_day_sum_w else 0.0,
+        "max_sum_target_position": float(max(per_day_sum_w)) if per_day_sum_w else 0.0,
+        "facts_only": True,
+    }
+
+
 def _extract_execution_diagnostics(
     *,
     result: dict[str, Any],
@@ -572,6 +645,7 @@ def _extract_execution_diagnostics(
             "buy_trades": int(buy_trades),
             "sell_trades": int(sell_trades),
         },
+        "signals_window": _signals_summary_for_window(signals_by_date),
         "signals_last_day": _signals_summary_for_day(list(last_day_signals) if isinstance(last_day_signals, list) else []),
         "facts_only": True,
     }
