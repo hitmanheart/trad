@@ -36,6 +36,9 @@ class TradingPlanGenerationConfig:
     enable_local_market_data_preflight: bool = True
     # "短股"阈值：最多允许 N 只“历史覆盖不足”的股票被剔除；超过则 fail-fast（避免输出误导性计划）。
     local_market_data_max_insufficient_history_symbols: int = 2
+    # "数据落后"阈值：最多允许 N 只股票的 max_date < as_of_date（例如个别 symbol 未及时更新）被剔除；
+    # 超过则 fail-fast（避免输出基于不完整本地 SSOT 的误导性产物）。
+    local_market_data_max_behind_symbols: int = 2
     # Phase B2: evidence-driven arbitration (local SSOT only).
     enable_offline_eval_weights: bool = True
     offline_eval_report_path: str = "runtime_data/trading_plan_offline_eval_last.json"
@@ -159,6 +162,7 @@ def _compute_auto_exclusions_for_snapshot(
         "as_of_date": str(as_of_date),
         "candidate_symbols_checked": 0,
         "excluded_total": 0,
+        "excluded_behind": 0,
         "excluded_insufficient_history": 0,
         "excluded_not_tradable_as_of": 0,
         "excluded_preview": [],
@@ -223,23 +227,35 @@ def _compute_auto_exclusions_for_snapshot(
                 horizon_trading_days=int(cfg.offline_eval_horizon),
                 calendar_lookback_days=int(cfg.candidate_ohlcv_lookback_days),
                 max_insufficient_history_symbols=int(cfg.local_market_data_max_insufficient_history_symbols),
+                max_behind_symbols=int(cfg.local_market_data_max_behind_symbols),
                 sample_limit=max(200, int(len(candidates))),
                 use_cache=True,
                 write_report=True,
             )
-            excluded_short = pre.get("excluded_symbols") or []
-            if isinstance(excluded_short, list):
-                excluded_short_set = {str(s).strip() for s in excluded_short if str(s).strip()}
-                excluded.update(excluded_short_set)
-                diag["excluded_insufficient_history"] = int(len(excluded_short_set))
+            excluded_insuf = pre.get("excluded_symbols_insufficient_history") or []
+            excluded_behind = pre.get("excluded_symbols_behind") or []
+            excl_set: set[str] = set()
+            if isinstance(excluded_insuf, list):
+                s1 = {str(s).strip() for s in excluded_insuf if str(s).strip()}
+                excluded_short_set = s1
+                excl_set |= s1
+                diag["excluded_insufficient_history"] = int(len(s1))
+            if isinstance(excluded_behind, list):
+                s2 = {str(s).strip() for s in excluded_behind if str(s).strip()}
+                excl_set |= s2
+                diag["excluded_behind"] = int(len(s2))
+            if excl_set:
+                excluded.update(excl_set)
             # Keep a small, stable preflight summary for explainability.
             diag["preflight"] = {
                 "status": str(pre.get("status") or ""),
                 "need_start_yyyymmdd": pre.get("need_start_yyyymmdd"),
                 "need_end_yyyymmdd": pre.get("need_end_yyyymmdd"),
+                "behind_count": pre.get("behind_count"),
                 "insufficient_history": pre.get("insufficient_history"),
                 "excluded_symbols_count": pre.get("excluded_symbols_count"),
-                "max_allowed": int(cfg.local_market_data_max_insufficient_history_symbols),
+                "max_insufficient_allowed": int(cfg.local_market_data_max_insufficient_history_symbols),
+                "max_behind_allowed": int(cfg.local_market_data_max_behind_symbols),
                 "degraded": bool(pre.get("degraded")),
             }
         except LocalMarketDataCoverageError as exc:
@@ -369,6 +385,7 @@ def _compute_auto_exclusions_for_symbol_list(
         "as_of_date": str(as_of_date),
         "symbols_checked": 0,
         "excluded_total": 0,
+        "excluded_behind": 0,
         "excluded_insufficient_history": 0,
         "excluded_not_tradable_as_of": 0,
         "excluded_preview": [],
@@ -411,22 +428,33 @@ def _compute_auto_exclusions_for_symbol_list(
                 horizon_trading_days=int(cfg.offline_eval_horizon),
                 calendar_lookback_days=int(cfg.candidate_ohlcv_lookback_days),
                 max_insufficient_history_symbols=int(cfg.local_market_data_max_insufficient_history_symbols),
+                max_behind_symbols=int(cfg.local_market_data_max_behind_symbols),
                 sample_limit=max(200, int(len(candidates))),
                 use_cache=True,
                 write_report=True,
             )
-            excluded_short = pre.get("excluded_symbols") or []
-            if isinstance(excluded_short, list):
-                excluded_short_set = {str(s).strip() for s in excluded_short if str(s).strip()}
-                excluded.update(excluded_short_set)
-                diag["excluded_insufficient_history"] = int(len(excluded_short_set))
+            excluded_insuf = pre.get("excluded_symbols_insufficient_history") or []
+            excluded_behind = pre.get("excluded_symbols_behind") or []
+            excl_set: set[str] = set()
+            if isinstance(excluded_insuf, list):
+                s1 = {str(s).strip() for s in excluded_insuf if str(s).strip()}
+                excl_set |= s1
+                diag["excluded_insufficient_history"] = int(len(s1))
+            if isinstance(excluded_behind, list):
+                s2 = {str(s).strip() for s in excluded_behind if str(s).strip()}
+                excl_set |= s2
+                diag["excluded_behind"] = int(len(s2))
+            if excl_set:
+                excluded.update(excl_set)
             diag["preflight"] = {
                 "status": str(pre.get("status") or ""),
                 "need_start_yyyymmdd": pre.get("need_start_yyyymmdd"),
                 "need_end_yyyymmdd": pre.get("need_end_yyyymmdd"),
+                "behind_count": pre.get("behind_count"),
                 "insufficient_history": pre.get("insufficient_history"),
                 "excluded_symbols_count": pre.get("excluded_symbols_count"),
-                "max_allowed": int(cfg.local_market_data_max_insufficient_history_symbols),
+                "max_insufficient_allowed": int(cfg.local_market_data_max_insufficient_history_symbols),
+                "max_behind_allowed": int(cfg.local_market_data_max_behind_symbols),
                 "degraded": bool(pre.get("degraded")),
             }
         except LocalMarketDataCoverageError as exc:
@@ -803,6 +831,24 @@ def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | N
     """
     try:
         p = Path("runtime_data") / "paper_active" / "trading_policy_config.json"
+        if not p.exists():
+            return None, None
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or not raw:
+            return None, None
+        return dict(raw), str(p).replace("\\", "/")
+    except Exception:
+        return None, None
+
+
+def _try_load_paper_active_trader_model_overrides() -> tuple[dict[str, Any] | None, str | None]:
+    """Best-effort: load paper-active trader model overrides (runtime-only SSOT).
+
+    Used by paper AutoGen promotion to switch a trader's signal source to AutoGen champions
+    without touching git-tracked production configs.
+    """
+    try:
+        p = Path("runtime_data") / "paper_active" / "trader_model_overrides.json"
         if not p.exists():
             return None, None
         raw = json.loads(p.read_text(encoding="utf-8"))
@@ -3214,6 +3260,148 @@ def _create_trader_instance(*, trader_type: str) -> Any | None:
     return None
 
 
+def _build_trader_signals_from_autogen_override(
+    *,
+    trader_type: str,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    data_manager: Any,
+    history_cache: dict[str, Any],
+    eval_syms: list[str],
+    scores: dict[str, float],
+    override_entry: dict[str, Any],
+    override_source: str | None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Build per-trader signals using AutoGen champion parameters (paper-only override).
+
+    Contract:
+    - Deterministic given the same local OHLCV.
+    - Does NOT synthesize signals if local data is missing (fail-open with diagnostics).
+    """
+    diag: dict[str, Any] = {
+        "reason": "autogen_override",
+        "override_source": str(override_source or ""),
+        "strategy_id": str(override_entry.get("strategy_id") or ""),
+        "data_loaded": 0,
+        "data_missing": 0,
+        "eval_count": int(len(eval_syms)),
+    }
+
+    params = override_entry.get("parameters_summary")
+    if not isinstance(params, dict) or not params:
+        return {}, {**diag, "reason": "autogen_override_invalid_parameters"}
+
+    start_date = _date_minus_days(as_of_date, days=int(cfg.candidate_ohlcv_lookback_days))
+
+    frames: dict[str, Any] = {}
+    for sym in eval_syms:
+        df = history_cache.get(sym)
+        if df is None:
+            df = _try_load_local_ohlcv(
+                data_manager=data_manager,
+                symbol=str(sym),
+                start_date=start_date,
+                end_date=str(as_of_date),
+            )
+            history_cache[sym] = df
+        if df is None or getattr(df, "empty", True):
+            diag["data_missing"] = int(diag.get("data_missing") or 0) + 1
+            continue
+        diag["data_loaded"] = int(diag.get("data_loaded") or 0) + 1
+        frames[str(sym)] = df
+
+    if not frames:
+        return {}, {**diag, "reason": "autogen_override_no_ohlcv"}
+
+    try:
+        from zservices.autogen.generated_strategy import GeneratedStrategy
+    except Exception as exc:
+        return {}, {**diag, "reason": f"autogen_override_import_failed:{exc}"}
+
+    # Use the same GeneratedStrategy wrapper as shadow-lane preview plans.
+    strat_id = str(override_entry.get("strategy_id") or "").strip() or f"autogen_override:{str(trader_type).lower()}"
+    strategy_content = {
+        "class": "zservices.autogen.generated_strategy.GeneratedStrategy",
+        "symbols": list(frames.keys()),
+        "params": dict(params),
+    }
+    strat = GeneratedStrategy(
+        strategy_id=strat_id,
+        content=strategy_content,
+        language="python",
+        parameters=dict(params),
+        symbols=list(frames.keys()),
+    )
+
+    try:
+        raw_pos = strat.generate_signals(market_data=dict(frames))
+    except Exception as exc:
+        return {}, {**diag, "reason": f"autogen_override_generate_signals_failed:{exc}"}
+
+    pos_by_symbol: dict[str, float] = {}
+    if isinstance(raw_pos, dict):
+        for sym, v in raw_pos.items():
+            if not isinstance(sym, str) or not sym.strip():
+                continue
+            try:
+                w = float(v or 0.0)
+            except Exception:
+                w = 0.0
+            if w <= 0.0:
+                continue
+            pos_by_symbol[str(sym).strip()] = float(max(0.0, min(1.0, w)))
+
+    if not pos_by_symbol:
+        return {}, {**diag, "reason": "autogen_override_no_buy_signals"}
+
+    preds: list[tuple[str, float, dict[str, Any]]] = []
+    for sym, pos0 in pos_by_symbol.items():
+        sel_score = float(scores.get(sym, 1.0) or 0.0)
+        raw_strength = float(max(0.0, pos0) * max(0.0, sel_score))
+        if raw_strength <= 0.0:
+            continue
+        preds.append(
+            (
+                str(sym),
+                float(raw_strength),
+                {
+                    "position": float(max(0.0, pos0)),
+                    "selection_score": float(sel_score),
+                    "confidence": 0.8,
+                },
+            )
+        )
+
+    if not preds:
+        return {}, {**diag, "reason": "autogen_override_no_signals_after_strength_gate"}
+
+    preds.sort(key=lambda x: x[1], reverse=True)
+    top = preds[: int(max(0, cfg.max_orders_per_trader))]
+    strengths = [float(s) for _sym, s, _meta in top]
+    total_strength = float(sum(strengths))
+    if total_strength <= 0.0:
+        return {}, {**diag, "reason": "autogen_override_invalid_strengths"}
+
+    max_pos = float(cfg.max_position_size)
+    target = float(cfg.target_gross_exposure)
+    out: dict[str, dict[str, Any]] = {}
+    for sym, strength, meta in top:
+        w = float(strength) / total_strength if total_strength > 0 else 0.0
+        out[sym] = {
+            "target_position": float(min(max_pos, target * w)),
+            "signal_strength": float(w),
+            "confidence": float(meta.get("confidence") or 0.0),
+            "source_traders": [str(trader_type)],
+            "raw_strength": float(strength),
+            "selection_score": float(meta.get("selection_score") or 0.0),
+            "rank_reason": "rank_by(autogen_position*selection_score)",
+            "signal_source": "autogen_champion_override",
+            "strategy_id": str(strat_id),
+        }
+
+    return out, {**diag, "reason": "ok"}
+
+
 def _build_trader_signals_from_stock_selection_snapshot(
     snapshot: dict[str, Any],
     *,
@@ -3265,6 +3453,38 @@ def _build_trader_signals_from_stock_selection_snapshot(
     )
     if not eval_syms:
         return {}, {"reason": "no_eval_candidates", "candidate_count": int(len(symbols))}
+
+    # Paper-only override: use AutoGen champion parameters as the signal source for this trader_type.
+    # This is driven by runtime_data/paper_active/trader_model_overrides.json (written by paper_autogen_promotion_service).
+    override_attempt: dict[str, Any] | None = None
+    ov_payload, ov_src = _try_load_paper_active_trader_model_overrides()
+    try:
+        if data_manager is not None and isinstance(ov_payload, dict) and ov_payload.get("enabled") is True:
+            by_tt = ov_payload.get("overrides") if isinstance(ov_payload.get("overrides"), dict) else {}
+            entry = by_tt.get(str(trader_type).lower()) if isinstance(by_tt, dict) else None
+            if isinstance(entry, dict) and str(entry.get("source") or "") == "autogen_champion":
+                sigs, a_diag = _build_trader_signals_from_autogen_override(
+                    trader_type=str(trader_type),
+                    as_of_date=str(as_of_date),
+                    cfg=cfg,
+                    data_manager=data_manager,
+                    history_cache=history_cache,
+                    eval_syms=list(eval_syms),
+                    scores=dict(scores),
+                    override_entry=dict(entry),
+                    override_source=ov_src,
+                )
+                # If override is active and returns a deterministic outcome (including no_signals),
+                # honor it. Only fall back to default trader models on hard errors.
+                reason = str(a_diag.get("reason") or "")
+                if sigs or reason in {
+                    "autogen_override_no_buy_signals",
+                    "autogen_override_no_signals_after_strength_gate",
+                }:
+                    return sigs, a_diag
+                override_attempt = dict(a_diag)
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        override_attempt = {"reason": f"autogen_override_exception:{exc}"}
 
     trader = _create_trader_instance(trader_type=trader_type)
     if trader is None:
@@ -3365,6 +3585,9 @@ def _build_trader_signals_from_stock_selection_snapshot(
         "data_loaded": int(data_loaded),
         "data_missing": int(data_missing),
     }
+    if override_attempt:
+        diag = dict(diag)
+        diag["autogen_override_attempt"] = dict(override_attempt)
     return out, diag
 
 

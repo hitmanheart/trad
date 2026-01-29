@@ -620,6 +620,7 @@ def ensure_local_stock_daily_covers_trading_day_window(
     horizon_trading_days: int,
     calendar_lookback_days: int | None = None,
     max_insufficient_history_symbols: int = 0,
+    max_behind_symbols: int = 0,
     sample_limit: int = 200,
     use_cache: bool = True,
     write_report: bool = False,
@@ -630,9 +631,11 @@ def ensure_local_stock_daily_covers_trading_day_window(
     Window start is derived from the local trading calendar SSOT (trading_calendar.csv).
 
     Policy:
-    - missing_files / behind are ALWAYS fail-fast (these are systemic data issues).
-    - insufficient_history may be tolerated by excluding up to `max_insufficient_history_symbols`
-      (this is a deliberate, explainable degradation path for a few newly-listed stocks).
+    - missing_files is ALWAYS fail-fast (systemic storage/SSOT issue).
+    - behind (max_date < need_end) may be tolerated by excluding up to `max_behind_symbols`;
+      beyond the threshold we fail-fast to avoid emitting misleading artifacts.
+    - insufficient_history (min_date > need_start) may be tolerated by excluding up to
+      `max_insufficient_history_symbols` (explainable degradation for a few newly-listed stocks).
 
     Returns a facts-only diagnostics dict; raises LocalMarketDataCoverageError on failure.
     """
@@ -705,7 +708,9 @@ def ensure_local_stock_daily_covers_trading_day_window(
     diag["symbols_preview"] = list(syms[:10])
     diag["policy"] = {
         "max_insufficient_history_symbols": int(max(0, int(max_insufficient_history_symbols))),
-        "missing_or_behind": "fail_fast",
+        "max_behind_symbols": int(max(0, int(max_behind_symbols))),
+        "missing_files": "fail_fast",
+        "behind": "exclude_then_continue_or_fail_fast",
         "insufficient_history": "exclude_then_continue_or_fail_fast",
     }
 
@@ -721,6 +726,8 @@ def ensure_local_stock_daily_covers_trading_day_window(
                     and str(cached.get("symbols_hash") or "") == str(symbols_hash)
                     and int(cached.get("policy", {}).get("max_insufficient_history_symbols") or 0)
                     == int(diag.get("policy", {}).get("max_insufficient_history_symbols") or 0)
+                    and int(cached.get("policy", {}).get("max_behind_symbols") or 0)
+                    == int(diag.get("policy", {}).get("max_behind_symbols") or 0)
                 ):
                     cached = dict(cached)
                     cached["cache_hit"] = True
@@ -772,16 +779,29 @@ def ensure_local_stock_daily_covers_trading_day_window(
     diag["min_date_global"] = min(min_dates) if min_dates else None
     diag["max_date_global"] = max(max_dates) if max_dates else None
 
-    # Fail-fast on systemic issues.
-    if missing or behind:
+    # Fail-fast on systemic storage issues.
+    if missing:
         diag["status"] = "error"
         raise LocalMarketDataCoverageError(
-            "local_market_data_missing_or_insufficient_range: "
+            "local_market_data_missing_files: "
             f"need_start={need_start} "
             f"need_end={end_ymd} "
             f"missing_files={len(missing)} "
             f"behind={len(behind)} "
             f"insufficient_history={len(insufficient)}",
+            diag=diag,
+        )
+
+    # Explainable degradation: exclude a few behind symbols (local snapshots lagging), fail-fast if too many.
+    max_behind = int(max(0, int(max_behind_symbols)))
+    excluded_behind = [str(x.get("symbol") or "") for x in behind if str(x.get("symbol") or "")]
+    if excluded_behind and len(excluded_behind) > max_behind:
+        diag["status"] = "error"
+        raise LocalMarketDataCoverageError(
+            "local_market_data_behind_over_threshold: "
+            f"need_end={end_ymd} "
+            f"behind={len(excluded_behind)} "
+            f"max_allowed={max_behind}",
             diag=diag,
         )
 
@@ -797,10 +817,25 @@ def ensure_local_stock_daily_covers_trading_day_window(
             f"max_allowed={max_insuf}",
             diag=diag,
         )
-    excluded = [str(x.get("symbol") or "") for x in insufficient if str(x.get("symbol") or "")]
-    diag["excluded_symbols"] = excluded
-    diag["excluded_symbols_count"] = int(len(excluded))
-    diag["degraded"] = bool(excluded)
+
+    excluded_insuf = [str(x.get("symbol") or "") for x in insufficient if str(x.get("symbol") or "")]
+    # Backward-compatible union list for callers that only need a single exclusion set.
+    # Keep order stable-ish for diagnostics/UI.
+    excluded_union: list[str] = []
+    _seen_excl: set[str] = set()
+    for s in [*excluded_behind, *excluded_insuf]:
+        ss = str(s).strip()
+        if not ss or ss in _seen_excl:
+            continue
+        _seen_excl.add(ss)
+        excluded_union.append(ss)
+    diag["excluded_symbols"] = excluded_union
+    diag["excluded_symbols_count"] = int(len(excluded_union))
+    diag["excluded_symbols_behind"] = excluded_behind
+    diag["excluded_symbols_behind_count"] = int(len(excluded_behind))
+    diag["excluded_symbols_insufficient_history"] = excluded_insuf
+    diag["excluded_symbols_insufficient_history_count"] = int(len(excluded_insuf))
+    diag["degraded"] = bool(excluded_union)
 
     diag["status"] = "success"
 

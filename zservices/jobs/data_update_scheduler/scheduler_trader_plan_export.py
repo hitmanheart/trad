@@ -829,6 +829,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 max_insufficient_history_symbols=int(
                     task.metadata.get("local_market_data_preflight_max_insufficient_history_symbols", 2) or 2
                 ),
+                max_behind_symbols=int(task.metadata.get("local_market_data_preflight_max_behind_symbols", 2) or 2),
                 sample_limit=200,
                 use_cache=True,
                 write_report=True,

@@ -56,6 +56,8 @@
   - `runtime_data/trading_policy_tuning_last.json`（+ history，facts-only：综合评分网格调参报告；不自动修改生产参数；paper 可基于该证据自动落地）
   - `runtime_data/paper_active/trading_policy_config.json`（paper-active：由自动进化/人工确认写入；计划生成会优先读取）
   - `runtime_data/paper_active/paper_auto_evolution_last.json`（paper 自动进化回执：apply/skip/原因/闸门）
+  - `runtime_data/paper_active/trader_model_overrides.json`（paper-active：trader 信号源覆盖（含 AutoGen champions 晋升））
+  - `runtime_data/paper_active/paper_autogen_promotion_last.json`（paper AutoGen 晋升回执：apply/skip/原因/闸门）
   - `runtime_data/autogen_champions_last.json`（+ history，facts-only：AutoGen 冠军策略快照；不直接改变生产交易语义）
   - `runtime_data/market_env_trader_weight_policy_last.json`（+ history，monitoring-only：MarketEnv→Trader 权重影响校准策略 SSOT）
   - `runtime_data/manual_review_ack.json`（KV 快照）

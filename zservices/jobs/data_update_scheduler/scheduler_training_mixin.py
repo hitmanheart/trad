@@ -159,6 +159,7 @@ class DataUpdateSchedulerTrainingMixin:
             population_size = int(task.metadata.get("population_size", 20) or 20)
             max_symbols = int(task.metadata.get("max_symbols_per_trader", 40) or 40)
             max_insufficient = int(task.metadata.get("max_insufficient_history_symbols", 2) or 2)
+            max_behind = int(task.metadata.get("max_behind_symbols", 2) or 2)
 
             seed = task.metadata.get("seed")
             try:
@@ -172,6 +173,7 @@ class DataUpdateSchedulerTrainingMixin:
                 population_size=int(population_size),
                 max_symbols_per_trader=int(max_symbols),
                 max_insufficient_history_symbols=int(max_insufficient),
+                max_behind_symbols=int(max_behind),
                 seed=int(seed_int),
                 trace_id=str(trace_id),
             )
@@ -977,6 +979,38 @@ class DataUpdateSchedulerTrainingMixin:
             except Exception as exc:  # pragma: no cover - 证据增强兜底
                 task.metadata["promotion_evidence"] = {
                     "generated": False,
+                    "error": str(exc),
+                }
+
+            # Paper AutoGen 晋升（周频，scheduled-only）：基于 promotion_evidence 的 autogen preview 对照建议，
+            # 自动把冠军策略信号源落地到 runtime_data/paper_active/（只影响 paper）。
+            try:
+                from zservices.trading.paper_autogen_promotion_service import (
+                    ACTIVE_OVERRIDE_PATH as AUTOGEN_ACTIVE_OVERRIDE_PATH,
+                    STATE_LAST_PATH as AUTOGEN_STATE_LAST_PATH,
+                    maybe_apply_paper_autogen_promotion,
+                )
+
+                if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_offline_eval":
+                    ap = maybe_apply_paper_autogen_promotion(write=True)
+                    task.metadata["paper_autogen_promotion"] = {
+                        "ran": True,
+                        "status": str(ap.get("status") or ""),
+                        "window_end": ap.get("window_end"),
+                        "active_override_path": str(AUTOGEN_ACTIVE_OVERRIDE_PATH).replace("\\", "/"),
+                        "state_last_path": str(AUTOGEN_STATE_LAST_PATH).replace("\\", "/"),
+                        "decision": str(ap.get("decision") or ""),
+                        "reason": str(ap.get("reason") or ""),
+                    }
+                else:
+                    task.metadata["paper_autogen_promotion"] = {
+                        "ran": False,
+                        "skipped": True,
+                        "reason": "not_scheduled_job",
+                    }
+            except Exception as exc:  # pragma: no cover
+                task.metadata["paper_autogen_promotion"] = {
+                    "ran": False,
                     "error": str(exc),
                 }
 

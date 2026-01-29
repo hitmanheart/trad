@@ -372,3 +372,101 @@ def test_trading_day_window_fails_fast_when_too_many_insufficient_history_symbol
         )
     assert "local_market_data_insufficient_history_over_threshold" in str(exc.value)
     assert int(exc.value.diag.get("insufficient_history") or 0) == 3
+
+
+def test_trading_day_window_allows_excluding_a_few_behind_symbols(monkeypatch, tmp_path: Path) -> None:
+    """Up to N behind symbols (max_date < need_end) should be excluded (degraded) instead of fail-fast."""
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.local_data_coverage_service import (
+        ensure_local_stock_daily_covers_trading_day_window,
+    )
+
+    pm = PathManager()
+    data_dir = pm.get_data_dir()
+    (data_dir / "trading_calendar.csv").write_text(
+        "cal_date,is_open\n"
+        "2026-01-21,1\n"
+        "2026-01-22,1\n"
+        "2026-01-23,1\n",
+        encoding="utf-8",
+    )
+
+    raw = pm.get_data_dir("raw")
+    sym_dir = raw / "stock" / "stock_daily" / "symbol"
+    sym_dir.mkdir(parents=True, exist_ok=True)
+
+    # 000001.SZ covers need_end; 000002.SZ is behind (missing 2026-01-23).
+    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
+        "trade_date,symbol,open,high,low,close,volume\n"
+        "2026-01-21,000001.SZ,10,10,10,10,1\n"
+        "2026-01-22,000001.SZ,10,10,10,10,1\n"
+        "2026-01-23,000001.SZ,10,10,10,10,1\n",
+        encoding="utf-8",
+    )
+    (sym_dir / "000002.SZ_stock_daily.csv").write_text(
+        "trade_date,symbol,open,high,low,close,volume\n"
+        "2026-01-21,000002.SZ,10,10,10,10,1\n"
+        "2026-01-22,000002.SZ,10,10,10,10,1\n",
+        encoding="utf-8",
+    )
+
+    diag = ensure_local_stock_daily_covers_trading_day_window(
+        symbols=["000001.SZ", "000002.SZ"],
+        window_end="2026-01-23",
+        horizon_trading_days=3,
+        max_insufficient_history_symbols=2,
+        max_behind_symbols=2,
+        use_cache=False,
+        write_report=False,
+    )
+    assert diag["status"] == "success"
+    assert diag.get("degraded") is True
+    assert int(diag.get("excluded_symbols_behind_count") or 0) == 1
+    assert "000002.SZ" in (diag.get("excluded_symbols_behind") or [])
+    assert int(diag.get("excluded_symbols_insufficient_history_count") or 0) == 0
+
+
+def test_trading_day_window_fails_fast_when_too_many_behind_symbols(monkeypatch, tmp_path: Path) -> None:
+    """When behind exceeds threshold, preflight must fail-fast with a precise reason."""
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.local_data_coverage_service import (
+        LocalMarketDataCoverageError,
+        ensure_local_stock_daily_covers_trading_day_window,
+    )
+
+    pm = PathManager()
+    data_dir = pm.get_data_dir()
+    (data_dir / "trading_calendar.csv").write_text(
+        "cal_date,is_open\n"
+        "2026-01-21,1\n"
+        "2026-01-22,1\n"
+        "2026-01-23,1\n",
+        encoding="utf-8",
+    )
+
+    raw = pm.get_data_dir("raw")
+    sym_dir = raw / "stock" / "stock_daily" / "symbol"
+    sym_dir.mkdir(parents=True, exist_ok=True)
+    for sym in ["000001.SZ", "000002.SZ", "000003.SZ"]:
+        (sym_dir / f"{sym}_stock_daily.csv").write_text(
+            "trade_date,symbol,open,high,low,close,volume\n"
+            f"2026-01-21,{sym},10,10,10,10,1\n"
+            f"2026-01-22,{sym},10,10,10,10,1\n",
+            encoding="utf-8",
+        )
+
+    with pytest.raises(LocalMarketDataCoverageError) as exc:
+        ensure_local_stock_daily_covers_trading_day_window(
+            symbols=["000001.SZ", "000002.SZ", "000003.SZ"],
+            window_end="2026-01-23",
+            horizon_trading_days=3,
+            max_behind_symbols=2,
+            use_cache=False,
+            write_report=False,
+        )
+    assert "local_market_data_behind_over_threshold" in str(exc.value)
+    assert int(exc.value.diag.get("behind_count") or 0) == 3

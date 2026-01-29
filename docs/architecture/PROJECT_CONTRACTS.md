@@ -484,3 +484,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - 若 preview 覆盖不足：`candidate_autogen_preview.metrics.success=false` 且 `reason=autogen_preview_missing_or_insufficient_coverage`
   - 晋升证据（只读建议，不做自动切换）
     - `runtime_data/promotion_evidence_last.json` 增加 `autogen_preview_recommendation`（facts-only），用于 UI 人工审核中心提示
+
+  - Paper lane 自动晋升（可选；不影响生产语义）
+    - 语义：只在 paper lane 生效（runtime_data/paper_active），用于“更自动化”的模拟盘演进；不改写 git 跟踪配置，也不触发生产 enforce。
+    - 配置开关：`config/system/paper_autogen_promotion_config.json`
+    - 生效 SSOT：`runtime_data/paper_active/trader_model_overrides.json`（trader 信号源覆盖：source=autogen_champion）
+    - 回执/审计：`runtime_data/paper_active/paper_autogen_promotion_last.json`（+ history）

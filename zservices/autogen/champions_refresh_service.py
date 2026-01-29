@@ -27,6 +27,7 @@ def refresh_autogen_champions_ssot(
     population_size: int = 20,
     max_symbols_per_trader: int = 40,
     max_insufficient_history_symbols: int = 2,
+    max_behind_symbols: int = 2,
     seed: int | None = None,
     candidate_symbols_path: str = "runtime_data/candidate_symbols_by_trader.json",
     output_last_path: str = "runtime_data/autogen_champions_last.json",
@@ -131,6 +132,7 @@ def refresh_autogen_champions_ssot(
                 horizon_trading_days=int(max(1, horizon_td)),
                 calendar_lookback_days=int(window_days),
                 max_insufficient_history_symbols=int(max_insufficient_history_symbols),
+                max_behind_symbols=int(max_behind_symbols),
                 sample_limit=max(200, int(len(syms))),
                 use_cache=True,
                 write_report=True,
@@ -139,9 +141,7 @@ def refresh_autogen_champions_ssot(
             if isinstance(excluded, list) and excluded:
                 ex_set = {str(s) for s in excluded if str(s)}
                 syms = [s for s in syms if s not in ex_set]
-                errors.setdefault(trader, []).append(
-                    f"excluded_insufficient_history_count={len(ex_set)}"
-                )
+                errors.setdefault(trader, []).append(f"excluded_by_preflight_count={len(ex_set)}")
         except LocalMarketDataCoverageError as exc:
             errors.setdefault(trader, []).append(f"local_market_data_preflight_failed:{exc}")
             continue

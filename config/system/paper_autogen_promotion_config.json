@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "enabled": true,
+  "scope": "paper_only",
+  "schedule": "weekly_after_promotion_evidence",
+
+  "min_traders_with_autogen_preview": 3,
+  "min_ret_improve": 0.0,
+  "min_fitness_improve": 0.0,
+  "mode": "per_trader",
+  "apply_overrides": true,
+
+  "notes": [
+    "AutoGen champions 的晋升默认只作用于 paper lane：runtime_data/paper_active/trader_model_overrides.json。",
+    "晋升依据来自 runtime_data/promotion_evidence_last.json 的 autogen_preview_recommendation（shadow lane 对照）。",
+    "为了避免误导：当 profitability_gate 不 pass 或 execution_sanity=fail 时，不自动 apply。"
+  ]
+}
