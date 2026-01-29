@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import json
+import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
@@ -24,8 +25,13 @@ class TradingPlanGenerationConfig:
     total_value_default: float = 100000.0
     max_position_size: float = 0.1
     target_gross_exposure: float = 1.0
+    # Long-term (B): cap the total gross exposure (paper lane default). This is NOT a fixed "market exposure";
+    # it becomes the upper bound for the learned/policy-driven target exposure for the day.
+    exposure_cap: float = 0.9
     # Phase B: CandidatePool != orders. Keep per-trader orders bounded/executable.
     max_orders_per_trader: int = 3
+    # Dynamic order cap upper bound (avoid order explosion when target exposure is high and max_position_size is low).
+    max_orders_per_trader_cap: int = 15
     # Phase B3-2: trader signals are derived from local OHLCV; cap how many
     # candidate symbols we evaluate per trader (this is NOT order count).
     max_candidate_eval_per_trader: int = 60
@@ -829,6 +835,96 @@ def _to_jsonable(obj: Any) -> Any:
 
     # Fallback: best-effort string
     return str(obj)
+
+
+def _redistribute_target_positions(
+    *,
+    weights_by_symbol: dict[str, float],
+    target_exposure: float,
+    max_position_size: float,
+    max_iterations: int = 10,
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Redistribute target exposure across symbols under a per-symbol cap (facts-only helper).
+
+    Why:
+    - The first-pass allocation uses proportional weights but clips at max_position_size.
+      When some symbols hit the cap, the total exposure can fall well below target_exposure,
+      leaving cash idle (core issue behind profitability gate failures).
+    """
+    diag: dict[str, Any] = {"facts_only": True, "status": "skipped"}
+
+    max_pos = float(max_position_size)
+    budget = float(target_exposure)
+    if max_pos <= 0.0 or budget <= 0.0 or not weights_by_symbol:
+        diag["reason"] = "no_budget_or_no_weights"
+        return {}, diag
+
+    # Normalize weights (non-negative only).
+    weights: dict[str, float] = {}
+    for sym, w in (weights_by_symbol or {}).items():
+        s = str(sym or "").strip()
+        if not s:
+            continue
+        try:
+            ww = float(w or 0.0)
+        except Exception:
+            ww = 0.0
+        if ww > 0.0:
+            weights[s] = float(ww)
+    if not weights:
+        diag["reason"] = "no_positive_weights"
+        return {}, diag
+
+    # Pass 1: proportional allocation with cap.
+    total_w = float(sum(weights.values()))
+    alloc: dict[str, float] = {}
+    if total_w <= 0.0:
+        diag["reason"] = "invalid_weight_sum"
+        return {}, diag
+    for sym in sorted(weights.keys()):
+        alloc[sym] = float(min(max_pos, budget * float(weights[sym]) / total_w))
+
+    used = float(sum(alloc.values()))
+    remaining = float(budget - used)
+    iterations = 0
+    # Pass 2+: redistribute leftover budget among symbols that are not capped.
+    while remaining > 1e-12 and iterations < int(max_iterations):
+        iterations += 1
+        room_syms = [s for s in sorted(weights.keys()) if float(alloc.get(s, 0.0)) < max_pos - 1e-12]
+        if not room_syms:
+            break
+        room_wsum = float(sum(weights.get(s, 0.0) for s in room_syms))
+        if room_wsum <= 0.0:
+            break
+        changed = False
+        for sym in room_syms:
+            if remaining <= 1e-12:
+                break
+            cur = float(alloc.get(sym, 0.0))
+            room = float(max_pos - cur)
+            if room <= 0.0:
+                continue
+            add = remaining * float(weights.get(sym, 0.0)) / room_wsum
+            add = float(min(room, add))
+            if add > 0.0:
+                alloc[sym] = float(cur + add)
+                remaining -= float(add)
+                changed = True
+        if not changed:
+            break
+
+    diag.update(
+        {
+            "status": "success",
+            "target_exposure": float(budget),
+            "max_position_size": float(max_pos),
+            "symbol_count": int(len(alloc)),
+            "total_exposure_after": float(sum(alloc.values())),
+            "iterations": int(iterations),
+            "remaining_unallocated": float(max(0.0, remaining)),
+        }
+    )
+    return alloc, diag
 
 
 def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
@@ -3067,6 +3163,108 @@ def _merge_cap_factor(*, base: float, extra: float) -> float:
     return float(min(b, x))
 
 
+def _compute_effective_generation_config_for_day(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    as_of_date: str,
+    market_env_evidence: dict[str, Any] | None,
+    market_env_cap_factor: float,
+    policy_config_override: dict[str, Any] | None,
+    policy_config_override_source: str | None,
+) -> tuple[TradingPlanGenerationConfig, dict[str, Any]]:
+    """Compute per-day effective generation limits (facts-only), used by plan generation.
+
+    Core business intent (profitability gate):
+    - Avoid chronic under-exposure driven by a small `max_orders_per_trader` and a per-symbol cap.
+    - Keep exposure dynamic: driven by MarketEnv (cap_factor) + learned TradingPolicy cash ratio.
+
+    NOTE: This applies to both team/default plan and per-trader plans to keep the system unified.
+    """
+    out: dict[str, Any] = {
+        "facts_only": True,
+        "status": "success",
+        "as_of_date": str(as_of_date),
+        "inputs": {
+            "max_position_size": float(cfg.max_position_size),
+            "target_gross_exposure_cfg": float(cfg.target_gross_exposure),
+            "exposure_cap": float(cfg.exposure_cap),
+            "base_max_orders_per_trader": int(cfg.max_orders_per_trader),
+            "max_orders_per_trader_cap": int(cfg.max_orders_per_trader_cap),
+            "market_env_cap_factor": float(market_env_cap_factor),
+            "policy_override_source": str(policy_config_override_source or ""),
+        },
+    }
+
+    max_pos = float(cfg.max_position_size)
+    if max_pos <= 0.0:
+        out["status"] = "skipped"
+        out["reason"] = "invalid_max_position_size"
+        return cfg, out
+
+    # Safety: only apply dynamic exposure/order limits when paper-active TradingPolicy SSOT exists.
+    # This keeps behavior stable for non-paper runs and for unit tests that don't set up runtime_data/paper_active.
+    if not isinstance(policy_config_override, dict) or not policy_config_override:
+        out["status"] = "skipped"
+        out["reason"] = "paper_active_policy_missing"
+        return cfg, out
+
+    # Derive the *learned* target_cash_ratio from policy SSOT (paper_active override preferred).
+    target_cash_ratio: float | None = None
+    risk_level: str | None = None
+    policy_version: str | None = None
+    try:
+        from zservices.trading.trading_policy_service import derive_policy_params
+
+        params, _diag, _cfg_used = derive_policy_params(
+            market_env_evidence=market_env_evidence,
+            policy_config_override=policy_config_override,
+        )
+        target_cash_ratio = float(params.target_cash_ratio)
+        risk_level = str(params.risk_level)
+        policy_version = str(params.policy_version)
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["reason"] = f"policy_params_error:{exc}"
+
+    # Exposure cap for the day: base cap bounded by market_env_cap_factor.
+    base_cap = float(min(float(cfg.target_gross_exposure), float(cfg.exposure_cap)))
+    env_cap = float(base_cap) * float(max(0.0, market_env_cap_factor))
+    env_cap = float(min(1.0, max(0.0, env_cap)))
+
+    if target_cash_ratio is not None:
+        cash_cap = float(min(1.0, max(0.0, 1.0 - float(target_cash_ratio))))
+        target_exposure = float(min(env_cap, cash_cap))
+    else:
+        target_exposure = float(env_cap)
+
+    # Minimum number of symbols needed to reach target_exposure under a per-symbol cap.
+    required_orders = int(math.ceil(target_exposure / max_pos)) if target_exposure > 0.0 else 0
+    base_orders = int(max(0, cfg.max_orders_per_trader))
+    hard_cap = int(max(0, cfg.max_orders_per_trader_cap))
+    effective_orders = (
+        int(min(hard_cap, max(base_orders, required_orders)))
+        if hard_cap > 0
+        else int(max(base_orders, required_orders))
+    )
+
+    cfg_out = replace(
+        cfg,
+        target_gross_exposure=float(target_exposure),
+        max_orders_per_trader=int(effective_orders),
+    )
+
+    out["derived"] = {
+        "risk_level": str(risk_level or ""),
+        "policy_version": str(policy_version or ""),
+        "target_cash_ratio": float(target_cash_ratio) if target_cash_ratio is not None else None,
+        "env_cap": float(env_cap),
+        "target_gross_exposure_effective": float(target_exposure),
+        "required_orders_to_fill_budget": int(required_orders),
+        "max_orders_per_trader_effective": int(effective_orders),
+    }
+    return cfg_out, out
+
+
 def _derive_market_env_trader_suggestions_from_evidence(
     *,
     as_of_date: str,
@@ -3572,11 +3770,18 @@ def _build_trader_signals_from_stock_selection_snapshot(
 
     max_pos = float(cfg.max_position_size)
     target = float(cfg.target_gross_exposure)
+    weights_by_symbol = {str(sym): float(strength) for sym, strength, _meta in top}
+    alloc, alloc_diag = _redistribute_target_positions(
+        weights_by_symbol=dict(weights_by_symbol),
+        target_exposure=float(target),
+        max_position_size=float(max_pos),
+    )
+
     out: dict[str, dict[str, Any]] = {}
     for sym, strength, meta in top:
         w = float(strength) / total_strength if total_strength > 0 else 0.0
         out[sym] = {
-            "target_position": float(min(max_pos, target * w)),
+            "target_position": float(alloc.get(str(sym), 0.0)),
             "signal_strength": float(w),
             "confidence": float(meta.get("confidence") or 0.0),
             "source_traders": [str(trader_type)],
@@ -3591,6 +3796,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
         "eval_count": int(len(eval_syms)),
         "data_loaded": int(data_loaded),
         "data_missing": int(data_missing),
+        "position_budget": dict(alloc_diag),
     }
     if override_attempt:
         diag = dict(diag)
@@ -3799,7 +4005,7 @@ def _build_team_signals_from_trader_models(
 
     max_pos = float(cfg.max_position_size)
     target = float(cfg.target_gross_exposure)
-    weights: list[float] = []
+    weights_by_symbol: dict[str, float] = {}
     for sym in chosen:
         items = contribs.get(sym) or []
         ss = 0.0
@@ -3808,22 +4014,28 @@ def _build_team_signals_from_trader_models(
                 ss += max(0.0, float(sc)) * float(tw)
             except Exception:
                 continue
-        weights.append(float(ss))
+        weights_by_symbol[str(sym)] = float(ss)
 
-    total_w = float(sum(weights))
+    total_w = float(sum(weights_by_symbol.values()))
     if total_w <= 0.0:
         return {}, {"reason": "no_positive_scores", "per_trader": per_trader_diag}
 
+    alloc, alloc_diag = _redistribute_target_positions(
+        weights_by_symbol=dict(weights_by_symbol),
+        target_exposure=float(target),
+        max_position_size=float(max_pos),
+    )
+
     signals: dict[str, dict[str, Any]] = {}
-    for sym, w in zip(chosen, weights, strict=False):
+    for sym in chosen:
+        w = float(weights_by_symbol.get(str(sym), 0.0))
         weight = float(w) / total_w if total_w > 0 else 0.0
-        pos = min(max_pos, target * weight)
         items = contribs.get(sym) or []
         src = [t for t, _sc, _tw in items]
         score_by_trader = {t: float(sc) for t, sc, _tw in items}
         trader_weights_used = {t: float(tw) for t, _sc, tw in items}
         signals[str(sym)] = {
-            "target_position": float(max(0.0, pos)),
+            "target_position": float(alloc.get(str(sym), 0.0)),
             "signal_strength": float(weight),
             "confidence": float(min(1.0, max(0.0, weight))),
             "source_traders": src,
@@ -3839,6 +4051,7 @@ def _build_team_signals_from_trader_models(
         "fallback_mode": "trader_models",
         "per_trader": per_trader_diag,
         "arbitration_weights": weights_diag,
+        "position_budget": dict(alloc_diag),
         # Facts-only: explain "why we listened to whom" for today's chosen symbols.
         "team_contributions": _compute_team_contribution_summary(
             contribs=contribs,
@@ -4066,6 +4279,17 @@ def generate_trading_plan_for_date(
         evidence=dict(market_env_evidence or {}),
         traders=["stable", "trend", "opportunistic", "explorer"],
     )
+
+    # Dynamic generation limits (long-term B): keep plans fully observable, and avoid chronic under-exposure.
+    policy_override_cfg, policy_override_src = _try_load_paper_active_trading_policy_override()
+    cfg_effective, generation_limits_diag = _compute_effective_generation_config_for_day(
+        cfg=cfg,
+        as_of_date=str(as_of_date),
+        market_env_evidence=dict(market_env_evidence or {}),
+        market_env_cap_factor=float(market_env_cap_factor),
+        policy_config_override=dict(policy_override_cfg) if isinstance(policy_override_cfg, dict) else None,
+        policy_config_override_source=str(policy_override_src or "") if policy_override_cfg is not None else None,
+    )
     try:
         dm_for_fresh = _get_unified_data_manager()
     except Exception:
@@ -4119,9 +4343,18 @@ def generate_trading_plan_for_date(
                         auto_excluded, auto_diag = cached if cached is not None else (set(), {})
                         if isinstance(auto_diag, dict) and str(auto_diag.get("status") or "") == "error":
                             # Fail-fast: block plan export rather than emitting misleading artifacts.
-                            raise RuntimeError(
-                                f"local_market_data_preflight_failed: {auto_diag.get('reason')}"
-                            )
+                            reason = str(auto_diag.get("reason") or "local_market_data_preflight_failed")
+                            detail = ""
+                            pf = auto_diag.get("preflight_error")
+                            if isinstance(pf, dict):
+                                # Keep the exception message small but actionable for UI/logs.
+                                for k in ("error", "reason", "message"):
+                                    if pf.get(k):
+                                        detail = str(pf.get(k))
+                                        break
+                            if detail:
+                                raise RuntimeError(f"local_market_data_preflight_failed: {reason}: {detail}")
+                            raise RuntimeError(f"local_market_data_preflight_failed: {reason}")
                         if auto_excluded:
                             excluded_symbols |= set(auto_excluded)
                             snapshot = _filter_stock_selection_snapshot_excluding_symbols(
@@ -4140,7 +4373,7 @@ def generate_trading_plan_for_date(
 
                 if tr_type is None:
                     if snapshot is not None:
-                        coordinator = TeamDecisionCoordinator(cfg=cfg)
+                        coordinator = TeamDecisionCoordinator(cfg=cfg_effective)
                         team_signals, team_diagnostics = coordinator.build_team_signals(
                             snapshot,
                             as_of_date=str(as_of_date),
@@ -4182,7 +4415,7 @@ def generate_trading_plan_for_date(
                 reason = str(team_reason or "no_team_signals")
                 trading_plan = {
                     "orders": [],
-                    "total_value": float(cfg.total_value_default),
+                    "total_value": float(cfg_effective.total_value_default),
                     "status": "no_signals",
                     "reason": f"{reason} (tp_v2_team_pipeline)",
                 }
@@ -4196,7 +4429,7 @@ def generate_trading_plan_for_date(
                         plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
                     trading_plan = {
                         "orders": [],
-                        "total_value": float(cfg.total_value_default),
+                        "total_value": float(cfg_effective.total_value_default),
                         "status": "risk_blocked",
                         "reason": f"risk_hard_limits:{risk_hard_limits.get('status')}",
                     }
@@ -4208,9 +4441,8 @@ def generate_trading_plan_for_date(
                     try:
                         from zservices.trading.trading_policy_service import apply_trading_policy
 
-                        policy_override, policy_override_source = (
-                            _try_load_paper_active_trading_policy_override()
-                        )
+                        policy_override = policy_override_cfg
+                        policy_override_source = policy_override_src
 
                         cost_price_by_symbol: dict[str, float] = {}
                         if isinstance(account_config, dict):
@@ -4273,7 +4505,7 @@ def generate_trading_plan_for_date(
 
                         signals, policy_diag = apply_trading_policy(
                             as_of_date=str(as_of_date),
-                            cfg=cfg,
+                            cfg=cfg_effective,
                             signals=dict(signals or {}),
                             market_env_evidence=dict(market_env_evidence or {}),
                             portfolio=dict(portfolio),
@@ -4304,7 +4536,7 @@ def generate_trading_plan_for_date(
 
                     orders, exec_diag = _build_executable_orders_from_signals(
                         as_of_date=str(as_of_date),
-                        cfg=cfg,
+                        cfg=cfg_effective,
                         portfolio=portfolio,
                         shares_by_symbol=dict(shares_by_symbol),
                         signals=dict(signals or {}),
@@ -4314,7 +4546,7 @@ def generate_trading_plan_for_date(
                     if not orders:
                         trading_plan = {
                             "orders": [],
-                            "total_value": float(cfg.total_value_default),
+                            "total_value": float(cfg_effective.total_value_default),
                             "status": "no_signals",
                             "reason": "no_executable_orders (tp_v2_team_pipeline)",
                         }
@@ -4344,7 +4576,7 @@ def generate_trading_plan_for_date(
                     snapshot,
                     trader_type=str(tr_type),
                     as_of_date=str(as_of_date),
-                    cfg=cfg,
+                    cfg=cfg_effective,
                     data_manager=dm,
                     history_cache=history_cache,
                 )
@@ -4386,7 +4618,7 @@ def generate_trading_plan_for_date(
                     pass
                 trading_plan = {
                     "orders": [],
-                    "total_value": float(cfg.total_value_default),
+                    "total_value": float(cfg_effective.total_value_default),
                     "status": "no_signals",
                     "reason": f"{base_reason} (tp_v2_team_pipeline)",
                 }
@@ -4400,7 +4632,7 @@ def generate_trading_plan_for_date(
                         plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
                     trading_plan = {
                         "orders": [],
-                        "total_value": float(cfg.total_value_default),
+                        "total_value": float(cfg_effective.total_value_default),
                         "status": "risk_blocked",
                         "reason": f"risk_hard_limits:{risk_hard_limits.get('status')}",
                     }
@@ -4415,9 +4647,8 @@ def generate_trading_plan_for_date(
                                 apply_trading_policy,
                             )
 
-                            policy_override, policy_override_source = (
-                                _try_load_paper_active_trading_policy_override()
-                            )
+                            policy_override = policy_override_cfg
+                            policy_override_source = policy_override_src
 
                             cost_price_by_symbol: dict[str, float] = {}
                             if isinstance(account_config, dict):
@@ -4449,7 +4680,7 @@ def generate_trading_plan_for_date(
 
                             signals, policy_diag = apply_trading_policy(
                                 as_of_date=str(as_of_date),
-                                cfg=cfg,
+                                cfg=cfg_effective,
                                 signals=dict(signals or {}),
                                 market_env_evidence=dict(market_env_evidence or {}),
                                 portfolio=dict(portfolio),
@@ -4478,7 +4709,7 @@ def generate_trading_plan_for_date(
 
                     orders, exec_diag = _build_executable_orders_from_signals(
                         as_of_date=str(as_of_date),
-                        cfg=cfg,
+                        cfg=cfg_effective,
                         portfolio=portfolio,
                         shares_by_symbol=dict(shares_by_symbol),
                         signals=dict(signals or {}),
@@ -4487,7 +4718,7 @@ def generate_trading_plan_for_date(
                     if not orders:
                         trading_plan = {
                             "orders": [],
-                            "total_value": float(cfg.total_value_default),
+                            "total_value": float(cfg_effective.total_value_default),
                             "status": "no_signals",
                             "reason": "no_executable_orders (tp_v2_team_pipeline)",
                         }
@@ -4529,6 +4760,7 @@ def generate_trading_plan_for_date(
             plan_diagnostics = {}
         try:
             plan_diagnostics = dict(plan_diagnostics)
+            plan_diagnostics["generation_limits"] = dict(generation_limits_diag or {})
             plan_diagnostics["market_env"] = dict(market_env_evidence or {})
             plan_diagnostics["market_env_trader_suggestion"] = dict(
                 market_env_trader_suggestions or {}

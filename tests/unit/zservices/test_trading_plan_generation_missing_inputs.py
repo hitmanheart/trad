@@ -65,7 +65,7 @@ def test_missing_index_data_records_market_env_skipped(tmp_path, monkeypatch) ->
     from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManagerIndexMissing())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *a, **k: _FakeUnifiedDataManagerIndexMissing())
 
     snapshot_path = _write_snapshot(tmp_path)
     plan_inputs = {
@@ -76,7 +76,11 @@ def test_missing_index_data_records_market_env_skipped(tmp_path, monkeypatch) ->
 
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
-    cfg = m.TradingPlanGenerationConfig(enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30)
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=False,
+        candidate_ohlcv_lookback_days=30,
+        enable_local_market_data_preflight=False,
+    )
 
     m.generate_trading_plan_for_date(
         as_of_date="2026-01-08",
@@ -108,7 +112,7 @@ def test_missing_offline_eval_report_is_observable(tmp_path, monkeypatch) -> Non
     from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManagerIndexMissing())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *a, **k: _FakeUnifiedDataManagerIndexMissing())
 
     snapshot_path = _write_snapshot(tmp_path)
     plan_inputs = {
@@ -123,6 +127,7 @@ def test_missing_offline_eval_report_is_observable(tmp_path, monkeypatch) -> Non
         offline_eval_report_path=str(missing_report),
         offline_eval_horizon=60,
         candidate_ohlcv_lookback_days=30,
+        enable_local_market_data_preflight=False,
     )
 
     out_dir = tmp_path / "plans"

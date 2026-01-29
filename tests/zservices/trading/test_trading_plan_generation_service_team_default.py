@@ -52,7 +52,7 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(
         _ = (trader, trader_type, ohlcv)
         return {"action": "buy", "position": 1.0, "confidence": 0.8}
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
     monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
@@ -78,6 +78,7 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(
         enable_offline_eval_weights=True,
         offline_eval_report_path=str(tmp_path / "offline_eval_missing.json"),
         offline_eval_horizon=60,
+        enable_local_market_data_preflight=False,
     )
     generate_trading_plan_for_date(
         as_of_date="2025-01-03",
@@ -141,7 +142,7 @@ def test_default_team_plan_uses_offline_eval_weights_when_present(
         _ = (trader, trader_type, ohlcv)
         return {"action": "buy", "position": 1.0, "confidence": 0.8}
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
     monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
@@ -216,6 +217,7 @@ def test_default_team_plan_uses_offline_eval_weights_when_present(
         enable_offline_eval_weights=True,
         offline_eval_report_path=str(offline_eval_path),
         offline_eval_horizon=60,
+        enable_local_market_data_preflight=False,
     )
     generate_trading_plan_for_date(
         as_of_date="2025-01-03",
@@ -264,7 +266,7 @@ def test_offline_eval_weights_penalize_missing_key_horizons(tmp_path: Path, monk
         _ = (trader, trader_type, ohlcv)
         return {"action": "buy", "position": 1.0, "confidence": 0.8}
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
     monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
 
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
@@ -322,6 +324,7 @@ def test_offline_eval_weights_penalize_missing_key_horizons(tmp_path: Path, monk
         enable_offline_eval_weights=True,
         offline_eval_report_path=str(offline_eval_path),
         offline_eval_horizon=60,
+        enable_local_market_data_preflight=False,
     )
     out_dir = tmp_path / "plans"
     generate_trading_plan_for_date(

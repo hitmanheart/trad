@@ -27,5 +27,6 @@ def test_generate_trading_plan_for_date_no_candidates_writes_no_signals_plan(
     assert isinstance(trade_gate, dict)
     assert trade_gate.get("gate_version_id") == "gate_v0"
     assert (plan.get("status") or "").lower() == "no_signals"
-    assert "no_candidates" in str(plan.get("reason") or "")
+    # More specific reason than "no_candidates": no snapshot path => no signals.
+    assert "missing_stock_selection_snapshot_path" in str(plan.get("reason") or "")
     assert plan.get("orders") == []

@@ -3,7 +3,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+from zservices.trading.trading_plan_generation_service import (
+    TradingPlanGenerationConfig,
+    generate_trading_plan_for_date,
+)
 
 
 def _read_json(path: Path) -> dict:
@@ -54,6 +57,9 @@ def test_prefer_governed_output_writes_canonical_and_preserves_baseline(tmp_path
         account_config=None,
         output_dir=str(out_dir),
         plan_inputs=plan_inputs,
+        # Unit tests here focus on governed/baseline file semantics, not local market data completeness.
+        # Disable preflight to avoid coupling to local SSOT fixtures.
+        config=TradingPlanGenerationConfig(enable_local_market_data_preflight=False),
         prefer_governed_output=True,
     )
 
@@ -108,6 +114,9 @@ def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(
         account_config=None,
         output_dir=str(out_dir),
         plan_inputs=plan_inputs,
+        # Unit tests here focus on governed/baseline file semantics, not local market data completeness.
+        # Disable preflight to avoid coupling to local SSOT fixtures.
+        config=TradingPlanGenerationConfig(enable_local_market_data_preflight=False),
         prefer_governed_output=False,
     )
 

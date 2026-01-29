@@ -58,6 +58,7 @@ def test_excluded_symbols_are_filtered_out_before_team_plan_generation(tmp_path,
         max_orders_per_trader=3,
         enable_offline_eval_weights=False,
         candidate_ohlcv_lookback_days=30,
+        enable_local_market_data_preflight=False,
     )
     m.generate_trading_plan_for_date(
         as_of_date="2026-01-08",
@@ -156,6 +157,7 @@ def test_stale_offline_eval_report_is_ignored_by_weight_loader(tmp_path, monkeyp
         offline_eval_horizon=60,
         offline_eval_max_staleness_trading_days=10,
         candidate_ohlcv_lookback_days=30,
+        enable_local_market_data_preflight=False,
     )
     m.generate_trading_plan_for_date(
         as_of_date="2026-01-20",
