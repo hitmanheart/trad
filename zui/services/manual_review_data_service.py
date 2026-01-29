@@ -226,6 +226,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
         if status2 in {"pending_review"} and decision2 in {
             "propose_enforce_governed",
             "propose_keep_default",
+            "propose_pause_and_investigate",
         }:
             report_id = (
                 str(pe.get("run_id") or "").strip()
@@ -236,12 +237,17 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
             reason = str(rec.get("reason") or "").strip()
             summary = reason or "存在新的晋升/切换证据（需人工确认）"
-            severity = "warning" if decision2 == "propose_enforce_governed" else "info"
+            if decision2 == "propose_pause_and_investigate":
+                severity = "error"
+            else:
+                severity = "warning" if decision2 == "propose_enforce_governed" else "info"
             title = (
                 "TradingPlan 晋升证据：建议考虑纳入 governed"
                 if decision2 == "propose_enforce_governed"
                 else "TradingPlan 晋升证据：建议保持默认"
             )
+            if decision2 == "propose_pause_and_investigate":
+                title = "TradingPlan 晋升证据：建议暂停并排查"
             items.append(
                 ManualReviewItem(
                     item_id=item_id,
@@ -266,6 +272,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
         if status3 in {"pending_review"} and decision3 in {
             "propose_promote_autogen_preview",
             "propose_keep_default",
+            "propose_pause_and_investigate",
         }:
             report_id = (
                 str(pe.get("run_id") or "").strip()
@@ -276,12 +283,17 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
             reason = str(rec_ap.get("reason") or "").strip()
             summary = reason or "存在新的 AutoGen preview 晋升证据（需人工确认）"
-            severity = "warning" if decision3 == "propose_promote_autogen_preview" else "info"
+            if decision3 == "propose_pause_and_investigate":
+                severity = "error"
+            else:
+                severity = "warning" if decision3 == "propose_promote_autogen_preview" else "info"
             title = (
                 "TradingPlan 晋升证据：建议纳入 AutoGen preview"
                 if decision3 == "propose_promote_autogen_preview"
                 else "TradingPlan 晋升证据：AutoGen preview 建议保持默认"
             )
+            if decision3 == "propose_pause_and_investigate":
+                title = "TradingPlan 晋升证据：AutoGen preview 建议暂停并排查"
             items.append(
                 ManualReviewItem(
                     item_id=item_id,
@@ -362,6 +374,44 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                 page_key="stock_selection_moe_weekly_compare",
                 summary=summary,
                 detail_hint=str(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST).replace("\\", "/"),
+            )
+        )
+
+    # Paper 自动进化（周频 apply/skip 回执，建议复核）
+    pae_last = RUNTIME_DIR / "paper_active" / "paper_auto_evolution_last.json"
+    pae = _read_json(pae_last)
+    if pae is not None:
+        item_id = f"paper_auto_evolution_last:{str(pae.get('window_end') or 'last')}"
+        items.append(
+            ManualReviewItem(
+                item_id=item_id,
+                title="Paper 自动进化（TradingPolicy）回执（建议复核）",
+                status=str(pae.get("status") or "N/A"),
+                severity="info",
+                updated_at_utc=str(pae.get("generated_at") or "").strip() or _safe_mtime_iso(pae_last),
+                page_key="promotion_review",
+                summary=str(pae.get("reason") or "").strip()
+                or str(pae.get("decision") or "").strip()
+                or "paper 自动进化回执",
+                detail_hint=str(pae_last).replace("\\", "/"),
+            )
+        )
+
+    # Paper AutoGen 晋升回执（建议复核）
+    pap_last = RUNTIME_DIR / "paper_active" / "paper_autogen_promotion_last.json"
+    pap = _read_json(pap_last)
+    if pap is not None:
+        item_id = f"paper_autogen_promotion_last:{str(pap.get('window_end') or 'last')}"
+        items.append(
+            ManualReviewItem(
+                item_id=item_id,
+                title="Paper AutoGen 晋升回执（建议复核）",
+                status=str(pap.get("decision") or "N/A"),
+                severity="info",
+                updated_at_utc=str(pap.get("generated_at") or "").strip() or _safe_mtime_iso(pap_last),
+                page_key="promotion_review",
+                summary=str(pap.get("reason") or "").strip() or "paper AutoGen 晋升回执",
+                detail_hint=str(pap_last).replace("\\", "/"),
             )
         )
 

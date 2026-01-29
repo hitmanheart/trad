@@ -14,6 +14,7 @@ from typing import Any
 import streamlit as st
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+from zui.utils.ui_style import apply_global_ui_style
 
 try:
     from zinfra.web_performance import get_web_performance_manager
@@ -95,6 +96,9 @@ class BasePage(UnifiedBaseManager, ABC):
 
         包括页面标题、导航和内容
         """
+        # Global UI style (readability only; no business semantics).
+        apply_global_ui_style()
+
         # 设置页面标题
         if self.title:
             st.title(self.title)

@@ -307,10 +307,37 @@ class TradingPlanPage(ZBasePage):
 
         st.markdown("---")
 
+        # Paper lane 状态（只读事实）：帮助解释“为何资金/参数会变化”以及是否存在 AutoGen 晋升覆盖。
+        with st.expander("🧬 Paper lane 状态（只读事实）", expanded=False):
+            pae = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
+            pap = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json") or {}
+            pov = _try_read_json_dict(Path("runtime_data") / "paper_active" / "trader_model_overrides.json") or {}
+
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
+                if pae.get("window_end"):
+                    st.caption(f"window_end: `{pae.get('window_end')}`")
+            with c2:
+                st.metric("paper_autogen_promotion", str(pap.get("decision") or "N/A"))
+                if pap.get("reason"):
+                    st.caption(f"reason: `{pap.get('reason')}`")
+            with c3:
+                enabled = bool(pov.get("enabled")) if isinstance(pov, dict) else False
+                st.metric("paper overrides", "启用" if enabled else "未启用")
+                ov = pov.get("overrides") if isinstance(pov.get("overrides"), dict) else {}
+                if enabled and ov:
+                    st.caption("trader覆盖: " + "、".join(sorted([str(k) for k in ov.keys()])))
+
+            st.caption(
+                "说明：paper lane 的自动演进/晋升只影响 runtime_data/paper_active/；"
+                "不改写 git 跟踪配置，也不影响生产 enforce。"
+            )
+
         # 每日工作流选股落盘（只读事实）：展示最近一次“按 trader 的选股结果摘要”
         self._render_latest_stock_selection_summary()
 
-        with st.expander("TradeGate (pre-execution) summary", expanded=False):
+        with st.expander("🧾 TradeGate（执行前门禁）摘要", expanded=False):
             self._render_trade_gate_pre_execution_summary()
 
         # 大盘/市场环境状态（真实数据优先）

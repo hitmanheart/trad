@@ -237,6 +237,10 @@ class SystemOverviewPage(ZBasePage):
         _render_metrics_grid(metrics, num_columns=4)
         if bad_modules_preview:
             st.warning("编排器内存在未运行服务（预览）：" + "、".join(bad_modules_preview))
+        if orch_enabled and service_states:
+            with st.expander("查看模块状态详情（ServiceOrchestrator）", expanded=False):
+                rows = [{"module": str(k), "state": str(v)} for k, v in sorted(service_states.items())]
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
         st.divider()
         st.subheader("🎯 选股链路摘要（运行态事实）")
@@ -386,6 +390,8 @@ class SystemOverviewPage(ZBasePage):
                 delta_ret = None
                 gov_ret = None
                 delta_gov_ret = None
+                autogen_preview_ret = None
+                delta_autogen_preview_ret = None
                 if picked_h is not None:
                     try:
                         cand_ret = float(picked_cand.get("total_return"))
@@ -402,6 +408,26 @@ class SystemOverviewPage(ZBasePage):
                     except Exception:
                         gov_ret = None
                         delta_gov_ret = None
+
+                    # AutoGen preview (shadow lane): compare to candidate when present.
+                    try:
+                        ap_blk = (
+                            (picked_item or {}).get("candidate_autogen_preview")
+                            if isinstance(picked_item, dict)
+                            else {}
+                        )
+                        ap_metrics = (
+                            ap_blk.get("metrics")
+                            if isinstance(ap_blk, dict) and isinstance(ap_blk.get("metrics"), dict)
+                            else {}
+                        )
+                        if bool(ap_metrics.get("success")):
+                            autogen_preview_ret = float(ap_metrics.get("total_return"))
+                            if cand_ret is not None:
+                                delta_autogen_preview_ret = float(autogen_preview_ret - float(cand_ret))
+                    except Exception:
+                        autogen_preview_ret = None
+                        delta_autogen_preview_ret = None
 
                         cand_sharpe = None
                         cand_max_dd = None
@@ -448,9 +474,11 @@ class SystemOverviewPage(ZBasePage):
                                 "horizon_used": picked_h,
                                 "cand_ret": cand_ret,
                                 "gov_ret": gov_ret,
+                                "autogen_preview_ret": autogen_preview_ret,
                                 "eq_ret": eq_ret,
                                 "delta_ret": delta_ret,
                                 "delta_gov_ret": delta_gov_ret,
+                                "delta_autogen_preview_ret": delta_autogen_preview_ret,
                                 "cand_sharpe": cand_sharpe,
                                 "cand_max_dd": cand_max_dd,
                                 "cand_trade_count": cand_trade_count,
@@ -461,7 +489,28 @@ class SystemOverviewPage(ZBasePage):
                             }
                         )
             if rows2:
-                st.dataframe(pd.DataFrame(rows2), use_container_width=True)
+                df2 = pd.DataFrame(rows2)
+                df2 = df2.rename(
+                    columns={
+                        "trader_type": "交易员",
+                        "horizon_used": "窗口(交易日)",
+                        "cand_ret": "计划收益",
+                        "eq_ret": "等权收益",
+                        "delta_ret": "计划-等权",
+                        "gov_ret": "governed收益",
+                        "delta_gov_ret": "governed-等权",
+                        "autogen_preview_ret": "autogen预览收益",
+                        "delta_autogen_preview_ret": "autogen-计划",
+                        "cand_sharpe": "夏普",
+                        "cand_max_dd": "最大回撤",
+                        "cand_trade_count": "交易次数",
+                        "cand_orders_rejected": "拒单数",
+                        "cand_cash_partial": "现金不足(部分成交)",
+                        "cand_turnover": "换手率",
+                        "universe_size": "候选池规模",
+                    }
+                )
+                st.dataframe(df2, use_container_width=True, hide_index=True)
 
             with st.expander("查看全部 horizons（5/20/60）"):
                 rows3: list[dict[str, Any]] = []
@@ -471,18 +520,77 @@ class SystemOverviewPage(ZBasePage):
                         item = results.get(f"{tt3}__{h3}") if isinstance(results, dict) else None
                         cand = (item or {}).get("candidate") if isinstance(item, dict) else {}
                         base = (item or {}).get("baselines") if isinstance(item, dict) else {}
+                        ap_blk = (item or {}).get("candidate_autogen_preview") if isinstance(item, dict) else {}
                         m_cand = (cand.get("metrics") if isinstance(cand, dict) else {}) or {}
                         m_eq = ((base.get("equal_weight") or {}).get("metrics") if isinstance(base, dict) else {}) or {}
+                        m_ap = ((ap_blk.get("metrics") if isinstance(ap_blk, dict) else {}) or {})
                         row[f"cand_ret_{h3}"] = float(m_cand.get("total_return")) if m_cand.get("success") else None
                         row[f"eq_ret_{h3}"] = float(m_eq.get("total_return")) if m_eq.get("success") else None
+                        row[f"autogen_preview_ret_{h3}"] = (
+                            float(m_ap.get("total_return")) if m_ap.get("success") else None
+                        )
                         if m_cand.get("success") and m_eq.get("success"):
                             try:
                                 row[f"delta_ret_{h3}"] = float(row[f"cand_ret_{h3}"] - row[f"eq_ret_{h3}"])
                             except Exception:
                                 row[f"delta_ret_{h3}"] = None
+                        if m_ap.get("success") and m_cand.get("success"):
+                            try:
+                                row[f"delta_autogen_preview_{h3}"] = float(
+                                    row[f"autogen_preview_ret_{h3}"] - row[f"cand_ret_{h3}"]
+                                )
+                            except Exception:
+                                row[f"delta_autogen_preview_{h3}"] = None
                     rows3.append(row)
                 if rows3:
-                    st.dataframe(pd.DataFrame(rows3), use_container_width=True)
+                    df3 = pd.DataFrame(rows3)
+                    df3 = df3.rename(columns={"trader_type": "交易员"})
+                    st.dataframe(df3, use_container_width=True, hide_index=True)
+
+        # Promotion evidence + paper lane auto actions (facts-only).
+        st.subheader("🧩 晋升证据 / Paper 自动演进（只读事实）")
+        pe = _try_read_json_dict(Path("runtime_data") / "promotion_evidence_last.json") or {}
+        pae = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
+        pap = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json") or {}
+        pov = _try_read_json_dict(Path("runtime_data") / "paper_active" / "trader_model_overrides.json") or {}
+
+        if not pe:
+            st.info("暂无晋升证据：runtime_data/promotion_evidence_last.json")
+        else:
+            rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
+            ap = pe.get("autogen_preview_recommendation") if isinstance(pe.get("autogen_preview_recommendation"), dict) else {}
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                st.metric("晋升建议(主线)", str(rec.get("decision") or "N/A"))
+            with c2:
+                st.metric("晋升状态", str(rec.get("status") or "N/A"))
+            with c3:
+                st.metric("AutoGen preview 建议", str(ap.get("decision") or "N/A"))
+            with c4:
+                st.metric("AutoGen preview 状态", str(ap.get("status") or "N/A"))
+
+            blockers = rec.get("blockers") if isinstance(rec.get("blockers"), list) else []
+            if blockers:
+                st.error("存在阻塞项（建议先排查，再谈晋升/自动化）： " + "、".join([str(x) for x in blockers if str(x)]))
+            reason = str(rec.get("reason") or "").strip()
+            if reason:
+                st.caption("原因: " + reason)
+
+        # Paper lane receipts
+        c5, c6, c7 = st.columns(3)
+        with c5:
+            st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
+            st.caption("只影响 paper：runtime_data/paper_active/trading_policy_config.json")
+        with c6:
+            st.metric("paper_autogen_promotion", str(pap.get("decision") or "N/A"))
+            if pap:
+                st.caption("原因: " + str(pap.get("reason") or ""))
+        with c7:
+            enabled = bool(pov.get("enabled")) if isinstance(pov, dict) else False
+            ov = pov.get("overrides") if isinstance(pov.get("overrides"), dict) else {}
+            st.metric("paper overrides", "启用" if enabled else "未启用")
+            if enabled and ov:
+                st.caption("trader覆盖: " + "、".join(sorted([str(k) for k in ov.keys()])))
 
         st.divider()
         st.subheader("🧾 PaperTrading 虚拟组合摘要（只读事实）")

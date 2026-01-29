@@ -270,6 +270,42 @@ class PromotionReviewPage(ZBasePage):
 
         _render_execution_sanity_summary(payload)
 
+        st.subheader("Paper lane 自动演进/AutoGen 晋升回执（只读）")
+        pae = _read_json(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
+        pap = _read_json(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json") or {}
+        pov = _read_json(Path("runtime_data") / "paper_active" / "trader_model_overrides.json") or {}
+        c5, c6, c7 = st.columns(3)
+        with c5:
+            st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
+            if pae.get("window_end"):
+                st.caption(f"window_end: `{pae.get('window_end')}`")
+        with c6:
+            st.metric("paper_autogen_promotion", str(pap.get("decision") or "N/A"))
+            if pap.get("reason"):
+                st.caption(f"reason: `{pap.get('reason')}`")
+        with c7:
+            enabled = bool(pov.get("enabled")) if isinstance(pov, dict) else False
+            st.metric("paper overrides", "启用" if enabled else "未启用")
+            if enabled:
+                ov = pov.get("overrides") if isinstance(pov.get("overrides"), dict) else {}
+                if ov:
+                    st.caption("trader覆盖: " + "、".join(sorted([str(k) for k in ov.keys()])))
+
+        with st.expander("查看 paper 回执/覆盖全文（facts-only）", expanded=False):
+            st.write(
+                {
+                    "paper_auto_evolution_last": str(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json"),
+                    "paper_autogen_promotion_last": str(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json"),
+                    "trader_model_overrides": str(Path("runtime_data") / "paper_active" / "trader_model_overrides.json"),
+                }
+            )
+            if pae:
+                st.json(pae)
+            if pap:
+                st.json(pap)
+            if pov:
+                st.json(pov)
+
         st.subheader("证据正文(只读)")
         st.json(payload)
 
