@@ -1567,6 +1567,32 @@ def generate_paper_trading_last_report(
             signals_by_date=signals_by_date,
             window_end=str(window_end2),
         )
+        if isinstance(diag, dict):
+            diag["plan_coverage"] = {
+                "horizon_requested": int(hz),
+                "window_start": str(window_start),
+                "window_end": str(window_end2),
+                "plan_days_expected": int(expected_days),
+                "plan_days_present": int(present_days),
+                "plan_missing_days_count": int(missing_cnt),
+                "plan_coverage_ratio": float(out.get("plan_coverage_ratio") or 0.0),
+                "missing_days_sample": list(missing_days[:10]),
+                "facts_only": True,
+            }
+
+            # Prepend a clear hint so operators don't misread "missing plan days" as "strategy is idle".
+            hints = diag.get("hints") if isinstance(diag.get("hints"), list) else []
+            if int(missing_cnt) > 0:
+                hints = list(hints)
+                hints.insert(
+                    0,
+                    (
+                        f"计划缺失：{present_days}/{expected_days} 天有落盘计划（缺失 {missing_cnt} 天）。"
+                        "PaperTrading 回放默认把“缺失计划日”视为无交易/全现金，因此资金利用率与收益会被稀释。"
+                        "建议：确保每个交易日都生成计划；或临时把监控 horizon 调小到计划覆盖范围。"
+                    ),
+                )
+            diag["hints"] = hints
         if isinstance(out.get("result"), dict):
             out["result"]["execution_diagnostics"] = dict(diag)
     except Exception:  # pragma: no cover

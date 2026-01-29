@@ -684,6 +684,23 @@ class SystemOverviewPage(ZBasePage):
                     with c14:
                         st.metric("交易日(窗口)", str(diag.get("portfolio_days") or "N/A"))
 
+                    pc = diag.get("plan_coverage") if isinstance(diag.get("plan_coverage"), dict) else {}
+                    if pc:
+                        try:
+                            present = int(pc.get("plan_days_present") or 0)
+                            expected = int(pc.get("plan_days_expected") or 0)
+                            ratio = float(pc.get("plan_coverage_ratio") or 0.0)
+                            hz = pc.get("horizon_requested")
+                        except Exception:
+                            present, expected, ratio, hz = 0, 0, 0.0, None
+                        sample = pc.get("missing_days_sample") if isinstance(pc.get("missing_days_sample"), list) else []
+                        sample_s = "、".join([str(x) for x in sample[:5] if str(x)])
+                        st.caption(
+                            f"计划覆盖: {present}/{expected} (ratio={ratio:.2%})"
+                            + (f"; horizon={hz}" if hz is not None else "")
+                            + (f"; 缺失样例: {sample_s}" if sample_s else "")
+                        )
+
                     if hints:
                         st.info("\n".join(["- " + str(x) for x in hints if str(x)]))
                     else:
