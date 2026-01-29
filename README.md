@@ -58,6 +58,8 @@
   - `runtime_data/paper_active/paper_auto_evolution_last.json`（paper 自动进化回执：apply/skip/原因/闸门）
   - `runtime_data/paper_active/trader_model_overrides.json`（paper-active：trader 信号源覆盖（含 AutoGen champions 晋升））
   - `runtime_data/paper_active/paper_autogen_promotion_last.json`（paper AutoGen 晋升回执：apply/skip/原因/闸门）
+  - `runtime_data/paper_active/risk_management_overrides.json`（paper-active：风控阈值覆盖（paper-only），供 RiskManager/计划生成链路读取）
+  - `runtime_data/paper_active/paper_risk_management_promotion_last.json`（paper 风控晋升回执：apply/skip/原因/闸门）
   - `runtime_data/autogen_champions_last.json`（+ history，facts-only：AutoGen 冠军策略快照；不直接改变生产交易语义）
   - `runtime_data/market_env_trader_weight_policy_last.json`（+ history，monitoring-only：MarketEnv→Trader 权重影响校准策略 SSOT）
   - `runtime_data/manual_review_ack.json`（KV 快照）

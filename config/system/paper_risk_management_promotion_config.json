@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "enabled": true,
+  "scope": "paper_only",
+  "schedule": "weekly_after_trading_plan_offline_eval",
+  "min_portfolio_days": 20,
+  "dd_mid_abs": 0.10,
+  "dd_high_abs": 0.15,
+  "max_position_size_cap_mid": 0.10,
+  "max_position_size_cap_high": 0.08
+}

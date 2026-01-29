@@ -26,6 +26,67 @@ if TYPE_CHECKING:
 class DataUpdateSchedulerTrainingMixin:
     config: "DataUpdateSchedulerConfig"
 
+    def _should_skip_training_failure(self, *, error_message: str) -> tuple[bool, str]:
+        """Classify whether a training-task failure should be treated as SKIPPED (facts-only).
+
+        Training tasks are evidence/monitoring lanes. When the root cause is simply
+        "insufficient local SSOT data yet", we skip the task (and still emit an alert SSOT fact)
+        to avoid degrading daily workflow health status.
+        """
+        msg = str(error_message or "").strip().lower()
+        if not msg:
+            return False, ""
+
+        skip_needles = (
+            "no_broad_ohlcv_loaded",
+            "index daily csv not found",
+            "insufficient index data",
+            "insufficient_portfolio_history",
+            "no_selection_samples",
+            "no_models_trained",
+            "no_trainable_rows",
+            "data_readiness:",
+        )
+        for n in skip_needles:
+            if n in msg:
+                return True, n
+        return False, ""
+
+    def _emit_training_skipped_alert(
+        self,
+        *,
+        trace_id: str,
+        task: DataUpdateTask,
+        task_name: str,
+        error_message: str,
+        reason: str,
+    ) -> None:
+        """Best-effort: write a facts-only alert when a training task is skipped."""
+        try:
+            from zservices.governance.alerting.alert_ssot import write_alert_fact
+
+            task_type = getattr(task.task_type, "value", str(task.task_type))
+            write_alert_fact(
+                level="warning",
+                source="data_update_scheduler.training",
+                title="训练任务跳过（数据不足）",
+                message=(
+                    f"task={task_name}; task_type={task_type}; task_id={task.task_id}; "
+                    f"reason={reason}; error={error_message}"
+                ),
+                dedupe_key=f"training_task_skipped:{task.task_id}",
+                evidence={
+                    "trace_id": trace_id,
+                    "task_id": task.task_id,
+                    "task_type": task_type,
+                    "task_name": str(task_name),
+                    "reason": str(reason),
+                    "error_message": str(error_message),
+                },
+            )
+        except Exception:
+            logger.debug("emit_training_skipped_alert_failed", exc_info=True)
+
     def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行股票池更新任务。
 
@@ -123,11 +184,31 @@ class DataUpdateSchedulerTrainingMixin:
                 extra_metadata=extra_meta,
             )
             ok = bool(res.get("success")) if isinstance(res, dict) else False
+            if isinstance(res, dict):
+                task.metadata["rl_training"] = res
             if not ok:
-                msg = f"RL 训练任务触发失败 [trader_type={trader_type}]"
+                err = str(res.get("error") or "") if isinstance(res, dict) else ""
+                msg = f"RL 训练任务触发失败 [trader_type={trader_type}] {err}".strip()
+                skip, reason = self._should_skip_training_failure(error_message=msg)
+                task.metadata["rl_training_handling"] = {
+                    "ok": False,
+                    "decision": "skipped" if skip else "failed",
+                    "reason": reason or "",
+                }
+                if skip:
+                    logger.warning(f"[{trace_id}] {msg} -> skipped (facts-only)")
+                    self._emit_training_skipped_alert(
+                        trace_id=trace_id,
+                        task=task,
+                        task_name="rl_training",
+                        error_message=msg,
+                        reason=reason or "data_insufficient",
+                    )
+                    return True
                 logger.error(f"[{trace_id}] {msg}")
                 task.error_message = msg
             else:
+                task.metadata["rl_training_handling"] = {"ok": True, "decision": "completed"}
                 logger.info(
                     "[%s] RL 训练任务已触发 [trader_type=%s, window_days=%s]",
                     trace_id,
@@ -258,9 +339,26 @@ class DataUpdateSchedulerTrainingMixin:
 
             if not ok:
                 msg = result.get("error", "MarketEnv 训练任务失败")
+                skip, reason = self._should_skip_training_failure(error_message=str(msg))
+                task.metadata["market_env_training_handling"] = {
+                    "ok": False,
+                    "decision": "skipped" if skip else "failed",
+                    "reason": reason or "",
+                }
+                if skip:
+                    logger.warning(f"[{trace_id}] {msg} -> skipped (facts-only)")
+                    self._emit_training_skipped_alert(
+                        trace_id=trace_id,
+                        task=task,
+                        task_name="market_env_training",
+                        error_message=str(msg),
+                        reason=reason or "data_insufficient",
+                    )
+                    return True
                 logger.error(f"[{trace_id}] {msg}")
-                task.error_message = msg
+                task.error_message = str(msg)
             else:
+                task.metadata["market_env_training_handling"] = {"ok": True, "decision": "completed"}
                 logger.info(
                     "[%s] MarketEnv 训练任务已完成 [version_id=%s, job_id=%s]",
                     trace_id,
@@ -314,9 +412,26 @@ class DataUpdateSchedulerTrainingMixin:
 
             if not ok:
                 msg = result.get("error", "MoE 训练任务失败")
+                skip, reason = self._should_skip_training_failure(error_message=str(msg))
+                task.metadata["moe_training_handling"] = {
+                    "ok": False,
+                    "decision": "skipped" if skip else "failed",
+                    "reason": reason or "",
+                }
+                if skip:
+                    logger.warning(f"[{trace_id}] {msg} -> skipped (facts-only)")
+                    self._emit_training_skipped_alert(
+                        trace_id=trace_id,
+                        task=task,
+                        task_name="moe_training",
+                        error_message=str(msg),
+                        reason=reason or "data_insufficient",
+                    )
+                    return True
                 logger.error(f"[{trace_id}] {msg}")
-                task.error_message = msg
+                task.error_message = str(msg)
             else:
+                task.metadata["moe_training_handling"] = {"ok": True, "decision": "completed"}
                 logger.info(
                     "[%s] MoE 训练任务已完成 [window_days=%s, selection_records=%s, samples=%s]",
                     trace_id,
@@ -1010,6 +1125,42 @@ class DataUpdateSchedulerTrainingMixin:
                     }
             except Exception as exc:  # pragma: no cover
                 task.metadata["paper_autogen_promotion"] = {
+                    "ran": False,
+                    "error": str(exc),
+                }
+
+            # Paper 风控 overrides 晋升（周频，scheduled-only）：
+            # - 证据来源：paper_trading_last.json（由离线评估任务生成，facts-only）
+            # - 输出落盘：runtime_data/paper_active/risk_management_overrides.json（只影响 paper）
+            try:
+                from zservices.trading.paper_risk_management_promotion_service import (
+                    ACTIVE_OVERRIDE_PATH as RISK_ACTIVE_OVERRIDE_PATH,
+                    STATE_LAST_PATH as RISK_STATE_LAST_PATH,
+                    maybe_apply_paper_risk_management_promotion,
+                )
+
+                if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_offline_eval":
+                    rp = maybe_apply_paper_risk_management_promotion(write=True)
+                    task.metadata["paper_risk_management_promotion"] = {
+                        "ran": True,
+                        "status": str(rp.get("status") or ""),
+                        "active_override_path": str(RISK_ACTIVE_OVERRIDE_PATH).replace("\\", "/"),
+                        "state_last_path": str(RISK_STATE_LAST_PATH).replace("\\", "/"),
+                        "tier": str((rp.get("gates") or {}).get("tier") or "")
+                        if isinstance(rp.get("gates"), dict)
+                        else "",
+                        "reason": str((rp.get("decision") or {}).get("reason") or "")
+                        if isinstance(rp.get("decision"), dict)
+                        else "",
+                    }
+                else:
+                    task.metadata["paper_risk_management_promotion"] = {
+                        "ran": False,
+                        "skipped": True,
+                        "reason": "not_scheduled_job",
+                    }
+            except Exception as exc:  # pragma: no cover
+                task.metadata["paper_risk_management_promotion"] = {
                     "ran": False,
                     "error": str(exc),
                 }
