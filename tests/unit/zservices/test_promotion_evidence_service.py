@@ -211,6 +211,33 @@ def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monke
     assert rec.get("execution_sanity_status") == "fail"
 
 
+def test_execution_sanity_rejected_count_rule_only_applies_to_small_samples(tmp_path: Path, monkeypatch) -> None:
+    """回归保护：当订单数已达到 ratio 判定阈值时，不应再用 rejected_count>=2 直接判 FAIL。"""
+
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    rep = _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15)
+
+    stable_60 = rep["results"]["stable__60"]
+    stable_60["candidate"]["execution_diagnostics"] = _mk_execution_diag(total=20, rejected=2, cash_partial=0)
+    _write_json(offline_eval_last, rep)
+
+    # Provide offline-eval history to satisfy profitability gate (PASS).
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    assert out["profitability_gate"]["status"] == "pass"
+    assert out["execution_sanity"]["status"] in {"pass", "warn", "insufficient_data"}
+    assert out["execution_sanity"]["status"] != "fail"
+    assert out["execution_sanity"]["by_trader"]["stable"]["reason"] != "rejected_count_too_high"
+
+
 def test_autogen_preview_recommendation_smoke(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 

@@ -285,7 +285,7 @@ def _compute_execution_sanity(
         elif rejected_ratio is not None and o_total >= int(min_total_orders_for_ratio) and rejected_ratio >= float(rejected_ratio_fail):
             status = "fail"
             reason = "rejected_ratio_too_high"
-        elif o_rejected >= 2:
+        elif isinstance(o_total, int) and o_total < int(min_total_orders_for_ratio) and o_rejected >= 2:
             # Small-sample fallback: when total orders are few, ratio-based gating is noisy.
             status = "fail"
             reason = "rejected_count_too_high"

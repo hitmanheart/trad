@@ -54,6 +54,7 @@ def test_task_request_inbox_trader_plan_export_creates_task(tmp_path: Path, monk
     assert md.get('as_of_date') == '2026-01-01'
     assert md.get('plan_output_root') == 'reports/trader_plans'
     assert md.get('plan_generation', {}).get('mode') == 'force_regenerate'
+    assert md.get('trader_types') == ['stable', 'trend', 'opportunistic', 'explorer']
     assert md.get('stock_selection_snapshot_paths', {}).get('runtime_history')
 
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
@@ -99,10 +100,57 @@ def test_task_request_inbox_dedupes_recent_payload(tmp_path: Path, monkeypatch: 
 def test_task_request_inbox_trader_plan_export_idempotent_when_plan_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
-    # Prepare an existing plan artifact.
+    # Prepare an existing default plan artifact only (per-trader plans are missing -> should schedule a task).
     plan_dir = Path('reports') / 'trader_plans' / '2026-01-02'
     plan_dir.mkdir(parents=True, exist_ok=True)
     (plan_dir / 'trading_plan_default.json').write_text('{"plan_metadata": {}}\n', encoding='utf-8')
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+
+    req = submit_task_request(
+        request_type='trader_plan_export',
+        payload={
+            'as_of_date_mode': 'explicit',
+            'as_of_date': '2026-01-02',
+            'stock_selection_snapshot_path': 'runtime_data/stock_selection_history/2026-01-02_stock_selection_by_trader.json',
+            'plan_generation': {'mode': 'generate_if_missing'},
+        },
+        source='test',
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 1
+    assert len(scheduler.created) == 1
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert receipt and receipt.get('status') == 'accepted'
+    assert receipt.get('created_task_ids') == ['task_1']
+    resolved = receipt.get('resolved') or {}
+    assert resolved.get('already_satisfied') is False
+    assert resolved.get('missing_plan_files') == [
+        'trading_plan_stable.json',
+        'trading_plan_trend.json',
+        'trading_plan_opportunistic.json',
+        'trading_plan_explorer.json',
+    ]
+
+
+def test_task_request_inbox_trader_plan_export_idempotent_when_all_plans_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    plan_dir = Path('reports') / 'trader_plans' / '2026-01-02'
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    for name in [
+        'trading_plan_default.json',
+        'trading_plan_stable.json',
+        'trading_plan_trend.json',
+        'trading_plan_opportunistic.json',
+        'trading_plan_explorer.json',
+    ]:
+        (plan_dir / name).write_text('{"plan_metadata": {}}\n', encoding='utf-8')
 
     paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
 
@@ -129,4 +177,4 @@ def test_task_request_inbox_trader_plan_export_idempotent_when_plan_exists(tmp_p
     assert receipt.get('created_task_ids') == []
     resolved = receipt.get('resolved') or {}
     assert resolved.get('already_satisfied') is True
-    assert resolved.get('already_satisfied_reason') == 'plan_exists'
+    assert resolved.get('already_satisfied_reason') == 'plans_exist'

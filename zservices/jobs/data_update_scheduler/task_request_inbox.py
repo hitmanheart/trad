@@ -378,6 +378,20 @@ def process_task_request_inbox(
                     else ""
                 )
 
+                # Production contract:
+                # - A "trader_plan_export" request should normally generate per-trader plans so
+                #   downstream offline-eval/promotion evidence can find `trader_evidence`.
+                # - Allow callers to override explicitly, but never silently fall back to default-only.
+                raw_trader_types = payload.get("trader_types")
+                if isinstance(raw_trader_types, list):
+                    trader_types_norm = [str(x).strip() for x in raw_trader_types if str(x).strip()]
+                else:
+                    trader_types_norm = ["stable", "trend", "opportunistic", "explorer"]
+                allowed_trader_types = {"stable", "trend", "opportunistic", "explorer"}
+                trader_types_norm = [tt for tt in trader_types_norm if tt in allowed_trader_types]
+                if not trader_types_norm:
+                    trader_types_norm = ["stable", "trend", "opportunistic", "explorer"]
+
                 snap_dir = Path("runtime_data") / "stock_selection_history"
                 latest_day, latest_path = _resolve_latest_stock_selection_snapshot(
                     snapshot_dir=snap_dir
@@ -410,6 +424,7 @@ def process_task_request_inbox(
                     "prefer_governed_output": prefer_governed_output,
                     "plan_output_root": "reports/trader_plans",
                     "plan_generation": {"mode": plan_mode},
+                    "trader_types": list(trader_types_norm),
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                 }
@@ -420,20 +435,23 @@ def process_task_request_inbox(
 
                 resolved["as_of_date"] = as_of_date
                 resolved["plan_generation_mode"] = plan_mode
+                resolved["trader_types"] = list(trader_types_norm)
 
                 # Idempotency: if a plan already exists and the request does not ask for
                 # force regeneration, do not create a duplicate scheduler task.
                 if plan_mode == "generate_if_missing":
-                    plan_path = (
-                        Path("reports")
-                        / "trader_plans"
-                        / str(as_of_date)
-                        / "trading_plan_default.json"
-                    )
-                    if plan_path.exists():
+                    plan_dir = Path("reports") / "trader_plans" / str(as_of_date)
+                    needed = ["trading_plan_default.json"] + [
+                        f"trading_plan_{tt}.json" for tt in trader_types_norm
+                    ]
+                    missing = [name for name in needed if not (plan_dir / name).exists()]
+
+                    if not missing:
                         resolved["already_satisfied"] = True
-                        resolved["already_satisfied_reason"] = "plan_exists"
+                        resolved["already_satisfied_reason"] = "plans_exist"
                     else:
+                        resolved["already_satisfied"] = False
+                        resolved["missing_plan_files"] = missing
                         created_task_ids.append(
                             scheduler.create_task(
                                 DataUpdateTaskType.TRADER_PLAN_EXPORT,

@@ -667,6 +667,8 @@ class TradingPlanPage(ZBasePage):
                 "plan_generation": {"mode": "generate_if_missing"},
                 "gate_version_id": "gate_v1_preview",
                 "prefer_governed_output": False,
+                # Ensure per-trader plan artifacts exist for downstream offline-eval/evidence.
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
             }
 
             with st.spinner("🧾 正在提交后台计划生成请求..."):
