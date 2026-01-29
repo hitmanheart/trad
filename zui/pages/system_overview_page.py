@@ -553,6 +553,9 @@ class SystemOverviewPage(ZBasePage):
         pae = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
         pap = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json") or {}
         pov = _try_read_json_dict(Path("runtime_data") / "paper_active" / "trader_model_overrides.json") or {}
+        prp = _try_read_json_dict(
+            Path("runtime_data") / "paper_active" / "paper_risk_management_promotion_last.json"
+        ) or {}
 
         if not pe:
             st.info("暂无晋升证据：runtime_data/promotion_evidence_last.json")
@@ -577,7 +580,7 @@ class SystemOverviewPage(ZBasePage):
                 st.caption("原因: " + reason)
 
         # Paper lane receipts
-        c5, c6, c7 = st.columns(3)
+        c5, c6, c7, c8 = st.columns(4)
         with c5:
             st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
             st.caption("只影响 paper：runtime_data/paper_active/trading_policy_config.json")
@@ -591,6 +594,12 @@ class SystemOverviewPage(ZBasePage):
             st.metric("paper overrides", "启用" if enabled else "未启用")
             if enabled and ov:
                 st.caption("trader覆盖: " + "、".join(sorted([str(k) for k in ov.keys()])))
+        with c8:
+            st.metric("paper_risk_promotion", str(prp.get("status") or "N/A"))
+            decision = prp.get("decision") if isinstance(prp.get("decision"), dict) else {}
+            eff = decision.get("effective_max_position_size") if isinstance(decision, dict) else None
+            if eff is not None:
+                st.caption("max_position_size: " + str(eff))
 
         st.divider()
         st.subheader("🧾 PaperTrading 虚拟组合摘要（只读事实）")
@@ -642,6 +651,43 @@ class SystemOverviewPage(ZBasePage):
             with d3:
                 m = m_per.get("monthly") if isinstance(m_per.get("monthly"), dict) else {}
                 st.metric("YoY(月同比收益Δ)", str(m.get("yoy_return_delta") if m else "N/A"))
+
+            # Explainable cash utilization hints (facts-only).
+            diag = (
+                result.get("execution_diagnostics")
+                if isinstance(result.get("execution_diagnostics"), dict)
+                else {}
+            )
+            if isinstance(diag, dict) and diag:
+                cu = diag.get("cash_utilization") if isinstance(diag.get("cash_utilization"), dict) else {}
+                sw = diag.get("signals_window") if isinstance(diag.get("signals_window"), dict) else {}
+                od = diag.get("orders") if isinstance(diag.get("orders"), dict) else {}
+                hints = diag.get("hints") if isinstance(diag.get("hints"), list) else []
+
+                try:
+                    avg_cash_ratio = float(cu.get("avg_cash_ratio")) if cu.get("avg_cash_ratio") is not None else None
+                except Exception:
+                    avg_cash_ratio = None
+                try:
+                    avg_sum_target = float(sw.get("avg_sum_target_position")) if sw.get("avg_sum_target_position") is not None else None
+                except Exception:
+                    avg_sum_target = None
+
+                with st.expander("资金利用率/信号覆盖解释（facts-only）"):
+                    c11, c12, c13, c14 = st.columns(4)
+                    with c11:
+                        st.metric("平均现金占比", f"{avg_cash_ratio:.2%}" if isinstance(avg_cash_ratio, float) else "N/A")
+                    with c12:
+                        st.metric("平均目标总仓位", f"{avg_sum_target:.3f}" if isinstance(avg_sum_target, float) else "N/A")
+                    with c13:
+                        st.metric("订单拒绝数", str(od.get("rejected") if od else "N/A"))
+                    with c14:
+                        st.metric("交易日(窗口)", str(diag.get("portfolio_days") or "N/A"))
+
+                    if hints:
+                        st.info("\n".join(["- " + str(x) for x in hints if str(x)]))
+                    else:
+                        st.caption("暂无可解释提示（可能是旧产物未包含 execution_diagnostics）。")
 
             weekly_series = m_per.get("weekly_series") if isinstance(m_per.get("weekly_series"), list) else []
             monthly_series = m_per.get("monthly_series") if isinstance(m_per.get("monthly_series"), list) else []

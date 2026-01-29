@@ -624,6 +624,93 @@ def _extract_execution_diagnostics(
     idle_days = int(max(0, portfolio_days - trade_days_count))
 
     last_day_signals = signals_by_date.get(str(window_end), [])
+
+    # Cash utilization (execution-derived, facts-only).
+    cash_ratios: list[float] = []
+    holdings_counts: list[int] = []
+    if isinstance(portfolio_history, list):
+        for row in portfolio_history:
+            if not isinstance(row, dict):
+                continue
+            try:
+                pv = float(row.get("portfolio_value") or 0.0)
+            except Exception:
+                pv = 0.0
+            try:
+                cash = float(row.get("cash") or 0.0)
+            except Exception:
+                cash = 0.0
+            if pv > 0.0:
+                cr = float(cash / pv)
+                if cr < 0.0:
+                    cr = 0.0
+                if cr > 1.0:
+                    cr = 1.0
+                cash_ratios.append(float(cr))
+
+            pos = row.get("positions")
+            if isinstance(pos, dict):
+                cnt = 0
+                for _sym, v in pos.items():
+                    try:
+                        vv = float(v or 0.0)
+                    except Exception:
+                        vv = 0.0
+                    if vv > 0.0:
+                        cnt += 1
+                holdings_counts.append(int(cnt))
+
+    def _avg(xs: list[float]) -> float | None:
+        if not xs:
+            return None
+        return float(sum(xs) / float(len(xs)))
+
+    def _avg_int(xs: list[int]) -> float | None:
+        if not xs:
+            return None
+        return float(sum(int(x) for x in xs) / float(len(xs)))
+
+    avg_cr = _avg(cash_ratios)
+    cash_util = {
+        "avg_cash_ratio": avg_cr,
+        "min_cash_ratio": float(min(cash_ratios)) if cash_ratios else None,
+        "max_cash_ratio": float(max(cash_ratios)) if cash_ratios else None,
+        "avg_invested_ratio": (1.0 - float(avg_cr)) if avg_cr is not None else None,
+        "avg_holdings_count": _avg_int(holdings_counts),
+        "max_holdings_count": int(max(holdings_counts)) if holdings_counts else None,
+        "facts_only": True,
+    }
+
+    # Human-readable hints (facts-only, avoid guessing).
+    hints: list[str] = []
+    sw = _signals_summary_for_window(signals_by_date)
+    try:
+        days_total = int(sw.get("days_total") or 0)
+        days_any = int(sw.get("days_with_any_signal") or 0)
+    except Exception:
+        days_total, days_any = 0, 0
+    try:
+        avg_sum_w = float(sw.get("avg_sum_target_position") or 0.0)
+    except Exception:
+        avg_sum_w = 0.0
+
+    if days_total > 0 and days_any < int(days_total * 0.6):
+        hints.append(
+            f"信号稀疏：窗口内有信号的交易日={days_any}/{days_total}。若长期如此，资金会自然闲置（不是执行层问题）。"
+        )
+    if avg_sum_w < 0.80:
+        hints.append(
+            f"计划偏轻仓：平均目标总仓位≈{avg_sum_w:.3f}（<0.80）。现金闲置主要来自“计划信号总和不足/权重被剪裁/候选不足”。"
+        )
+    if int(orders_rejected) > 0:
+        hints.append(
+            f"存在订单拒绝：rejected={orders_rejected}（可查看 rejection_reasons/rejected_sample 判断是否为手数/最小成交额/缺数据等）。"
+        )
+    if isinstance(avg_cr, float) and avg_cr > 0.40:
+        hints.append(
+            f"资金使用效率偏低：平均现金占比≈{avg_cr:.2%}。优先检查：信号覆盖度/目标总仓位、以及 max_position_size 等硬上限。"
+        )
+
     return {
         "portfolio_days": portfolio_days,
         "trade_count": trade_count,
@@ -645,8 +732,10 @@ def _extract_execution_diagnostics(
             "buy_trades": int(buy_trades),
             "sell_trades": int(sell_trades),
         },
-        "signals_window": _signals_summary_for_window(signals_by_date),
+        "signals_window": dict(sw),
         "signals_last_day": _signals_summary_for_day(list(last_day_signals) if isinstance(last_day_signals, list) else []),
+        "cash_utilization": cash_util,
+        "hints": list(hints),
         "facts_only": True,
     }
 
@@ -1469,6 +1558,19 @@ def generate_paper_trading_last_report(
         "order_history": order_history,
         "facts_only": True,
     }
+
+    # Add explainable diagnostics for UI (facts-only): why cash is idle, whether signals are sparse,
+    # whether orders were rejected, etc.
+    try:
+        diag = _extract_execution_diagnostics(
+            result=out["result"] if isinstance(out.get("result"), dict) else {},
+            signals_by_date=signals_by_date,
+            window_end=str(window_end2),
+        )
+        if isinstance(out.get("result"), dict):
+            out["result"]["execution_diagnostics"] = dict(diag)
+    except Exception:  # pragma: no cover
+        pass
 
     if write:
         _cleanup_paper_history(retention_days=int(retention_days))
