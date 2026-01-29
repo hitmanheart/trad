@@ -3180,6 +3180,7 @@ def _compute_effective_generation_config_for_day(
 
     NOTE: This applies to both team/default plan and per-trader plans to keep the system unified.
     """
+    policy_source = "override" if isinstance(policy_config_override, dict) and policy_config_override else "ssot"
     out: dict[str, Any] = {
         "facts_only": True,
         "status": "success",
@@ -3191,6 +3192,7 @@ def _compute_effective_generation_config_for_day(
             "base_max_orders_per_trader": int(cfg.max_orders_per_trader),
             "max_orders_per_trader_cap": int(cfg.max_orders_per_trader_cap),
             "market_env_cap_factor": float(market_env_cap_factor),
+            "policy_source": str(policy_source),
             "policy_override_source": str(policy_config_override_source or ""),
         },
     }
@@ -3201,17 +3203,13 @@ def _compute_effective_generation_config_for_day(
         out["reason"] = "invalid_max_position_size"
         return cfg, out
 
-    # Safety: only apply dynamic exposure/order limits when paper-active TradingPolicy SSOT exists.
-    # This keeps behavior stable for non-paper runs and for unit tests that don't set up runtime_data/paper_active.
-    if not isinstance(policy_config_override, dict) or not policy_config_override:
-        out["status"] = "skipped"
-        out["reason"] = "paper_active_policy_missing"
-        return cfg, out
-
-    # Derive the *learned* target_cash_ratio from policy SSOT (paper_active override preferred).
-    target_cash_ratio: float | None = None
-    risk_level: str | None = None
-    policy_version: str | None = None
+    # Derive target_cash_ratio from TradingPolicy.
+    # - If paper_active override exists: use it.
+    # - Else: use git-tracked SSOT policy config (or deterministic in-code fallback).
+    # Rationale: keep the system "always on" and avoid silent under-exposure when override is missing.
+    target_cash_ratio: float | None
+    risk_level: str | None
+    policy_version: str | None
     try:
         from zservices.trading.trading_policy_service import derive_policy_params
 
@@ -3225,6 +3223,9 @@ def _compute_effective_generation_config_for_day(
     except Exception as exc:
         out["status"] = "partial_error"
         out["reason"] = f"policy_params_error:{exc}"
+        target_cash_ratio = None
+        risk_level = None
+        policy_version = None
 
     # Exposure cap for the day: base cap bounded by market_env_cap_factor.
     base_cap = float(min(float(cfg.target_gross_exposure), float(cfg.exposure_cap)))
@@ -3254,6 +3255,7 @@ def _compute_effective_generation_config_for_day(
     )
 
     out["derived"] = {
+        "policy_source": str(policy_source),
         "risk_level": str(risk_level or ""),
         "policy_version": str(policy_version or ""),
         "target_cash_ratio": float(target_cash_ratio) if target_cash_ratio is not None else None,
