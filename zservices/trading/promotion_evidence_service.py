@@ -182,8 +182,8 @@ def _extract_eq_metrics(item: dict[str, Any]) -> dict[str, Any] | None:
     return m if isinstance(m, dict) else None
 
 
-def _extract_candidate_execution_diagnostics(item: dict[str, Any]) -> dict[str, Any] | None:
-    cand = item.get("candidate")
+def _extract_execution_diagnostics(item: dict[str, Any], *, block_key: str) -> dict[str, Any] | None:
+    cand = item.get(str(block_key))
     if not isinstance(cand, dict):
         return None
     diag = cand.get("execution_diagnostics")
@@ -195,6 +195,7 @@ def _compute_execution_sanity(
     results: dict[str, Any],
     trader_types: list[str],
     preferred_horizon: int,
+    block_key: str = "candidate",
     rejected_ratio_fail: float = 0.2,
     min_total_orders_for_ratio: int = 10,
 ) -> dict[str, Any]:
@@ -218,11 +219,11 @@ def _compute_execution_sanity(
             by_trader[tt] = {"status": "insufficient_data", "reason": "missing_result_item", "horizon_used": h_used}
             continue
 
-        diag = _extract_candidate_execution_diagnostics(item)
+        diag = _extract_execution_diagnostics(item, block_key=str(block_key))
         if not isinstance(diag, dict):
             by_trader[tt] = {
                 "status": "insufficient_data",
-                "reason": "missing_candidate_execution_diagnostics",
+                "reason": f"missing_execution_diagnostics:{block_key}",
                 "horizon_used": h_used,
             }
             continue
@@ -382,7 +383,7 @@ def _compute_execution_sanity_calibration(
             _h_used, item = _pick_metrics(results=res, trader_type=tt, preferred_horizon=int(preferred_horizon))
             if not isinstance(item, dict):
                 continue
-            diag = _extract_candidate_execution_diagnostics(item)
+            diag = _extract_execution_diagnostics(item, block_key="candidate")
             if not isinstance(diag, dict):
                 continue
             diag_samples += 1
@@ -466,6 +467,9 @@ def _compute_profitability_gate(
     horizons: list[int],
     min_weeks: int,
     epsilon_ret: float,
+    block_key: str = "candidate",
+    mean_key: str = "mean_cand_minus_eq_ret",
+    reason_prefix: str = "candidate",
 ) -> dict[str, Any]:
     """Compute a conservative profitability gate using offline-eval history.
 
@@ -540,7 +544,7 @@ def _compute_profitability_gate(
                 if not isinstance(item, dict):
                     missing_traders.append(tt)
                     continue
-                cand_m = _extract_metrics(item, block_key="candidate")
+                cand_m = _extract_metrics(item, block_key=str(block_key))
                 eq_m = _extract_eq_metrics(item)
                 if not (isinstance(cand_m, dict) and bool(cand_m.get("success"))):
                     missing_traders.append(tt)
@@ -559,7 +563,7 @@ def _compute_profitability_gate(
             weeks.append(
                 {
                     "window_end": window_end,
-                    "mean_cand_minus_eq_ret": mean_diff,
+                    mean_key: mean_diff,
                     "traders_used": int(len(diffs)),
                     "traders_missing": missing_traders,
                 }
@@ -573,12 +577,12 @@ def _compute_profitability_gate(
         if not isinstance(weeks, list) or not weeks:
             missing_horizons.append(int(h))
             continue
-        valid = [w for w in weeks if isinstance(w, dict) and w.get("mean_cand_minus_eq_ret") is not None]
+        valid = [w for w in weeks if isinstance(w, dict) and w.get(mean_key) is not None]
         if len(valid) < int(min_weeks):
             missing_horizons.append(int(h))
             continue
         tail = valid[-int(min_weeks) :]
-        if any(float(w["mean_cand_minus_eq_ret"]) < -float(epsilon_ret) for w in tail):  # type: ignore[arg-type]
+        if any(float(w[mean_key]) < -float(epsilon_ret) for w in tail):  # type: ignore[arg-type]
             failed_horizons.append(int(h))
 
     if missing_horizons:
@@ -586,7 +590,7 @@ def _compute_profitability_gate(
         reason = f"missing_required_weeks_or_data: horizons={missing_horizons}"
     elif failed_horizons:
         status = "fail"
-        reason = f"candidate_worse_than_equal_weight: horizons={failed_horizons}"
+        reason = f"{str(reason_prefix)}_worse_than_equal_weight: horizons={failed_horizons}"
     else:
         status = "pass"
         reason = "ok"
@@ -596,6 +600,9 @@ def _compute_profitability_gate(
         "status": status,
         "reason": reason,
         "config": {
+            "block_key": str(block_key),
+            "mean_key": str(mean_key),
+            "reason_prefix": str(reason_prefix),
             "min_weeks": int(min_weeks),
             "horizons": horizons_i,
             "epsilon_ret": float(epsilon_ret),
@@ -843,12 +850,36 @@ def generate_promotion_evidence_report(
         horizons=list(gate_horizons),
         min_weeks=int(profit_gate_min_weeks),
         epsilon_ret=float(profit_gate_epsilon_ret),
+        block_key="candidate",
+        mean_key="mean_cand_minus_eq_ret",
+        reason_prefix="candidate",
     )
 
     execution_sanity = _compute_execution_sanity(
         results=results,
         trader_types=list(trader_types),
         preferred_horizon=int(preferred_horizon),
+        block_key="candidate",
+        rejected_ratio_fail=float(execution_sanity_rejected_ratio_fail),
+        min_total_orders_for_ratio=int(execution_sanity_min_total_orders_for_ratio),
+    )
+
+    # AutoGen preview lane gates (independent from mainline).
+    autogen_profitability_gate = _compute_profitability_gate(
+        reports=history_reports,
+        trader_types=list(trader_types),
+        horizons=list(gate_horizons),
+        min_weeks=int(profit_gate_min_weeks),
+        epsilon_ret=float(profit_gate_epsilon_ret),
+        block_key="candidate_autogen_preview",
+        mean_key="mean_autogen_preview_minus_eq_ret",
+        reason_prefix="autogen_preview",
+    )
+    autogen_execution_sanity = _compute_execution_sanity(
+        results=results,
+        trader_types=list(trader_types),
+        preferred_horizon=int(preferred_horizon),
+        block_key="candidate_autogen_preview",
         rejected_ratio_fail=float(execution_sanity_rejected_ratio_fail),
         min_total_orders_for_ratio=int(execution_sanity_min_total_orders_for_ratio),
     )
@@ -909,6 +940,14 @@ def generate_promotion_evidence_report(
         execution_sanity.get("status") if isinstance(execution_sanity, dict) else "unknown"
     )
 
+    blockers_ap: list[str] = []
+    if trader_evidence_complete is False:
+        blockers_ap.append("missing_trader_evidence")
+    if isinstance(autogen_profitability_gate, dict) and autogen_profitability_gate.get("status") == "fail":
+        blockers_ap.append("autogen_profitability_gate_failed")
+    if isinstance(autogen_execution_sanity, dict) and autogen_execution_sanity.get("status") == "fail":
+        blockers_ap.append("autogen_execution_sanity_failed")
+
     # AutoGen preview lane recommendation (shadow consumption; facts-only, no auto switch).
     autogen_preview_recommendation: dict[str, Any] = {
         "status": "insufficient_data",
@@ -921,27 +960,31 @@ def generate_promotion_evidence_report(
         autogen_preview_recommendation["reason"] = "insufficient_autogen_preview_metrics"
     else:
         autogen_preview_recommendation["status"] = "pending_review"
-        if avg_ap_minus_cand is not None and avg_ap_minus_cand > 0:
+        autogen_preview_recommendation["avg_autogen_preview_minus_cand_ret"] = avg_ap_minus_cand
+        autogen_preview_recommendation["profitability_gate_status"] = str(
+            autogen_profitability_gate.get("status") if isinstance(autogen_profitability_gate, dict) else "unknown"
+        )
+        autogen_preview_recommendation["execution_sanity_status"] = str(
+            autogen_execution_sanity.get("status") if isinstance(autogen_execution_sanity, dict) else "unknown"
+        )
+
+        # Hard gates for promotion (paper-only): require autogen lane profitability gate to PASS.
+        if isinstance(autogen_profitability_gate, dict) and autogen_profitability_gate.get("status") != "pass":
+            autogen_preview_recommendation["decision"] = "propose_keep_default"
+            autogen_preview_recommendation["reason"] = "autogen_profitability_gate_not_pass"
+        elif avg_ap_minus_cand is not None and avg_ap_minus_cand > 0:
             autogen_preview_recommendation["decision"] = "propose_promote_autogen_preview"
             autogen_preview_recommendation["reason"] = "autogen_preview_outperforms_default_on_average"
         else:
             autogen_preview_recommendation["decision"] = "propose_keep_default"
             autogen_preview_recommendation["reason"] = "autogen_preview_not_better_than_default_on_average"
-        autogen_preview_recommendation["avg_autogen_preview_minus_cand_ret"] = avg_ap_minus_cand
 
-    # Apply the same conservative blockers as governed promotion.
-    if blockers:
+    # Apply AutoGen-specific conservative blockers (independent from mainline).
+    if blockers_ap:
         autogen_preview_recommendation["status"] = "pending_review"
         autogen_preview_recommendation["decision"] = "propose_pause_and_investigate"
-        autogen_preview_recommendation["reason"] = blockers[0]
-        autogen_preview_recommendation["blockers"] = list(blockers)
-
-    autogen_preview_recommendation["profitability_gate_status"] = str(
-        profitability_gate.get("status") if isinstance(profitability_gate, dict) else "unknown"
-    )
-    autogen_preview_recommendation["execution_sanity_status"] = str(
-        execution_sanity.get("status") if isinstance(execution_sanity, dict) else "unknown"
-    )
+        autogen_preview_recommendation["reason"] = blockers_ap[0]
+        autogen_preview_recommendation["blockers"] = list(blockers_ap)
 
     out: dict[str, Any] = {
         "run_id": f"promotion_evidence_{run_id or 'last'}",
@@ -972,7 +1015,16 @@ def generate_promotion_evidence_report(
                 "horizons": list(gate_horizons),
                 "epsilon_ret": float(profit_gate_epsilon_ret),
             },
+            "autogen_profitability_gate": {
+                "min_weeks": int(profit_gate_min_weeks),
+                "horizons": list(gate_horizons),
+                "epsilon_ret": float(profit_gate_epsilon_ret),
+            },
             "execution_sanity": {
+                "rejected_ratio_fail": float(execution_sanity_rejected_ratio_fail),
+                "min_total_orders_for_ratio": int(execution_sanity_min_total_orders_for_ratio),
+            },
+            "autogen_execution_sanity": {
                 "rejected_ratio_fail": float(execution_sanity_rejected_ratio_fail),
                 "min_total_orders_for_ratio": int(execution_sanity_min_total_orders_for_ratio),
             },
@@ -983,6 +1035,8 @@ def generate_promotion_evidence_report(
         "profitability_gate": profitability_gate,
         "execution_sanity": execution_sanity,
         "execution_sanity_calibration": execution_sanity_calibration,
+        "autogen_profitability_gate": autogen_profitability_gate,
+        "autogen_execution_sanity": autogen_execution_sanity,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
             "avg_gov_minus_cand_fitness": avg_gov_minus_cand_fitness,

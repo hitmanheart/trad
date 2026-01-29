@@ -591,7 +591,7 @@ def _build_autogen_preview_plan_payload(
 
     # Load local OHLCV window to allow indicator computation inside GeneratedStrategy.
     as_of_iso = _normalize_iso_ymd(str(as_of_date)) or str(as_of_date)
-    start_date = _shift_ymd(as_of_iso, int(max(60, int(cfg.candidate_ohlcv_lookback_days))))
+    start_date = _date_minus_days(as_of_iso, days=int(max(60, int(cfg.candidate_ohlcv_lookback_days))))
     frames: dict[str, Any] = {}
     missing_data: list[str] = []
     if data_manager is None:
@@ -643,6 +643,13 @@ def _build_autogen_preview_plan_payload(
         parameters=dict(params),
         symbols=list(frames.keys()),
     )
+
+    # Best-effort: ensure indicators / internal state are ready.
+    # Do not fail-fast here; missing indicator classes should surface as no_signals or generate_signals_failed.
+    try:
+        strat.initialize()
+    except Exception:
+        pass
 
     try:
         raw_pos = strat.generate_signals(market_data=dict(frames))

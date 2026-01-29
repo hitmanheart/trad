@@ -128,6 +128,19 @@ def _as_market_snapshot_df(market_data: Any) -> pd.DataFrame:
                 row = df.iloc[-1].to_dict()
             except Exception:
                 continue
+            # Facts-only: attach the latest bar date for tradability/staleness checks.
+            # UnifiedDataManager typically returns per-symbol DataFrames indexed by trade_date.
+            try:
+                bar_date = None
+                if "date" in df.columns:
+                    bar_date = df["date"].iloc[-1]
+                else:
+                    bar_date = df.index[-1]
+                ts = pd.to_datetime(bar_date, errors="coerce")
+                if pd.notna(ts):
+                    row["bar_date"] = ts.strftime("%Y-%m-%d")
+            except Exception:
+                pass
             row["symbol"] = symbol
             rows.append(row)
 
@@ -208,6 +221,18 @@ def filter_universe_tradable_as_of_snapshot(
         except Exception:
             excluded[sym] = "row_access_error"
             continue
+        # If snapshot provides per-symbol bar_date, require it matches as_of_date.
+        # This prevents stale bars (e.g., last available trade date < as_of_date) from being treated as tradable.
+        try:
+            if "bar_date" in cols:
+                bd = row.get("bar_date") if hasattr(row, "get") else None
+                bd_s = str(bd or "").strip()
+                if bd_s and bd_s != str(as_of_date):
+                    excluded[sym] = "stale_bar_date"
+                    continue
+        except Exception:
+            # Defensive: if bar_date access fails, do not mass-exclude.
+            pass
         try:
             vol = float(row.get("volume", 0.0) if hasattr(row, "get") else 0.0)
         except Exception:

@@ -17,14 +17,17 @@ def _write_json(path: Path, obj: dict) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _mk_offline_eval_report(*, window_end: str, cand: float, eq: float, gov: float) -> dict:
+def _mk_offline_eval_report(*, window_end: str, cand: float, eq: float, gov: float, ap: float | None = None) -> dict:
     # Minimal shape required by PromotionEvidence (results + window_end).
     def _row() -> dict:
-        return {
+        base = {
             "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": eq}}},
             "candidate": {"metrics": {"success": True, "total_return": cand}},
             "candidate_governed": {"metrics": {"success": True, "total_return": gov}},
         }
+        if ap is not None:
+            base["candidate_autogen_preview"] = {"metrics": {"success": True, "total_return": float(ap)}}
+        return base
 
     out: dict = {
         "run_id": f"offline_eval_{window_end}",
@@ -268,10 +271,15 @@ def test_autogen_preview_recommendation_smoke(tmp_path: Path, monkeypatch) -> No
         },
     )
 
-    # Provide offline-eval history to satisfy profitability gate (PASS).
+    # Provide offline-eval history to satisfy BOTH:
+    # - candidate profitability gate
+    # - autogen preview profitability gate
     hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
     for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
-        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+        _write_json(
+            hist_dir / f"{d}_offline_eval.json",
+            _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15, ap=0.14),
+        )
 
     out = generate_promotion_evidence_report(
         offline_eval_last_path=offline_eval_last,

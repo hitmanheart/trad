@@ -100,12 +100,41 @@ def refresh_autogen_champions_ssot(
 
     champions: dict[str, dict[str, Any]] = {}
     errors: dict[str, list[str]] = {}
+    universe_used_by_trader: dict[str, list[str]] = {}
 
     for trader in trader_types:
         syms = list(cand_by_trader.get(trader, []) or [])[:max_syms]
         if not syms:
             errors.setdefault(trader, []).append("no_candidate_symbols")
             continue
+
+        # Phase 0: tradability/staleness filter (facts-only, local SSOT).
+        # Rationale:
+        # - UnifiedDataManager may return the latest available bar <= as_of_date; without an explicit bar_date,
+        #   stale bars could be treated as tradable and later fail preflight (behind).
+        # - Exclude "missing_bar_as_of / stale_bar_date / non_positive_volume/close" before D1/D2 preflight.
+        try:
+            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+            from zservices.trading.stock_selection_service import (
+                coerce_market_snapshot_df,
+                filter_universe_tradable_as_of_snapshot,
+            )
+
+            dm = get_local_unified_data_manager()
+            md = dm.load_equity_market_data(as_of_date=str(end), universe=list(syms))
+            snap = coerce_market_snapshot_df(md)
+            kept, excl_diag = filter_universe_tradable_as_of_snapshot(
+                as_of_date=str(end),
+                universe=list(syms),
+                market_snapshot=snap,
+            )
+            dropped = int(len(syms) - len(kept))
+            if dropped > 0:
+                errors.setdefault(trader, []).append(f"excluded_not_tradable_or_stale_count={dropped}")
+            syms = list(kept)
+        except Exception as exc:
+            # Best-effort: do not block champions refresh on snapshot filter errors; let preflight decide.
+            errors.setdefault(trader, []).append(f"tradability_filter_error:{exc}")
 
         # Local market data preflight (D1/D2 discipline): exclude short-history symbols
         # to avoid generating misleading champions (fail-fast beyond threshold).
@@ -152,6 +181,9 @@ def refresh_autogen_champions_ssot(
         if len(syms) < 5:
             errors.setdefault(trader, []).append("too_few_symbols_after_preflight")
             continue
+
+        # Record the final filtered universe used for evaluation (facts-only).
+        universe_used_by_trader[trader] = list(syms)
 
         # Deterministic seed per trader type.
         g = StrategyGenerator(
@@ -210,7 +242,14 @@ def refresh_autogen_champions_ssot(
         "start_date": str(start_date),
         "end_date": str(end),
         "champions_by_trader_type": champions,
-        "universe_by_trader_type": {k: v[:max_syms] for k, v in cand_by_trader.items()},
+        # Downstream shadow lane (preview plan/offline compare) must use the same universe that
+        # passed preflight/tradability filters; otherwise it will frequently fail with "behind"
+        # due to stale bars in the raw candidate list.
+        "universe_by_trader_type": {
+            t: list(universe_used_by_trader.get(t) or list(cand_by_trader.get(t, []) or [])[:max_syms])
+            for t in trader_types
+        },
+        "universe_raw_by_trader_type": {k: v[:max_syms] for k, v in cand_by_trader.items()},
         "metadata": {
             "population_size": int(pop),
             "max_symbols_per_trader": int(max_syms),
