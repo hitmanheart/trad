@@ -303,6 +303,176 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _build_plan_fs_diagnostics(
+    *,
+    plan_root: Path,
+    expected_days: list[str],
+    trader_type: str,
+    max_samples_per_bucket: int = 10,
+) -> dict[str, Any]:
+    """Diagnose plan coverage from filesystem only (facts-only).
+
+    Buckets are intentionally "operator actionable":
+    - missing_day_dir: no YYYY-MM-DD folder under plan_root
+    - missing_plan_file: day dir exists but default plan file missing
+    - invalid_plan_json: plan file exists but cannot be parsed as dict
+    - present_empty_signals: plan exists but signals empty (valid cash-only day)
+    - present_with_signals: plan exists and has at least 1 signal
+    """
+
+    def _cap(bucket: dict[str, list[str]], key: str, day: str) -> None:
+        if key not in bucket:
+            bucket[key] = []
+        if len(bucket[key]) < max_samples_per_bucket:
+            bucket[key].append(day)
+
+    counts: dict[str, int] = {
+        "missing_day_dir": 0,
+        "missing_plan_file": 0,
+        "invalid_plan_json": 0,
+        "present_empty_signals": 0,
+        "present_with_signals": 0,
+    }
+    samples: dict[str, list[str]] = {}
+    first_present_day: str | None = None
+
+    for d in expected_days:
+        day_dir = plan_root / str(d)
+        if not day_dir.exists():
+            counts["missing_day_dir"] += 1
+            _cap(samples, "missing_day_dir", str(d))
+            continue
+
+        plan_path = _plan_path_for(plan_root=plan_root, as_of=date.fromisoformat(str(d)), trader_type=trader_type)
+        if not plan_path.exists():
+            counts["missing_plan_file"] += 1
+            _cap(samples, "missing_plan_file", str(d))
+            continue
+
+        payload = _try_read_json_dict(plan_path)
+        if payload is None:
+            counts["invalid_plan_json"] += 1
+            _cap(samples, "invalid_plan_json", str(d))
+            continue
+
+        sigs = _extract_signals_list(payload)
+        if not sigs:
+            counts["present_empty_signals"] += 1
+            _cap(samples, "present_empty_signals", str(d))
+            if first_present_day is None:
+                first_present_day = str(d)
+            continue
+
+        counts["present_with_signals"] += 1
+        _cap(samples, "present_with_signals", str(d))
+        if first_present_day is None:
+            first_present_day = str(d)
+
+    return {
+        "facts_only": True,
+        "plan_root": str(plan_root).replace("\\", "/"),
+        "trader_type": str(trader_type),
+        "default_plan_filename": (
+            "trading_plan_default.json" if str(trader_type) == "default" else f"trading_plan_{trader_type}.json"
+        ),
+        "expected_days": int(len(expected_days)),
+        "counts": dict(counts),
+        "samples": dict(samples),
+        "first_present_day": first_present_day,
+    }
+
+
+def _build_trader_plan_export_history_diagnostics(
+    *,
+    history_dir: Path,
+    expected_days: list[str],
+    max_samples: int = 10,
+) -> dict[str, Any]:
+    """Diagnose whether TRADER_PLAN_EXPORT ran for expected days (facts-only).
+
+    This reads scheduler history JSON files and correlates by metadata.as_of_date.
+    It helps distinguish:
+    - "missing plan because scheduler never ran that day" vs
+    - "scheduler ran but plan file missing" (cleanup/path bug).
+    """
+
+    wanted = {str(d) for d in expected_days if str(d)}
+    by_day: dict[str, dict[str, Any]] = {}
+
+    def _ts_key(task: dict[str, Any]) -> str:
+        # Prefer completed_at, then started_at, then created_at.
+        for k in ("completed_at", "started_at", "created_at"):
+            v = task.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        return ""
+
+    try:
+        files = sorted(history_dir.glob("*.json"))
+    except Exception:
+        files = []
+
+    scanned = 0
+    matched = 0
+    for fp in files:
+        scanned += 1
+        payload = _try_read_json_dict(fp)
+        if payload is None:
+            continue
+        if str(payload.get("task_type") or "") != "trader_plan_export":
+            continue
+        meta = payload.get("metadata")
+        if not isinstance(meta, dict):
+            continue
+        as_of = str(meta.get("as_of_date") or "").strip()
+        if not as_of or as_of not in wanted:
+            continue
+        matched += 1
+        prev = by_day.get(as_of)
+        if prev is None or _ts_key(payload) >= _ts_key(prev):
+            by_day[as_of] = payload
+
+    status_counts: dict[str, int] = {}
+    completed_days: list[str] = []
+    failed_days: list[str] = []
+    skipped_days: list[str] = []
+
+    for d, task in by_day.items():
+        status = str(task.get("status") or "").strip() or "unknown"
+        status_counts[status] = int(status_counts.get(status, 0)) + 1
+        if status == "completed":
+            if len(completed_days) < max_samples:
+                completed_days.append(d)
+        elif status == "failed":
+            if len(failed_days) < max_samples:
+                failed_days.append(d)
+        elif status == "skipped":
+            if len(skipped_days) < max_samples:
+                skipped_days.append(d)
+
+    days_with_task = set(by_day.keys())
+    days_without_task = sorted(list(wanted - days_with_task))
+    missing_task_sample = days_without_task[:max_samples]
+    first_task_day = min(days_with_task) if days_with_task else None
+
+    return {
+        "facts_only": True,
+        "history_dir": str(history_dir).replace("\\", "/"),
+        "task_type": "trader_plan_export",
+        "days_expected": int(len(expected_days)),
+        "days_with_task": int(len(days_with_task)),
+        "days_without_task": int(len(days_without_task)),
+        "first_task_day": first_task_day,
+        "status_counts": dict(status_counts),
+        "missing_task_days_sample": list(missing_task_sample),
+        "completed_task_days_sample": list(completed_days),
+        "failed_task_days_sample": list(failed_days),
+        "skipped_task_days_sample": list(skipped_days),
+        "scanned_history_files": int(scanned),
+        "matched_history_files": int(matched),
+    }
+
+
 @dataclass(frozen=True)
 class ResolvedCostModel:
     commission: float
@@ -1579,6 +1749,27 @@ def generate_paper_trading_last_report(
                 "missing_days_sample": list(missing_days[:10]),
                 "facts_only": True,
             }
+            # Make plan coverage actionable: filesystem buckets + scheduler history correlation.
+            try:
+                pc = diag.get("plan_coverage")
+                if isinstance(pc, dict):
+                    pc["fs_diagnostics"] = _build_plan_fs_diagnostics(
+                        plan_root=plan_root_path,
+                        expected_days=list(days2),
+                        trader_type=str(trader_type),
+                    )
+                    try:
+                        from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
+
+                        hist_dir = Path(resolve_history_dir())
+                        pc["scheduler_history"] = _build_trader_plan_export_history_diagnostics(
+                            history_dir=hist_dir,
+                            expected_days=list(days2),
+                        )
+                    except Exception:  # pragma: no cover
+                        pass
+            except Exception:  # pragma: no cover
+                pass
 
             # Prepend a clear hint so operators don't misread "missing plan days" as "strategy is idle".
             hints = diag.get("hints") if isinstance(diag.get("hints"), list) else []
@@ -1592,6 +1783,28 @@ def generate_paper_trading_last_report(
                         "建议：确保每个交易日都生成计划；或临时把监控 horizon 调小到计划覆盖范围。"
                     ),
                 )
+                # If directories exist but default plan is missing, call it out explicitly (operator actionable).
+                try:
+                    pc2 = diag.get("plan_coverage")
+                    fsd = pc2.get("fs_diagnostics") if isinstance(pc2, dict) else None
+                    if isinstance(fsd, dict):
+                        counts = fsd.get("counts") if isinstance(fsd.get("counts"), dict) else {}
+                        missing_file = int(counts.get("missing_plan_file") or 0)
+                        if missing_file > 0:
+                            samples = fsd.get("samples") if isinstance(fsd.get("samples"), dict) else {}
+                            s = samples.get("missing_plan_file") if isinstance(samples.get("missing_plan_file"), list) else []
+                            s2 = "、".join([str(x) for x in s[:5] if str(x)])
+                            hints.insert(
+                                1,
+                                (
+                                    f"存在日期目录但缺少 trading_plan_default.json：{missing_file} 天。"
+                                    "这通常表示旧版本只生成 per-trader 计划文件，PaperTrading 回放无法消费，因此被计为“缺计划”。"
+                                    + (f"样例: {s2}。" if s2 else "")
+                                    + "建议：对这些日期重新执行 TRADER_PLAN_EXPORT 回填 default 计划文件（不改变真实交易语义）。"
+                                ),
+                            )
+                except Exception:  # pragma: no cover
+                    pass
             diag["hints"] = hints
         if isinstance(out.get("result"), dict):
             out["result"]["execution_diagnostics"] = dict(diag)

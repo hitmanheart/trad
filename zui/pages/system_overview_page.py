@@ -695,11 +695,42 @@ class SystemOverviewPage(ZBasePage):
                             present, expected, ratio, hz = 0, 0, 0.0, None
                         sample = pc.get("missing_days_sample") if isinstance(pc.get("missing_days_sample"), list) else []
                         sample_s = "、".join([str(x) for x in sample[:5] if str(x)])
+                        if expected > 0 and ratio < 0.80:
+                            st.warning(
+                                "计划覆盖偏低：回放窗口内大量交易日缺少落盘计划，指标（资金利用率/收益）可能被“默认全现金”稀释。"
+                            )
                         st.caption(
                             f"计划覆盖: {present}/{expected} (ratio={ratio:.2%})"
                             + (f"; horizon={hz}" if hz is not None else "")
                             + (f"; 缺失样例: {sample_s}" if sample_s else "")
                         )
+
+                        fsd = pc.get("fs_diagnostics") if isinstance(pc.get("fs_diagnostics"), dict) else {}
+                        if fsd:
+                            counts = fsd.get("counts") if isinstance(fsd.get("counts"), dict) else {}
+                            first_present = str(fsd.get("first_present_day") or "").strip()
+                            st.caption(
+                                "FS诊断(计划文件): "
+                                + f"missing_dir={counts.get('missing_day_dir', 'N/A')}, "
+                                + f"missing_file={counts.get('missing_plan_file', 'N/A')}, "
+                                + f"invalid_json={counts.get('invalid_plan_json', 'N/A')}, "
+                                + f"empty_signals={counts.get('present_empty_signals', 'N/A')}, "
+                                + f"with_signals={counts.get('present_with_signals', 'N/A')}"
+                                + (f"; 首个有计划日≈{first_present}" if first_present else "")
+                            )
+
+                        sh = pc.get("scheduler_history") if isinstance(pc.get("scheduler_history"), dict) else {}
+                        if sh:
+                            st.caption(
+                                "调度器历史(TRADER_PLAN_EXPORT): "
+                                + f"days_with_task={sh.get('days_with_task', 'N/A')}/{sh.get('days_expected', 'N/A')}"
+                                + (f"; first_task_day≈{sh.get('first_task_day')}" if sh.get("first_task_day") else "")
+                            )
+                            mt = sh.get("missing_task_days_sample") if isinstance(sh.get("missing_task_days_sample"), list) else []
+                            if mt:
+                                mt_s = "、".join([str(x) for x in mt[:5] if str(x)])
+                                if mt_s:
+                                    st.caption(f"未发现导出任务的日期样例: {mt_s}")
 
                     if hints:
                         st.info("\n".join(["- " + str(x) for x in hints if str(x)]))
