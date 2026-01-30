@@ -75,6 +75,38 @@ def _extract_trading_policy(diagnostics: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _derive_trading_policy_from_market_env(
+    *,
+    market_env: dict[str, Any] | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Derive TradingPolicy params deterministically (facts-only), without mutating plan files."""
+    diag: dict[str, Any] = {"status": "skipped"}
+    if not isinstance(market_env, dict) or not market_env:
+        diag["reason"] = "market_env_missing"
+        return None, diag
+
+    try:
+        from zservices.trading.trading_policy_service import derive_policy_params
+
+        params, pol_diag, _cfg = derive_policy_params(market_env_evidence=dict(market_env))
+        derived = {
+            "status": "success",
+            "policy_version": str(params.policy_version),
+            "risk_level": str(params.risk_level),
+            "target_cash_ratio": float(params.target_cash_ratio),
+            "max_daily_turnover_buy": float(params.max_daily_turnover_buy),
+            "max_daily_turnover_sell": float(params.max_daily_turnover_sell),
+            "entry_delta_score": float(params.entry_delta_score),
+            "facts_only": True,
+            "source": "derived_from_market_env+config(system/trading_policy_config.json)",
+        }
+        diag = {"status": "success", "derive_diag": dict(pol_diag)}
+        return derived, diag
+    except Exception as exc:
+        diag = {"status": "failed", "reason": str(exc)}
+        return None, diag
+
+
 def audit_trading_plan_exposure(
     *,
     plan_root: str,
@@ -99,6 +131,10 @@ def audit_trading_plan_exposure(
     rows: list[dict[str, Any]] = []
     high_risk_full_exposure: list[dict[str, Any]] = []
     missing_policy_days: list[str] = []
+    embedded_policy_days: list[str] = []
+    derived_policy_days: list[str] = []
+    policy_unavailable_days: list[str] = []
+    missing_market_env_days: list[str] = []
 
     for ddir in day_dirs:
         day = ddir.name
@@ -108,22 +144,45 @@ def audit_trading_plan_exposure(
         pol = _extract_trading_policy(diagnostics)
         s = _sum_target_position(payload.get("signals"))
 
+        # Policy coverage: prefer embedded facts; if missing/invalid, derive deterministically for audit only.
+        pol_source = "embedded" if str(pol.get("status") or "") == "success" else "missing"
+        pol_effective = dict(pol)
+        pol_derive_diag: dict[str, Any] | None = None
+        if pol_source != "embedded":
+            if str(me.get("status") or "") == "success":
+                derived, ddiag = _derive_trading_policy_from_market_env(market_env=me)
+                pol_derive_diag = dict(ddiag)
+                if isinstance(derived, dict) and str(derived.get("status") or "") == "success":
+                    pol_effective = dict(derived)
+                    pol_source = "derived"
+            else:
+                missing_market_env_days.append(str(day))
+                pol_source = "unavailable"
+
         row = {
             "as_of_date": str(day),
             "plan_sum_target_position": float(s),
             "plan_signal_count": int(len(payload.get("signals") or []) if isinstance(payload.get("signals"), list) else 0),
             "market_env": dict(me),
-            "trading_policy": dict(pol),
+            "trading_policy": dict(pol_effective),
+            "trading_policy_source": str(pol_source),
+            "trading_policy_derive_diag": dict(pol_derive_diag) if isinstance(pol_derive_diag, dict) else None,
             "facts_only": True,
         }
         rows.append(row)
 
-        if str(pol.get("status") or "") != "success":
+        if str(pol_source) == "embedded":
+            embedded_policy_days.append(str(day))
+        elif str(pol_source) == "derived":
+            derived_policy_days.append(str(day))
+        elif str(pol_source) == "unavailable":
+            policy_unavailable_days.append(str(day))
+        else:
             missing_policy_days.append(str(day))
 
         # Only flag as "need attention" when the policy/evidence explicitly says high risk,
         # and the plan is near full exposure. This is not always wrong, but should be reviewable.
-        risk = str(pol.get("risk_level") or me.get("risk_level") or "").strip().lower()
+        risk = str(pol_effective.get("risk_level") or me.get("risk_level") or "").strip().lower()
         if risk == "high" and float(s) >= float(warn_high_risk_full_exposure_threshold):
             high_risk_full_exposure.append(
                 {
@@ -145,11 +204,17 @@ def audit_trading_plan_exposure(
         },
         "counts": {
             "days_scanned": int(len(rows)),
-            "days_missing_trading_policy": int(len(missing_policy_days)),
+            "days_policy_embedded_success": int(len(embedded_policy_days)),
+            "days_policy_derived": int(len(derived_policy_days)),
+            "days_policy_unavailable": int(len(policy_unavailable_days)),
+            "days_policy_missing_or_invalid": int(len(missing_policy_days)),
+            "days_missing_market_env_for_derivation": int(len(missing_market_env_days)),
             "high_risk_full_exposure_days": int(len(high_risk_full_exposure)),
         },
         "high_risk_full_exposure_sample": list(high_risk_full_exposure[:10]),
         "missing_trading_policy_days_sample": list(missing_policy_days[:10]),
+        "derived_policy_days_sample": list(derived_policy_days[:10]),
+        "policy_unavailable_days_sample": list(policy_unavailable_days[:10]),
         "rows": rows,
     }
 
@@ -177,7 +242,9 @@ def main() -> None:
     print(
         "[audit_trading_plan_exposure] "
         f"days={counts.get('days_scanned')} "
-        f"missing_policy={counts.get('days_missing_trading_policy')} "
+        f"policy_embedded={counts.get('days_policy_embedded_success')} "
+        f"policy_derived={counts.get('days_policy_derived')} "
+        f"policy_unavailable={counts.get('days_policy_unavailable')} "
         f"high_risk_full_exposure={counts.get('high_risk_full_exposure_days')}"
     )
 

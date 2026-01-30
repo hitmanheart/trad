@@ -684,6 +684,19 @@ class SystemOverviewPage(ZBasePage):
                     with c14:
                         st.metric("交易日(窗口)", str(diag.get("portfolio_days") or "N/A"))
 
+                    # Plan vs execution gap: only meaningful when plan intends to be invested.
+                    try:
+                        avg_invested = float(cu.get("avg_invested_ratio")) if cu.get("avg_invested_ratio") is not None else None
+                    except Exception:
+                        avg_invested = None
+                    if isinstance(avg_sum_target, float) and isinstance(avg_invested, float):
+                        gap = float(avg_sum_target - avg_invested)
+                        if avg_sum_target >= 0.60 and gap > 0.20:
+                            st.warning(
+                                f"计划-执行偏差偏大：平均计划总仓位≈{avg_sum_target:.3f}，但平均实际投入≈{avg_invested:.2%}。"
+                                "这更像执行/约束导致未达成计划（常见：最小成交额/一手限制/订单拒绝/卖出买入顺序/风控上限）。"
+                            )
+
                     pc = diag.get("plan_coverage") if isinstance(diag.get("plan_coverage"), dict) else {}
                     if pc:
                         try:
@@ -739,6 +752,33 @@ class SystemOverviewPage(ZBasePage):
                                 mt_s = "、".join([str(x) for x in mt[:5] if str(x)])
                                 if mt_s:
                                     st.caption(f"未发现导出任务的日期样例: {mt_s}")
+
+                    # Policy coverage audit (facts-only): helps explain whether "light/cash" is policy-driven.
+                    try:
+                        audit_path = Path("runtime_data") / "audits" / "trading_plan_exposure_audit_last.json"
+                        aud = _try_read_json_dict(audit_path) or {}
+                    except Exception:
+                        aud = {}
+                    if isinstance(aud, dict) and aud:
+                        counts = aud.get("counts") if isinstance(aud.get("counts"), dict) else {}
+                        try:
+                            n_scan = int(counts.get("days_scanned") or 0)
+                            n_emb = int(counts.get("days_policy_embedded_success") or 0)
+                            n_der = int(counts.get("days_policy_derived") or 0)
+                            n_un = int(counts.get("days_policy_unavailable") or 0)
+                        except Exception:
+                            n_scan, n_emb, n_der, n_un = 0, 0, 0, 0
+                        if n_scan > 0:
+                            st.caption(
+                                "TradingPolicy 覆盖(审计/facts-only): "
+                                f"embedded={n_emb}, derived={n_der}, unavailable={n_un} (days={n_scan})"
+                                + f"; SSOT={audit_path.as_posix()}"
+                            )
+                            ud = aud.get("policy_unavailable_days_sample") if isinstance(aud.get("policy_unavailable_days_sample"), list) else []
+                            if ud:
+                                s = "、".join([str(x) for x in ud[:5] if str(x)])
+                                if s:
+                                    st.caption(f"policy_unavailable 日期样例(多为旧产物缺 market_env): {s}")
 
                     ctx = (
                         diag.get("plan_context_last_day")

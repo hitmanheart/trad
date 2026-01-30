@@ -165,6 +165,35 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
     pol: dict[str, Any] = raw if isinstance(raw, dict) else {}
     status = str(pol.get("status") or "").strip().lower()
     if not pol:
+        # Backward-compat: old plans may not embed trading_policy. For display only,
+        # derive deterministically from market_env + config to avoid operator confusion.
+        me = d.get("market_env") if isinstance(d.get("market_env"), dict) else {}
+        if str(me.get("status") or "").strip().lower() == "success":
+            try:
+                from zservices.trading.trading_policy_service import derive_policy_params
+
+                params, _diag, _cfg = derive_policy_params(market_env_evidence=dict(me))
+                rl = str(params.risk_level)
+                rl_map = {
+                    "low": "低风险（偏进攻/可更高仓位）",
+                    "medium": "中风险（平衡）",
+                    "high": "高风险（偏防守/可轻仓甚至空仓）",
+                }
+                return {
+                    "status": "success",
+                    "policy_version": str(params.policy_version),
+                    "risk_level": rl_map.get(rl, f"未知({rl})" if rl else "未知"),
+                    "risk_level_raw": rl or "unknown",
+                    "target_cash_ratio": float(params.target_cash_ratio),
+                    "max_daily_turnover_buy": float(params.max_daily_turnover_buy),
+                    "max_daily_turnover_sell": float(params.max_daily_turnover_sell),
+                    "entry_delta_score": float(params.entry_delta_score),
+                    "take_profit_ladder": list(params.take_profit_ladder),
+                    "source": "derived_from_market_env+config(system/trading_policy_config.json)",
+                    "facts_only": True,
+                }
+            except Exception:
+                return {"status": "missing", "source": "diagnostics.trading_policy"}
         return {"status": "missing", "source": "diagnostics.trading_policy"}
     if status and status != "success":
         return {
