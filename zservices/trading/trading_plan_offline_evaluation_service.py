@@ -1478,20 +1478,34 @@ def generate_paper_trading_last_report(
             out["inputs"]["initial_capital"] = float(ic)
 
     # Build signals_by_date and universe from recorded plan files.
+    #
+    # Important monitoring semantics:
+    # - Missing plan file != "all cash" in reality. Most operators would keep holdings if no new plan is generated.
+    # - For monitoring correctness, we carry-forward the most recent available plan signals on missing days.
+    # - We still record missing_days as a *decision-chain gap* (needs operator action), and expose coverage stats.
     signals_by_date: dict[str, list[dict[str, Any]]] = {}
     uni_syms: list[str] = []
     missing_days: list[str] = []
+    carried_forward_days: list[str] = []
+    last_known_signals: list[dict[str, Any]] | None = None
     for d in days2:
         p = _plan_path_for(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=str(trader_type))
         payload = _try_read_json_dict(p)
         if payload is None:
             missing_days.append(d)
-            signals_by_date[d] = []
+            # Carry-forward the last known plan signals (monitoring-friendly); if none, stay cash-only.
+            if last_known_signals is not None:
+                signals_by_date[d] = list(last_known_signals)
+                carried_forward_days.append(d)
+                uni_syms.extend([str(x.get("symbol") or "") for x in last_known_signals])
+            else:
+                signals_by_date[d] = []
             continue
         sig_list = _extract_signals_list(payload)
         s_engine = _signals_to_engine_format(sig_list)
         signals_by_date[d] = s_engine
         uni_syms.extend([str(x.get("symbol") or "") for x in s_engine])
+        last_known_signals = list(s_engine)
 
     universe = _dedup_keep_order([s for s in uni_syms if s])
     out["missing_days"] = list(missing_days)
@@ -1747,6 +1761,9 @@ def generate_paper_trading_last_report(
                 "plan_missing_days_count": int(missing_cnt),
                 "plan_coverage_ratio": float(out.get("plan_coverage_ratio") or 0.0),
                 "missing_days_sample": list(missing_days[:10]),
+                "missing_days_handling": "carry_forward_last_plan",
+                "carried_forward_days_count": int(len(carried_forward_days)),
+                "carried_forward_days_sample": list(carried_forward_days[:10]),
                 "facts_only": True,
             }
             # Make plan coverage actionable: filesystem buckets + scheduler history correlation.
@@ -1779,8 +1796,9 @@ def generate_paper_trading_last_report(
                     0,
                     (
                         f"计划缺失：{present_days}/{expected_days} 天有落盘计划（缺失 {missing_cnt} 天）。"
-                        "PaperTrading 回放默认把“缺失计划日”视为无交易/全现金，因此资金利用率与收益会被稀释。"
-                        "建议：确保每个交易日都生成计划；或临时把监控 horizon 调小到计划覆盖范围。"
+                        "为避免把指标稀释成“默认全现金”，回放在缺计划日会沿用上一交易日计划（如有）。"
+                        "但缺计划本身仍是决策链路缺口：指标可能代表“沿用旧计划”而非最新计划。"
+                        "建议：确保每个交易日都生成 team plan；必要时回填缺失日期的 default 计划文件。"
                     ),
                 )
                 # If directories exist but default plan is missing, call it out explicitly (operator actionable).
@@ -1798,7 +1816,7 @@ def generate_paper_trading_last_report(
                                 1,
                                 (
                                     f"存在日期目录但缺少 trading_plan_default.json：{missing_file} 天。"
-                                    "这通常表示旧版本只生成 per-trader 计划文件，PaperTrading 回放无法消费，因此被计为“缺计划”。"
+                                    "这通常表示旧版本只生成 per-trader 计划文件，team default 计划缺失，导致计划覆盖统计偏低。"
                                     + (f"样例: {s2}。" if s2 else "")
                                     + "建议：对这些日期重新执行 TRADER_PLAN_EXPORT 回填 default 计划文件（不改变真实交易语义）。"
                                 ),

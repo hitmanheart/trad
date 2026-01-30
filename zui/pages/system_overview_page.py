@@ -697,13 +697,19 @@ class SystemOverviewPage(ZBasePage):
                         sample_s = "、".join([str(x) for x in sample[:5] if str(x)])
                         if expected > 0 and ratio < 0.80:
                             st.warning(
-                                "计划覆盖偏低：回放窗口内大量交易日缺少落盘计划，指标（资金利用率/收益）可能被“默认全现金”稀释。"
+                                "计划覆盖偏低：回放窗口内大量交易日缺少落盘 team plan。系统会尝试在缺计划日沿用上一交易日计划，但指标可能代表“沿用旧计划”。"
                             )
                         st.caption(
                             f"计划覆盖: {present}/{expected} (ratio={ratio:.2%})"
                             + (f"; horizon={hz}" if hz is not None else "")
                             + (f"; 缺失样例: {sample_s}" if sample_s else "")
                         )
+                        try:
+                            cf_cnt = int(pc.get("carried_forward_days_count") or 0)
+                        except Exception:
+                            cf_cnt = 0
+                        if cf_cnt > 0:
+                            st.caption(f"缺计划日处理: carry_forward_last_plan; 沿用天数={cf_cnt}")
 
                         fsd = pc.get("fs_diagnostics") if isinstance(pc.get("fs_diagnostics"), dict) else {}
                         if fsd:
