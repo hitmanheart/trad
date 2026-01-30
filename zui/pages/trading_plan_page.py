@@ -149,11 +149,53 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
         "confidence": confidence,
         "as_of_date": me.get("as_of_date"),
         "index_symbol": me.get("index_symbol"),
+        "risk_level": me.get("risk_level"),
         "warnings": me.get("warnings") if isinstance(me.get("warnings"), list) else None,
         "input_rows": me.get("input_rows"),
         "input_trade_date_min": me.get("input_trade_date_min"),
         "input_trade_date_max": me.get("input_trade_date_max"),
         "source": "diagnostics.market_env",
+    }
+
+
+def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+    """将 diagnostics.trading_policy（facts-only）转换为交易计划页的展示口径。"""
+    d = diagnostics or {}
+    raw = d.get("trading_policy")
+    pol: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    status = str(pol.get("status") or "").strip().lower()
+    if not pol:
+        return {"status": "missing", "source": "diagnostics.trading_policy"}
+    if status and status != "success":
+        return {
+            "status": status,
+            "policy_version": pol.get("policy_version"),
+            "risk_level": pol.get("risk_level"),
+            "budgets": pol.get("budgets"),
+            "thresholds": pol.get("thresholds"),
+            "source": "diagnostics.trading_policy",
+        }
+
+    rl = str(pol.get("risk_level") or "").strip().lower() or "unknown"
+    rl_map = {
+        "low": "低风险（偏进攻/可更高仓位）",
+        "medium": "中风险（平衡）",
+        "high": "高风险（偏防守/可轻仓甚至空仓）",
+        "unknown": "未知",
+    }
+    budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
+    thresholds = pol.get("thresholds") if isinstance(pol.get("thresholds"), dict) else {}
+    return {
+        "status": "success",
+        "policy_version": pol.get("policy_version"),
+        "risk_level": rl_map.get(rl, f"未知({rl})" if rl else "未知"),
+        "risk_level_raw": rl,
+        "target_cash_ratio": budgets.get("target_cash_ratio"),
+        "max_daily_turnover_buy": budgets.get("max_daily_turnover_buy"),
+        "max_daily_turnover_sell": budgets.get("max_daily_turnover_sell"),
+        "entry_delta_score": (thresholds.get("entry_delta_score") if isinstance(thresholds, dict) else None),
+        "take_profit_ladder": thresholds.get("take_profit_ladder"),
+        "source": "diagnostics.trading_policy",
     }
 
 
@@ -170,6 +212,7 @@ def _build_view_plan_from_raw_plan(
         # UI 展示用时间戳（不代表 SSOT 字段）；真实生成元信息在 _source.plan_metadata。
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "market_env": _market_env_display_from_diagnostics(diagnostics),
+        "trading_policy": _trading_policy_display_from_diagnostics(diagnostics),
         "portfolio": {},
         "trading_plan": raw_plan.get("trading_plan") or {},
         "signals": raw_plan.get("signals") or [],
@@ -919,6 +962,33 @@ class TradingPlanPage(ZBasePage):
             st.caption(f"说明：当前市场环境状态={status}（原因：{reason or '未提供'}）；缺数据时不会用“中性”冒充结果。")
         else:
             st.caption("说明：中性/震荡 = 无明显趋势；它不是“缺数据/无法判断”。（本页展示 SSOT 证据）")
+
+        # TradingPolicy（仓位/现金/换手约束）用于解释“轻仓/空仓是否合理”，而不是强行追求满仓。
+        tp = full_plan.get("trading_policy", {})
+        if isinstance(tp, dict) and str(tp.get("status") or "").strip().lower() == "success":
+            st.markdown("### 🧭 交易政策（仓位/换手/现金约束，facts-only）")
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                st.metric("风险等级(用于控仓)", str(tp.get("risk_level") or "未知"))
+            with c2:
+                try:
+                    tcr = float(tp.get("target_cash_ratio")) if tp.get("target_cash_ratio") is not None else None
+                except Exception:
+                    tcr = None
+                st.metric("目标现金比例", f"{tcr:.0%}" if isinstance(tcr, float) else "N/A")
+            with c3:
+                try:
+                    mb = float(tp.get("max_daily_turnover_buy")) if tp.get("max_daily_turnover_buy") is not None else None
+                except Exception:
+                    mb = None
+                st.metric("买入最大日换手", f"{mb:.0%}" if isinstance(mb, float) else "N/A")
+            with c4:
+                try:
+                    ms = float(tp.get("max_daily_turnover_sell")) if tp.get("max_daily_turnover_sell") is not None else None
+                except Exception:
+                    ms = None
+                st.metric("卖出最大日换手", f"{ms:.0%}" if isinstance(ms, float) else "N/A")
+            st.caption("说明：熊市/高风险/缺好标的时，轻仓甚至空仓是合理策略；这里展示的是系统当日统一口径的约束。")
 
         market_env_warnings = market_env.get('warnings') if isinstance(market_env, dict) else None
         if isinstance(market_env_warnings, list) and market_env_warnings:

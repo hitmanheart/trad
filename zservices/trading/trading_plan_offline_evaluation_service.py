@@ -987,6 +987,33 @@ def _dedup_keep_order(items: Iterable[str]) -> list[str]:
     return out
 
 
+def _expand_replay_signals_with_zero_targets(
+    *,
+    engine_signals: list[dict[str, Any]],
+    tracked_symbols: set[str],
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Expand daily replay signals with explicit 0.0 targets for dropped symbols (facts-only).
+
+    Why:
+    - Paper replay uses SignalConverter, which only acts on symbols present in the signal list.
+    - If a symbol disappears from today's plan signals, we still need a target_position=0.0 to allow sells,
+      otherwise holdings can only grow and monitoring becomes misleading.
+
+    Contract:
+    - engine_signals is a list of {"symbol": str, "target_position": float} (positive weights).
+    - tracked_symbols is updated in-place style (returned) by unioning today's symbols.
+    """
+    today_syms = {str(x.get("symbol") or "") for x in engine_signals if str(x.get("symbol") or "")}
+    tracked2 = set(tracked_symbols) | set(today_syms)
+
+    extra_zero: list[dict[str, Any]] = []
+    dropped = sorted([s for s in tracked2 if s and s not in today_syms])
+    for sym in dropped:
+        extra_zero.append({"symbol": str(sym), "target_position": 0.0, "tag": "rebalance_sell_to_zero"})
+
+    return list(engine_signals) + extra_zero, tracked2
+
+
 def _filter_universe_for_calendar_alignment(
     *,
     universe: list[str],
@@ -1516,6 +1543,10 @@ def generate_paper_trading_last_report(
     uni_syms: list[str] = []
     missing_days: list[str] = []
     carried_forward_days: list[str] = []
+    # Track symbols across the effective window so we can express "dropped" targets as 0.0
+    # and allow the replay engine to generate sell orders. Without this, holdings can only grow
+    # because absent symbols would never be sold (signals are target positions, not buy-only hints).
+    tracked_symbols: set[str] = set()
     last_known_signals: list[dict[str, Any]] | None = None
     for d in days2:
         p = _plan_path_for(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=str(trader_type))
@@ -1532,9 +1563,13 @@ def generate_paper_trading_last_report(
             continue
         sig_list = _extract_signals_list(payload)
         s_engine = _signals_to_engine_format(sig_list)
-        signals_by_date[d] = s_engine
-        uni_syms.extend([str(x.get("symbol") or "") for x in s_engine])
-        last_known_signals = list(s_engine)
+        full_signals, tracked_symbols = _expand_replay_signals_with_zero_targets(
+            engine_signals=s_engine,
+            tracked_symbols=tracked_symbols,
+        )
+        signals_by_date[d] = full_signals
+        uni_syms.extend([str(x.get("symbol") or "") for x in full_signals])
+        last_known_signals = list(full_signals)
 
     universe = _dedup_keep_order([s for s in uni_syms if s])
     out["missing_days"] = list(missing_days)
@@ -1796,6 +1831,51 @@ def generate_paper_trading_last_report(
                 "window_mode": str((out.get("inputs") or {}).get("window_mode") or ""),
                 "facts_only": True,
             }
+            # Attach last-day market/policy context (facts-only) so UI can explain "why light/cash is ok".
+            try:
+                last_plan_path = _plan_path_for(
+                    plan_root=plan_root_path,
+                    as_of=date.fromisoformat(str(window_end2)),
+                    trader_type=str(trader_type),
+                )
+                last_payload = _try_read_json_dict(last_plan_path)
+                if isinstance(last_payload, dict):
+                    last_diag = (
+                        last_payload.get("diagnostics")
+                        if isinstance(last_payload.get("diagnostics"), dict)
+                        else {}
+                    )
+                    me = last_diag.get("market_env") if isinstance(last_diag.get("market_env"), dict) else {}
+                    pol = (
+                        last_diag.get("trading_policy")
+                        if isinstance(last_diag.get("trading_policy"), dict)
+                        else {}
+                    )
+                    budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
+                    diag["plan_context_last_day"] = {
+                        "facts_only": True,
+                        "as_of_date": str(window_end2),
+                        "plan_path": str(last_plan_path).replace("\\", "/"),
+                        "market_env": {
+                            "status": str(me.get("status") or "").strip().lower(),
+                            "environment": me.get("environment"),
+                            "trend_direction": me.get("trend_direction"),
+                            "volatility_state": me.get("volatility_state"),
+                            "confidence": me.get("confidence"),
+                            "risk_level": me.get("risk_level"),
+                            "index_symbol": me.get("index_symbol"),
+                        },
+                        "trading_policy": {
+                            "status": str(pol.get("status") or "").strip().lower(),
+                            "policy_version": pol.get("policy_version"),
+                            "risk_level": pol.get("risk_level"),
+                            "target_cash_ratio": budgets.get("target_cash_ratio"),
+                            "max_daily_turnover_buy": budgets.get("max_daily_turnover_buy"),
+                            "max_daily_turnover_sell": budgets.get("max_daily_turnover_sell"),
+                        },
+                    }
+            except Exception:  # pragma: no cover
+                pass
             # Make plan coverage actionable: filesystem buckets + scheduler history correlation.
             try:
                 pc = diag.get("plan_coverage")

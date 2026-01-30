@@ -740,6 +740,30 @@ class SystemOverviewPage(ZBasePage):
                                 if mt_s:
                                     st.caption(f"未发现导出任务的日期样例: {mt_s}")
 
+                    ctx = (
+                        diag.get("plan_context_last_day")
+                        if isinstance(diag.get("plan_context_last_day"), dict)
+                        else {}
+                    )
+                    if ctx:
+                        me = ctx.get("market_env") if isinstance(ctx.get("market_env"), dict) else {}
+                        pol = ctx.get("trading_policy") if isinstance(ctx.get("trading_policy"), dict) else {}
+                        try:
+                            tcr = float(pol.get("target_cash_ratio")) if pol.get("target_cash_ratio") is not None else None
+                        except Exception:
+                            tcr = None
+                        env = str(me.get("environment") or "").strip()
+                        rl = str(pol.get("risk_level") or me.get("risk_level") or "").strip()
+                        parts = []
+                        if env:
+                            parts.append(f"environment={env}")
+                        if rl:
+                            parts.append(f"risk_level={rl}")
+                        if isinstance(tcr, float):
+                            parts.append(f"target_cash_ratio={tcr:.0%}")
+                        if parts:
+                            st.caption("当日市场/政策口径(用于解释轻仓/空仓是否合理): " + "; ".join(parts))
+
                     if hints:
                         st.info("\n".join(["- " + str(x) for x in hints if str(x)]))
                     else:
