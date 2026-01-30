@@ -2,8 +2,13 @@
 """
 MoE Coordinator - MoE协调器
 
-协调门控网络和专家模型，实现加权选股结果合并
-提供统一的MoE选股接口，支持A/B测试和灰度发布
+职责定位（SSOT）：
+- 仅负责：对单一标的做 MoE“决策融合”（门控 + 专家预测 → 动作/置信度/收益/风险）
+- 不负责：选股（从一篮子股票里挑 TopK）——选股 SSOT 在 `strategies/stock_selector_moe.py` 的 StockSelector
+
+历史背景：
+- 过去曾存在 `MoECoordinator.select_stocks()` 的迁移期 stub（顺序截断 + 伪分数），容易导致“一个真选股 + 一个伪选股 API”脑裂。
+- 已移除该 stub；测试侧如需“选股结果”，应通过 `make_decision()` 构造（或直接走 StockSelector 真实链路）。
 """
 
 import uuid
@@ -40,14 +45,6 @@ class MoEMode(Enum):
     ENSEMBLE = "ensemble"  # 集成模式（均等权重）
     WEIGHTED_ENSEMBLE = "weighted_ensemble"  # 加权集成模式
     ADAPTIVE = "adaptive"  # 自适应模式
-
-
-class AggregationStrategy(Enum):
-    """选股结果聚合策略（契约字段）。"""
-
-    WEIGHTED_AVERAGE = "weighted_average"
-    MAX_CONFIDENCE = "max_confidence"
-    MAJORITY_VOTE = "majority_vote"
 
 
 @dataclass
@@ -107,24 +104,12 @@ class MoEPerformanceMetrics:
     last_updated: datetime
 
 
-@dataclass
-class MoESelectionResult:
-    """MoE选股结果（迁移期/对外契约）"""
-
-    selected_stocks: list[str]
-    stock_scores: dict[str, float]
-    trace_id: str
-    timestamp: datetime
-    debug_info: dict[str, Any] = field(default_factory=dict)
-    performance_metrics: dict[str, Any] = field(default_factory=dict)
-
-
 class MoECoordinator:
     """
     MoE协调器
 
-    整合门控网络和专家模型，提供统一的MoE选股接口
-    支持多种运行模式和灰度发布
+    整合门控网络和专家模型，提供“单标的 MoE 决策融合”能力。
+    支持多种运行模式、A/B 测试与灰度发布。
     """
 
     def __init__(
@@ -148,16 +133,6 @@ class MoECoordinator:
 
         # 加载MoE配置
         self._load_moe_config()
-
-        # 选择聚合策略（用于契约测试与配置管理）
-        try:
-            selection_cfg = (
-                self.config.get("selection", {}) if isinstance(self.config, dict) else {}
-            )
-            agg = selection_cfg.get("aggregation_strategy", "weighted_average")
-            self.aggregation_strategy = AggregationStrategy(str(agg))
-        except Exception:
-            self.aggregation_strategy = AggregationStrategy.WEIGHTED_AVERAGE
 
         # 初始化组件
         self.gating_network = gating_network or create_gating_network(self.config.get("gating", {}))
@@ -223,69 +198,6 @@ class MoECoordinator:
             market_env=market_env,
             stock_features=stock_features,
             trace_id=trace_id,
-        )
-
-    def select_stocks(
-        self,
-        candidate_stocks: list[str],
-        market_data: pd.DataFrame,
-        trader_type: str | None = None,
-        trace_id: str | None = None,
-    ) -> MoESelectionResult:
-        """选股入口（用于 canary/集成测试与迁移期调用方）。
-
-        说明：
-        - MoECoordinator 的核心职责仍是“决策/门控/专家融合”；
-        - 选股在仓库内存在多处演进，这里提供一个稳定、低成本、可测试的最小实现，
-          以避免测试/调用方因接口缺失而阻断。
-        """
-        if trace_id is None:
-            trace_id = str(uuid.uuid4())
-
-        if not candidate_stocks:
-            return MoESelectionResult(
-                selected_stocks=[],
-                trace_id=trace_id,
-                timestamp=datetime.now(),
-                debug_info={"reason": "empty_candidates"},
-                stock_scores={},
-            )
-
-        # De-duplicate while preserving order.
-        seen: set[str] = set()
-        unique_candidates: list[str] = []
-        for s in candidate_stocks:
-            if s not in seen:
-                seen.add(s)
-                unique_candidates.append(s)
-
-        selection_cfg = self.config.get("selection", {}) if isinstance(self.config, dict) else {}
-        try:
-            max_selections = int(selection_cfg.get("max_selections", 3))
-        except Exception:
-            max_selections = 3
-
-        max_selections = max(0, max_selections)
-        selected = unique_candidates[: max_selections or 1]
-        # 简单分数：按候选顺序递减，保证存在 stock_scores 供契约使用
-        total = max(len(unique_candidates), 1)
-        stock_scores = {
-            code: float((total - idx) / total) for idx, code in enumerate(unique_candidates)
-        }
-
-        return MoESelectionResult(
-            selected_stocks=selected,
-            stock_scores=stock_scores,
-            trace_id=trace_id,
-            timestamp=datetime.now(),
-            debug_info={
-                "trader_type": trader_type,
-                "max_selections": max_selections,
-                "candidate_count": len(candidate_stocks),
-                "unique_candidate_count": len(unique_candidates),
-                "data_rows": int(len(market_data)) if hasattr(market_data, "__len__") else None,
-            },
-            performance_metrics={"selection_latency_ms": None},
         )
 
     def make_decision(

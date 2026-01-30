@@ -3,26 +3,183 @@
 MoE系统集成测试
 
 测试MoE系统各组件的集成功能：
-1. 端到端选股流程测试
+1. 端到端 MoE 决策融合流程测试（选股 SSOT 不在 MoECoordinator）
 2. 组件间接口兼容性测试
 3. 配置管理集成测试
 4. 性能和稳定性测试
 5. 错误恢复和容错测试
 """
 
+from __future__ import annotations
+
+from dataclasses import dataclass, field
 from datetime import datetime
 from unittest.mock import Mock
+from typing import Any
 
 import numpy as np
 import pandas as pd
-import pytest
 import torch
 
 from strategies.moe.expert_models import ExpertModelFactory
 from strategies.moe.feature_builder import FeatureBuilder
-from strategies.moe.gating_network import GatingNetwork
-from strategies.moe.interfaces import ExpertType
+from strategies.moe.gating_network import GatingDecision, GatingNetwork
+from strategies.moe.interfaces import ActionType, ExpertPrediction, ExpertType
 from strategies.moe.moe_coordinator import create_moe_coordinator
+
+
+@dataclass(frozen=True)
+class _SelectionResult:
+    """测试侧选股结果（用于替代已移除的 MoECoordinator.select_stocks stub）。"""
+
+    selected_stocks: list[str]
+    stock_scores: dict[str, float]
+    trace_id: str
+    timestamp: datetime
+    debug_info: dict[str, Any] = field(default_factory=dict)
+    performance_metrics: dict[str, Any] = field(default_factory=dict)
+
+
+class _StubExpert:
+    """轻量测试专家：返回可解释、可复现的预测结果（不依赖任何训练/外部资源）。"""
+
+    def __init__(self, *, expert_type: ExpertType, base_return: float):
+        self.expert_type = expert_type
+        self.base_return = float(base_return)
+
+    def predict(self, features: dict[str, Any], **_kwargs: Any) -> ExpertPrediction:
+        sf = features.get("stock_features") if isinstance(features.get("stock_features"), dict) else {}
+        pe = float(sf.get("pe_ratio") or 15.0)
+        # 简单可解释：估值更低 => 稍高预期收益（仅用于测试，不代表真实策略）
+        expected = float(self.base_return) + max(0.0, (20.0 - pe) / 1000.0)
+        return ExpertPrediction(
+            action=ActionType.BUY,
+            confidence=0.65,
+            expected_return=expected,
+            risk_score=0.35,
+            reasoning="stub expert (test-only)",
+            expert_type=self.expert_type,
+        )
+
+
+def _make_stub_gating_network(*, weights: dict[str, float]) -> Mock:
+    gn = Mock()
+    gn.make_gating_decision.return_value = GatingDecision(
+        expert_weights=dict(weights),
+        selected_experts=list(weights.keys()),
+        confidence_score=0.8,
+        trace_id="test-gating",
+        timestamp=datetime.now(),
+        market_regime="test",
+        feature_importance={},
+    )
+    return gn
+
+
+def _select_stocks_via_decisions(
+    *,
+    coordinator: Any,
+    candidate_stocks: list[str],
+    market_data: pd.DataFrame,
+    max_selections: int,
+    trace_id: str,
+) -> _SelectionResult:
+    """用 MoECoordinator.make_decision 构造一个测试侧“选股”结果（避免 coordinator 内再实现选股）。"""
+    if not candidate_stocks:
+        return _SelectionResult(
+            selected_stocks=[],
+            stock_scores={},
+            trace_id=trace_id,
+            timestamp=datetime.now(),
+            debug_info={"reason": "empty_candidates"},
+        )
+
+    # 去重保序
+    seen: set[str] = set()
+    unique: list[str] = []
+    for s in candidate_stocks:
+        ss = str(s)
+        if ss not in seen:
+            seen.add(ss)
+            unique.append(ss)
+
+    # 选股仅用于测试，因此 market_env 用稳定的“可复现输入”
+    market_env = {
+        "state_probabilities": [0.25, 0.25, 0.25, 0.25],
+        "volatility": 0.2,
+        "trend_strength": 0.0,
+        "volume_ratio": 1.0,
+        "market_sentiment": 0.0,
+    }
+
+    scored: list[tuple[str, float]] = []
+    for sym in unique:
+        rows = (
+            market_data[market_data["stock_code"] == sym]
+            if "stock_code" in market_data.columns
+            else pd.DataFrame()
+        )
+        if rows.empty:
+            continue
+        last = rows.sort_values("date").iloc[-1] if "date" in rows.columns else rows.iloc[-1]
+        stock_features = {
+            "symbol": sym,
+            "pe_ratio": float(last.get("pe_ratio", 15.0) or 15.0),
+            "pb_ratio": float(last.get("pb_ratio", 2.0) or 2.0),
+            "roe": float(last.get("roe", 0.1) or 0.1),
+            "debt_ratio": float(last.get("debt_ratio", 0.3) or 0.3),
+        }
+        decision = coordinator.make_decision(
+            market_data=rows,
+            market_env=market_env,
+            stock_features=stock_features,
+            trace_id=f"{trace_id}_{sym}",
+        )
+        # 简单评分：收益 * 置信度（常见口径；仅用于测试排序）
+        score = float(decision.expected_return) * float(decision.final_confidence)
+        scored.append((sym, score))
+
+    scored.sort(key=lambda x: x[1], reverse=True)
+    picked = scored[: max(0, int(max_selections))]
+    selected = [s for s, _ in picked]
+
+    # 归一化到 0~1，便于测试断言（不代表真实概率）
+    raw = {s: float(v) for s, v in scored}
+    if raw:
+        mx = max(raw.values())
+        mn = min(raw.values())
+        if mx > mn:
+            stock_scores = {k: (v - mn) / (mx - mn) for k, v in raw.items()}
+        else:
+            stock_scores = {k: 1.0 for k in raw}
+    else:
+        stock_scores = {}
+
+    return _SelectionResult(
+        selected_stocks=selected,
+        stock_scores=stock_scores,
+        trace_id=trace_id,
+        timestamp=datetime.now(),
+        debug_info={"candidate_count": len(candidate_stocks), "unique_candidate_count": len(unique)},
+        performance_metrics={},
+    )
+
+
+def _make_test_coordinator(*, rollout_percentage: float = 100.0, use_moe_v2: bool = True):
+    """创建一个轻量、可复现的 MoECoordinator（用于集成/基准类测试）。"""
+    experts = {
+        "stable": _StubExpert(expert_type=ExpertType.STABLE, base_return=0.05),
+        "trend": _StubExpert(expert_type=ExpertType.TREND, base_return=0.06),
+        "opportunistic": _StubExpert(expert_type=ExpertType.OPPORTUNISTIC, base_return=0.07),
+    }
+    gating = _make_stub_gating_network(
+        weights={"stable": 0.4, "trend": 0.35, "opportunistic": 0.25}
+    )
+    return create_moe_coordinator(
+        config={"use_moe_v2": bool(use_moe_v2), "rollout_percentage": float(rollout_percentage)},
+        gating_network=gating,
+        experts=experts,
+    )
 
 
 class TestMoESystemIntegration:
@@ -100,16 +257,34 @@ class TestMoESystemIntegration:
         }
 
     def test_end_to_end_stock_selection(self):
-        """测试端到端选股流程"""
-        # 设置统一配置Mock
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
+        """测试端到端（测试侧）选股流程：通过 MoE 决策融合构造 TopK 结果。
 
-        # 创建MoE协调器
-        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+        说明：
+        - MoECoordinator 的生产职责是“单标的决策融合”，不提供选股 API；
+        - 这里的“选股”仅用于测试覆盖（用 make_decision 构造可回放的 TopK 结果）。
+        """
+        trace_id = "test-end-to-end"
+        experts = {
+            "stable": _StubExpert(expert_type=ExpertType.STABLE, base_return=0.05),
+            "trend": _StubExpert(expert_type=ExpertType.TREND, base_return=0.06),
+            "opportunistic": _StubExpert(expert_type=ExpertType.OPPORTUNISTIC, base_return=0.07),
+        }
+        gating = _make_stub_gating_network(
+            weights={"stable": 0.4, "trend": 0.35, "opportunistic": 0.25}
+        )
+        coordinator = create_moe_coordinator(
+            config={"use_moe_v2": True, "rollout_percentage": 100.0},
+            gating_network=gating,
+            experts=experts,
+        )
 
-        # 执行选股
-        result = coordinator.select_stocks(self.stock_codes, self.test_data)
+        result = _select_stocks_via_decisions(
+            coordinator=coordinator,
+            candidate_stocks=self.stock_codes,
+            market_data=self.test_data,
+            max_selections=5,
+            trace_id=trace_id,
+        )
 
         # 验证选股结果
         assert result is not None
@@ -214,23 +389,25 @@ class TestMoESystemIntegration:
     def test_configuration_management_integration(self):
         """测试配置管理集成"""
         mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
 
-        # 创建协调器
+        # create_moe_coordinator 优先读取 moe_detailed.moe_coordinator（这是当前 SSOT）
+        expected = {"rollout_percentage": 12.5, "use_moe_v2": False, "mode": "ensemble"}
+
+        def _get_config(key: str, default=None):
+            if key == "moe_detailed.moe_coordinator":
+                return expected
+            return default
+
+        mock_config_manager.get_config.side_effect = _get_config
+
         coordinator = create_moe_coordinator(config_manager=mock_config_manager)
 
-        # 验证配置传递到各组件
-        assert coordinator.config_manager == mock_config_manager
-
-        # 验证配置参数生效
-        moe_config = mock_config_manager.get_config.return_value
-        assert coordinator.aggregation_strategy.value == moe_config["selection"]["aggregation_strategy"]
+        assert coordinator.rollout_percentage == expected["rollout_percentage"]
+        assert coordinator.use_moe_v2 == expected["use_moe_v2"]
+        assert coordinator.current_mode.value == expected["mode"]
 
     def test_performance_and_scalability(self):
         """测试性能和可扩展性"""
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
-
         # 创建大规模测试数据
         large_stock_list = [f"{i:06d}" for i in range(50)]  # 50只股票
         large_data_size = len(large_stock_list) * 30  # 每只股票30天数据
@@ -250,8 +427,14 @@ class TestMoESystemIntegration:
         # 测试处理时间
         start_time = datetime.now()
 
-        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
-        result = coordinator.select_stocks(large_stock_list, large_test_data)
+        coordinator = _make_test_coordinator()
+        result = _select_stocks_via_decisions(
+            coordinator=coordinator,
+            candidate_stocks=large_stock_list,
+            market_data=large_test_data,
+            max_selections=10,
+            trace_id="test-perf-scale",
+        )
 
         processing_time = (datetime.now() - start_time).total_seconds()
 
@@ -262,17 +445,20 @@ class TestMoESystemIntegration:
 
     def test_error_recovery_and_fault_tolerance(self):
         """测试错误恢复和容错"""
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
-
         # 测试数据缺失情况
         incomplete_data = self.test_data.drop(["pe_ratio", "pb_ratio"], axis=1)
 
-        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+        coordinator = _make_test_coordinator()
 
         # 应该能处理不完整数据而不崩溃
         try:
-            result = coordinator.select_stocks(self.stock_codes[:3], incomplete_data)
+            result = _select_stocks_via_decisions(
+                coordinator=coordinator,
+                candidate_stocks=self.stock_codes[:3],
+                market_data=incomplete_data,
+                max_selections=3,
+                trace_id="test-fault-tolerance",
+            )
             # If successful, validate result
             assert result is not None
         except Exception as e:
@@ -281,16 +467,19 @@ class TestMoESystemIntegration:
 
     def test_memory_management(self):
         """测试内存管理"""
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
-
         # 多次执行选股，测试内存泄漏
-        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+        coordinator = _make_test_coordinator()
 
         initial_memory = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
 
         for _i in range(5):
-            result = coordinator.select_stocks(self.stock_codes, self.test_data)
+            result = _select_stocks_via_decisions(
+                coordinator=coordinator,
+                candidate_stocks=self.stock_codes,
+                market_data=self.test_data,
+                max_selections=5,
+                trace_id=f"test-mem-{_i}",
+            )
             assert result is not None
 
             # 清理可能的缓存
@@ -309,18 +498,19 @@ class TestMoESystemIntegration:
         import queue
         import threading
 
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
-
         results_queue = queue.Queue()
         errors_queue = queue.Queue()
 
         def worker_function(worker_id):
             try:
-                coordinator = create_moe_coordinator(config_manager=mock_config_manager)
-                result = coordinator.select_stocks(
-                    self.stock_codes[:3],
-                    self.test_data[self.test_data["stock_code"].isin(self.stock_codes[:3])],
+                coordinator = _make_test_coordinator()
+                subset = self.test_data[self.test_data["stock_code"].isin(self.stock_codes[:3])]
+                result = _select_stocks_via_decisions(
+                    coordinator=coordinator,
+                    candidate_stocks=self.stock_codes[:3],
+                    market_data=subset,
+                    max_selections=3,
+                    trace_id=f"test-concurrent-{worker_id}",
                 )
                 results_queue.put((worker_id, result))
             except Exception as e:
@@ -351,14 +541,23 @@ class TestMoESystemIntegration:
 
     def test_data_consistency_validation(self):
         """测试数据一致性验证"""
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
-
-        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+        coordinator = _make_test_coordinator()
 
         # 测试相同输入的一致性输出
-        result1 = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
-        result2 = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
+        result1 = _select_stocks_via_decisions(
+            coordinator=coordinator,
+            candidate_stocks=self.stock_codes[:3],
+            market_data=self.test_data,
+            max_selections=3,
+            trace_id="test-consistency-1",
+        )
+        result2 = _select_stocks_via_decisions(
+            coordinator=coordinator,
+            candidate_stocks=self.stock_codes[:3],
+            market_data=self.test_data,
+            max_selections=3,
+            trace_id="test-consistency-2",
+        )
 
         # 由于随机性，结果可能不完全相同，但应在合理范围内
         # 这里主要验证不会崩溃并返回有效结果
@@ -369,11 +568,14 @@ class TestMoESystemIntegration:
 
     def test_audit_trail_integration(self):
         """测试审计追踪集成"""
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = self.mock_unified_config["moe"]
-
-        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
-        result = coordinator.select_stocks(self.stock_codes[:3], self.test_data)
+        coordinator = _make_test_coordinator()
+        result = _select_stocks_via_decisions(
+            coordinator=coordinator,
+            candidate_stocks=self.stock_codes[:3],
+            market_data=self.test_data,
+            max_selections=3,
+            trace_id="test-audit",
+        )
 
         # 验证审计信息
         assert result.trace_id is not None
@@ -447,15 +649,7 @@ class TestMoESystemBenchmark:
 
     def test_benchmark_performance(self):
         """测试吞吐量基准"""
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = {
-            "experts": {"enabled_types": ["trend", "value"], "num_experts": 2},
-            "gating_network": {"input_dim": 10, "hidden_dims": [32, 16]},
-            "feature_engineering": {"enabled_features": ["technical", "fundamental"]},
-            "selection": {"aggregation_strategy": "weighted_average", "max_selections": 10},
-        }
-
-        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+        coordinator = _make_test_coordinator()
 
         # 测试不同规模的处理时间
         test_sizes = [10, 25, 50, 100]
@@ -466,7 +660,13 @@ class TestMoESystemBenchmark:
             test_data = self.benchmark_data[self.benchmark_data["stock_code"].isin(test_stocks)]
 
             start_time = datetime.now()
-            result = coordinator.select_stocks(test_stocks, test_data)
+            result = _select_stocks_via_decisions(
+                coordinator=coordinator,
+                candidate_stocks=test_stocks,
+                market_data=test_data,
+                max_selections=10,
+                trace_id=f"test-bench-perf-{size}",
+            )
             end_time = datetime.now()
 
             processing_time = (end_time - start_time).total_seconds()
@@ -494,22 +694,20 @@ class TestMoESystemBenchmark:
         process = psutil.Process(os.getpid())
         initial_memory = process.memory_info().rss / 1024 / 1024  # MB
 
-        mock_config_manager = Mock()
-        mock_config_manager.get_config.return_value = {
-            "experts": {"enabled_types": ["trend", "value"], "num_experts": 2},
-            "gating_network": {"input_dim": 15, "hidden_dims": [64, 32]},
-            "feature_engineering": {"enabled_features": ["technical", "fundamental"]},
-            "selection": {"max_selections": 10},
-        }
-
-        coordinator = create_moe_coordinator(config_manager=mock_config_manager)
+        coordinator = _make_test_coordinator()
 
         # 执行多次选股操作
         for i in range(10):
             test_stocks = self.benchmark_stocks[:20]
             test_data = self.benchmark_data[self.benchmark_data["stock_code"].isin(test_stocks)]
 
-            result = coordinator.select_stocks(test_stocks, test_data)
+            result = _select_stocks_via_decisions(
+                coordinator=coordinator,
+                candidate_stocks=test_stocks,
+                market_data=test_data,
+                max_selections=10,
+                trace_id=f"test-bench-mem-{i}",
+            )
             assert result is not None
 
             current_memory = process.memory_info().rss / 1024 / 1024
