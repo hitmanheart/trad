@@ -9,6 +9,9 @@
 4. 标准化: 统一的异常格式和处理方式
 """
 
+from __future__ import annotations
+
+
 from datetime import datetime
 from typing import Any
 
