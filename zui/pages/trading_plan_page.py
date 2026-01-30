@@ -140,6 +140,24 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     except Exception:
         confidence = None
 
+    prob = me.get("probability_distribution")
+    prob_norm: dict[str, float] | None = None
+    if isinstance(prob, dict) and prob:
+        out_prob: dict[str, float] = {}
+        for k, v in prob.items():
+            key = str(k).strip().lower()
+            if not key:
+                continue
+            try:
+                fv = float(v)
+            except Exception:
+                continue
+            if fv < 0.0:
+                continue
+            out_prob[key] = float(fv)
+        if out_prob:
+            prob_norm = out_prob
+
     return {
         "environment": env_label,
         "volatility": vol_label,
@@ -147,8 +165,14 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
         "status": "success",
         "reason": None,
         "confidence": confidence,
+        "probability_distribution": prob_norm,
         "as_of_date": me.get("as_of_date"),
         "index_symbol": me.get("index_symbol"),
+        "model_version": me.get("model_version"),
+        "processing_time_ms": me.get("processing_time_ms"),
+        "lookback_days": me.get("lookback_days"),
+        "start_date": me.get("start_date"),
+        "end_date": me.get("end_date"),
         "risk_level": me.get("risk_level"),
         "warnings": me.get("warnings") if isinstance(me.get("warnings"), list) else None,
         "input_rows": me.get("input_rows"),
@@ -156,6 +180,93 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
         "input_trade_date_max": me.get("input_trade_date_max"),
         "source": "diagnostics.market_env",
     }
+
+
+def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
+    """市场环境解读：把 facts-only 证据变成“人能看懂”的解释。
+
+    约束：
+    - 只展示落盘证据，不猜测，不写入任何 SSOT。
+    - 重点解决“中性=缺数据？”这类误解。
+    """
+    st.markdown("#### 🧾 市场环境解读（证据 + 解释）")
+
+    status = str(market_env.get("status") or "").strip().lower()
+    if status != "success":
+        reason = str(market_env.get("reason") or "").strip() or "未提供"
+        st.caption(
+            f"当前市场环境证据不可用：status={status}；reason={reason}。"
+            "这不是“中性/震荡”，而是“未知/失败”。"
+        )
+        return
+
+    confidence = None
+    try:
+        confidence = float(market_env.get("confidence")) if market_env.get("confidence") is not None else None
+    except Exception:
+        confidence = None
+
+    risk_key = str(market_env.get("risk_level") or "").strip().lower()
+    risk_map = {"low": "低", "medium": "中", "high": "高"}
+    risk_label = risk_map.get(risk_key, f"未知({risk_key})" if risk_key else "未知")
+
+    idx = str(market_env.get("index_symbol") or "").strip() or "N/A"
+    rows = market_env.get("input_rows")
+    try:
+        rows_s = str(int(rows)) if rows is not None else "N/A"
+    except Exception:
+        rows_s = "N/A"
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("模型置信度", f"{confidence:.0%}" if isinstance(confidence, float) else "N/A")
+    c2.metric("风险等级(用于控仓)", risk_label)
+    c3.metric("指数样本", idx)
+    c4.metric("输入行数", rows_s)
+
+    st.info(
+        "解释：这里的“中性/震荡”表示‘趋势不明显’，不是‘缺数据’。"
+        "置信度越低代表模型越不确定；它不等于赚钱概率。"
+    )
+
+    prob = market_env.get("probability_distribution")
+    if isinstance(prob, dict) and prob:
+        items: list[tuple[str, float]] = []
+        try:
+            for k, v in prob.items():
+                key = str(k).strip().lower()
+                if not key:
+                    continue
+                items.append((key, float(v)))
+            items = sorted(items, key=lambda x: -x[1])[:5]
+        except Exception:
+            items = []
+
+        if items:
+            env_map = {
+                "bull_market": "牛市",
+                "bear_market": "熊市",
+                "trend_up": "上升趋势",
+                "trend_down": "下降趋势",
+                "range_bound": "震荡市",
+                "high_volatility": "高波动",
+                "low_volatility": "低波动",
+                "neutral": "震荡（无明显趋势）",
+                "unknown": "未知",
+            }
+            st.caption("环境概率（Top5）：用于表达‘模型倾向’，不是赚钱概率。")
+            df = pd.DataFrame([{"环境": env_map.get(k, k), "概率": f"{v:.1%}"} for (k, v) in items])
+            st.dataframe(df, use_container_width=True, hide_index=True)
+
+    evidence = {
+        "trade_date_min": market_env.get("input_trade_date_min"),
+        "trade_date_max": market_env.get("input_trade_date_max"),
+        "lookback_days": market_env.get("lookback_days"),
+        "model_version": market_env.get("model_version"),
+        "processing_time_ms": market_env.get("processing_time_ms"),
+    }
+    if any(v is not None for v in evidence.values()):
+        with st.expander("查看证据字段（只读）", expanded=False):
+            st.json(evidence)
 
 
 def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
@@ -1027,6 +1138,9 @@ class TradingPlanPage(ZBasePage):
                 + "）。建议先补齐指数历史数据，再据此做策略判断。"
             )
             st.warning(warn)
+
+        if isinstance(market_env, dict) and market_env:
+            _render_market_env_interpretation(market_env=market_env)
 
         st.markdown("---")
 
