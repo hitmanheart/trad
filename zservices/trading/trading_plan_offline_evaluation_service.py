@@ -868,18 +868,32 @@ def _extract_execution_diagnostics(
         hints.append(
             f"信号稀疏：窗口内有信号的交易日={days_any}/{days_total}。若长期如此，资金会自然闲置（不是执行层问题）。"
         )
-    if avg_sum_w < 0.80:
+    if avg_sum_w < 0.30:
         hints.append(
-            f"计划偏轻仓：平均目标总仓位≈{avg_sum_w:.3f}（<0.80）。现金闲置主要来自“计划信号总和不足/权重被剪裁/候选不足”。"
+            f"计划明显轻仓/空仓：平均目标总仓位≈{avg_sum_w:.3f}（<0.30）。"
+            "这在熊市/高风险/缺好标的时可能是正确行为；若你期望更满仓，需要提升信号覆盖或放宽风控/现金目标。"
+        )
+    elif avg_sum_w < 0.80:
+        hints.append(
+            f"计划偏轻仓：平均目标总仓位≈{avg_sum_w:.3f}（<0.80）。"
+            "若现金占比偏高，常见原因是“计划信号总和不足/权重被剪裁/候选不足”。"
         )
     if int(orders_rejected) > 0:
         hints.append(
             f"存在订单拒绝：rejected={orders_rejected}（可查看 rejection_reasons/rejected_sample 判断是否为手数/最小成交额/缺数据等）。"
         )
     if isinstance(avg_cr, float) and avg_cr > 0.40:
-        hints.append(
-            f"资金使用效率偏低：平均现金占比≈{avg_cr:.2%}。优先检查：信号覆盖度/目标总仓位、以及 max_position_size 等硬上限。"
-        )
+        # Avoid implying "cash is wrong": only flag as an efficiency issue when the plan intends to be invested.
+        if float(avg_sum_w) >= 0.60:
+            hints.append(
+                f"资金使用效率偏低：平均现金占比≈{avg_cr:.2%}，但计划目标总仓位不低（avg≈{avg_sum_w:.3f}）。"
+                "这更像执行层未能达到计划（常见原因：订单拒绝/成交限制/风控上限）。"
+            )
+        else:
+            hints.append(
+                f"现金占比偏高：平均现金占比≈{avg_cr:.2%}。"
+                "这更可能是“计划本身轻仓/空仓”的结果（不必然是问题）。"
+            )
 
     return {
         "portfolio_days": portfolio_days,
@@ -1447,6 +1461,21 @@ def generate_paper_trading_last_report(
         out["reasons"].append("calendar_empty_for_window_end")
         return out
     days2 = days2[-hz:] if len(days2) > hz else list(days2)
+
+    # If the system has fewer plan-day directories than the requested horizon,
+    # fall back to plan-day window to avoid "pre-system-start" cash dilution.
+    # We keep calendar_meta for observability, but the effective evaluation window becomes plan-based.
+    plan_days_iso = [d.isoformat() for d in days if d.isoformat() <= window_end]
+    if plan_days_iso and len(plan_days_iso) < hz:
+        out["inputs"]["window_mode"] = "plan_days_fallback"
+        out["inputs"]["plan_days_available"] = int(len(plan_days_iso))
+        out["inputs"]["calendar_days_available"] = int(len(days2))
+        if isinstance(out.get("calendar"), dict):
+            out["calendar"]["effective_window_mode"] = "plan_days_fallback"
+        days2 = list(plan_days_iso)
+    else:
+        out["inputs"]["window_mode"] = "calendar_trading_days"
+
     window_start = days2[0]
     window_end2 = days2[-1]
     out["window_start"] = window_start
@@ -1764,6 +1793,7 @@ def generate_paper_trading_last_report(
                 "missing_days_handling": "carry_forward_last_plan",
                 "carried_forward_days_count": int(len(carried_forward_days)),
                 "carried_forward_days_sample": list(carried_forward_days[:10]),
+                "window_mode": str((out.get("inputs") or {}).get("window_mode") or ""),
                 "facts_only": True,
             }
             # Make plan coverage actionable: filesystem buckets + scheduler history correlation.

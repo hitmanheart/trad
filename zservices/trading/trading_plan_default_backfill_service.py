@@ -105,11 +105,11 @@ def build_default_plan_payload_from_per_trader_plans(
 ) -> dict[str, Any]:
     """Create a signals-only default plan payload from existing per-trader plan payloads (facts-only)."""
     trader_types = sorted(str(k) for k in per_trader_payloads.keys())
-    # Equal-weight across available trader payloads (avoid time-travel weights).
-    n = int(len(trader_types))
-    weights_by_trader: dict[str, float] = (
-        {t: 1.0 / float(n) for t in trader_types} if n > 0 else {}
-    )
+    # Backfill should not *shrink* exposure mechanically.
+    # We treat each trader plan as an independent "vote" on target_position and
+    # aggregate them additively, then apply the team caps (per-name cap + exposure_cap).
+    # This avoids the artifact "4 traders -> divide by 4 -> always light".
+    weights_by_trader: dict[str, float] = {t: 1.0 for t in trader_types}
 
     # Merge per-trader target_position with weights.
     contrib: dict[str, dict[str, Any]] = {}
@@ -266,6 +266,7 @@ def backfill_missing_default_team_plans(
     trader_types: list[str],
     cfg: TradingPlanGenerationConfig | None = None,
     dry_run: bool,
+    rewrite_backfilled: bool = False,
 ) -> dict[str, Any]:
     """Backfill default team plan files under plan_root for the last N trading days (facts-only)."""
     cfg2 = cfg if cfg is not None else TradingPlanGenerationConfig()
@@ -313,16 +314,35 @@ def backfill_missing_default_team_plans(
         day_dir = plan_root_path / str(d)
         out_path = _plan_path_for(plan_dir=day_dir, trader_type="default")
         if out_path.exists():
-            skipped += 1
-            results.append(
-                BackfillOneDayResult(
-                    as_of_date=str(d),
-                    status="skipped",
-                    reason="default_plan_exists",
-                    output_path=str(out_path).replace("\\", "/"),
-                ).__dict__
-            )
-            continue
+            if bool(rewrite_backfilled):
+                old = _try_read_json_dict(out_path) or {}
+                pm = old.get("plan_metadata") if isinstance(old.get("plan_metadata"), dict) else {}
+                gid = str((pm or {}).get("generator_id") or "").strip()
+                if gid == "backfill_default_team_plan_v1":
+                    # allowed to rewrite our own backfilled artifacts only
+                    pass
+                else:
+                    skipped += 1
+                    results.append(
+                        BackfillOneDayResult(
+                            as_of_date=str(d),
+                            status="skipped",
+                            reason="default_plan_exists",
+                            output_path=str(out_path).replace("\\", "/"),
+                        ).__dict__
+                    )
+                    continue
+            else:
+                skipped += 1
+                results.append(
+                    BackfillOneDayResult(
+                        as_of_date=str(d),
+                        status="skipped",
+                        reason="default_plan_exists",
+                        output_path=str(out_path).replace("\\", "/"),
+                    ).__dict__
+                )
+                continue
 
         if not day_dir.exists():
             skipped += 1
@@ -381,6 +401,7 @@ def backfill_missing_default_team_plans(
         "horizon_trading_days": int(hz),
         "trader_types": list(trader_types),
         "dry_run": bool(dry_run),
+        "rewrite_backfilled": bool(rewrite_backfilled),
         "counts": {
             "days_considered": int(len(days2)),
             "written": int(written),
@@ -390,4 +411,3 @@ def backfill_missing_default_team_plans(
         "sample": results[:20],
         "results": results,
     }
-

@@ -44,6 +44,11 @@ def main() -> None:
         action="store_true",
         help="write runtime_data/backfills/default_team_plan_backfill_{last,history}.json",
     )
+    parser.add_argument(
+        "--rewrite-backfilled",
+        action="store_true",
+        help="rewrite existing default plans only when generator_id==backfill_default_team_plan_v1",
+    )
     args = parser.parse_args()
 
     traders = [x.strip() for x in str(args.traders).split(",") if x.strip()]
@@ -53,6 +58,7 @@ def main() -> None:
         horizon_trading_days=int(args.horizon_trading_days),
         trader_types=list(traders),
         dry_run=bool(args.dry_run),
+        rewrite_backfilled=bool(args.rewrite_backfilled),
     )
 
     # Human-friendly summary
@@ -76,4 +82,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

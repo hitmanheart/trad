@@ -691,8 +691,9 @@ class SystemOverviewPage(ZBasePage):
                             expected = int(pc.get("plan_days_expected") or 0)
                             ratio = float(pc.get("plan_coverage_ratio") or 0.0)
                             hz = pc.get("horizon_requested")
+                            mode = str(pc.get("window_mode") or "").strip()
                         except Exception:
-                            present, expected, ratio, hz = 0, 0, 0.0, None
+                            present, expected, ratio, hz, mode = 0, 0, 0.0, None, ""
                         sample = pc.get("missing_days_sample") if isinstance(pc.get("missing_days_sample"), list) else []
                         sample_s = "、".join([str(x) for x in sample[:5] if str(x)])
                         if expected > 0 and ratio < 0.80:
@@ -702,6 +703,7 @@ class SystemOverviewPage(ZBasePage):
                         st.caption(
                             f"计划覆盖: {present}/{expected} (ratio={ratio:.2%})"
                             + (f"; horizon={hz}" if hz is not None else "")
+                            + (f"; window_mode={mode}" if mode else "")
                             + (f"; 缺失样例: {sample_s}" if sample_s else "")
                         )
                         try:

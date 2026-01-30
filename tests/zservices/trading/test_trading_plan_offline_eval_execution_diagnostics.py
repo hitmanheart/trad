@@ -51,6 +51,6 @@ def test_extract_execution_diagnostics_includes_cash_utilization_and_hints() -> 
     hints = diag.get("hints")
     assert isinstance(hints, list)
     joined = "\n".join([str(x) for x in hints])
-    assert "资金使用效率偏低" in joined
-    assert "计划偏轻仓" in joined
+    assert "现金占比偏高" in joined or "资金使用效率偏低" in joined
+    assert "计划明显轻仓/空仓" in joined or "计划偏轻仓" in joined
     assert "订单拒绝" in joined
