@@ -46,6 +46,12 @@
     - `stock_selection_by_trader.<trader>.scores: list[float]` (index-aligned to `selected_symbols`)
   - If you see `snapshot_scores_schema_legacy_unmigrated`, migrate local history (backs up originals under `temp/stock_selection_history_legacy_backup/<timestamp>/`)
     - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/migrate_stock_selection_snapshots_to_v2.py"`
+- StockSelector 配置（生产读取入口；只读展示于系统概览页）
+  - 基础配置（SSOT）：`config/config.json -> stock_selector`
+  - 版本覆盖（runtime SSOT，供灰度/治理）：`runtime_data/stock_selector_registry__{env_tag}.json -> current.config`
+  - MoE 选股排序策略（只影响 MoE 模式下的 TopK 排序，不改变单标的 MoE 决策融合）
+    - `stock_selector.moe_selection_score_strategy`
+    - 支持：`weighted_average`（默认；expected_return*confidence）/ `max_confidence` / `majority_vote`
 - 交易计划落盘（次日计划）
   - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
   - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_autogen_preview_*.json`（shadow lane：只用于离线对照/晋升证据，不影响生产交易语义）

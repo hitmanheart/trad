@@ -207,6 +207,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 目标：确保选股链路不会因“本地 SSOT 字段缺失”而产空，且禁止造假数据。
 
+- MoE 选股排序策略（职责边界，强约束）
+  - `MoECoordinator` 只负责“单标的决策融合”（门控+专家→动作/置信度/收益/风险），不提供选股 API（避免脑裂）。
+  - “从候选股票里选 TopK”的排序策略属于 `StockSelector`（选股层）的职责：
+    - 配置入口：`config/config.json -> stock_selector.moe_selection_score_strategy`（可被 runtime registry 覆盖）
+    - 允许值：`weighted_average`（默认）/ `max_confidence` / `majority_vote`
+    - 约束：策略仅影响“排序分数/TopK”，不得引入任何假数据字段；缺失数据必须丢弃/降级并在 diagnostics/facts-only 中显式暴露。
+
 - 约束（必须）
   - StockSelector 的基本面筛选不得硬依赖“财报成长/健康”等字段，除非该口径已落盘为本地 SSOT 并可离线读取。
   - 当未注入 tushare_loader 且本地仅有 daily_basic 日频快照（trad_data/unified/raw/stock/fundamental/daily/*_fundamental.csv）时：

@@ -573,7 +573,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
 
     当前版本：
     - 通过选股服务组件构造 StockSelectionRequest（基于股票池 SSOT）；
-    - 使用 StockSelector.select_with_contract 执行选股；
+    - 使用 `zservices.trading.stock_selection_service.run_stock_selection` 执行选股（selector 为策略层实现）；
     - 将选股结果摘要写入 task.metadata['stock_selection']。
 
     生产约束（见 fix-shuli-11）：

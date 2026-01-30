@@ -102,6 +102,46 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
         return {}
 
 
+def _load_stock_selector_base_config() -> dict[str, Any]:
+    """读取 StockSelector 基础配置（SSOT：config/config.json）。"""
+    path = Path("config") / "config.json"
+    try:
+        if not path.exists():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {}
+        blk = raw.get("stock_selector")
+        return dict(blk) if isinstance(blk, dict) else {}
+    except Exception:
+        return {}
+
+
+def _load_stock_selector_registry(*, env_tag: str = "global") -> dict[str, Any]:
+    """读取 StockSelector 配置版本注册表（runtime SSOT）。"""
+    safe = str(env_tag or "global").replace("/", "_")
+    path = Path("runtime_data") / f"stock_selector_registry__{safe}.json"
+    try:
+        obj = _try_read_json_dict(path)
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def _resolve_effective_stock_selector_config(*, env_tag: str = "global") -> dict[str, Any]:
+    """base_config + current.config（overlay）合成 effective_config（只读展示）。"""
+    base = _load_stock_selector_base_config()
+    reg = _load_stock_selector_registry(env_tag=env_tag)
+    current = reg.get("current") if isinstance(reg.get("current"), dict) else {}
+    overlay = current.get("config") if isinstance(current.get("config"), dict) else {}
+
+    eff = dict(base)
+    eff.update(overlay)
+    eff["_env_tag"] = str(env_tag)
+    eff["_version_id"] = str(current.get("version_id") or "baseline")
+    return eff
+
+
 if TYPE_CHECKING:
     from zservices.governance.service_factory import get_service_factory
     from zservices.governance.service_orchestrator import ServiceOrchestrator
@@ -340,6 +380,26 @@ class SystemOverviewPage(ZBasePage):
                 )
             if rows:
                 st.dataframe(pd.DataFrame(rows), use_container_width=True)
+
+        st.subheader("🧩 StockSelector 配置（只读事实）")
+        st.caption("说明：base=config/config.json；overlay=runtime_data/stock_selector_registry__*.json；本页仅展示，不触发写入。")
+        eff_cfg = _resolve_effective_stock_selector_config(env_tag="global")
+        c_cfg1, c_cfg2, c_cfg3 = st.columns(3)
+        with c_cfg1:
+            st.metric("env_tag", str(eff_cfg.get("_env_tag") or "global"))
+        with c_cfg2:
+            st.metric("version_id", str(eff_cfg.get("_version_id") or "baseline"))
+        with c_cfg3:
+            st.metric(
+                "MoE 选股排序策略",
+                str(eff_cfg.get("moe_selection_score_strategy") or "weighted_average"),
+            )
+        with st.expander("查看 effective_config（JSON）", expanded=False):
+            show = dict(eff_cfg)
+            # UI-only keys
+            show.pop("_env_tag", None)
+            show.pop("_version_id", None)
+            st.json(show)
 
         st.divider()
         st.subheader("📈 交易计划离线评估摘要（只读事实）")

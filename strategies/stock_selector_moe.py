@@ -497,6 +497,9 @@ class StockSelector:
                 logger.warning(f"MoE协调器不可用，无法执行MoE选股 [trace_id={trace_id}]")
                 return []
 
+            # 选股评分策略（SSOT 在 StockSelector；MoECoordinator 只负责单标的决策融合）
+            score_strategy = self._get_moe_selection_score_strategy()
+
             # 获取候选股票池
             candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
             if not candidate_stocks:
@@ -551,7 +554,7 @@ class StockSelector:
                         trace_id=f"{trace_id}_{stock_code}",
                     )
 
-                    score = float(moe_decision.expected_return) * float(moe_decision.final_confidence)
+                    score = self._score_moe_decision_for_selection(moe_decision, score_strategy)
                     if not math.isfinite(score):
                         drop_reasons["non_finite_score"] = drop_reasons.get("non_finite_score", 0) + 1
                         continue
@@ -571,7 +574,7 @@ class StockSelector:
                 "as_of_date": str(as_of_date),
                 "candidate_count": int(len(candidate_stocks)),
                 "selected_count": int(len(selected_stocks)),
-                "score_kind": "expected_return*confidence",
+                "moe_selection_score_strategy": str(score_strategy),
                 "drop_reasons": drop_reasons,
             }
             self._pending_scores = score_list
@@ -587,6 +590,102 @@ class StockSelector:
         except Exception as e:
             logger.error(f"MoE选股过程出错 [trace_id={trace_id}]: {e}")
             return []
+
+    def _get_moe_selection_score_strategy(self) -> str:
+        """读取 MoE 选股评分策略（仅影响 StockSelector 的 TopK 排序，不改变 MoE 决策融合本身）。
+
+        支持值（约定）：
+        - weighted_average（默认）：final_expected_return * final_confidence
+        - max_confidence：max(expert.expected_return * expert.confidence)
+        - majority_vote：按专家动作多数票分组，对“多数派”计算平均(expected_return*confidence)*majority_fraction
+
+        说明：
+        - 该策略属于“选股层”概念，而不是 MoECoordinator 的职责；
+        - 未配置/配置非法时，必须回退为 weighted_average（保持生产语义稳定）。
+        """
+        raw: Any = self.config.get("moe_selection_score_strategy")
+        if raw is None:
+            moe_sel = self.config.get("moe_selection")
+            if isinstance(moe_sel, dict):
+                raw = moe_sel.get("aggregation_strategy")
+        if not isinstance(raw, str):
+            return "weighted_average"
+        v = raw.strip().lower()
+        allowed = {"weighted_average", "max_confidence", "majority_vote"}
+        return v if v in allowed else "weighted_average"
+
+    @staticmethod
+    def _normalize_action_to_int(action: Any) -> int:
+        """将多种动作表示收敛为 0/1/2（三态：hold/buy/sell）。"""
+        if isinstance(action, int):
+            return action if action in (0, 1, 2) else 0
+        s = action.value if hasattr(action, "value") else str(action)
+        s = str(s).lower().strip()
+        if s in {"buy", "strong_buy", "1"}:
+            return 1
+        if s in {"sell", "strong_sell", "2"}:
+            return 2
+        return 0
+
+    @staticmethod
+    def _safe_pred_get(pred: Any, key: str, default: float) -> float:
+        if isinstance(pred, dict):
+            try:
+                return float(pred.get(key, default) if pred.get(key, default) is not None else default)
+            except Exception:
+                return float(default)
+        if hasattr(pred, key):
+            try:
+                val = getattr(pred, key)
+                return float(val if val is not None else default)
+            except Exception:
+                return float(default)
+        return float(default)
+
+    def _score_moe_decision_for_selection(self, moe_decision: Any, strategy: str) -> float:
+        """将单标的 MoE 决策结果映射为“选股排序分数”（仅用于 TopK 排序）。"""
+        # 默认/回退策略：与历史实现保持一致，避免引入隐形行为变化
+        base_score = self._safe_pred_get(moe_decision, "expected_return", 0.0) * self._safe_pred_get(
+            moe_decision, "final_confidence", 0.0
+        )
+        if strategy == "weighted_average":
+            return float(base_score)
+
+        preds = getattr(moe_decision, "expert_predictions", None)
+        if not isinstance(preds, dict) or not preds:
+            return float(base_score)
+
+        if strategy == "max_confidence":
+            best = None
+            for pred in preds.values():
+                score = self._safe_pred_get(pred, "expected_return", 0.0) * self._safe_pred_get(
+                    pred, "confidence", 0.0
+                )
+                if best is None or score > best:
+                    best = score
+            return float(best if best is not None else base_score)
+
+        if strategy == "majority_vote":
+            # 按 action 多数票聚合，强调“共识”而非门控权重（仅用于排序）
+            buckets: dict[int, list[Any]] = {0: [], 1: [], 2: []}
+            for pred in preds.values():
+                act = self._normalize_action_to_int(getattr(pred, "action", pred.get("action") if isinstance(pred, dict) else None))
+                buckets[act].append(pred)
+            total = sum(len(v) for v in buckets.values())
+            if total <= 0:
+                return float(base_score)
+            majority_act = max(buckets.keys(), key=lambda k: len(buckets[k]))
+            majority_preds = buckets.get(majority_act, [])
+            majority_fraction = float(len(majority_preds)) / float(total) if total else 0.0
+            if not majority_preds:
+                return float(base_score)
+            avg = sum(
+                self._safe_pred_get(p, "expected_return", 0.0) * self._safe_pred_get(p, "confidence", 0.0)
+                for p in majority_preds
+            ) / float(len(majority_preds))
+            return float(avg * majority_fraction)
+
+        return float(base_score)
 
     def _select_stocks_traditional(
         self,

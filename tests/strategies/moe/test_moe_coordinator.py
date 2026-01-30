@@ -97,8 +97,9 @@ class TestMOECoordinator:
             "market": {"signal": 0.1, "confidence": 0.6},  # Neutral
         }
 
-        # Mock conflict resolution strategies
-        resolution_strategies = ["weighted_average", "majority_vote", "confidence_weighted"]
+        # 示例：三种“聚合/冲突解决”思路（概念测试，不绑定生产实现位置）。
+        # 生产语义：MoECoordinator 负责单标的决策融合；StockSelector 负责 TopK 选股排序策略。
+        resolution_strategies = ["weighted_average", "majority_vote", "max_confidence"]
 
         for strategy in resolution_strategies:
             if strategy == "weighted_average":
@@ -123,15 +124,13 @@ class TestMOECoordinator:
                     resolved_signal = -0.5
                 else:
                     resolved_signal = 0.0
-            else:  # confidence_weighted
-                # Weight by confidence
-                total_confidence = sum(
-                    pred["confidence"] for pred in conflicting_predictions.values()
+            else:  # max_confidence
+                # Pick the strongest opinion by confidence (toy example).
+                best = max(
+                    (pred for pred in conflicting_predictions.values()),
+                    key=lambda p: float(p.get("confidence", 0.0)),
                 )
-                resolved_signal = sum(
-                    pred["signal"] * (pred["confidence"] / total_confidence)
-                    for pred in conflicting_predictions.values()
-                )
+                resolved_signal = float(best.get("signal", 0.0))
 
             # Test resolved signal is reasonable
             assert -1 <= resolved_signal <= 1
