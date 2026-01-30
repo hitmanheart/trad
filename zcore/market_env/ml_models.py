@@ -564,11 +564,35 @@ class KMeansTransformerModel(IMarketEnvModel):
                 raise RuntimeError("KMeans is not initialized")
             kmeans_labels = kmeans.predict(processed_features)
 
-            # Transformer预测（若未训练/数据不足，则退回到 KMeans one-hot 概率）
+            # Transformer预测（若未训练/数据不足，则退回到 KMeans soft 概率）
+            #
+            # Why:
+            # - The old one-hot fallback makes downstream "confidence" look like 1.0 almost always,
+            #   which is misleading for ops/risk gating (especially when only KMeans is available).
+            # - Soft probs derived from distances are deterministic and give more realistic confidence.
             if self.transformer is not None and len(processed_features) >= self.config.sequence_length:
                 transformer_probs = self._predict_transformer(processed_features)
             else:
-                transformer_probs = np.eye(self.config.n_clusters)[kmeans_labels]
+                try:
+                    # distances: [n_samples, n_clusters]
+                    distances = np.asarray(kmeans.transform(processed_features), dtype=float)
+                    # Use a robust temperature to avoid overflow/underflow.
+                    finite = distances[np.isfinite(distances)]
+                    temp = float(np.median(finite)) if finite.size else 1.0
+                    if not np.isfinite(temp) or temp <= 1e-12:
+                        temp = 1.0
+                    scores = np.exp(-distances / temp)
+                    row_sums = scores.sum(axis=1, keepdims=True)
+                    with np.errstate(divide="ignore", invalid="ignore"):
+                        probs = scores / row_sums
+                    if probs.shape != (len(processed_features), int(self.config.n_clusters)) or not np.isfinite(
+                        probs
+                    ).all():
+                        raise ValueError("invalid soft probs from kmeans distances")
+                    transformer_probs = probs
+                except Exception:
+                    # Last-resort deterministic fallback (should be rare)
+                    transformer_probs = np.eye(self.config.n_clusters)[kmeans_labels]
 
             return kmeans_labels, transformer_probs
 
