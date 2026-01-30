@@ -159,15 +159,18 @@ result = data_service.get_data("000001.SZ")
             return False
 ```
 
-#### 服务工厂模式
+#### 服务工厂模式（SSOT）
 ```python
 # 使用统一服务工厂
-from zinfra.di.service_factory import get_service_factory
+from zservices.governance.service_factory import get_service_factory
 
 # 获取服务实例
 factory = get_service_factory()
-data_service = factory.create_data_service()
-downloader = factory.create_unified_data_downloader()
+# 典型：创建统一下载器适配器（供 UI/调度器复用）
+downloader = factory.create_unified_data_downloader_adapter()
+
+# 典型：创建数据操作服务适配器
+data_ops = factory.create_data_operation_service_adapter()
 ```
 
 ## 迁移决策树 (AI模型必读)

@@ -39,6 +39,8 @@
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
   - 晋升证据（facts-only）：`zservices/trading/promotion_evidence_service.py`
   - 调度器（唯一）：`zservices/jobs/data_update_scheduler/scheduler.py`
+  - 数据下载（SSOT）：`zservices/data/download_facade.py`（对外 facade）→ `zservices/data/unified_download_service.py`（组合层）→ `zservices/data/core/unified_download_core.py`（Core）
+    - 历史 shim：`zservices/data/data_download_service_impl.py` 已删除，禁止引用。
 
 ## 3) SSOT（单一事实源）索引
 

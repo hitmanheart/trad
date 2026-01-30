@@ -85,7 +85,7 @@ share/
 ### 问题背景
 当前项目存在以下循环依赖问题：
 1. **分层架构违规**：zinfra依赖zcore和zservices
-2. **服务工厂循环依赖**：zcore和zservices依赖zinfra.di.service_factory
+2. **服务工厂循环依赖（已修复）**：历史上 zcore/zservices 依赖 zinfra.di.service_factory（该 shim 已删除），现 SSOT 为 zservices.governance.service_factory
 3. **延迟导入伪装**：大量使用延迟导入掩盖循环依赖
 
 ### 解决策略

@@ -21,7 +21,9 @@ __all__ = [
 
 def __getattr__(name: str) -> Any:  # PEP 562 lazy attribute access
     if name == "UnifiedDataDownloadService":
-        from .data_download_service_impl import UnifiedDataDownloadService as _download_cls
+        # SSOT: 新下载管线（Core + Extensions）统一入口。
+        # 说明：历史上这里曾 re-export 旧实现 data_download_service_impl（已移除）。
+        from .unified_download_service import UnifiedDataDownloadService as _download_cls
 
         return _download_cls
     if name == "DataOperationService":
@@ -32,9 +34,13 @@ def __getattr__(name: str) -> Any:  # PEP 562 lazy attribute access
 
 
 def get_unified_download_service(config: dict[str, Any] | None = None) -> Any:
-    from .data_download_service_impl import get_unified_download_service as _f
+    # Backward-compatible factory: 保留函数名与入参，但实际返回新 SSOT。
+    # 旧实现已移除；如需启用扩展能力（async/task_management/...），请直接实例化
+    # zservices.data.unified_download_service.UnifiedDataDownloadService 并显式传参。
+    from .unified_download_service import UnifiedDataDownloadService
 
-    return _f(config=config)
+    _ = config  # reserved for backward-compatible call sites
+    return UnifiedDataDownloadService()
 
 
 def get_data_operation_service(config: dict[str, Any] | None = None) -> Any:
