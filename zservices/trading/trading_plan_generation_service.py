@@ -2566,6 +2566,24 @@ def _build_executable_orders_from_signals(
         except Exception:
             continue
 
+    # Facts-only summary for UI/debugging: helps explain cash usage and churn.
+    # IMPORTANT: this does not change order semantics.
+    try:
+        buy_orders = [o for o in orders if isinstance(o, dict) and str(o.get("action") or "") == "buy"]
+        sell_orders = [o for o in orders if isinstance(o, dict) and str(o.get("action") or "") == "sell"]
+        buy_value_total = float(sum(float(o.get("value") or 0.0) for o in buy_orders))
+        sell_value_total = float(sum(float(o.get("value") or 0.0) for o in sell_orders))
+        tc_total = float(sum(float(o.get("transaction_cost_estimate") or 0.0) for o in orders))
+        diag["buy_order_count"] = int(len(buy_orders))
+        diag["sell_order_count"] = int(len(sell_orders))
+        diag["buy_value_total"] = float(buy_value_total)
+        diag["sell_value_total"] = float(sell_value_total)
+        diag["gross_turnover_value_total"] = float(buy_value_total + sell_value_total)
+        diag["transaction_cost_estimate_total"] = float(tc_total)
+        diag["net_cash_flow_estimate"] = float(sell_value_total - buy_value_total - tc_total)
+    except Exception:
+        pass
+
     diag["status"] = "success"
     diag["order_count"] = int(len(orders))
     return orders, diag

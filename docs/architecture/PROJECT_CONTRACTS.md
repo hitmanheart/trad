@@ -124,8 +124,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - orders vs signals（强约束，避免 SSOT 脑裂）
         - `signals` 是回放/离线评估的 canonical 事实输入（RealDailyBacktestEngine 回放使用 signals）。
         - `trading_plan.orders` 仅作为“可执行性预览/汇总展示”的产物（例如 scheduler 导出汇总、UI 展示），不得被当作回放 SSOT。
-        - 可执行性证据（facts-only，便于解释“为何无订单/订单金额偏小”）：计划生成会在 `diagnostics.executable_orders` 写入
-          `missing_price_count/missing_price_preview/transaction_cost_rate/cash_before/cash_after/decision_value` 等字段（不改变交易行为）。
+        - 可执行性证据（facts-only，便于解释“为何无订单/订单金额偏小/为何资金利用率低”）：计划生成会在 `diagnostics.executable_orders` 写入
+          `missing_price_count/missing_price_preview/transaction_cost_rate/cash_before/cash_after/decision_value`
+          以及 `buy_order_count/sell_order_count/buy_value_total/sell_value_total/transaction_cost_estimate_total` 等字段（不改变交易行为）。
       - Production rule (Phase B): CandidatePool is NOT an order list.
       - Monitoring-only: `TRADING_PLAN_OFFLINE_EVAL` may read `runtime_data/trading_plan_offline_eval_last.json` and record a facts-only summary into `runtime_data/evolution_monitor_history.json` (no behavior change).
         Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
