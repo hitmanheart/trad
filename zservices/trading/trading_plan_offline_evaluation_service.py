@@ -141,6 +141,136 @@ def _get_ssot_default_cost_model() -> ResolvedCostModel:
     )
 
 
+def _shrink_candidate_pool_exclusions(v: Any) -> dict[str, Any] | None:
+    """Reduce candidate_pool_exclusions to a small facts-only payload for reports.
+
+    Notes:
+    - This is for offline-eval reporting only; do not feed it back into production decisions.
+    - Keep it stable and operator-friendly: count/preview/reason + auto_exclusions summary.
+    """
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    for k in ("count", "preview", "reason"):
+        if k in v:
+            out[k] = v.get(k)
+
+    auto = v.get("auto_exclusions")
+    if isinstance(auto, dict) and auto:
+        auto_out: dict[str, Any] = {}
+        for k in ("count", "preview"):
+            if k in auto:
+                auto_out[k] = auto.get(k)
+        # diagnostics can be large; keep only status/reason + a few totals when available.
+        diag = auto.get("diagnostics")
+        if isinstance(diag, dict) and diag:
+            d2: dict[str, Any] = {}
+            for k in ("status", "reason", "excluded_total", "kept", "universe_size"):
+                if k in diag:
+                    d2[k] = diag.get(k)
+            by_reason = diag.get("excluded_by_reason")
+            if isinstance(by_reason, dict) and by_reason:
+                # keep counts only
+                d2["excluded_by_reason"] = dict(by_reason)
+            if d2:
+                auto_out["diagnostics"] = d2
+        if auto_out:
+            out["auto_exclusions"] = auto_out
+
+    return out if out else None
+
+
+def _shrink_executable_orders(v: Any) -> dict[str, Any] | None:
+    """Reduce executable_orders diagnostics to a compact facts-only payload.
+
+    We keep the stable summary bucket plus a few scalar fields to explain
+    under-exposure / zero-orders / high turnover.
+    """
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    summ = v.get("summary")
+    if isinstance(summ, dict) and summ:
+        out["summary"] = dict(summ)
+    for k in (
+        "missing_price_count",
+        "transaction_cost_rate",
+        "cash_before",
+        "cash_after",
+        "decision_value",
+        "buy_order_count",
+        "sell_order_count",
+        "buy_value_total",
+        "sell_value_total",
+        "transaction_cost_estimate_total",
+    ):
+        if k in v:
+            out[k] = v.get(k)
+    return out if out else None
+
+
+def _build_window_end_plan_diagnostics_snapshot(
+    *,
+    plan_root: Path,
+    window_end_day: date,
+    trader_types: list[str],
+) -> dict[str, Any]:
+    """Read window_end day's plan files and extract compact diagnostics evidence (facts-only).
+
+    This is intentionally filesystem-only: it does not run any backtest nor download data.
+    """
+    by_trader: dict[str, Any] = {}
+    missing: list[str] = []
+
+    for tr in [str(x) for x in list(trader_types or []) if str(x).strip()]:
+        p = _plan_path_for(plan_root=plan_root, as_of=window_end_day, trader_type=str(tr))
+        payload = _try_read_json_dict(p)
+        if payload is None:
+            missing.append(str(tr))
+            continue
+
+        md = payload.get("plan_metadata") if isinstance(payload.get("plan_metadata"), dict) else {}
+        diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+
+        kept_diag: dict[str, Any] = {}
+        # Keep a minimal set that directly explains: "why empty/under-exposed" and "what was excluded".
+        if "universe_exclusions" in diag and isinstance(diag.get("universe_exclusions"), dict):
+            kept_diag["universe_exclusions"] = dict(diag.get("universe_exclusions") or {})
+        cpe = _shrink_candidate_pool_exclusions(diag.get("candidate_pool_exclusions"))
+        if cpe is not None:
+            kept_diag["candidate_pool_exclusions"] = cpe
+        eo = _shrink_executable_orders(diag.get("executable_orders"))
+        if eo is not None:
+            kept_diag["executable_orders"] = eo
+        for k in ("data_freshness", "market_env", "risk_recommendations", "position_budget"):
+            v = diag.get(k)
+            if isinstance(v, dict) and v:
+                # These are already facts-only small dicts in current pipeline; keep as-is.
+                kept_diag[k] = dict(v)
+
+        by_trader[str(tr)] = {
+            "plan_path": str(p.as_posix()),
+            "plan_metadata": {
+                "as_of_date": md.get("as_of_date"),
+                "trader_type": md.get("trader_type"),
+                "generator_id": md.get("generator_id"),
+                "cost_model": md.get("cost_model"),
+            },
+            "diagnostics": kept_diag,
+            "facts_only": True,
+            "source": "zservices.trading.trading_plan_offline_evaluation_service",
+        }
+
+    return {
+        "facts_only": True,
+        "window_end": window_end_day.isoformat(),
+        "by_trader": by_trader,
+        "missing_traders": missing,
+        "complete": bool(not missing),
+        "source": "filesystem(reports/trader_plans)",
+    }
+
+
 @dataclass(frozen=True)
 class EqualWeightConfig:
     target_gross_exposure: float = 1.0
@@ -2047,6 +2177,14 @@ def generate_trading_plan_offline_evaluation_report(
         out["inputs"]["trader_evidence_window_end"] = ev_by_trader
         out["inputs"]["trader_evidence_missing_traders"] = missing_evidence
         out["inputs"]["trader_evidence_complete"] = bool(not missing_evidence)
+
+        # Plan diagnostics snapshot (facts-only): keep a compact, operator-readable evidence
+        # of exclusions/executable conversion on window_end (helps interpret under-exposure).
+        out["inputs"]["plan_diagnostics_window_end"] = _build_window_end_plan_diagnostics_snapshot(
+            plan_root=plan_root_path,
+            window_end_day=window_end_day,
+            trader_types=trader_types_norm,
+        )
 
     # calendar: use trading day calendar to avoid holiday drift; fallback to directory days.
     trading_days: list[str] = []

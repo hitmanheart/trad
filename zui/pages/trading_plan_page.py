@@ -1460,6 +1460,7 @@ class TradingPlanPage(ZBasePage):
             st.markdown("**Diagnostics 摘要（只读事实，不改变交易行为）**")
             highlights: list[tuple[str, Any]] = []
             for key in (
+                "universe_exclusions",
                 "candidate_pool_exclusions",
                 "generation_limits",
                 "missing_inputs",
@@ -1480,6 +1481,7 @@ class TradingPlanPage(ZBasePage):
                     highlights.append((key, val))
             if highlights:
                 cn = {
+                    "universe_exclusions": "选股快照剔除（停牌/不可交易/陈旧）",
                     "candidate_pool_exclusions": "候选池剔除（短历史等）",
                     "generation_limits": "生成上限（目标仓位/订单数/现金比例）",
                     "missing_inputs": "缺失输入",
@@ -1503,7 +1505,14 @@ class TradingPlanPage(ZBasePage):
                         reason = str(v.get("reason") or "")
                         # common count fields (best-effort)
                         count = None
-                        for ck in ("count", "excluded_symbols_count", "issue_count", "symbol_count", "order_count"):
+                        for ck in (
+                            "count",
+                            "excluded_total",
+                            "excluded_symbols_count",
+                            "issue_count",
+                            "symbol_count",
+                            "order_count",
+                        ):
                             if ck in v:
                                 count = v.get(ck)
                                 break
