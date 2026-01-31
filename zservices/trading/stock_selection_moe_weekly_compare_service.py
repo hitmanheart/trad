@@ -523,6 +523,26 @@ def _replay_for_trading_days(
                 "stock_selection_by_trader": by_trader_sl,
                 "replay": {"mode": "sl", "trader_types": list(trader_types)},
             }
+            # Keep schema compatible with production snapshots:
+            # - production: top-level `universe_exclusions` is a facts-only summary (single dict)
+            # - replay: per-trader universes differ, so record a facts-only by-trader map under the same key.
+            try:
+                ue_by_trader: dict[str, Any] = {}
+                for tt, row in dict(by_trader_sl).items():
+                    if not isinstance(row, dict):
+                        continue
+                    ue = row.get("universe_exclusions")
+                    if isinstance(ue, dict) and ue:
+                        ue_by_trader[str(tt)] = dict(ue)
+                if ue_by_trader:
+                    sl_payload["universe_exclusions"] = {
+                        "status": "by_trader",
+                        "facts_only": True,
+                        "by_trader": ue_by_trader,
+                        "source": "zservices.trading.stock_selection_moe_weekly_compare_service",
+                    }
+            except Exception:
+                pass
             if sl_path.exists() and not overwrite:
                 stats["skipped"]["sl"] = int(stats["skipped"]["sl"]) + 1
             else:
@@ -597,6 +617,23 @@ def _replay_for_trading_days(
                     "stock_selection_by_trader": by_trader_moe,
                     "replay": {"mode": "moe_shadow", "trader_types": list(trader_types)},
                 }
+                try:
+                    ue_by_trader2: dict[str, Any] = {}
+                    for tt, row in dict(by_trader_moe).items():
+                        if not isinstance(row, dict):
+                            continue
+                        ue = row.get("universe_exclusions")
+                        if isinstance(ue, dict) and ue:
+                            ue_by_trader2[str(tt)] = dict(ue)
+                    if ue_by_trader2:
+                        moe_payload["universe_exclusions"] = {
+                            "status": "by_trader",
+                            "facts_only": True,
+                            "by_trader": ue_by_trader2,
+                            "source": "zservices.trading.stock_selection_moe_weekly_compare_service",
+                        }
+                except Exception:
+                    pass
                 if moe_path.exists() and not overwrite:
                     stats["skipped"]["moe_shadow"] = int(stats["skipped"]["moe_shadow"]) + 1
                 else:

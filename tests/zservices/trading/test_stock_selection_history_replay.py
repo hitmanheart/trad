@@ -103,3 +103,7 @@ def test_replay_persists_universe_exclusions_when_provided(tmp_path: Path) -> No
     assert int(row["universe_size_raw"]) == 10
     assert int(row["universe_excluded_not_tradable"]) == 2
     assert row["universe_exclusions"]["facts_only"] is True
+    # Schema compatibility: replay aggregates per-trader universe_exclusions to top-level.
+    ue = payload.get("universe_exclusions") or {}
+    assert ue.get("status") == "by_trader"
+    assert ue.get("by_trader", {}).get("stable", {}).get("facts_only") is True
