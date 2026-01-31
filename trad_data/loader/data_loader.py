@@ -84,7 +84,7 @@ class DataLoader(BaseDataLoader):
         """初始化数据源相关组件（向后兼容占位）。
 
         说明：
-        - 本 DataLoader 仍被生产链路消费（如 stock_pool / baseline service），不能视为“可随删的迁移 shim”。
+        - 本 DataLoader 仍被生产链路消费（如 stock_pool / baseline service），不能视为“可随删的迁移兼容层”。
         - 当前版本的数据源初始化主要在需要时延迟完成；此处保留为兼容旧调用路径。
         """
 

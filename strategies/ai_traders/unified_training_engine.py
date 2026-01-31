@@ -115,7 +115,7 @@ class UnifiedTrainingEngine(ABC):
             raise TypeError("config参数不能为None，必须提供有效的TrainingConfig实例")
 
         if not isinstance(config, TrainingConfig):
-            # Compatibility shim: accept contract-style TrainingConfig (share.contracts)
+            # Compatibility adapter: accept contract-style TrainingConfig (share.contracts)
             # and coerce to the local TrainingConfig dataclass used by training engines.
             mode_value = getattr(config, "mode", None)
             if mode_value is None:

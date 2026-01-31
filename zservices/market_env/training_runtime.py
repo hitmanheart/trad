@@ -1,6 +1,6 @@
 # 文件路径：zservices/market_env/training_runtime.py
 # 文件名：training_runtime.py
-# 主要职责：MarketEnv 训练运行时（Phase C 迁移期 shim）。
+# 主要职责：MarketEnv 训练运行时（生产训练运行时）。
 #
 # 约束：
 # - 只做“可回放事实落盘”（manifest/history），不产生任何假训练产物；

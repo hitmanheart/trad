@@ -39,7 +39,7 @@ def generate_signals_dataframe(
     """生成 signals DataFrame（供调度器落盘为 CSV）。
 
     说明（设计约束）：
-    - 该服务是 canonical 入口；历史迁移期 shim 已清零删除，避免双入口脑裂。
+    - 该服务是 canonical 入口；历史迁移期双入口 已清零删除，避免双入口脑裂。
     - 当前阶段实现为“可验证闭环”的确定性基线：对候选标的做等权 long-only 分配；
       后续演进可在不破坏字段契约的前提下引入更强 evidence / governed artifacts。
     """
