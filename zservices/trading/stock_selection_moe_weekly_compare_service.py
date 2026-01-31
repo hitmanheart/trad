@@ -490,7 +490,7 @@ def _replay_for_trading_days(
             selected = [str(x) for x in (res.get("selected_symbols") or []) if str(x).strip()]
             raw_scores = res.get("scores") or []
             scores = [float(x) for x in raw_scores] if isinstance(raw_scores, list) else []
-            by_trader_sl[str(tt)] = {
+            row: dict[str, Any] = {
                 "trader_type": str(tt),
                 "selection_count": int(len(selected)),
                 "selected_symbols": selected,
@@ -499,6 +499,21 @@ def _replay_for_trading_days(
                 "used_moe": bool(res.get("used_moe", False)),
                 "trace_id": str(res.get("trace_id") or f"{trace_id}:{d}:{tt}"),
             }
+            # facts-only 证据：若 runner 提供了“不可交易剔除”统计，则随快照一并落盘（不改变生产语义）。
+            if "universe_size_raw" in res:
+                try:
+                    row["universe_size_raw"] = int(res.get("universe_size_raw") or 0)
+                except Exception:
+                    pass
+            if "universe_excluded_not_tradable" in res:
+                try:
+                    row["universe_excluded_not_tradable"] = int(res.get("universe_excluded_not_tradable") or 0)
+                except Exception:
+                    pass
+            if "universe_exclusions" in res and isinstance(res.get("universe_exclusions"), dict):
+                row["universe_exclusions"] = dict(res.get("universe_exclusions") or {})
+
+            by_trader_sl[str(tt)] = row
 
         if by_trader_sl:
             sl_payload = {
@@ -550,7 +565,7 @@ def _replay_for_trading_days(
                 selected = [str(x) for x in (res.get("selected_symbols") or []) if str(x).strip()]
                 raw_scores = res.get("scores") or []
                 scores = [float(x) for x in raw_scores] if isinstance(raw_scores, list) else []
-                by_trader_moe[str(tt)] = {
+                row2: dict[str, Any] = {
                     "trader_type": str(tt),
                     "selection_count": int(len(selected)),
                     "selected_symbols": selected,
@@ -559,6 +574,20 @@ def _replay_for_trading_days(
                     "used_moe": bool(res.get("used_moe", False)),
                     "trace_id": str(res.get("trace_id") or f"{trace_id}:{d}:{tt}"),
                 }
+                if "universe_size_raw" in res:
+                    try:
+                        row2["universe_size_raw"] = int(res.get("universe_size_raw") or 0)
+                    except Exception:
+                        pass
+                if "universe_excluded_not_tradable" in res:
+                    try:
+                        row2["universe_excluded_not_tradable"] = int(res.get("universe_excluded_not_tradable") or 0)
+                    except Exception:
+                        pass
+                if "universe_exclusions" in res and isinstance(res.get("universe_exclusions"), dict):
+                    row2["universe_exclusions"] = dict(res.get("universe_exclusions") or {})
+
+                by_trader_moe[str(tt)] = row2
 
             if by_trader_moe:
                 moe_payload = {
@@ -722,7 +751,12 @@ def _run_selection(*, as_of_date: str, trader_type: str, mode: str, trace_id: st
         from strategies.stock_selector_moe import create_stock_selector
         from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
         from zservices.data.unified_symbol_service import UnifiedSymbolService
-        from zservices.trading.stock_selection_service import build_stock_selection_request, run_stock_selection
+        from zservices.trading.stock_selection_service import (
+            build_stock_selection_request,
+            coerce_market_snapshot_df,
+            filter_universe_tradable_as_of_snapshot,
+            run_stock_selection,
+        )
     except Exception as exc:  # pragma: no cover
         return {"success": False, "error": f"import_error:{exc}", "selected_symbols": []}
 
@@ -783,6 +817,28 @@ def _run_selection(*, as_of_date: str, trader_type: str, mode: str, trace_id: st
     except Exception as exc:
         return {"success": False, "error": f"load_market_data_failed:{exc}", "selected_symbols": []}
 
+    # 上移：recompute 模式也对齐生产链路，在生成选股快照之前先剔除“停牌/不可交易/数据陈旧”的标的。
+    # 注意：这里只基于已加载的本地行情快照做 facts-only 判断，不触发任何下载。
+    raw_universe_size = int(len(candidate_universe))
+    universe_exclusions: dict[str, Any] | None = None
+    try:
+        snap = coerce_market_snapshot_df(market_data)
+        kept, excl_diag = filter_universe_tradable_as_of_snapshot(
+            as_of_date=str(as_of_date),
+            universe=list(candidate_universe),
+            market_snapshot=snap,
+        )
+        candidate_universe = list(kept)
+        universe_exclusions = dict(excl_diag)
+    except Exception as exc:  # pragma: no cover - best effort; must not block recompute
+        universe_exclusions = {
+            "status": "error",
+            "as_of_date": str(as_of_date),
+            "reason": f"tradability_filter_error:{exc}",
+            "facts_only": True,
+            "source": "zservices.trading.stock_selection_moe_weekly_compare_service",
+        }
+
     base_cfg: dict[str, Any] = {}
     if mode == "sl":
         base_cfg = {"use_moe": False, "supervised_enabled": True}
@@ -809,6 +865,9 @@ def _run_selection(*, as_of_date: str, trader_type: str, mode: str, trace_id: st
         "as_of_date": str(as_of_date),
         "trader_type": str(trader_type),
         "mode": str(mode),
+        "universe_size_raw": int(raw_universe_size),
+        "universe_excluded_not_tradable": int(max(0, raw_universe_size - len(candidate_universe))),
+        "universe_exclusions": dict(universe_exclusions or {}),
         "selected_symbols": list(res2.selected_symbols or []),
         "scores": list(res2.scores or []),
         "used_moe": bool(res2.used_moe),
