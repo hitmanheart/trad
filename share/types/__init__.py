@@ -6,7 +6,7 @@
 
 使用示例:
     from share.types import AuditLevel, TaskStatus, DataType
-    from share.types import BaseEntity, StrategyFields
+    from share.types import BaseEntity, TraderType
     from share.types import DataContract, FieldContract
 """
 
@@ -28,11 +28,7 @@ from .business import (
     MarketTrend,
     # 操作和格式
     OperationType,
-    StrategyFields,
     # 策略相关
-    StrategyStatus,
-    StrategyType,
-    TradingFields,
     ValidationIssue,
     ValidationReport,
     ValidationResultEnum,
@@ -121,16 +117,12 @@ __all__ = [
     "DataStatus",
     "DataStatusLevel",
     "DataType",
-    "StrategyStatus",
-    "StrategyType",
     "TraderType",
     "MarketStatus",
     "MarketTrend",
     # 业务字段
     "DataEntityFields",
     "DataProcessingFields",
-    "StrategyFields",
-    "TradingFields",
     "MarketEnvironmentFields",
     # 操作和格式
     "OperationType",
