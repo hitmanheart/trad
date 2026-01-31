@@ -4310,6 +4310,7 @@ def generate_trading_plan_for_date(
         excluded_info: dict[str, Any] | None = None
         snapshot_path: str = ""
         snapshot: dict[str, Any] | None = None
+        snapshot_universe_exclusions: dict[str, Any] | None = None
         if plan_inputs:
             payload = plan_inputs.get(tr_type or "default") or {}
             if isinstance(payload, dict):
@@ -4325,6 +4326,11 @@ def generate_trading_plan_for_date(
                 snapshot_path = _extract_stock_selection_snapshot_path(payload)
                 snapshot = _try_load_json(snapshot_path)
                 if snapshot is not None:
+                    try:
+                        ue = snapshot.get("universe_exclusions")
+                        snapshot_universe_exclusions = dict(ue) if isinstance(ue, dict) else None
+                    except Exception:
+                        snapshot_universe_exclusions = None
                     # Apply both user-provided exclusions and local-only auto-exclusions (facts-only).
                     if excluded_symbols:
                         snapshot = _filter_stock_selection_snapshot_excluding_symbols(
@@ -4410,6 +4416,11 @@ def generate_trading_plan_for_date(
         if tr_type is None:
             signals = dict(team_signals or {})
             plan_diagnostics: dict[str, Any] | None = team_diagnostics
+            if snapshot_universe_exclusions and isinstance(plan_diagnostics, dict):
+                plan_diagnostics.setdefault(
+                    "universe_exclusions",
+                    dict(snapshot_universe_exclusions),
+                )
             if not signals:
                 team_reason = (
                     (team_diagnostics or {}).get("reason") if isinstance(team_diagnostics, dict) else None
@@ -4585,6 +4596,11 @@ def generate_trading_plan_for_date(
                 plan_diagnostics = {"data_manager": {"reason": dm_reason}, "trader": trader_diag}
                 if excluded_info and isinstance(plan_diagnostics, dict):
                     plan_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
+                if snapshot_universe_exclusions and isinstance(plan_diagnostics, dict):
+                    plan_diagnostics.setdefault(
+                        "universe_exclusions",
+                        dict(snapshot_universe_exclusions),
+                    )
             else:
                 plan_diagnostics = {
                     "reason": "missing_stock_selection_snapshot" if snapshot_path else "missing_stock_selection_snapshot_path"

@@ -134,7 +134,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `trading_plan_default.json` MUST be the team final plan artifact (primary consumer).
         - Team fusion MUST be deterministic and based on local SSOT only:
           - Candidate/score SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
-    - optional facts-only field: universe_exclusions (selection-time tradability filter summary; diagnostics only; MUST NOT be used as trading semantics).
+          - optional facts-only field: `universe_exclusions`（选股阶段“停牌/不可交易”过滤摘要；仅用于诊断/解释，不得改变交易语义；计划生成会在 `diagnostics.universe_exclusions` 中透传）
           - Weight evidence SSOT: `runtime_data/trading_plan_offline_eval_last.json` (+ history)
         - Weighting rule (minimal, stable):
           - Prefer horizon=60 metrics when available.
