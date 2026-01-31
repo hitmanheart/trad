@@ -82,6 +82,9 @@
 
 - 分层依赖方向以 Import Linter 合约为准（见 `pyproject.toml`）：`zui -> zservices -> zcore -> zinfra`
 - 跨层装配（Composition Root）唯一合法位置：`bootstrap_app_services.py`（必须保持“薄”，禁止在组合根里发明业务规则）
+- 兼容面清单（非迁移 shim）
+  - `strategies/moe/expert_models.py`（稳定 re-export）
+  - `trad_data/loader/data_loader.py`（生产仍在用）
 
 ## 5) 质量闸门（容器内执行）
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """MoE Expert Models - MoE专家模型
 
-说明：本文件作为稳定的对外 import surface（shim），将原超大文件拆分到同层多个模块。
-约束：仅做 re-export / 薄封装，不引入新业务规则（DESIGN.md 允许的 migration shim）。
+说明：本文件作为稳定的对外 import surface（re-export 聚合模块），将原超大文件拆分到同层多个模块。
+约束：仅做 re-export / 薄封装，不引入新业务规则（避免“迁移期 shim”长期化）。
 """
 
 from .interfaces import ActionType, ExpertPrediction, ExpertType, IExpertModel, ModelInfo

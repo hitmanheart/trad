@@ -81,9 +81,14 @@ class DataLoader(BaseDataLoader):
             return default
 
     def _init_data_sources(self) -> None:
-        """初始化数据源相关组件（迁移期占位）。"""
+        """初始化数据源相关组件（向后兼容占位）。
 
-        self.logger.debug("DataLoader._init_data_sources: no-op (migration shim)")
+        说明：
+        - 本 DataLoader 仍被生产链路消费（如 stock_pool / baseline service），不能视为“可随删的迁移 shim”。
+        - 当前版本的数据源初始化主要在需要时延迟完成；此处保留为兼容旧调用路径。
+        """
+
+        self.logger.debug("DataLoader._init_data_sources: no-op (backward-compat placeholder)")
 
     def _load_data(self, source: str | Path, **kwargs: Any) -> Any:
         """实现 BaseDataLoader 抽象方法，使 DataLoader 可实例化。
