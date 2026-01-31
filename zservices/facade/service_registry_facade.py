@@ -1,6 +1,6 @@
 """
 Path: zservices/facade/service_registry_facade.py
-Role: ServiceRegistryFacade used by zservices.services.service_registry_manager.
+Role: ServiceRegistryFacade - zservices 侧统一服务注册门面（封装 share.di 全局注册表）。
 SSOT: share.di.get_global_registry().
 
 中文说明：提供服务注册门面；底层注册表对象从 share 层获取（避免 zservices 反向依赖 zui）。

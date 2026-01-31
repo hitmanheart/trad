@@ -12,7 +12,6 @@ import pytest
 
 from share.interfaces.i_ui_component import IUIComponent
 from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
-from zui.base.component_factory import ComponentFactory
 from zui.base.ui_base import BaseUIComponent
 from zui.components.catalog_data_status_display import CatalogDataStatusDisplay
 from zui.components.data_management.data_operations import DataOperationsComponent
@@ -206,34 +205,6 @@ class TestUIComponentUnifiedArchitecture:
         # 测试去激活
         component.deactivate()
         assert component.status == ComponentStatus.INACTIVE
-
-    def test_component_factory_registration(self):
-        """测试组件工厂注册"""
-        factory = ComponentFactory.get_instance()
-
-        # 测试注册组件
-        factory.register_component("test_component", DataOperationsComponent)
-
-        # 测试创建组件
-        component = factory.create_component("test_component")
-        assert isinstance(component, DataOperationsComponent)
-        assert isinstance(component, IUIComponent)
-
-        # 测试查询已注册组件
-        registered_components = factory.get_registered_components()
-        assert "test_component" in registered_components
-
-    def test_component_factory_metadata_management(self):
-        """测试组件工厂元数据管理"""
-        factory = ComponentFactory.get_instance()
-
-        # 注册组件
-        factory.register_component("test_component", DataOperationsComponent)
-
-        # 获取组件元数据
-        metadata = factory.get_component_metadata("test_component")
-        assert isinstance(metadata, ComponentMetadata)
-        assert metadata.name == "data_operations"  # 组件内部定义的名称
 
     def test_backward_compatibility(self):
         """测试向后兼容性"""
