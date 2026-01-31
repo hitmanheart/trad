@@ -182,11 +182,19 @@ class TrainingOrchestrator(ServiceGovernanceBase):
 
         # 线程池配置
         # 使用 UnifiedConfigManagerV2 的正确方法获取配置
-        config = self.config_manager.get_config()
-        max_workers = getattr(config.training, "max_workers", 4)
-        self.thread_pool = ThreadPoolExecutor(max_workers=max_workers)
+        # 注意：UnifiedConfigManagerV2.get_config(key=None) 返回 dict 视图（SSOT），不可使用属性访问
+        max_workers = self.config_manager.get_config(f"{self.service_name}.max_workers", None)
+        if max_workers is None:
+            max_workers = self.config_manager.get_config("training.max_workers", 4)
+        try:
+            max_workers_i = int(max_workers)
+        except Exception:
+            max_workers_i = 4
+        if max_workers_i <= 0:
+            max_workers_i = 4
+        self.thread_pool = ThreadPoolExecutor(max_workers=max_workers_i)
 
-        logger.info(f"训练编排器初始化完成，最大工作线程数: {max_workers}")
+        logger.info(f"训练编排器初始化完成，最大工作线程数: {max_workers_i}")
 
     def register_training_engine(
         self,
