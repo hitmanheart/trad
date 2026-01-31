@@ -151,7 +151,13 @@ class TestEvolutionEnhancementPerformance(BaseTestCase):
             from zservices.autogen.zoned_evolution_runner import ZonedEvolutionRunner
 
             # Initialize zoned evolution runner
-            runner = ZonedEvolutionRunner()
+            # 该性能用例只测试“runner 调用链的性能阈值”，不依赖真实 market_env_judge_service 的注册。
+            # EnvironmentDataPartitioner 默认通过 registry 获取 market_env_judge_service；这里用 patch 避免误把“服务未注册”当成性能问题。
+            with patch(
+                "zcore.domain.environment_data_partitioner.EnvironmentDataPartitioner._create_market_judge"
+            ) as mock_create:
+                mock_create.return_value = Mock()
+                runner = ZonedEvolutionRunner()
 
             # Simulate zoned evolution execution performance test
             start_time = time.time()

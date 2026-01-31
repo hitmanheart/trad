@@ -82,19 +82,25 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
         assert hasattr(self.partitioner, "_partition_cache")
 
     def test_initialization_with_default_market_judge(self):
-        """Test initialization with default MarketEnvJudge"""
-        with patch("zcore.domain.environment_data_partitioner.MarketEnvJudge") as mock_judge_class:
+        """Test initialization with default market judge via DI/registry hook.
+
+        SSOT: EnvironmentDataPartitioner does not import a concrete MarketEnvJudge class;
+        it resolves `market_env_judge_service` via ServiceRegistry in the composition root.
+        """
+        with patch(
+            "zcore.domain.environment_data_partitioner.EnvironmentDataPartitioner._create_market_judge"
+        ) as mock_create:
             with patch(
                 "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory"
             ) as mock_get_factory:
                 mock_instance = Mock()
-                mock_judge_class.return_value = mock_instance
+                mock_create.return_value = mock_instance
                 mock_get_factory.return_value = self.mock_factory
 
                 partitioner = EnvironmentDataPartitioner()
 
                 assert partitioner.market_judge is mock_instance
-                mock_judge_class.assert_called_once()
+                mock_create.assert_called_once()
 
     def test_create_environment_partitions(self):
         """Test creating environment partitions"""
@@ -309,7 +315,9 @@ class TestEnvironmentDataPartitioner(BaseTestCase):
             mock_factory.get_instance.return_value = mock_data_manager  # Fix method name
             mock_get_factory.return_value = mock_factory
 
-            partitioner = EnvironmentDataPartitioner()
+            # 该用例关注 data_manager_factory 注入链路；market_judge 通过显式注入绕过
+            # composition root 的 registry 约束（避免误把“服务未注册”当成工厂注入失败）。
+            partitioner = EnvironmentDataPartitioner(market_judge=Mock())
 
             # Verify factory call
             mock_get_factory.assert_called_once()

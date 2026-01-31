@@ -49,6 +49,30 @@ class OpportunisticTrader:
             )
         return self._data_loader
 
+    def get_performance_metrics(self) -> dict[str, Any]:
+        """返回当前性能指标快照（轻量级契约实现）。
+
+        约束：不触发任何下载/持久化副作用，只返回内存中的 metrics。
+        """
+        try:
+            return dict(self.performance_metrics)
+        except Exception:
+            return {}
+
+    def log_performance(self, metrics: dict[str, Any] | None = None, **kwargs: Any) -> None:
+        """记录/合并性能指标（轻量级契约实现）。
+
+        约束：不依赖外部服务；只更新内存并输出 debug 级日志。
+        """
+        try:
+            if isinstance(metrics, dict) and metrics:
+                self.performance_metrics.update(metrics)
+            if kwargs:
+                self.performance_metrics.update({str(k): v for k, v in kwargs.items()})
+        except Exception:
+            return
+        logger.debug("opportunistic_performance_updated", extra={"metrics": dict(self.performance_metrics)})
+
     # 训练：记录简单统计，标记训练完成
     def train(self, data: pd.DataFrame | None = None, force_retrain: bool = False, **kwargs: Any) -> None:
         if self.is_trained and not force_retrain:

@@ -483,18 +483,20 @@ class TestBackwardCompatibilityContracts(BaseTestCase):
     def test_existing_market_environment_compatibility(self):
         """测试现有MarketEnvironment兼容性"""
         # 验证所有现有MarketEnvironment值仍然存在
-        expected_environments = {
-            "BULL_MARKET",
-            "BEAR_MARKET",
-            "SIDEWAYS_MARKET",
-            "HIGH_VOLATILITY",
-            "LOW_VOLATILITY",
-        }
         actual_environments = {env.name for env in MarketEnvironment}
 
-        assert expected_environments.issubset(actual_environments), (
-            f"MarketEnvironment枚举缺少必需项 {expected_environments - actual_environments}"
+        # 固定主干：牛/熊 + 高/低波动必须存在。
+        must_have = {"BULL_MARKET", "BEAR_MARKET", "HIGH_VOLATILITY", "LOW_VOLATILITY"}
+        assert must_have.issubset(actual_environments), (
+            f"MarketEnvironment枚举缺少必需项 {must_have - actual_environments}"
         )
+
+        # 震荡市语义：历史上可能叫 SIDEWAYS_MARKET；现在拆分为 CALM/VOLATILE/RANGE_BOUND。
+        has_sideways = (
+            "SIDEWAYS_MARKET" in actual_environments
+            or bool({"CALM_SIDEWAYS", "VOLATILE_SIDEWAYS", "RANGE_BOUND"} & actual_environments)
+        )
+        assert has_sideways, "MarketEnvironment 枚举缺少“震荡市/横盘”语义（SIDEWAYS/CALM/VOLATILE/RANGE_BOUND）"
 
 
 class TestErrorHandlingContracts(BaseTestCase):

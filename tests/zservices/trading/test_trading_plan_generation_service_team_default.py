@@ -158,6 +158,9 @@ def test_default_team_plan_uses_offline_eval_weights_when_present(
     offline_eval_path.write_text(
         json.dumps(
             {
+                # Contract: offline_eval SSOT 必须包含 window_end，供计划生成做“证据新鲜度”判定。
+                # 缺失 window_end 将触发保守策略（carry-forward last weights），导致本用例无法验证“权重更新”逻辑。
+                "window_end": "2025-01-03",
                 "results": {
                     "stable__60": {
                         "candidate": {
@@ -218,6 +221,11 @@ def test_default_team_plan_uses_offline_eval_weights_when_present(
         offline_eval_report_path=str(offline_eval_path),
         offline_eval_horizon=60,
         enable_local_market_data_preflight=False,
+        # 测试语义：验证“离线评估证据能驱动权重更新”，不验证“平滑/限幅”机制本身。
+        # 由于权重会落盘到 runtime_data/trading_plan_arbitration_weights_last.json，
+        # 其他用例可能留下历史权重，导致平滑/限幅让本用例无法体现新证据的方向。
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
     )
     generate_trading_plan_for_date(
         as_of_date="2025-01-03",
@@ -283,6 +291,8 @@ def test_offline_eval_weights_penalize_missing_key_horizons(tmp_path: Path, monk
     offline_eval_path.write_text(
         json.dumps(
             {
+                # Contract: offline_eval SSOT 必须包含 window_end，供计划生成做“证据新鲜度”判定。
+                "window_end": "2025-01-03",
                 "results": {
                     "stable__60": {
                         "candidate": {"metrics": {"success": True, "total_return": 0.10, "max_drawdown": -0.10}},
@@ -325,6 +335,8 @@ def test_offline_eval_weights_penalize_missing_key_horizons(tmp_path: Path, monk
         offline_eval_report_path=str(offline_eval_path),
         offline_eval_horizon=60,
         enable_local_market_data_preflight=False,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
     )
     out_dir = tmp_path / "plans"
     generate_trading_plan_for_date(

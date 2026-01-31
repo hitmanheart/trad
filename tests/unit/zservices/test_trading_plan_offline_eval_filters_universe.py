@@ -62,14 +62,14 @@ def test_offline_eval_filters_missing_bar_symbol_to_avoid_full_window_failure(
 
     dm = _DM()
     # The engine's multi-asset readiness check uses preflight.ensure_market_data_ready_for_range,
-    # which references `get_unified_data_manager` imported inside that module.
-    monkeypatch.setattr(preflight, "get_unified_data_manager", lambda: dm)
-    # The backtest engine also imports `get_unified_data_manager` at module scope.
-    monkeypatch.setattr(engine_mod, "get_unified_data_manager", lambda: dm)
+    # which resolves the local-only UDM via get_local_unified_data_manager.
+    monkeypatch.setattr(preflight, "get_local_unified_data_manager", lambda: dm)
+    # The backtest engine also resolves local-only UDM via get_local_unified_data_manager.
+    monkeypatch.setattr(engine_mod, "get_local_unified_data_manager", lambda: dm)
     # Our universe alignment filter reads directly from the persistence layer.
     import zinfra.persistence.unified_data_manager as udm_mod
 
-    monkeypatch.setattr(udm_mod, "get_unified_data_manager", lambda: dm)
+    monkeypatch.setattr(udm_mod, "get_local_unified_data_manager", lambda: dm)
 
     # Create minimal plan_root with three days and signals containing two symbols (A, B).
     plan_root = tmp_path / "plans_root"

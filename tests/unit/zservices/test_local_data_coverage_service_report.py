@@ -19,12 +19,14 @@ def _write_csv(path: Path, df: pd.DataFrame) -> None:
 def test_generate_local_stock_daily_coverage_report_smoke(tmp_path: Path, monkeypatch) -> None:
     from zservices.preflight import local_data_coverage_service as svc
 
-    # Force repo root to a temporary fixture to avoid touching real local data.
-    monkeypatch.setattr(svc, "_resolve_repo_root", lambda: tmp_path)
+    # SSOT: PathManager resolves data root from env (TRAD_DATA_DIR/TEST_DATA_DIR/DATA_DIR).
+    # In pytest, PathManager routes to {TRAD_DATA_DIR}/test_unified/*.
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data"))
+    base = tmp_path / "trad_data" / "test_unified"
 
     # Minimal local SSOT inputs.
     _write_csv(
-        tmp_path / "trad_data" / "unified" / "trading_calendar.csv",
+        base / "trading_calendar.csv",
         pd.DataFrame(
             {
                 "cal_date": [20260106, 20260107, 20260108, 20260109],
@@ -33,7 +35,7 @@ def test_generate_local_stock_daily_coverage_report_smoke(tmp_path: Path, monkey
         ),
     )
     _write_csv(
-        tmp_path / "trad_data" / "unified" / "stock_basic.csv",
+        base / "stock_basic.csv",
         pd.DataFrame(
             {
                 "symbol": ["000001.SZ", "000002.SZ"],
@@ -44,9 +46,7 @@ def test_generate_local_stock_daily_coverage_report_smoke(tmp_path: Path, monkey
 
     for sym in ["000001.SZ", "000002.SZ"]:
         _write_csv(
-            tmp_path
-            / "trad_data"
-            / "unified"
+            base
             / "raw"
             / "stock"
             / "stock_daily"

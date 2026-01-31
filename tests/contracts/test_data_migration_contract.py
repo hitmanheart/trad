@@ -106,7 +106,7 @@ class TestDataMigrationContract(BaseTestCase):
             pytest.skip("OpportunisticTrader not available")
 
     def test_unified_data_manager_injection_contract(self):
-        """测试统一数据管理器注入契约"""
+        """测试统一数据管理器注入契约（更新：trader 域禁止隐式依赖基础设施）"""
         with patch(
             "zinfra.persistence.unified_data_manager.get_unified_data_manager"
         ) as mock_get_manager:
@@ -119,17 +119,19 @@ class TestDataMigrationContract(BaseTestCase):
                 config = {"trader_id": "test", "version": "1.0"}
                 trader = OpportunisticTrader(config=config)
 
-                # 访问data_loader属性触发统一数据管理器的获取
-                _ = trader.data_loader
+                # 真实语义：OpportunisticTrader 不应在属性访问时隐式创建/回退数据加载器，
+                # 否则会引入隐式下载/不可回放副作用。必须通过构造注入 data_loader。
+                with pytest.raises(ValueError):
+                    _ = trader.data_loader
 
-                # 验证统一数据管理器被调用
-                mock_get_manager.assert_called_once()
+                # 验证不会触发基础设施依赖（保持分层与可回放）
+                mock_get_manager.assert_not_called()
 
             except ImportError:
                 pytest.skip("OpportunisticTrader not available")
 
     def test_fallback_mechanism_contract(self):
-        """测试降级机制契约"""
+        """测试降级机制契约（更新：不允许 trader 隐式回退到基础设施工厂）"""
         with patch(
             "zinfra.persistence.unified_data_manager.get_unified_data_manager"
         ) as mock_get_manager:
@@ -150,13 +152,12 @@ class TestDataMigrationContract(BaseTestCase):
                     config = {"trader_id": "test", "version": "1.0"}
                     trader = OpportunisticTrader(config=config)
 
-                    # 访问data_loader属性触发降级机制
-                    loader = trader.data_loader
+                    # 真实语义：必须显式注入 data_loader；不允许在 trader 内部做回退导入/工厂创建。
+                    with pytest.raises(ValueError):
+                        _ = trader.data_loader
 
-                    # 验证降级到本地数据源
-                    mock_get_factory.assert_called_once()
-                    mock_factory.get_loader.assert_called_once_with(singleton=True, source="local")
-                    assert loader == mock_loader
+                    mock_get_factory.assert_not_called()
+                    mock_factory.get_loader.assert_not_called()
 
                 except ImportError:
                     pytest.skip("OpportunisticTrader not available")
@@ -247,7 +248,8 @@ class TestDataMigrationContract(BaseTestCase):
             trader = OpportunisticTrader(config=config)
 
             # 测试核心服务依赖存在
-            assert hasattr(trader, "data_loader")
+            # 注意：data_loader 是 property；hasattr 会触发属性求值并抛出 ValueError。
+            assert isinstance(getattr(type(trader), "data_loader", None), property)
             assert hasattr(trader, "risk_manager")
             assert hasattr(trader, "portfolio_manager")
 
