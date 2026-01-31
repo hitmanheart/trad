@@ -1464,6 +1464,7 @@ class TradingPlanPage(ZBasePage):
                 "generation_limits",
                 "missing_inputs",
                 "arbitration_weights",
+                "executable_orders",
                 "team_contributions",
                 "signal_homogeneity",
                 "position_budget",
@@ -1483,6 +1484,7 @@ class TradingPlanPage(ZBasePage):
                     "generation_limits": "生成上限（目标仓位/订单数/现金比例）",
                     "missing_inputs": "缺失输入",
                     "arbitration_weights": "仲裁权重（离线评估证据）",
+                    "executable_orders": "可执行订单转换（缺价/成本/资金利用率）",
                     "team_contributions": "贡献占比（按今日入选标的）",
                     "signal_homogeneity": "同质化（重合度/共识）",
                     "position_budget": "仓位预算分配（是否有大量闲置）",
@@ -1501,11 +1503,33 @@ class TradingPlanPage(ZBasePage):
                         reason = str(v.get("reason") or "")
                         # common count fields (best-effort)
                         count = None
-                        for ck in ("count", "excluded_symbols_count", "issue_count", "symbol_count"):
+                        for ck in ("count", "excluded_symbols_count", "issue_count", "symbol_count", "order_count"):
                             if ck in v:
                                 count = v.get(ck)
                                 break
-                        brief = ", ".join([x for x in [status, reason] if x]) or "（无摘要字段）"
+
+                        # Special-case: executable order conversion summary
+                        extra_bits: list[str] = []
+                        if str(k) == "executable_orders":
+                            summ = v.get("summary") if isinstance(v.get("summary"), dict) else {}
+                            if isinstance(summ, dict):
+                                rc = str(summ.get("reason_code") or "")
+                                if rc:
+                                    extra_bits.append(f"reason_code={rc}")
+                                br = summ.get("buy_value_ratio_of_decision_value")
+                                tr = summ.get("gross_turnover_ratio_of_decision_value")
+                                try:
+                                    if br is not None:
+                                        extra_bits.append(f"buy_ratio={float(br):.2%}")
+                                except Exception:
+                                    pass
+                                try:
+                                    if tr is not None:
+                                        extra_bits.append(f"turnover_ratio={float(tr):.2%}")
+                                except Exception:
+                                    pass
+
+                        brief = ", ".join([x for x in [status, reason] if x] + extra_bits) or "（无摘要字段）"
                         rows.append({"模块": label, "摘要": brief, "数量": count})
                     else:
                         rows.append({"模块": label, "摘要": str(v), "数量": None})
