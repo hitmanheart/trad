@@ -2284,6 +2284,8 @@ def _build_executable_orders_from_signals(
             continue
         latest_market_data[str(sym)] = {"last_price": float(p), "close": float(p)}
     diag["missing_price_count"] = int(len(missing_price))
+    # Keep list bounded (facts-only). Helps explain "no_orders" without dumping huge payloads.
+    diag["missing_price_preview"] = list(missing_price[:10])
 
     # Portfolio adapter: shares-based holdings, used for sell/buy difference.
     # IMPORTANT: do not use truthiness-based defaults for numeric cash/total_value.
@@ -2472,6 +2474,7 @@ def _build_executable_orders_from_signals(
 
     reqs = []
     cost_rate = float(cfg.transaction_cost_rate())
+    diag["transaction_cost_rate"] = float(cost_rate)
     try:
         from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingTrade
     except Exception as exc:
