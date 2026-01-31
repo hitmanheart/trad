@@ -2586,8 +2586,94 @@ def _build_executable_orders_from_signals(
 
     diag["status"] = "success"
     diag["order_count"] = int(len(orders))
+    # Final, stable summary bucket for UI/debugging (facts-only).
+    try:
+        diag["summary"] = _build_executable_orders_summary(diag)
+    except Exception:
+        pass
     return orders, diag
 
+
+def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
+    """Build a stable, facts-only summary for executable order conversion diagnostics.
+
+    This is intended for UI display and quick debugging. It MUST NOT affect behavior.
+    """
+    status = str(diag.get("status") or "")
+    reason = str(diag.get("reason") or "")
+
+    def _as_int(v: Any) -> int:
+        try:
+            return int(v or 0)
+        except Exception:
+            return 0
+
+    def _as_float(v: Any) -> float | None:
+        try:
+            if v is None:
+                return None
+            return float(v)
+        except Exception:
+            return None
+
+    order_count = _as_int(diag.get("order_count"))
+    missing_price_count = _as_int(diag.get("missing_price_count"))
+
+    cash_before = _as_float(diag.get("cash_before"))
+    cash_after = _as_float(diag.get("cash_after"))
+    decision_value = _as_float(diag.get("decision_value"))
+
+    buy_order_count = _as_int(diag.get("buy_order_count"))
+    sell_order_count = _as_int(diag.get("sell_order_count"))
+    buy_value_total = _as_float(diag.get("buy_value_total")) or 0.0
+    sell_value_total = _as_float(diag.get("sell_value_total")) or 0.0
+    tc_total = _as_float(diag.get("transaction_cost_estimate_total")) or 0.0
+
+    reason_code: str
+    if status != "success":
+        # Keep a stable reason prefix for import/data issues.
+        reason_code = reason.split(":", 1)[0] if reason else (status or "unknown")
+    elif order_count <= 0:
+        if missing_price_count > 0:
+            reason_code = "no_orders_missing_price"
+        elif (cash_before or 0.0) <= 0.0 and sell_value_total <= 0.0:
+            reason_code = "no_orders_no_cash"
+        else:
+            reason_code = "no_orders"
+    else:
+        if buy_order_count > 0 and sell_order_count > 0:
+            reason_code = "buy_and_sell"
+        elif buy_order_count > 0:
+            reason_code = "buy_only"
+        elif sell_order_count > 0:
+            reason_code = "sell_only"
+        else:
+            reason_code = "orders_unknown_mix"
+
+    buy_ratio: float | None = None
+    turnover_ratio: float | None = None
+    if decision_value is not None and decision_value > 0.0:
+        buy_ratio = float(buy_value_total) / float(decision_value)
+        turnover_ratio = float(buy_value_total + sell_value_total) / float(decision_value)
+
+    return {
+        "status": status,
+        "reason_code": reason_code,
+        "reason": reason,
+        "order_count": int(order_count),
+        "missing_price_count": int(missing_price_count),
+        "cash_before": cash_before,
+        "cash_after": cash_after,
+        "decision_value": decision_value,
+        "buy_order_count": int(buy_order_count),
+        "sell_order_count": int(sell_order_count),
+        "buy_value_total": float(buy_value_total),
+        "sell_value_total": float(sell_value_total),
+        "transaction_cost_estimate_total": float(tc_total),
+        "buy_value_ratio_of_decision_value": buy_ratio,
+        "gross_turnover_ratio_of_decision_value": turnover_ratio,
+        "facts_only": True,
+    }
 
 
 def _as_yyyymmdd(dt: Any) -> str | None:
