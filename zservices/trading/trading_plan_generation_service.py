@@ -217,8 +217,6 @@ def _compute_auto_exclusions_for_snapshot(
         return set(), diag
 
     excluded: set[str] = set()
-    excluded_short_set: set[str] = set()
-
     # 1) Short-history gate (180 calendar days lookback; allow <=N exclusions; otherwise fail-fast).
     if bool(getattr(cfg, "enable_local_market_data_preflight", True)):
         try:
@@ -243,7 +241,6 @@ def _compute_auto_exclusions_for_snapshot(
             excl_set: set[str] = set()
             if isinstance(excluded_insuf, list):
                 s1 = {str(s).strip() for s in excluded_insuf if str(s).strip()}
-                excluded_short_set = s1
                 excl_set |= s1
                 diag["excluded_insufficient_history"] = int(len(s1))
             if isinstance(excluded_behind, list):
@@ -991,6 +988,25 @@ def _attach_contract_validation(plan: dict[str, Any]) -> None:
     payload = {"ok": not issues, "issues": list(issues)}
     for c in containers:
         c["contract_validation"] = payload
+
+
+def _attach_snapshot_universe_exclusions_to_plan_diagnostics(
+    *,
+    plan_diagnostics: dict[str, Any],
+    snapshot_universe_exclusions: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Attach snapshot-level universe_exclusions into plan diagnostics (facts-only).
+
+    Why:
+    - snapshot_universe_exclusions is read early from stock_selection snapshot payload.
+    - plan_diagnostics may be initialized later; attaching it once at a late, stable point
+      avoids silent omission when earlier diagnostics is None.
+    """
+    if not isinstance(plan_diagnostics, dict) or not plan_diagnostics:
+        plan_diagnostics = dict(plan_diagnostics or {})
+    if isinstance(snapshot_universe_exclusions, dict) and snapshot_universe_exclusions:
+        plan_diagnostics.setdefault("universe_exclusions", dict(snapshot_universe_exclusions))
+    return plan_diagnostics
 
 
 def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
@@ -4858,6 +4874,15 @@ def generate_trading_plan_for_date(
         # Evidence: portfolio snapshot used for planning (facts-only).
         if plan_diagnostics is None:
             plan_diagnostics = {}
+        # Evidence: snapshot-level universe_exclusions (non-tradable/stale) for explainability.
+        # Attach it at a late point so it cannot be accidentally skipped when early diagnostics is None.
+        if isinstance(plan_diagnostics, dict):
+            plan_diagnostics = _attach_snapshot_universe_exclusions_to_plan_diagnostics(
+                plan_diagnostics=dict(plan_diagnostics),
+                snapshot_universe_exclusions=dict(snapshot_universe_exclusions)
+                if isinstance(snapshot_universe_exclusions, dict)
+                else None,
+            )
         if isinstance(plan_diagnostics, dict) and "portfolio" not in plan_diagnostics:
             plan_diagnostics["portfolio"] = dict(portfolio_diag)
 
