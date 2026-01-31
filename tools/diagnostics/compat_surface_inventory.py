@@ -192,6 +192,7 @@ def _scan_imports_in_file(
         elif isinstance(node, ast.ImportFrom):
             raw_mod = str(getattr(node, "module", "") or "").strip()
             level = int(getattr(node, "level", 0) or 0)
+            names = [str(a.name) for a in (node.names or []) if getattr(a, "name", None)]
 
             # Resolve relative imports best-effort so we can attribute imports to the
             # correct fully-qualified module.
@@ -216,7 +217,6 @@ def _scan_imports_in_file(
                 resolved_mod = ".".join(parts) if parts else raw_mod
 
             if resolved_mod in candidate_modules:
-                names = [str(a.name) for a in (node.names or []) if getattr(a, "name", None)]
                 out[resolved_mod].append(
                     ImportFinding(
                         path=str(rel_path),
@@ -225,6 +225,22 @@ def _scan_imports_in_file(
                         detail=f"from {resolved_mod} import {', '.join(names)}",
                     )
                 )
+
+            # Also treat `from pkg import submodule` as a reference to `pkg.submodule`
+            # when such a module exists in the candidate set. This reduces false
+            # "tests_only" classification for modules imported via package re-export.
+            if resolved_mod and names:
+                for n in names:
+                    child = f"{resolved_mod}.{n}".strip(".")
+                    if child in candidate_modules:
+                        out[child].append(
+                            ImportFinding(
+                                path=str(rel_path),
+                                line=int(getattr(node, "lineno", 0) or 0),
+                                kind="import_from_submodule",
+                                detail=f"from {resolved_mod} import {n}  # treated as module {child}",
+                            )
+                        )
     return out
 
 
