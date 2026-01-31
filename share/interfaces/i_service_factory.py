@@ -142,6 +142,25 @@ class IServiceRegistry(ABC):
 
         """
 
+    # Migration-friendly lifecycle helpers (non-abstract):
+    # Some migration/integration tests expect these methods to exist on the registry surface.
+    # Implementations may override them with real lifecycle control.
+    def service_exists(self, service_name: str) -> bool:
+        """Check whether a service exists in the registry."""
+        raise NotImplementedError
+
+    def start_service(self, service_name: str) -> bool:
+        """Best-effort start for a named service."""
+        raise NotImplementedError
+
+    def stop_service(self, service_name: str) -> bool:
+        """Best-effort stop for a named service."""
+        raise NotImplementedError
+
+    def health_check(self, service_name: str) -> dict[str, Any]:
+        """Best-effort health check for a named service."""
+        raise NotImplementedError
+
 
 class IServiceCreator(ABC):
     """服务创建器抽象接口

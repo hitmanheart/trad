@@ -22,16 +22,7 @@ from .i_model_artifact_store import IModelArtifactStore
 from .i_model_evaluator import IModelEvaluator
 from .i_news_feature_provider import INewsFeatureProvider
 from .i_service_container import IServiceContainer
-from .i_service_factory import IServiceFactoryAdapter, IUnifiedServiceFactory
-from .i_service_registry import (
-    IBacktestService,
-    IDataStatusChecker,
-    INewsDataDownloader,
-    IServiceRegistry,
-    IStrategyGenerationService,
-    ISystemStatus,
-    IUnifiedDataDownloader,
-)
+from .i_service_factory import IServiceFactoryAdapter, IServiceRegistry, IUnifiedServiceFactory
 from .i_unified_data_validation_service import IUnifiedDataValidationService
 from .i_unified_service_registry import IUnifiedServiceRegistry
 from .i_validation_cache_manager import (
@@ -72,12 +63,6 @@ __all__ = [
     "INewsFeatureProvider",
     "IServiceContainer",
     "IServiceRegistry",
-    "IDataStatusChecker",
-    "IBacktestService",
-    "IUnifiedDataDownloader",
-    "IStrategyGenerationService",
-    "INewsDataDownloader",
-    "ISystemStatus",
     "IServiceFactoryAdapter",
     "IUnifiedServiceFactory",
     "IUnifiedServiceRegistry",
