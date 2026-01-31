@@ -13,8 +13,6 @@ Note:
 
 from __future__ import annotations
 
-from .metrics_grid import MetricsGrid, render_metrics_grid
-
 try:
     from .data_management.data_operations import DataOperationsComponent
 except ImportError as e:  # noqa: BLE001
@@ -31,8 +29,6 @@ except ImportError as e:  # noqa: BLE001
     raise ImportError("DataStatisticsComponent is unavailable; check zui/components/data_management") from e
 
 __all__ = [
-    "MetricsGrid",
-    "render_metrics_grid",
     "DataOperationsComponent",
     "DataOverviewComponent",
     "DataStatisticsComponent",
