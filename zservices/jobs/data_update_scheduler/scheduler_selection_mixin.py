@@ -512,3 +512,13 @@ class DataUpdateSchedulerSelectionMixin:
         from .scheduler_trader_plan_export import execute_trader_plan_export
 
         return execute_trader_plan_export(self, task, trace_id)
+
+    def _execute_d1d2_evidence_check(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行 D1/D2 证据链护栏任务（facts-only）。
+
+        目标：在进入“信号导出/执行/回放”等会污染 SSOT 的步骤之前，验证
+        选股快照/计划文件的关键口径字段稳定存在，避免“坏产物”传播。
+        """
+        from .scheduler_d1d2_evidence_check import execute_d1d2_evidence_check
+
+        return execute_d1d2_evidence_check(self, task, trace_id)

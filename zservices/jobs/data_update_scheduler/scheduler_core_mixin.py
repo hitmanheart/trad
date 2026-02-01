@@ -113,6 +113,7 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_d1d2_evidence_check(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_autogen_champion_refresh_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
@@ -187,6 +188,10 @@ class DataUpdateSchedulerCoreMixin:
         # Trader 计划导出任务: 调用统一计划生成入口并输出汇总报表
         handlers[DataUpdateTaskType.TRADER_PLAN_EXPORT] = _make_business_handler(
             self._execute_trader_plan_export
+        )
+        # D1/D2 证据链护栏（facts-only）：验证关键口径对齐后再进入下游（避免污染 SSOT）
+        handlers[DataUpdateTaskType.D1D2_EVIDENCE_CHECK] = _make_business_handler(
+            self._execute_d1d2_evidence_check
         )
         # RL 训练任务: 通过统一调度入口触发 Trader 内 RL 训练
         handlers[DataUpdateTaskType.RL_TRAINING] = _make_business_handler(
@@ -542,7 +547,7 @@ class DataUpdateSchedulerCoreMixin:
 
         工作流：
         17:30 数据采集 → 股票池更新 → 基本面分析 →
-        (对手盘验证 ⟂ 智能选股) → 信号生成 → Trader计划导出
+        (对手盘验证 ⟂ 智能选股) → Trader计划导出 → D1/D2证据链护栏 → 信号导出
 
         特点：
         - DAG依赖链：前序任务成功后自动触发后续任务
@@ -697,7 +702,27 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务7: 信号导出（基于计划, 18:20）
+        # 任务7: D1/D2 证据链护栏（18:18, TRADER_PLAN_EXPORT 之后）
+        task_d1d2_evidence_check = DataUpdateTask(
+            task_id=f"{workflow_id}_d1d2_evidence_check",
+            task_type=DataUpdateTaskType.D1D2_EVIDENCE_CHECK,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,  # 护栏任务：失败应尽快显式暴露，避免无意义重试堆积
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 7,
+                "step_name": "D1/D2证据链护栏",
+                "estimated_duration_minutes": 1,
+                # 与计划导出保持一致：默认按当天日期；但护栏内部会按计划目录/交易日历做安全对齐
+                "as_of_date": datetime.date.today().isoformat(),
+                "plan_root": "reports/trader_plans",
+                "offline_eval_last": "runtime_data/trading_plan_offline_eval_last.json",
+            },
+            depends_on=[task_trader_plan.task_id],
+            dependent_tasks=[],
+        )
+
+        # 任务8: 信号导出（基于计划, 18:20）
         # 说明：
         # - 只导出“可回放证据文件”（CSV + gate preview facts）供 UI/审计；
         # - 禁止在此任务内把候选列表等权变交易语义（交易语义必须来自 TraderPlan）。
@@ -708,7 +733,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 7,
+                "step": 8,
                 "step_name": "信号导出(基于计划)",
                 "estimated_duration_minutes": 5,
                 "as_of_date": datetime.date.today().isoformat(),
@@ -716,7 +741,7 @@ class DataUpdateSchedulerCoreMixin:
                 # 兼容期：保留 output_path 字段，值为逻辑子路径，实际物理路径由 PathService 解析
                 "output_path": "runtime_data/daily_signals",
             },
-            depends_on=[task_trader_plan.task_id],
+            depends_on=[task_d1d2_evidence_check.task_id],
             dependent_tasks=[],
         )
 
@@ -726,7 +751,8 @@ class DataUpdateSchedulerCoreMixin:
         # 基本面分析完成后并行触发：对手盘验证（监控） + 智能选股（决策）
         task_fundamental.dependent_tasks = [task_opponent.task_id, task_selection.task_id]
         task_selection.dependent_tasks = [task_trader_plan.task_id]
-        task_trader_plan.dependent_tasks = [task_signal.task_id]
+        task_trader_plan.dependent_tasks = [task_d1d2_evidence_check.task_id]
+        task_d1d2_evidence_check.dependent_tasks = [task_signal.task_id]
 
         # 将起点任务添加到队列（其他任务由DAG自动触发）
         self._queue_task(task_data_collection)
@@ -741,6 +767,7 @@ class DataUpdateSchedulerCoreMixin:
             self.pending_workflow_tasks[task_opponent.task_id] = task_opponent
             self.pending_workflow_tasks[task_selection.task_id] = task_selection
             self.pending_workflow_tasks[task_trader_plan.task_id] = task_trader_plan
+            self.pending_workflow_tasks[task_d1d2_evidence_check.task_id] = task_d1d2_evidence_check
             self.pending_workflow_tasks[task_signal.task_id] = task_signal
 
         logger.info(f"每日工作流已创建: {workflow_id}")
@@ -750,7 +777,8 @@ class DataUpdateSchedulerCoreMixin:
         logger.info("  - 任务4: 对手盘分析 [依赖: 基本面分析]")
         logger.info("  - 任务5: 智能选股 [依赖: 基本面分析]（与对手盘分析并行）")
         logger.info("  - 任务6: Trader计划导出 [依赖: 智能选股]")
-        logger.info("  - 任务7: 信号导出(基于计划) [依赖: Trader计划导出]")
+        logger.info("  - 任务7: D1/D2证据链护栏 [依赖: Trader计划导出]")
+        logger.info("  - 任务8: 信号导出(基于计划) [依赖: D1/D2证据链护栏]")
         logger.info("=" * 60)
 
     def _create_training_schedule_tasks(self) -> None:

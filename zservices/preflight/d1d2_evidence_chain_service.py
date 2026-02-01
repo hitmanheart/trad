@@ -1,0 +1,308 @@
+"""
+文件路径: zservices/preflight/d1d2_evidence_chain_service.py
+文件名: d1d2_evidence_chain_service.py
+主要功能/职责:
+- 生成 D1/D2 “证据链完整性”facts-only 报告（不跑回测、不下载数据）。
+- 供调度器/工具脚本复用：同一份逻辑，避免脑裂。
+
+输出（write=True 时）:
+- runtime_data/d1d2_evidence_chain_last.json
+- runtime_data/d1d2_evidence_chain_history/d1d2_evidence_chain_<ts>_<run_id>.json
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from zservices.trading.calendar_service import get_calendar_service
+
+RUNTIME_DIR = Path("runtime_data")
+OUT_LAST = RUNTIME_DIR / "d1d2_evidence_chain_last.json"
+OUT_HIST_DIR = RUNTIME_DIR / "d1d2_evidence_chain_history"
+
+# 硬失败（fail-fast）要求：缺失任一项都可能污染后续 SSOT/评估结论。
+HARD_REQUIRED_CHECKS: tuple[str, ...] = (
+    "plan_exists",
+    "snapshot_exists",
+    "plan_diag_has_universe_exclusions",
+    "plan_diag_exec_has_summary",
+)
+
+# 软失败（warning）要求：周度证据不应在每日强制存在。
+SOFT_OPTIONAL_CHECKS: tuple[str, ...] = ("offline_eval_exists",)
+
+
+def _utc_now_iso() -> str:
+    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _shrink_dict(d: dict[str, Any], *, keys: tuple[str, ...]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k in keys:
+        if k in d:
+            out[k] = d.get(k)
+    return out
+
+
+def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str, Any]]:
+    diag: dict[str, Any] = {"facts_only": True, "plan_root": str(plan_root.as_posix())}
+    if not plan_root.exists():
+        diag["status"] = "error"
+        diag["reason"] = "plan_root_missing"
+        return None, diag
+
+    days: list[str] = []
+    for p in plan_root.iterdir():
+        if not p.is_dir():
+            continue
+        s = p.name.strip()
+        if len(s) != 10:
+            continue
+        try:
+            _ = datetime.fromisoformat(s)
+        except Exception:
+            continue
+        days.append(s)
+    days = sorted(days)
+    diag["available_days"] = list(days[-10:])
+
+    if not days:
+        diag["status"] = "error"
+        diag["reason"] = "no_plan_day_dirs"
+        return None, diag
+
+    requested = days[-1]
+    diag["requested_latest_dir_day"] = requested
+
+    try:
+        cal = get_calendar_service()
+    except Exception as exc:
+        diag["status"] = "fallback"
+        diag["reason"] = f"calendar_unavailable:{exc}"
+        return requested, diag
+
+    for d in reversed(days):
+        try:
+            if cal.is_trading_day(d):
+                diag["status"] = "success"
+                diag["reason"] = "latest_trading_day_in_dirs"
+                diag["resolved_window_end_day"] = d
+                return d, diag
+        except Exception:
+            continue
+
+    diag["status"] = "fallback"
+    diag["reason"] = "no_trading_day_confirmed_in_dirs"
+    diag["resolved_window_end_day"] = requested
+    return requested, diag
+
+
+def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str | None, dict[str, Any]]:
+    """解析有效 as_of_date。
+
+    规则（保守，避免周末/节假日 UI 触发导致误报）：
+    - 如果显式传入 as_of_date 且它是交易日：直接使用（缺计划应 hard-fail）。
+    - 如果显式传入 as_of_date 但它不是交易日：回退到 plan_root 中的最新交易日目录。
+    - 如果未传入：从 plan_root 目录解析最新交易日目录。
+    """
+    as_of_arg = str(as_of_date or "").strip()
+    if not as_of_arg:
+        return _pick_latest_trading_day_dir(plan_root)
+
+    # 仅当能确认“非交易日”时回退；否则保守使用显式值。
+    try:
+        cal = get_calendar_service()
+        if not cal.is_trading_day(as_of_arg):
+            resolved, diag = _pick_latest_trading_day_dir(plan_root)
+            diag2 = {
+                "facts_only": True,
+                "plan_root": str(plan_root.as_posix()),
+                "status": "fallback_from_explicit_non_trading_day",
+                "reason": "explicit_as_of_is_non_trading_day",
+                "requested_as_of_date": as_of_arg,
+                "resolved_window_end_day": resolved,
+                "inner": diag,
+            }
+            return resolved, diag2
+    except Exception:
+        pass
+
+    diag = {
+        "facts_only": True,
+        "plan_root": str(plan_root.as_posix()),
+        "status": "explicit",
+        "reason": "as_of_date",
+        "resolved_window_end_day": as_of_arg,
+    }
+    return as_of_arg, diag
+
+
+def _write_report(payload: dict[str, Any]) -> None:
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_LAST.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    run_id = str(payload.get("run_id") or "noid")
+    (OUT_HIST_DIR / f"d1d2_evidence_chain_{ts}_{run_id}.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def generate_d1d2_evidence_chain_report(
+    *,
+    plan_root: str = "reports/trader_plans",
+    offline_eval_last: str = "runtime_data/trading_plan_offline_eval_last.json",
+    as_of_date: str | None = None,
+    write: bool = True,
+) -> dict[str, Any]:
+    """生成 D1/D2 facts-only 证据链报告。
+
+    注意：
+    - 不触发数据下载/回测；
+    - 仅读取 SSOT 文件并输出 facts-only 诊断。
+    """
+    plan_root_p = Path(str(plan_root))
+    offline_path = Path(str(offline_eval_last))
+
+    as_of, res_diag = _resolve_as_of_date(plan_root=plan_root_p, as_of_date=as_of_date)
+    run_id = uuid.uuid4().hex[:12]
+    payload: dict[str, Any] = {
+        "run_id": run_id,
+        "generated_at": _utc_now_iso(),
+        "facts_only": True,
+        "resolution": res_diag,
+        "as_of_date": as_of,
+        "evidence": {},
+        "checks": {},
+    }
+
+    if not as_of:
+        payload["checks"] = {"status": "error", "reason": "no_as_of_date"}
+        if write:
+            _write_report(payload)
+        return payload
+
+    # --- selection snapshot ---
+    snap_path = Path("runtime_data") / "stock_selection_history" / f"{as_of}_stock_selection_by_trader.json"
+    snap = _try_read_json_dict(snap_path)
+    if isinstance(snap, dict):
+        ue = snap.get("universe_exclusions") if isinstance(snap.get("universe_exclusions"), dict) else None
+        payload["evidence"]["stock_selection_snapshot"] = {
+            "path": str(snap_path.as_posix()),
+            "has_universe_exclusions": bool(isinstance(ue, dict)),
+            "universe_exclusions": _shrink_dict(
+                ue or {},
+                keys=("status", "excluded_total", "kept", "universe_size", "excluded_by_reason"),
+            ),
+        }
+    else:
+        payload["evidence"]["stock_selection_snapshot"] = {
+            "path": str(snap_path.as_posix()),
+            "missing": True,
+        }
+
+    # --- plan artifact ---
+    plan_path = plan_root_p / str(as_of) / "trading_plan_default.json"
+    plan = _try_read_json_dict(plan_path)
+    if isinstance(plan, dict):
+        diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
+        ue2 = diag.get("universe_exclusions") if isinstance(diag.get("universe_exclusions"), dict) else None
+        eo = diag.get("executable_orders") if isinstance(diag.get("executable_orders"), dict) else {}
+        summ = eo.get("summary") if isinstance(eo.get("summary"), dict) else None
+        payload["evidence"]["trading_plan_default"] = {
+            "path": str(plan_path.as_posix()),
+            "diagnostics": {
+                "has_universe_exclusions": bool(isinstance(ue2, dict)),
+                "universe_exclusions": _shrink_dict(
+                    ue2 or {},
+                    keys=("status", "excluded_total", "kept", "universe_size", "excluded_by_reason"),
+                ),
+                "executable_orders": {
+                    "status": eo.get("status"),
+                    "reason": eo.get("reason"),
+                    "has_summary": bool(isinstance(summ, dict)),
+                    "summary": _shrink_dict(
+                        summ or {},
+                        keys=(
+                            "status",
+                            "reason_code",
+                            "order_count",
+                            "missing_price_count",
+                            "buy_order_count",
+                            "sell_order_count",
+                        ),
+                    ),
+                },
+            },
+        }
+    else:
+        payload["evidence"]["trading_plan_default"] = {"path": str(plan_path.as_posix()), "missing": True}
+
+    # --- offline eval last ---
+    off = _try_read_json_dict(offline_path)
+    if isinstance(off, dict):
+        inputs = off.get("inputs") if isinstance(off.get("inputs"), dict) else {}
+        pd = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
+        payload["evidence"]["offline_eval_last"] = {
+            "path": str(offline_path.as_posix()),
+            "window_end": off.get("window_end"),
+            "has_plan_diagnostics_window_end": bool(pd),
+            "plan_root": inputs.get("plan_root") if isinstance(inputs, dict) else None,
+            "window_end_resolution": inputs.get("window_end_resolution") if isinstance(inputs, dict) else None,
+        }
+    else:
+        payload["evidence"]["offline_eval_last"] = {"path": str(offline_path.as_posix()), "missing": True}
+
+    # --- checks ---
+    checks: dict[str, Any] = {"status": "success"}
+    checks["plan_exists"] = bool(isinstance(plan, dict))
+    checks["snapshot_exists"] = bool(isinstance(snap, dict))
+    checks["offline_eval_exists"] = bool(isinstance(off, dict))
+    checks["plan_diag_has_universe_exclusions"] = bool(
+        isinstance(((plan or {}).get("diagnostics") or {}).get("universe_exclusions"), dict)
+    )
+    eo2 = (((plan or {}).get("diagnostics") or {}).get("executable_orders") or {})
+    checks["plan_diag_exec_has_summary"] = bool(isinstance(eo2, dict) and isinstance(eo2.get("summary"), dict))
+    payload["checks"] = checks
+
+    if write:
+        _write_report(payload)
+    return payload
+
+
+def summarize_d1d2_evidence_chain_issues(report: dict[str, Any]) -> dict[str, Any]:
+    """把 report['checks'] 转为“硬失败/软失败”的可执行结论（给调度器/UI 消费）。"""
+    checks = report.get("checks") if isinstance(report.get("checks"), dict) else {}
+    hard_missing: list[str] = []
+    warnings: list[str] = []
+
+    for k in HARD_REQUIRED_CHECKS:
+        if not bool(checks.get(k)):
+            hard_missing.append(str(k))
+
+    for k in SOFT_OPTIONAL_CHECKS:
+        if not bool(checks.get(k)):
+            warnings.append(str(k))
+
+    return {
+        "hard_failed": bool(hard_missing),
+        "hard_missing": hard_missing,
+        "warnings": warnings,
+        "as_of_date": report.get("as_of_date"),
+        "output_path": str(OUT_LAST.as_posix()),
+    }

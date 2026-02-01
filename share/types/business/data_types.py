@@ -404,6 +404,7 @@ class DataUpdateTaskType(Enum):
     # ✅ 调度器/治理类任务（被 DataUpdateScheduler/Preflight 等模块消费）
     TRADING_CALENDAR = "trading_calendar"  # 刷新交易日历
     TRADER_PLAN_EXPORT = "trader_plan_export"  # 导出 Trader 交易计划
+    D1D2_EVIDENCE_CHECK = "d1d2_evidence_check"  # D1/D2 证据链护栏（facts-only，fail-fast）
     RL_TRAINING = "rl_training"  # 触发 Trader/RL 训练任务
     AUTOGEN_CHAMPION_REFRESH = "autogen_champion_refresh"  # AutoGen 冠军策略刷新（evidence lane）
     MARKET_ENV_TRAINING = "market_env_training"  # 触发 MarketEnv 模型训练

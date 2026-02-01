@@ -62,6 +62,10 @@
 - 交易计划落盘（次日计划）
   - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
   - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_autogen_preview_*.json`（shadow lane：只用于离线对照/晋升证据，不影响生产交易语义）
+- D1/D2 证据链护栏（facts-only，daily_workflow 主链路护栏）
+  - `runtime_data/d1d2_evidence_chain_last.json`（+ history）
+  - 生成时机：`TRADER_PLAN_EXPORT` 之后（同一工作流内），在 `SIGNAL_GENERATION` 前执行校验
+  - 语义：关键口径缺失会 fail-fast 阻断下游，避免“坏产物”继续污染 SSOT/评估结论
 - 离线评估/对照/晋升证据
   - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
