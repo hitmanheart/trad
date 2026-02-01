@@ -12,7 +12,7 @@ import pytest
 _IMPORT_TARGETS = [
     "zinfra.app_config",
     "config.unified_config_v2",
-    "zservices.commands.data_download_commands",
+    "zservices.data.download_facade",
     "trad_data.loader.data_loader",
 ]
 
