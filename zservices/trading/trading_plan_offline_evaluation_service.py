@@ -316,9 +316,57 @@ def get_latest_plan_window_end(*, plan_root: str = "reports/trader_plans") -> st
         days = _list_plan_days(plan_root_path)
         if not days:
             return None
+        # Prefer the latest *trading day* to avoid non-trading verification dirs
+        # (e.g., manual runs on weekends) silently becoming "window_end".
+        try:
+            cal = get_calendar_service()
+        except Exception:
+            cal = None
+        for d in reversed(days):
+            try:
+                if cal is not None and cal.is_trading_day(d.isoformat()):
+                    return d.isoformat()
+            except Exception:
+                continue
         return days[-1].isoformat()
     except Exception:
         return None
+
+
+def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, dict[str, Any]]:
+    """Resolve a sensible window_end day from plan day directories.
+
+    Goal: keep weekly evidence windows aligned to trading days when possible.
+    If we cannot confirm trading-day status (calendar missing), fall back to latest dir day.
+    """
+    if not days:
+        raise ValueError("days is empty")
+    requested = days[-1]
+    diag: dict[str, Any] = {
+        "facts_only": True,
+        "requested_latest_dir_day": requested.isoformat(),
+        "resolved_window_end_day": requested.isoformat(),
+        "status": "fallback",
+        "reason": "requested_latest_dir_day",
+    }
+    try:
+        cal = get_calendar_service()
+    except Exception as exc:
+        diag["reason"] = f"calendar_unavailable:{exc}"
+        return requested, diag
+
+    for d in reversed(days):
+        try:
+            if cal.is_trading_day(d.isoformat()):
+                diag["resolved_window_end_day"] = d.isoformat()
+                diag["status"] = "success"
+                diag["reason"] = "latest_trading_day_in_dirs"
+                return d, diag
+        except Exception:
+            continue
+
+    diag["reason"] = "no_trading_day_confirmed_in_dirs"
+    return requested, diag
 
 
 def should_generate_new_offline_eval(
@@ -2101,7 +2149,7 @@ def generate_trading_plan_offline_evaluation_report(
     if not days:
         raise RuntimeError(f"No plan day directories found under: {plan_root_path}")
 
-    window_end_day = days[-1]
+    window_end_day, window_end_resolution = _resolve_window_end_day_from_plan_dirs(days=days)
     window_end = window_end_day.isoformat()
 
     tt = trader_types or ["stable", "trend", "opportunistic", "explorer"]
@@ -2132,6 +2180,7 @@ def generate_trading_plan_offline_evaluation_report(
         "inputs": {
             "plan_root": str(plan_root_path).replace("\\", "/"),
             "available_days": [d.isoformat() for d in days],
+            "window_end_resolution": dict(window_end_resolution),
         },
         "config": {
             "initial_capital": float(initial_capital),

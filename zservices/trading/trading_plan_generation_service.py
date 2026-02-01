@@ -4888,7 +4888,15 @@ def generate_trading_plan_for_date(
 
         # Evidence: executable order conversion result (A-share 100-share lots).
         try:
-            plan_diagnostics["executable_orders"] = dict(exec_diag or {})
+            eo = dict(exec_diag or {})
+            # Keep a stable summary bucket even when conversion is skipped/error.
+            # This is facts-only and MUST NOT affect behavior.
+            if isinstance(eo, dict) and "summary" not in eo:
+                try:
+                    eo["summary"] = _build_executable_orders_summary(eo)
+                except Exception:
+                    pass
+            plan_diagnostics["executable_orders"] = eo
         except Exception:
             plan_diagnostics["executable_orders"] = {"status": "skipped", "reason": "exec_diag_error"}
 

@@ -127,7 +127,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 可执行性证据（facts-only，便于解释“为何无订单/订单金额偏小/为何资金利用率低”）：计划生成会在 `diagnostics.executable_orders` 写入
           `missing_price_count/missing_price_preview/transaction_cost_rate/cash_before/cash_after/decision_value`
           以及 `buy_order_count/sell_order_count/buy_value_total/sell_value_total/transaction_cost_estimate_total` 等字段（不改变交易行为）。
-        - 另外会写入 `diagnostics.executable_orders.summary`（稳定分桶摘要）：`reason_code` + 关键比率（例如 `buy_value_ratio_of_decision_value`），用于 UI 快速展示与排障（facts-only）。
+        - 另外会写入 `diagnostics.executable_orders.summary`（稳定分桶摘要；即使 skipped/error 也应存在）：`reason_code` + 关键比率（例如 `buy_value_ratio_of_decision_value`），用于 UI 快速展示与排障（facts-only）。
       - Production rule (Phase B): CandidatePool is NOT an order list.
       - Monitoring-only: `TRADING_PLAN_OFFLINE_EVAL` may read `runtime_data/trading_plan_offline_eval_last.json` and record a facts-only summary into `runtime_data/evolution_monitor_history.json` (no behavior change).
         Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
