@@ -56,3 +56,56 @@ def test_build_executable_orders_enable_rebalance_sells_then_buys_using_proceeds
     assert ("BBB", "buy") in by
     assert int(by[("AAA", "sell")]["quantity"]) == 1000
     assert int(by[("BBB", "buy")]["quantity"]) == 900
+
+
+def test_build_executable_orders_buy_is_cash_feasible_with_transaction_cost(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Patch SSOT data manager + price lookup so the test is deterministic and local-only.
+    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
+
+    def _fake_last_close_price(
+        *,
+        data_manager: object,
+        symbol: str,
+        as_of_date: str,
+        lookback_days: int = 30,
+    ) -> float:
+        _ = data_manager
+        _ = symbol
+        _ = as_of_date
+        _ = lookback_days
+        return 10.0
+
+    monkeypatch.setattr(tpg, "_try_get_last_close_price", _fake_last_close_price)
+
+    # Use a deliberately large cost_rate so a naive sizing would overspend cash.
+    cfg = tpg.TradingPlanGenerationConfig(
+        total_value_default=10_000.0,
+        max_position_size=1.0,
+        commission=0.2,
+        slippage=0.0,
+    )
+
+    portfolio = {"cash": 10_000.0, "total_value": 10_000.0}
+    shares_by_symbol: dict[str, float] = {}
+    signals = {"BBB": {"target_position": 0.9}}
+
+    orders, diag = tpg._build_executable_orders_from_signals(
+        as_of_date="2026-01-26",
+        cfg=cfg,
+        portfolio=portfolio,
+        shares_by_symbol=shares_by_symbol,
+        signals=signals,
+        risk_hard_limits=None,
+        enable_rebalance=False,
+    )
+
+    assert isinstance(diag, dict)
+    assert diag.get("status") == "success"
+    assert diag.get("order_count") == 1
+    assert int(diag.get("buy_qty_adjusted_count") or 0) >= 1
+
+    # Cash-feasible under: required ~= qty*price*(1+cost_rate) <= cash*0.99
+    # cash=10000, price=10, cost_rate=0.2 => max_qty=floor(9900/12/100)*100 = 800
+    assert orders[0]["symbol"] == "BBB"
+    assert orders[0]["action"] == "buy"
+    assert int(orders[0]["quantity"]) == 800

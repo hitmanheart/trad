@@ -2497,6 +2497,20 @@ def _build_executable_orders_from_signals(
         diag["reason"] = f"import_error: {exc}"
         return [], diag
 
+    # Facts-only: order sizing should be cash-feasible under the configured cost model.
+    # SignalConverter uses a 1% cash buffer for buys; here we additionally ensure that
+    # fees (and the combined commission+slippage proxy) cannot push cash negative.
+    lot_size = 100
+    try:
+        lot_size = int(getattr(converter, "A_SHARE_LOT_SIZE", 100) or 100)
+    except Exception:
+        lot_size = 100
+    if lot_size <= 0:
+        lot_size = 100
+    diag.setdefault("buy_qty_adjusted_count", 0)
+    diag.setdefault("buy_qty_blocked_count", 0)
+    diag.setdefault("buy_qty_adjusted_preview", [])
+
     for sig in sorted_signals:
         req = converter._create_order_request_for_signal(  # noqa: SLF001
             sig,
@@ -2506,7 +2520,6 @@ def _build_executable_orders_from_signals(
         )
         if req is None:
             continue
-        reqs.append(req)
 
         # Best-effort fill simulation for cash availability (facts-only).
         try:
@@ -2520,6 +2533,59 @@ def _build_executable_orders_from_signals(
             side = getattr(req, "side", None)
             side_v = getattr(side, "value", None) or str(side)
             side_s = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
+
+            if side_s == "buy":
+                # Make quantity cash-feasible under (price + transaction_cost_rate).
+                # required ~= qty * price * (1 + cost_rate) <= cash * 0.99
+                cash_now = 0.0
+                try:
+                    cash_now = float(getattr(pt, "get_cash", lambda: 0.0)() or 0.0)
+                except Exception:
+                    cash_now = 0.0
+                max_cash = float(cash_now) * 0.99
+                denom = float(price) * (1.0 + float(cost_rate))
+                if denom > 0.0 and max_cash > 0.0:
+                    max_qty = int(max_cash / denom)
+                    max_qty = int(max_qty // lot_size * lot_size)
+                else:
+                    max_qty = 0
+
+                if max_qty <= 0:
+                    diag["buy_qty_blocked_count"] = int(diag.get("buy_qty_blocked_count") or 0) + 1
+                    continue
+
+                if max_qty < int(qty):
+                    orig_qty = int(qty)
+                    qty = float(max_qty)
+                    try:
+                        setattr(req, "quantity", int(max_qty))
+                    except Exception:
+                        pass
+                    diag["buy_qty_adjusted_count"] = int(diag.get("buy_qty_adjusted_count") or 0) + 1
+                    prev = diag.get("buy_qty_adjusted_preview")
+                    if isinstance(prev, list) and len(prev) < 10:
+                        prev.append(
+                            {
+                                "symbol": str(sym),
+                                "price": float(price),
+                                "qty_before": int(orig_qty),
+                                "qty_after": int(max_qty),
+                                "cash_before": float(cash_now),
+                            }
+                        )
+
+                # Re-check minimum trade value after adjustment.
+                try:
+                    min_trade_value = float(getattr(converter, "min_trade_value", 200.0) or 0.0)
+                except Exception:
+                    min_trade_value = 200.0
+                if float(qty) * float(price) < float(min_trade_value):
+                    diag["buy_qty_blocked_count"] = int(diag.get("buy_qty_blocked_count") or 0) + 1
+                    continue
+
+            # Only append orders that survive feasibility checks.
+            reqs.append(req)
+
             value = float(qty) * float(price)
             fee = float(value) * float(cost_rate)
             order = PaperTradingOrder(
