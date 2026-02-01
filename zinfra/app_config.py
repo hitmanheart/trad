@@ -16,9 +16,6 @@ from zinfra.di import Container
 from zinfra.persistence import (
     DataLoaderImpl,
     EnhancedDataManagerImpl,
-    data_orchestrator,
-    data_service_coordinator as data_service_coordinator_adapter,
-    data_service_registry,
 )
 from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
@@ -182,24 +179,12 @@ class AppConfig:
             raise
 
     def _ensure_orchestration_layer_initialized(self) -> None:
-        """确保编排层已初始化"""
-        try:
-            # 注册编排层组件（这些是zinfra层的组件，不违反架构）
-            self._container.register_instance(
-                "IDataServiceRegistry", data_service_registry, allow_override=True
-            )
-            self._container.register_instance(
-                "IDataOrchestrator", data_orchestrator, allow_override=True
-            )
-            self._container.register_instance(
-                "IDataServiceCoordinator", data_service_coordinator_adapter, allow_override=True
-            )
-
-            logger.debug("编排层初始化完成")
-
-        except Exception as e:
-            logger.error(f"编排层初始化失败: {e}")
-            raise
+        """确保编排层已初始化（当前阶段：不再注册历史的 None 全局占位符）。"""
+        # 历史上 zinfra.persistence.orchestration_globals 提供了 data_orchestrator /
+        # data_service_registry / data_service_coordinator 的全局占位符，但它们实际为 None，
+        # 且仓库内没有消费者依赖它们提供业务能力（只会造成“看起来有服务，实际上没有”的误导）。
+        # 因此这里改为 no-op，保留方法以兼容初始化流程与调用点。
+        logger.debug("编排层初始化：skipped（legacy global placeholders removed）")
 
     def _validate_dependencies(self) -> None:
         """验证依赖关系"""

@@ -13,9 +13,6 @@ __all__ = [
     "EnhancedDataManagerImpl",
     "UnifiedDataManager",
     "UnifiedDataManagerFactory",
-    "data_orchestrator",
-    "data_service_coordinator",
-    "data_service_registry",
     "get_unified_data_manager_factory",
     "reset_unified_data_manager_factory",
 ]
@@ -51,16 +48,4 @@ def __getattr__(name: str):  # pragma: no cover
         from .unified_data_manager_factory import reset_unified_data_manager_factory
 
         return reset_unified_data_manager_factory
-    if name in {"data_orchestrator", "data_service_coordinator", "data_service_registry"}:
-        from .orchestration_globals import (
-            data_orchestrator,
-            data_service_coordinator,
-            data_service_registry,
-        )
-
-        return {
-            "data_orchestrator": data_orchestrator,
-            "data_service_coordinator": data_service_coordinator,
-            "data_service_registry": data_service_registry,
-        }[name]
     raise AttributeError(name)
