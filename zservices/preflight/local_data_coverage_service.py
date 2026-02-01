@@ -735,6 +735,29 @@ def ensure_local_stock_daily_covers_trading_day_window(
         except Exception:
             pass
 
+    def _try_write_market_preflight_report(*, payload: dict[str, Any], end_ymd2: str, cache_hit: bool) -> None:
+        """Best-effort write of local market data preflight SSOT (facts-only).
+
+        IMPORTANT: must not affect business semantics. This is used for UI/ops explainability.
+        """
+        try:
+            OUT_MARKET_PREFLIGHT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+            run_id = uuid.uuid4().hex[:12]
+            diag2 = dict(payload)
+            diag2["run_id"] = f"local_market_data_preflight_{run_id}"
+            diag2["generated_at"] = datetime.now().isoformat(timespec="seconds")
+            diag2["facts_only"] = True
+            diag2["cache_hit"] = bool(cache_hit)
+            _safe_write_json(OUT_MARKET_PREFLIGHT_LAST, diag2)
+            suffix = str(end_ymd2).replace("-", "")
+            _safe_write_json(
+                OUT_MARKET_PREFLIGHT_HIST_DIR / f"{suffix}_{run_id}_local_market_data_preflight.json",
+                diag2,
+            )
+        except Exception:
+            # Facts-only artifact writing must not affect scheduler semantics.
+            pass
+
     missing: list[str] = []
     behind: list[dict[str, Any]] = []
     insufficient: list[dict[str, Any]] = []
@@ -782,13 +805,19 @@ def ensure_local_stock_daily_covers_trading_day_window(
     # Fail-fast on systemic storage issues.
     if missing:
         diag["status"] = "error"
-        raise LocalMarketDataCoverageError(
+        msg = (
             "local_market_data_missing_files: "
             f"need_start={need_start} "
             f"need_end={end_ymd} "
             f"missing_files={len(missing)} "
             f"behind={len(behind)} "
-            f"insufficient_history={len(insufficient)}",
+            f"insufficient_history={len(insufficient)}"
+        )
+        diag["error"] = str(msg)
+        if write_report:
+            _try_write_market_preflight_report(payload=diag, end_ymd2=str(end_ymd), cache_hit=False)
+        raise LocalMarketDataCoverageError(
+            msg,
             diag=diag,
         )
 
@@ -797,11 +826,17 @@ def ensure_local_stock_daily_covers_trading_day_window(
     excluded_behind = [str(x.get("symbol") or "") for x in behind if str(x.get("symbol") or "")]
     if excluded_behind and len(excluded_behind) > max_behind:
         diag["status"] = "error"
-        raise LocalMarketDataCoverageError(
+        msg = (
             "local_market_data_behind_over_threshold: "
             f"need_end={end_ymd} "
             f"behind={len(excluded_behind)} "
-            f"max_allowed={max_behind}",
+            f"max_allowed={max_behind}"
+        )
+        diag["error"] = str(msg)
+        if write_report:
+            _try_write_market_preflight_report(payload=diag, end_ymd2=str(end_ymd), cache_hit=False)
+        raise LocalMarketDataCoverageError(
+            msg,
             diag=diag,
         )
 
@@ -809,12 +844,18 @@ def ensure_local_stock_daily_covers_trading_day_window(
     max_insuf = int(max(0, int(max_insufficient_history_symbols)))
     if insufficient and len(insufficient) > max_insuf:
         diag["status"] = "error"
-        raise LocalMarketDataCoverageError(
+        msg = (
             "local_market_data_insufficient_history_over_threshold: "
             f"need_start={need_start} "
             f"need_end={end_ymd} "
             f"insufficient_history={len(insufficient)} "
-            f"max_allowed={max_insuf}",
+            f"max_allowed={max_insuf}"
+        )
+        diag["error"] = str(msg)
+        if write_report:
+            _try_write_market_preflight_report(payload=diag, end_ymd2=str(end_ymd), cache_hit=False)
+        raise LocalMarketDataCoverageError(
+            msg,
             diag=diag,
         )
 
@@ -840,23 +881,7 @@ def ensure_local_stock_daily_covers_trading_day_window(
     diag["status"] = "success"
 
     if write_report:
-        try:
-            OUT_MARKET_PREFLIGHT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-            run_id = uuid.uuid4().hex[:12]
-            diag2 = dict(diag)
-            diag2["run_id"] = f"local_market_data_preflight_{run_id}"
-            diag2["generated_at"] = datetime.now().isoformat(timespec="seconds")
-            diag2["facts_only"] = True
-            diag2["cache_hit"] = False
-            _safe_write_json(OUT_MARKET_PREFLIGHT_LAST, diag2)
-            suffix = str(end_ymd).replace("-", "")
-            _safe_write_json(
-                OUT_MARKET_PREFLIGHT_HIST_DIR / f"{suffix}_{run_id}_local_market_data_preflight.json",
-                diag2,
-            )
-        except Exception:
-            # Facts-only artifact writing must not affect scheduler semantics.
-            pass
+        _try_write_market_preflight_report(payload=diag, end_ymd2=str(end_ymd), cache_hit=False)
 
     return diag
 

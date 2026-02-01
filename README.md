@@ -67,6 +67,8 @@
   - 生成时机：`TRADER_PLAN_EXPORT` 之后（同一工作流内），在 `SIGNAL_GENERATION` 前执行校验
   - 语义：关键口径缺失会 fail-fast 阻断下游，避免“坏产物”继续污染 SSOT/评估结论
   - 硬校验（摘要）：计划/快照存在、universe_exclusions 可解释、executable_orders.summary 存在、plan_metadata.cost_model 可追溯
+- 本地行情覆盖预检（facts-only；计划生成链路使用；失败也会落盘便于排障）
+  - `runtime_data/local_market_data_preflight_last.json`（+ history）
 - 离线评估/对照/晋升证据
   - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - `runtime_data/trade_gate_offline_compare_last.json`（+ history）

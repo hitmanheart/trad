@@ -4500,6 +4500,8 @@ def generate_trading_plan_for_date(
         snapshot_path: str = ""
         snapshot: dict[str, Any] | None = None
         snapshot_universe_exclusions: dict[str, Any] | None = None
+        # Facts-only: local SSOT preflight summary for UI/ops explainability.
+        local_market_data_preflight_diag: dict[str, Any] | None = None
         if plan_inputs:
             payload = plan_inputs.get(tr_type or "default") or {}
             if isinstance(payload, dict):
@@ -4538,6 +4540,8 @@ def generate_trading_plan_for_date(
                             snapshot_auto_exclusions_cache[str(snapshot_path)] = (set(auto_excluded), dict(auto_diag))
                             cached = snapshot_auto_exclusions_cache.get(str(snapshot_path))
                         auto_excluded, auto_diag = cached if cached is not None else (set(), {})
+                        if isinstance(auto_diag, dict) and auto_diag:
+                            local_market_data_preflight_diag = dict(auto_diag)
                         if isinstance(auto_diag, dict) and str(auto_diag.get("status") or "") == "error":
                             # Fail-fast: block plan export rather than emitting misleading artifacts.
                             reason = str(auto_diag.get("reason") or "local_market_data_preflight_failed")
@@ -4576,6 +4580,73 @@ def generate_trading_plan_for_date(
                             as_of_date=str(as_of_date),
                             market_env_trader_suggestions=market_env_trader_suggestions,
                         )
+                        if local_market_data_preflight_diag and isinstance(team_diagnostics, dict):
+                            pf = (
+                                local_market_data_preflight_diag.get("preflight")
+                                if isinstance(local_market_data_preflight_diag.get("preflight"), dict)
+                                else {}
+                            )
+                            pfe_obj = local_market_data_preflight_diag.get("preflight_error")
+                            pfe: dict[str, Any] | None = dict(pfe_obj) if isinstance(pfe_obj, dict) else None
+                            pfe_out: dict[str, Any] | None = None
+                            if isinstance(pfe, dict):
+                                pfe_out = {
+                                    k: pfe.get(k)
+                                    for k in (
+                                        "status",
+                                        "reason",
+                                        "error",
+                                        "missing_files",
+                                        "behind_count",
+                                        "insufficient_history",
+                                    )
+                                    if k in pfe
+                                }
+                            team_diagnostics["local_market_data_preflight"] = {
+                                "status": local_market_data_preflight_diag.get("status"),
+                                "reason": local_market_data_preflight_diag.get("reason"),
+                                "as_of_date": local_market_data_preflight_diag.get("as_of_date"),
+                                "candidate_symbols_checked": local_market_data_preflight_diag.get(
+                                    "candidate_symbols_checked"
+                                ),
+                                "excluded": {
+                                    "total": local_market_data_preflight_diag.get("excluded_total"),
+                                    "behind": local_market_data_preflight_diag.get("excluded_behind"),
+                                    "insufficient_history": local_market_data_preflight_diag.get(
+                                        "excluded_insufficient_history"
+                                    ),
+                                    "not_tradable_as_of": local_market_data_preflight_diag.get(
+                                        "excluded_not_tradable_as_of"
+                                    ),
+                                    "preview": list(
+                                        (local_market_data_preflight_diag.get("excluded_preview") or [])[:10]
+                                    ),
+                                },
+                                "preflight": {
+                                    k: pf.get(k)
+                                    for k in (
+                                        "status",
+                                        "need_start_yyyymmdd",
+                                        "need_end_yyyymmdd",
+                                        "window_start",
+                                        "window_end_iso",
+                                        "checked",
+                                        "missing_files",
+                                        "behind_count",
+                                        "insufficient_history",
+                                        "excluded_symbols_count",
+                                        "max_date_global",
+                                        "min_date_global",
+                                        "degraded",
+                                        "cache_hit",
+                                    )
+                                    if k in pf
+                                },
+                                "preflight_error": pfe_out,
+                            }
+                            team_diagnostics["local_market_data_preflight_artifacts"] = {
+                                "last": "runtime_data/local_market_data_preflight_last.json"
+                            }
                         if excluded_info:
                             if team_diagnostics is None:
                                 team_diagnostics = {}

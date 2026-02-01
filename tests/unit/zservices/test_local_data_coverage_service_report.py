@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 
 def _write_csv(path: Path, df: pd.DataFrame) -> None:
@@ -78,3 +79,43 @@ def test_generate_local_stock_daily_coverage_report_smoke(tmp_path: Path, monkey
     stats = sd["stats"]
     assert stats["checked"] == 2
     assert stats["missing_files"] == 0
+
+
+def test_ensure_local_stock_daily_window_writes_error_report_on_failure(tmp_path: Path, monkeypatch) -> None:
+    from zservices.preflight import local_data_coverage_service as svc
+
+    # Keep runtime_data writes isolated (facts-only artifacts should not pollute repo runtime_data/).
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data"))
+    base = tmp_path / "trad_data" / "test_unified"
+
+    # Minimal trading calendar SSOT; required by window range resolution.
+    _write_csv(
+        base / "trading_calendar.csv",
+        pd.DataFrame(
+            {
+                "cal_date": [20260106, 20260107, 20260108, 20260109],
+                "is_open": [1, 1, 1, 1],
+            }
+        ),
+    )
+
+    # Intentionally DO NOT create stock_daily files -> missing_files should fail-fast.
+    with pytest.raises(svc.LocalMarketDataCoverageError):
+        _ = svc.ensure_local_stock_daily_covers_trading_day_window(
+            symbols=["000001.SZ"],
+            window_end="2026-01-09",
+            horizon_trading_days=4,
+            calendar_lookback_days=0,
+            max_insufficient_history_symbols=0,
+            max_behind_symbols=0,
+            sample_limit=1,
+            use_cache=False,
+            write_report=True,
+        )
+
+    last = tmp_path / "runtime_data" / "local_market_data_preflight_last.json"
+    assert last.exists()
+    payload = last.read_text(encoding="utf-8")
+    assert "local_market_data_missing_files" in payload
