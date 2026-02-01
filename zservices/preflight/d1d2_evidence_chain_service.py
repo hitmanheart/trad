@@ -30,6 +30,9 @@ HARD_REQUIRED_CHECKS: tuple[str, ...] = (
     "snapshot_exists",
     "plan_diag_has_universe_exclusions",
     "plan_diag_exec_has_summary",
+    # D2: 成本口径必须可追溯（否则评估/晋升/调参会“口径不一致”且难以解释）。
+    "plan_metadata_has_cost_model",
+    "plan_cost_model_has_transaction_cost_rate",
 )
 
 # 软失败（warning）要求：周度证据不应在每日强制存在。
@@ -221,11 +224,21 @@ def generate_d1d2_evidence_chain_report(
     plan = _try_read_json_dict(plan_path)
     if isinstance(plan, dict):
         diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
+        pm = plan.get("plan_metadata") if isinstance(plan.get("plan_metadata"), dict) else {}
+        cm = pm.get("cost_model") if isinstance(pm.get("cost_model"), dict) else None
         ue2 = diag.get("universe_exclusions") if isinstance(diag.get("universe_exclusions"), dict) else None
         eo = diag.get("executable_orders") if isinstance(diag.get("executable_orders"), dict) else {}
         summ = eo.get("summary") if isinstance(eo.get("summary"), dict) else None
         payload["evidence"]["trading_plan_default"] = {
             "path": str(plan_path.as_posix()),
+            "plan_metadata": {
+                "as_of_date": pm.get("as_of_date"),
+                "trader_type": pm.get("trader_type"),
+                "cost_model": _shrink_dict(
+                    cm or {},
+                    keys=("model_id", "commission", "slippage", "transaction_cost_rate", "source"),
+                ),
+            },
             "diagnostics": {
                 "has_universe_exclusions": bool(isinstance(ue2, dict)),
                 "universe_exclusions": _shrink_dict(
@@ -278,6 +291,12 @@ def generate_d1d2_evidence_chain_report(
     )
     eo2 = (((plan or {}).get("diagnostics") or {}).get("executable_orders") or {})
     checks["plan_diag_exec_has_summary"] = bool(isinstance(eo2, dict) and isinstance(eo2.get("summary"), dict))
+    pm2 = (plan or {}).get("plan_metadata") if isinstance((plan or {}).get("plan_metadata"), dict) else {}
+    cm2 = pm2.get("cost_model") if isinstance(pm2.get("cost_model"), dict) else None
+    checks["plan_metadata_has_cost_model"] = bool(isinstance(cm2, dict))
+    checks["plan_cost_model_has_transaction_cost_rate"] = bool(
+        isinstance(cm2, dict) and cm2.get("transaction_cost_rate") is not None
+    )
     payload["checks"] = checks
 
     if write:

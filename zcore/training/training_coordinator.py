@@ -20,8 +20,6 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 
 audit_service = get_global_registry().get_service(IAuditService)
 
-# Backward compatibility imports
-
 
 class TrainingTask(Protocol):
     """训练任务协议"""

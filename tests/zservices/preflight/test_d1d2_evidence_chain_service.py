@@ -30,6 +30,18 @@ def test_d1d2_evidence_chain_ok_but_offline_eval_missing_is_warning(tmp_path, mo
         Path("reports") / "trader_plans" / as_of / "trading_plan_default.json",
         {
             "window_end": as_of,
+            "plan_metadata": {
+                "as_of_date": as_of,
+                "trader_type": "default",
+                "generator_id": "test",
+                "cost_model": {
+                    "model_id": "cn_a_stock_v0",
+                    "commission": 0.00012,
+                    "slippage": 0.0002,
+                    "transaction_cost_rate": 0.00032,
+                    "source": "test",
+                },
+            },
             "diagnostics": {
                 "universe_exclusions": {"status": "success", "excluded_total": 0, "excluded_by_reason": {}},
                 "executable_orders": {
@@ -61,6 +73,18 @@ def test_d1d2_evidence_chain_missing_snapshot_is_hard_fail(tmp_path, monkeypatch
         Path("reports") / "trader_plans" / as_of / "trading_plan_default.json",
         {
             "window_end": as_of,
+            "plan_metadata": {
+                "as_of_date": as_of,
+                "trader_type": "default",
+                "generator_id": "test",
+                "cost_model": {
+                    "model_id": "cn_a_stock_v0",
+                    "commission": 0.00012,
+                    "slippage": 0.0002,
+                    "transaction_cost_rate": 0.00032,
+                    "source": "test",
+                },
+            },
             "diagnostics": {
                 "universe_exclusions": {"status": "success", "excluded_total": 0, "excluded_by_reason": {}},
                 "executable_orders": {
@@ -102,6 +126,18 @@ def test_d1d2_evidence_chain_missing_exec_summary_is_hard_fail(tmp_path, monkeyp
         Path("reports") / "trader_plans" / as_of / "trading_plan_default.json",
         {
             "window_end": as_of,
+            "plan_metadata": {
+                "as_of_date": as_of,
+                "trader_type": "default",
+                "generator_id": "test",
+                "cost_model": {
+                    "model_id": "cn_a_stock_v0",
+                    "commission": 0.00012,
+                    "slippage": 0.0002,
+                    "transaction_cost_rate": 0.00032,
+                    "source": "test",
+                },
+            },
             "diagnostics": {
                 "universe_exclusions": {"status": "success", "excluded_total": 0, "excluded_by_reason": {}},
                 "executable_orders": {"status": "success", "reason": "ok"},
