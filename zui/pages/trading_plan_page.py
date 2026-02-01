@@ -339,6 +339,121 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
     }
 
 
+def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+    """将 diagnostics.local_market_data_preflight（facts-only）转换为交易计划页展示口径。
+
+    关键语义（赚钱语义的底座）：
+    - 这是“本地 SSOT 覆盖预检”，用于保证计划生成/离线评估可回放、可解释；不触发任何下载。
+    - status=error 通常意味着：本地数据缺口过大（缺文件/落后/短股超阈值）→ 计划生成链路应 fail-fast。
+    """
+    d = diagnostics or {}
+    raw = d.get("local_market_data_preflight")
+    pf: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    artifacts_raw = d.get("local_market_data_preflight_artifacts")
+    artifacts: dict[str, Any] = artifacts_raw if isinstance(artifacts_raw, dict) else {}
+
+    if not pf:
+        return {
+            "status": "missing",
+            "reason": None,
+            "as_of_date": None,
+            "candidate_symbols_checked": None,
+            "excluded": None,
+            "preflight": None,
+            "preflight_error": None,
+            "artifacts": dict(artifacts),
+            "source": "diagnostics.local_market_data_preflight",
+        }
+
+    status = str(pf.get("status") or "").strip().lower() or "unknown"
+    pre_obj = pf.get("preflight")
+    pre: dict[str, Any] | None = dict(pre_obj) if isinstance(pre_obj, dict) else None
+    pfe_obj = pf.get("preflight_error")
+    pfe: dict[str, Any] | None = dict(pfe_obj) if isinstance(pfe_obj, dict) else None
+
+    return {
+        "status": status,
+        "reason": pf.get("reason"),
+        "as_of_date": pf.get("as_of_date"),
+        "candidate_symbols_checked": pf.get("candidate_symbols_checked"),
+        "excluded": pf.get("excluded") if isinstance(pf.get("excluded"), dict) else None,
+        "preflight": pre,
+        "preflight_error": pfe,
+        "artifacts": dict(artifacts),
+        "source": "diagnostics.local_market_data_preflight",
+    }
+
+
+def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, Any]) -> None:
+    """本地行情覆盖预检解读：把 facts-only 证据变成“人能看懂”的解释。
+
+    约束：
+    - 只展示落盘证据，不猜测，不写入任何 SSOT。
+    - 重点解决“为什么计划生成失败/为什么数据看起来不够”这类运营问题。
+    """
+    st.markdown("#### 🧾 本地行情覆盖预检（证据 + 解释）")
+
+    status = str(preflight.get("status") or "").strip().lower()
+    reason = str(preflight.get("reason") or "").strip() or None
+    as_of = str(preflight.get("as_of_date") or "").strip() or None
+
+    if status in {"missing", "unknown"}:
+        st.caption("当前计划未提供本地行情覆盖预检信息（可能是旧计划或未启用预检）。")
+        return
+
+    if status != "success":
+        st.error(f"本地行情覆盖预检失败：status={status}" + (f"；reason={reason}" if reason else ""))
+        st.caption(
+            "解释：这是为了保证计划/离线评估基于本地 SSOT 可回放。失败通常代表本地数据缺口过大，"
+            "继续生成计划会产生误导性产物，因此链路选择 fail-fast。"
+        )
+    else:
+        st.caption("状态：success（本地 SSOT 覆盖满足计划生成/回放的最小要求；允许小幅可解释降级剔除）。")
+
+    excluded = preflight.get("excluded") if isinstance(preflight.get("excluded"), dict) else {}
+    pre = preflight.get("preflight") if isinstance(preflight.get("preflight"), dict) else {}
+    pfe = preflight.get("preflight_error") if isinstance(preflight.get("preflight_error"), dict) else {}
+
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.metric("as_of_date", as_of or "N/A")
+    with c2:
+        st.metric("候选检查数", str(preflight.get("candidate_symbols_checked") or "N/A"))
+    with c3:
+        st.metric("剔除(总)", str((excluded or {}).get("total") or 0))
+    with c4:
+        st.metric("缺文件", str(pre.get("missing_files") or 0))
+
+    c5, c6, c7, c8 = st.columns(4)
+    with c5:
+        st.metric("数据落后", str(pre.get("behind_count") or 0))
+    with c6:
+        st.metric("短股", str(pre.get("insufficient_history") or 0))
+    with c7:
+        st.metric("窗口起点", str(pre.get("window_start") or "N/A"))
+    with c8:
+        st.metric("窗口终点", str(pre.get("window_end_iso") or "N/A"))
+
+    preview = (excluded or {}).get("preview")
+    if isinstance(preview, list) and preview:
+        st.caption("剔除标的预览（最多10只；facts-only）：")
+        st.code(", ".join([str(x) for x in preview[:10]]))
+
+    if status != "success" and pfe:
+        with st.expander("查看失败证据（只读）", expanded=False):
+            st.json(pfe)
+
+    artifacts = preflight.get("artifacts") if isinstance(preflight.get("artifacts"), dict) else {}
+    last_path = str(artifacts.get("last") or "").strip()
+    if last_path:
+        st.caption(f"预检 SSOT 落盘：`{last_path}`（失败也会写，便于排障）")
+
+    st.info(
+        "运营建议：如果你看到缺文件/数据落后/短股超阈值，优先用系统内置的数据初始化/补拉机制补齐，"
+        "避免临时脚本脑裂下载；补齐后再重新跑 daily_workflow。"
+    )
+
+
 def _build_view_plan_from_raw_plan(
     *,
     as_of_date: str,
@@ -353,6 +468,7 @@ def _build_view_plan_from_raw_plan(
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "market_env": _market_env_display_from_diagnostics(diagnostics),
         "trading_policy": _trading_policy_display_from_diagnostics(diagnostics),
+        "local_market_data_preflight": _local_market_data_preflight_display_from_diagnostics(diagnostics),
         "portfolio": {},
         "trading_plan": raw_plan.get("trading_plan") or {},
         "signals": raw_plan.get("signals") or [],
@@ -1141,6 +1257,11 @@ class TradingPlanPage(ZBasePage):
 
         if isinstance(market_env, dict) and market_env:
             _render_market_env_interpretation(market_env=market_env)
+
+        # 本地行情覆盖预检（用于解释“缺数据/短股/落后导致 fail-fast”）
+        local_pf = full_plan.get("local_market_data_preflight", {})
+        if isinstance(local_pf, dict) and local_pf:
+            _render_local_market_data_preflight_interpretation(preflight=local_pf)
 
         st.markdown("---")
 
