@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import uuid
 from datetime import datetime
@@ -105,9 +106,42 @@ def _shrink_dict(d: dict[str, Any], *, keys: tuple[str, ...]) -> dict[str, Any]:
     return out
 
 
+def _parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="D1/D2 evidence chain facts-only report")
+    p.add_argument(
+        "--plan-root",
+        default="reports/trader_plans",
+        help="Plan root directory containing YYYY-MM-DD subdirs (default: reports/trader_plans)",
+    )
+    p.add_argument(
+        "--offline-eval-last",
+        default=str((Path("runtime_data") / "trading_plan_offline_eval_last.json").as_posix()),
+        help="Offline-eval last json path (default: runtime_data/trading_plan_offline_eval_last.json)",
+    )
+    p.add_argument(
+        "--as-of-date",
+        default="",
+        help="Explicit as_of_date (YYYY-MM-DD). If omitted, resolve from plan-root dirs and trading calendar.",
+    )
+    return p.parse_args()
+
+
 def main() -> int:
-    plan_root = Path("reports/trader_plans")
-    as_of, res_diag = _pick_latest_trading_day_dir(plan_root)
+    args = _parse_args()
+    plan_root = Path(str(args.plan_root))
+    offline_path = Path(str(args.offline_eval_last))
+    as_of_arg = str(args.as_of_date or "").strip()
+    if as_of_arg:
+        as_of = as_of_arg
+        res_diag = {
+            "facts_only": True,
+            "plan_root": str(plan_root.as_posix()),
+            "status": "explicit",
+            "reason": "as_of_date_cli",
+            "resolved_window_end_day": as_of,
+        }
+    else:
+        as_of, res_diag = _pick_latest_trading_day_dir(plan_root)
 
     run_id = uuid.uuid4().hex[:12]
     payload: dict[str, Any] = {
@@ -163,7 +197,6 @@ def main() -> int:
         payload["evidence"]["trading_plan_default"] = {"path": str(plan_path.as_posix()), "missing": True}
 
     # --- offline eval last ---
-    offline_path = Path("runtime_data") / "trading_plan_offline_eval_last.json"
     off = _try_read_json_dict(offline_path)
     if isinstance(off, dict):
         inputs = off.get("inputs") if isinstance(off.get("inputs"), dict) else {}
@@ -172,6 +205,8 @@ def main() -> int:
             "path": str(offline_path.as_posix()),
             "window_end": off.get("window_end"),
             "has_plan_diagnostics_window_end": bool(pd),
+            "plan_root": inputs.get("plan_root") if isinstance(inputs, dict) else None,
+            "window_end_resolution": inputs.get("window_end_resolution") if isinstance(inputs, dict) else None,
         }
     else:
         payload["evidence"]["offline_eval_last"] = {"path": str(offline_path.as_posix()), "missing": True}
