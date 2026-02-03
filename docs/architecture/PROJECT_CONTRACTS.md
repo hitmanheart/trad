@@ -162,6 +162,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - 事实来源（SSOT）
   - PaperTrading 回放报告（由调度器生成，facts-only，本地数据）：`runtime_data/paper_trading_last.json`（+ history）
+  - PaperTrading 自反馈摘要（供治理链路消费，facts-only，小型 SSOT）：`runtime_data/paper_trading_feedback_last.json`
+    - 门禁配置（paper-only；缺失是否阻断、覆盖/天数阈值）：`config/system/paper_feedback_gate_config.json`
+      - `enforce_missing_feedback`: true 时“缺失即暂停晋升/进化”（仅 paper-only；不影响建议生成主链路）
   - 账户快照（供计划链路消费，facts-only）：`runtime_data/accounting/account_snapshot_last.json`（+ history）
   - 账户事件（仅用于“出入金”）：`runtime_data/accounting/account_events.jsonl`
   - 初始化/重置标记（清零持仓、重置初始资金）：`runtime_data/accounting/account_epoch.json`
@@ -399,11 +402,19 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - 训练历史：`runtime_data/training_history.json`（事实汇总）+ 可选 history。
   - 训练 run 产物目录：`runtime_data/training_runs/<run_id>/`（manifest/metrics/artifacts 指针）。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
+  - Raw snapshot 覆盖审计：`runtime_data/raw_snapshot_coverage_last.json`（facts-only；用于识别关键 raw 数据缺口，并作为 paper-only 晋升/自动进化的硬门禁输入之一）。
   - TradingPolicy 调参报告：runtime_data/trading_policy_tuning_last.json（+ history，facts-only：综合评分网格扫描；不自动修改生产参数）。
   - paper 自动进化（周频，paper-only）
     - paper-active TradingPolicy：`runtime_data/paper_active/trading_policy_config.json`
     - 回执/闸门/原因：`runtime_data/paper_active/paper_auto_evolution_last.json`（+ history）
   - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
+  - 人工审核 ack（facts-only；强流程门禁输入）
+    - SSOT：`runtime_data/manual_review_ack.json`
+    - append-only 审计：`runtime_data/manual_review_ack_history.jsonl`（全量）；`runtime_data/promotion_ack_history.jsonl`（promotion 兼容）
+    - 约束：ack 只记录“人已审核/已知悉”，不得触发任何自动切换/自动晋升/自动 enforce。
+    - item_id 契约（稳定）：`promotion_evidence:{report_id}` / `promotion_evidence:autogen_preview:{report_id}` / `paper_auto_evolution:{window_end}`
+    - paper lane 例子：`paper_auto_evolution:{window_end}` 必须 ack 后才允许写入 `runtime_data/paper_active/trading_policy_config.json`；
+      AutoGen paper 晋升必须 ack `promotion_evidence:autogen_preview:{report_id}` 后才允许写入 `runtime_data/paper_active/trader_model_overrides.json`。
   - 约束：任何 governed/enforce 的启用，必须能指向上述 SSOT 并可回放验证。
 
   - Trader RL 训练闭环（Phase C1，契约优先）

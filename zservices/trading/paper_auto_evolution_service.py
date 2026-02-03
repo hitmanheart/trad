@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,8 @@ CONFIG_PATH = Path("config/system/paper_auto_evolution_config.json")
 
 
 def _now_utc_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    # timezone-aware UTC (avoid datetime.utcnow() deprecation)
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:

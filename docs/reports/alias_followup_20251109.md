@@ -20,7 +20,7 @@
 | Task | Impact | Files / Refs | Next Action | Owner & ETA | Blockers |
 | --- | --- | --- | --- | --- | --- |
 | Reject `fund_data` at API boundaries | 防止兼容代码自动回落 | `config/time_window_config.py:get_data_download_date_range` | 已完成（2025-11-09）：接口直接抛出 ValueError，阻断 alias | Platform | ✅ |
-| Rename download enums to `FUND_FLOW_BUNDLE` | 统一 zcore / zinfra 接口常量 | `zcore/interfaces/i_data_download_service.py`, `zinfra/interfaces/i_data_download_service.py` | 已完成（2025-11-09）：`DataTypeEnum.FUND_FLOW_BUNDLE` 取代旧常量 | Service Framework | ✅ |
+| Remove legacy download enums & unify to `share.types.DataType` | 避免数据类型口径分裂 | `zcore/interfaces/i_data_download_service.py`, `zinfra/interfaces/i_data_download_service.py`, `share/types/business/data_types.py` | 已完成（2026-02-02）：删除下载接口侧 `DataTypeEnum`；接口签名迁移到 `share.types.DataType`（并允许兼容 str/历史对象输入），通过 `share.types.normalize_data_type` 统一规范化 | Service Framework | ✅ |
 | Remove legacy metadata files | 消除 alias 元数据及夹带的 e2e fixture | `trad_data/unified/metadata/fund_data.meta.json`, `e2e_verify_fund_data_*.json` | 已完成（2025-11-09）：alias 基线删除，仅保留 canonical JSON | DataOps | ✅ |
 | Update maintenance scripts to canonical paths | 避免 CI / 手工脚本重新写入 alias | `scripts/generate_fund_flow_metadata.py`, `scripts/fix_metadata_dates.py`, `scripts/tools/migrate_metadata_fund_bundle.py` | 已完成（2025-11-09）：脚本输出改为 fund_flow_bundle，并添加 stub 提示 | DataOps | ✅ |
 | Retire `MigratedFundDataHandler` implementation | 彻底移除旧 Handler 别名 | `zservices/data/handlers/migrated_fund_data_handler.py`, DI wiring | 已完成（2025-11-09）：删除实现并清理批处理引用 | Data Services | ✅ |

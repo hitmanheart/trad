@@ -2,6 +2,7 @@
 line-length = 200
 target-version = "py310"
 fix = false
+force-exclude = true
 exclude = [
   "data",
   "datasets",
@@ -33,27 +34,28 @@ exclude = [
   "*.backup",
   # 666目录 - 忽略检查
   "666",
-  # 以下新增：运行时缓存 & 自动产出
+  # 以下新增：运行时缓存 & 自动产出（大量非代码文件；会显著拖慢遍历）
   "runtime_data",
   "data_cache",
+  "logs",
+  "results",
+  "reports",
+  "evaluation_results",
+  "hpo_results",
+  "backups",
+  "temp",
+  # 本地落盘数据（大量 CSV/JSON；只排除数据子目录，不排除 trad_data 代码）
+  "trad_data/unified/raw",
+  "trad_data/unified/cache",
+  "trad_data/unified/calendar_cache",
+  "trad_data/unified/metadata",
+  "trad_data/unified/metadata_test",
   "autogen/output",
   "test_models",
   "models/test",
-  # UI-only: 临时只对 Web UI 做质量闸门
-  "strategies",
-  "zservices",
-  "zinfra",
-  "zcore",
-  "zapi",
-  "trad_data",
-  "news",
-  "traders",
-  "backtest",
+  # 本地训练/产物目录（非源码；避免扫描）
   "models",
-  "api",
   "autogen",
-  "tests",
-  "share",
 ]
 
 [tool.ruff.lint]
@@ -74,7 +76,7 @@ ignore = ["F821", "E402"]           # 忽略类型注解中的前向引用；临
 
 [tool.ruff.lint.isort]
 # import 排序策略
-known-first-party = ["quant", "app", "services"]
+known-first-party = ["zcore", "zinfra", "zservices", "zui", "share", "strategies", "config", "trad_data", "news", "traders", "backtest", "indicators", "my"]
 combine-as-imports = true
 
 [tool.black]
