@@ -16,6 +16,45 @@ import pandas as pd
 
 from share.types.business_types import TraderType
 
+PAPER_FEEDBACK_LAST = Path("runtime_data/paper_trading_feedback_last.json")
+
+
+def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _extract_paper_feedback_summary() -> dict[str, Any]:
+    """Read paper self-feedback SSOT and return a small, UI-safe summary (facts-only)."""
+
+    obj = _safe_read_json_dict(PAPER_FEEDBACK_LAST)
+    if not isinstance(obj, dict) or not obj:
+        return {"status": "missing", "path": str(PAPER_FEEDBACK_LAST).replace("\\", "/")}
+
+    paper = obj.get("paper") if isinstance(obj.get("paper"), dict) else {}
+    summ = obj.get("summary") if isinstance(obj.get("summary"), dict) else {}
+    mb = obj.get("metrics_basic") if isinstance(obj.get("metrics_basic"), dict) else {}
+
+    return {
+        "status": str(obj.get("status") or "unknown"),
+        "generated_at": obj.get("generated_at"),
+        "path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
+        "window_end": paper.get("window_end"),
+        "plan_coverage_ratio": summ.get("plan_coverage_ratio"),
+        "portfolio_days": summ.get("portfolio_days"),
+        "total_return": mb.get("total_return"),
+        "max_drawdown": mb.get("max_drawdown"),
+        "metrics_basic_success": mb.get("success"),
+    }
+
 
 @dataclass(frozen=True)
 class EvolutionMonitorServiceConfig:
@@ -255,6 +294,7 @@ class EvolutionMonitorService:
                 "diversity_index": 0.0,
                 "last_update": None,
                 "current_generation": int(self.current_generation),
+                "metadata": {"paper_trading_feedback": _extract_paper_feedback_summary()},
             }
 
         total_generations = int(df["generation"].nunique())
@@ -302,7 +342,7 @@ class EvolutionMonitorService:
         except Exception:
             last_update = None
 
-        return {
+        out = {
             "total_generations": total_generations,
             "active_tribes": active_tribes,
             "best_overall_fitness": best_overall_fitness,
@@ -312,6 +352,8 @@ class EvolutionMonitorService:
             "last_update": last_update,
             "current_generation": int(self.current_generation),
         }
+        out["metadata"] = {"paper_trading_feedback": _extract_paper_feedback_summary()}
+        return out
 
     # ---------------------------- persistence (SSOT) ----------------------------
 

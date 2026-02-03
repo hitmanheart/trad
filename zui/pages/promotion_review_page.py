@@ -18,8 +18,15 @@ import pandas as pd
 import streamlit as st
 
 from zservices.trading.promotion_evidence_service import OUT_LAST
+from zservices.governance.manual_review_item_ids import (
+    paper_auto_evolution_item_id,
+    promotion_evidence_autogen_preview_item_id,
+    promotion_evidence_item_id,
+)
 from zui.base import ZBasePage
-from zui.services.manual_review_data_service import acknowledge
+from zui.services.manual_review_data_service import acknowledge, is_acknowledged
+
+PAPER_AUTO_EVOLUTION_LAST = Path("runtime_data/paper_active/paper_auto_evolution_last.json")
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -217,12 +224,9 @@ class PromotionReviewPage(ZBasePage):
             st.caption(f"期望路径: `{Path(OUT_LAST).as_posix()}`")
             return
 
-        report_id = (
-            str(payload.get("run_id") or "").strip()
-            or str(payload.get("generated_at") or "").strip()
-            or "last"
-        )
-        item_id = f"promotion_evidence:{report_id}"
+        # Contract: keep item_id generation aligned with zservices consumers.
+        item_id = promotion_evidence_item_id(payload)
+        item_id_ap = promotion_evidence_autogen_preview_item_id(payload)
 
         st.subheader("摘要（只读）")
         cols = st.columns(3)
@@ -310,10 +314,74 @@ class PromotionReviewPage(ZBasePage):
         st.json(payload)
 
         st.subheader("人工确认(ack)")
-        note = st.text_input("备注(可选)", value="")
-        if st.button("标记为已审核", type="primary", use_container_width=True):
-            ok = acknowledge(item_id=item_id, note=note)
-            if ok:
-                st.success("已记录审核确认。")
+        st.caption("说明：ack 只记录“人已审核/已知悉”，不会触发任何自动切换/晋升。")
+
+        c1, c2 = st.columns(2)
+        with c1:
+            acked = bool(is_acknowledged(item_id=item_id))
+            st.write(f"主线晋升证据 item_id: `{item_id}`")
+            st.caption("已确认" if acked else "未确认")
+            note = st.text_input("备注(可选)-主线", value="", key="ack_note_promotion_main")
+            if st.button("标记主线为已审核", type="primary", use_container_width=True, key="ack_btn_promotion_main"):
+                ok = acknowledge(item_id=item_id, note=note)
+                if ok:
+                    st.success("已记录主线审核确认。")
+                else:
+                    st.error("写入审核确认失败(请检查 runtime_data 是否可写)。")
+
+        with c2:
+            rec_ap = (
+                payload.get("autogen_preview_recommendation")
+                if isinstance(payload.get("autogen_preview_recommendation"), dict)
+                else {}
+            )
+            # 仅当存在 autogen preview recommendation 时提供独立 ack（避免“无法 ack”的脑裂）。
+            if rec_ap:
+                acked_ap = bool(is_acknowledged(item_id=item_id_ap))
+                st.write(f"AutoGen preview item_id: `{item_id_ap}`")
+                st.caption("已确认" if acked_ap else "未确认")
+                note_ap = st.text_input("备注(可选)-AutoGen preview", value="", key="ack_note_promotion_ap")
+                if st.button(
+                    "标记 AutoGen preview 为已审核",
+                    type="primary",
+                    use_container_width=True,
+                    key="ack_btn_promotion_ap",
+                ):
+                    ok = acknowledge(item_id=item_id_ap, note=note_ap)
+                    if ok:
+                        st.success("已记录 AutoGen preview 审核确认。")
+                    else:
+                        st.error("写入审核确认失败(请检查 runtime_data 是否可写)。")
             else:
-                st.error("写入审核确认失败(请检查 runtime_data 是否可写)。")
+                st.info("本次证据不包含 AutoGen preview recommendation。")
+
+        # Paper lane: TradingPolicy 自动进化需要独立 ack（强流程）。
+        st.divider()
+        st.subheader("Paper 自动进化（TradingPolicy）审核")
+        pae = _read_json(PAPER_AUTO_EVOLUTION_LAST)
+        if isinstance(pae, dict) and pae:
+            status_pae = str(pae.get("status") or "").strip().lower() or "unknown"
+            decision_pae = pae.get("decision") if isinstance(pae.get("decision"), dict) else {}
+            window_end = str(pae.get("window_end") or "").strip()
+            if status_pae == "pending_review" and str(decision_pae.get("reason") or "") == "awaiting_manual_ack":
+                pae_item_id = paper_auto_evolution_item_id(window_end=window_end)
+                acked_pae = bool(is_acknowledged(item_id=pae_item_id))
+                st.write(f"item_id: `{pae_item_id}`")
+                st.caption("已确认" if acked_pae else "未确认")
+                st.caption(f"事实文件: `{PAPER_AUTO_EVOLUTION_LAST.as_posix()}`")
+                note_pae = st.text_input("备注(可选)-Paper 自动进化", value="", key="ack_note_paper_auto_evolution")
+                if st.button(
+                    "标记 Paper 自动进化为已审核",
+                    type="primary",
+                    use_container_width=True,
+                    key="ack_btn_paper_auto_evolution",
+                ):
+                    ok = acknowledge(item_id=pae_item_id, note=note_pae)
+                    if ok:
+                        st.success("已记录 Paper 自动进化审核确认。")
+                    else:
+                        st.error("写入审核确认失败(请检查 runtime_data 是否可写)。")
+            else:
+                st.info("当前没有待审核的 Paper 自动进化建议（或尚未生成）。")
+        else:
+            st.info("尚未生成 Paper 自动进化回执。")

@@ -16,8 +16,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from zcore.evaluation.fitness_policy import FitnessPolicyConfig, compute_trading_fitness
 
+from zcore.evaluation.fitness_policy import FitnessPolicyConfig, compute_trading_fitness
+from zservices.preflight.paper_trading_feedback_service import (
+    OUT_LAST_DEFAULT as PAPER_FEEDBACK_LAST,
+    load_paper_feedback_gate_config,
+)
+from zservices.preflight.raw_snapshot_coverage_audit_service import OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST
 
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
@@ -47,6 +52,56 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except Exception:
         return None
+
+
+def _read_raw_snapshot_coverage_gate(*, path: Path) -> dict[str, Any]:
+    """Facts-only gate input: raw snapshot coverage audit.
+
+    Missing file should not hard-block: scheduler may not have produced it yet.
+    """
+
+    obj = _try_read_json_dict(path)
+    if not isinstance(obj, dict) or not obj:
+        return {"status": "missing", "missing_required_total": None, "generated_at": None}
+
+    status = str(obj.get("status") or "unknown")
+    summ = obj.get("summary") if isinstance(obj.get("summary"), dict) else {}
+    missing_required_total = None
+    try:
+        if isinstance(summ, dict) and "missing_required_total" in summ:
+            missing_required_total = int(summ.get("missing_required_total", 0) or 0)
+    except Exception:
+        missing_required_total = None
+
+    return {
+        "status": status,
+        "missing_required_total": missing_required_total,
+        "generated_at": obj.get("generated_at"),
+    }
+
+
+def _read_paper_trading_feedback_gate(*, path: Path) -> dict[str, Any]:
+    """Facts-only gate input: paper trading feedback summary."""
+
+    obj = _try_read_json_dict(path)
+    if not isinstance(obj, dict) or not obj:
+        return {"status": "missing"}
+
+    paper = obj.get("paper") if isinstance(obj.get("paper"), dict) else {}
+    summ = obj.get("summary") if isinstance(obj.get("summary"), dict) else {}
+    mb = obj.get("metrics_basic") if isinstance(obj.get("metrics_basic"), dict) else {}
+
+    out: dict[str, Any] = {
+        "status": str(obj.get("status") or "unknown"),
+        "generated_at": obj.get("generated_at"),
+        "window_end": paper.get("window_end"),
+        "plan_coverage_ratio": summ.get("plan_coverage_ratio"),
+        "portfolio_days": summ.get("portfolio_days"),
+        "metrics_basic_success": mb.get("success"),
+        "paper_last_status": paper.get("paper_status"),
+        "paper_last_reasons": paper.get("reasons") if isinstance(paper.get("reasons"), list) else [],
+    }
+    return out
 
 
 def _safe_float(x: Any) -> float | None:
@@ -633,6 +688,9 @@ def generate_promotion_evidence_report(
     profit_gate_epsilon_ret: float = 0.0,
     execution_sanity_rejected_ratio_fail: float = 0.2,
     execution_sanity_min_total_orders_for_ratio: int = 10,
+    paper_feedback_min_plan_coverage_ratio: float | None = None,
+    paper_feedback_min_portfolio_days: int | None = None,
+    paper_feedback_enforce_missing: bool | None = None,
     write: bool = True,
 ) -> dict[str, Any]:
     """生成“是否考虑把 governed artifacts 纳入下一阶段 enforce 评估”的证据快照。
@@ -672,6 +730,24 @@ def generate_promotion_evidence_report(
     # B-line (monitoring-only): unified fitness policy snapshot for UI/governance.
     # Phase-1: computed scores do NOT change recommendation logic.
     fitness_policy = FitnessPolicyConfig()
+
+    # Paper feedback gate config (git-tracked). Missing file is allowed.
+    pf_cfg = load_paper_feedback_gate_config()
+    pf_min_cov = (
+        float(paper_feedback_min_plan_coverage_ratio)
+        if paper_feedback_min_plan_coverage_ratio is not None
+        else float(pf_cfg.get("min_plan_coverage_ratio", 0.90) or 0.90)
+    )
+    pf_min_days = (
+        int(paper_feedback_min_portfolio_days)
+        if paper_feedback_min_portfolio_days is not None
+        else int(pf_cfg.get("min_portfolio_days", 20) or 20)
+    )
+    pf_enforce_missing = (
+        bool(paper_feedback_enforce_missing)
+        if paper_feedback_enforce_missing is not None
+        else bool(pf_cfg.get("enforce_missing_feedback", False))
+    )
 
     rows: list[TraderCompareRow] = []
     trader_types = ["stable", "trend", "opportunistic", "explorer"]
@@ -912,12 +988,62 @@ def generate_promotion_evidence_report(
         recommendation["avg_gov_minus_cand_ret"] = avg_gov_minus_cand
 
     blockers: list[str] = []
+    raw_snapshot_coverage_gate = _read_raw_snapshot_coverage_gate(path=Path(str(RAW_SNAPSHOT_COVERAGE_LAST)))
+    raw_snapshot_coverage_gate_with_path = {
+        "path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
+        **dict(raw_snapshot_coverage_gate),
+    }
+    paper_feedback_gate = _read_paper_trading_feedback_gate(path=Path(str(PAPER_FEEDBACK_LAST)))
+    paper_feedback_gate_with_path = {
+        "path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
+        **dict(paper_feedback_gate),
+    }
 
     # Apply trader evidence completeness override (most conservative): missing evidence means
     # offline metrics are not auditable/replayable.
     if trader_evidence_complete is False:
         blockers.append("missing_trader_evidence")
         recommendation["missing_trader_evidence"] = list(trader_evidence_missing)
+
+    # Apply data coverage override (conservative): if required raw snapshots are missing, pause.
+    # Missing audit file should not block (scheduler may not have produced it yet).
+    if str(raw_snapshot_coverage_gate.get("status") or "") == "success":
+        mrt = raw_snapshot_coverage_gate.get("missing_required_total")
+        try:
+            if mrt is not None and int(mrt) > 0:
+                blockers.append("raw_snapshot_coverage_missing_required")
+        except Exception:
+            # ignore parse errors: evidence file exists but is malformed; treat as error
+            blockers.append("raw_snapshot_coverage_error")
+    elif str(raw_snapshot_coverage_gate.get("status") or "") not in {"missing"}:
+        # status=error/unknown implies evidence is present but unusable -> pause.
+        blockers.append("raw_snapshot_coverage_error")
+
+    # Apply paper self-feedback gate (paper-only; monitoring input for governance):
+    # - Missing feedback should not block (scheduler may not have produced it yet).
+    # - If feedback exists but is error/invalid OR indicates decision-chain gaps (low plan coverage),
+    #   pause to avoid promoting/evolving based on non-replayable evidence.
+    p_status = str(paper_feedback_gate.get("status") or "")
+    if p_status in {"missing"} and bool(pf_enforce_missing):
+        blockers.append("paper_trading_feedback_missing")
+    if p_status in {"error"}:
+        blockers.append("paper_trading_feedback_error")
+    elif p_status == "ok":
+        try:
+            pdays = int(paper_feedback_gate.get("portfolio_days") or 0)
+        except Exception:
+            pdays = 0
+        if pdays < int(pf_min_days):
+            blockers.append("paper_trading_feedback_insufficient_days")
+
+        cov = paper_feedback_gate.get("plan_coverage_ratio")
+        try:
+            if cov is not None and float(cov) < float(pf_min_cov):
+                blockers.append("paper_plan_chain_gap")
+        except Exception:
+            blockers.append("paper_trading_feedback_invalid_coverage")
+    elif p_status not in {"missing", "no_data", ""}:
+        blockers.append("paper_trading_feedback_unknown_status")
 
     # Apply profitability gate override (conservative): if gate FAILs, pause.
     if isinstance(profitability_gate, dict) and profitability_gate.get("status") == "fail":
@@ -943,6 +1069,35 @@ def generate_promotion_evidence_report(
     blockers_ap: list[str] = []
     if trader_evidence_complete is False:
         blockers_ap.append("missing_trader_evidence")
+    if str(raw_snapshot_coverage_gate.get("status") or "") == "success":
+        mrt = raw_snapshot_coverage_gate.get("missing_required_total")
+        try:
+            if mrt is not None and int(mrt) > 0:
+                blockers_ap.append("raw_snapshot_coverage_missing_required")
+        except Exception:
+            blockers_ap.append("raw_snapshot_coverage_error")
+    elif str(raw_snapshot_coverage_gate.get("status") or "") not in {"missing"}:
+        blockers_ap.append("raw_snapshot_coverage_error")
+    p_status = str(paper_feedback_gate.get("status") or "")
+    if p_status in {"missing"} and bool(pf_enforce_missing):
+        blockers_ap.append("paper_trading_feedback_missing")
+    if p_status in {"error"}:
+        blockers_ap.append("paper_trading_feedback_error")
+    elif p_status == "ok":
+        try:
+            pdays = int(paper_feedback_gate.get("portfolio_days") or 0)
+        except Exception:
+            pdays = 0
+        if pdays < int(pf_min_days):
+            blockers_ap.append("paper_trading_feedback_insufficient_days")
+        cov = paper_feedback_gate.get("plan_coverage_ratio")
+        try:
+            if cov is not None and float(cov) < float(pf_min_cov):
+                blockers_ap.append("paper_plan_chain_gap")
+        except Exception:
+            blockers_ap.append("paper_trading_feedback_invalid_coverage")
+    elif p_status not in {"missing", "no_data", ""}:
+        blockers_ap.append("paper_trading_feedback_unknown_status")
     if isinstance(autogen_profitability_gate, dict) and autogen_profitability_gate.get("status") == "fail":
         blockers_ap.append("autogen_profitability_gate_failed")
     if isinstance(autogen_execution_sanity, dict) and autogen_execution_sanity.get("status") == "fail":
@@ -1030,6 +1185,14 @@ def generate_promotion_evidence_report(
             },
             "autogen_preview": {
                 "min_traders_with_autogen_preview": int(min_traders_with_autogen_preview),
+            },
+            "raw_snapshot_coverage_audit": raw_snapshot_coverage_gate_with_path,
+            "paper_trading_feedback": {
+                **dict(paper_feedback_gate_with_path),
+                "enforce_missing_feedback": bool(pf_enforce_missing),
+                "min_plan_coverage_ratio": float(pf_min_cov),
+                "min_portfolio_days": int(pf_min_days),
+                "offline_eval_window_end": str(window_end or ""),
             },
         },
         "profitability_gate": profitability_gate,

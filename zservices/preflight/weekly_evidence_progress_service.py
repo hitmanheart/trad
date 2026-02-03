@@ -19,6 +19,11 @@ OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 OUT_LAST = RUNTIME_DIR / "weekly_evidence_progress_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "weekly_evidence_progress_history"
 
+# Observability SSOT inputs (warn-only; never block behavior)
+PAPER_FEEDBACK_LAST = RUNTIME_DIR / "paper_trading_feedback_last.json"
+RAW_SNAPSHOT_COVERAGE_LAST = RUNTIME_DIR / "raw_snapshot_coverage_last.json"
+PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
+
 
 @dataclass(frozen=True)
 class EvidenceKey:
@@ -53,6 +58,38 @@ def _parse_iso_date(s: str) -> date | None:
         return date.fromisoformat(v)
     except Exception:
         return None
+
+
+def _extract_ssot_brief(*, path: Path, kind: str) -> dict[str, Any]:
+    """Extract a small, stable summary from a local SSOT file (facts-only, warn-only)."""
+
+    obj = _try_read_json_dict(path)
+    if not isinstance(obj, dict) or not obj:
+        return {"kind": str(kind), "path": str(path).replace("\\", "/"), "status": "missing"}
+
+    status = str(obj.get("status") or "unknown")
+    out: dict[str, Any] = {
+        "kind": str(kind),
+        "path": str(path).replace("\\", "/"),
+        "status": status,
+        "generated_at": obj.get("generated_at"),
+    }
+
+    # Optional hints (best-effort, do not assume schema stability across SSOTs).
+    if isinstance(obj.get("paper"), dict):
+        out["window_end"] = obj.get("paper", {}).get("window_end")
+    if isinstance(obj.get("inputs"), dict):
+        out["inputs"] = {
+            k: obj.get("inputs", {}).get(k)
+            for k in ["end_day", "start_day", "lookback_years", "offline_eval_window_end"]
+            if k in obj.get("inputs", {})
+        }
+    if "window_end" in obj:
+        out["window_end"] = obj.get("window_end")
+    if "run_id" in obj:
+        out["run_id"] = obj.get("run_id")
+
+    return out
 
 
 def _iter_offline_eval_window_ends(*, hist_dir: Path) -> list[str]:
@@ -127,6 +164,24 @@ def generate_weekly_evidence_progress_report(
         "unique_iso_weeks": [{"iso_year": y, "iso_week": w} for (y, w) in unique_iso_weeks[-50:]],
         "status": "ok",
     }
+
+    # Warn-only observability: show whether auxiliary SSOTs are present/fresh enough.
+    # This does NOT change trading behavior; it is for dashboard/runbook only.
+    obs = {
+        "paper_trading_feedback": _extract_ssot_brief(path=PAPER_FEEDBACK_LAST, kind="paper_trading_feedback_last"),
+        "raw_snapshot_coverage": _extract_ssot_brief(path=RAW_SNAPSHOT_COVERAGE_LAST, kind="raw_snapshot_coverage_last"),
+        "promotion_evidence": _extract_ssot_brief(path=PROMOTION_EVIDENCE_LAST, kind="promotion_evidence_last"),
+    }
+    warnings: list[str] = []
+    if str(obs["paper_trading_feedback"].get("status") or "") == "missing":
+        warnings.append("paper_trading_feedback_missing")
+    if str(obs["raw_snapshot_coverage"].get("status") or "") == "missing":
+        warnings.append("raw_snapshot_coverage_missing")
+    if str(obs["promotion_evidence"].get("status") or "") == "missing":
+        warnings.append("promotion_evidence_missing")
+    out["observability"] = obs
+    if warnings:
+        out["warnings"] = list(warnings)
 
     if write:
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)

@@ -17,8 +17,8 @@ def _write_json(path: Path, obj: dict) -> None:
 
 def test_generate_weekly_evidence_progress_report_counts(tmp_path: Path, monkeypatch) -> None:
     from zservices.preflight.weekly_evidence_progress_service import (
-        OUT_LAST,
         OFFLINE_EVAL_HIST_DIR,
+        OUT_LAST,
         generate_weekly_evidence_progress_report,
     )
 
@@ -39,4 +39,6 @@ def test_generate_weekly_evidence_progress_report_counts(tmp_path: Path, monkeyp
     assert out["facts_only"] is True
     assert out["summary"]["unique_window_ends"] == 2
     assert out["summary"]["weeks_remaining"] == 2
+    assert "observability" in out
+    assert isinstance(out["observability"], dict)
     assert (tmp_path / OUT_LAST).exists()

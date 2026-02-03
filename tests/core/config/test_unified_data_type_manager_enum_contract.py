@@ -115,14 +115,4 @@ class TestDataTypeEnumIntegration:
 
     def test_real_data_type_enum_integration(self):
         """Test integration with real DataTypeEnum"""
-        try:
-            from zinfra.interfaces.i_data_download_service import DataTypeEnum
-
-            # Test real DataTypeEnum enum
-            assert unified_data_type_manager.normalize_type(DataTypeEnum.STOCK) == DataType.STOCK
-            assert unified_data_type_manager.normalize_type(DataTypeEnum.FUND) == DataType.FUND_DATA
-            assert unified_data_type_manager.normalize_type(DataTypeEnum.INDEX) == DataType.INDEX_DAILY
-            assert unified_data_type_manager.normalize_type(DataTypeEnum.NEWS) == DataType.NEWS
-
-        except ImportError:
-            pytest.skip("infra.int_data.i_data_download_service module not available")
+        pytest.skip("DataTypeEnum has been removed; legacy enum inputs are covered by mock class-name contract tests.")

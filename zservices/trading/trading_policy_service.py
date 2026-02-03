@@ -215,19 +215,19 @@ def _compute_trend_evidence(
         return {"status": "insufficient_history", "n": int(len(series)), "min_bars": int(min_bars)}
 
     s = int(max(1, short_ma_days))
-    l = int(max(s + 1, long_ma_days))
-    if len(series) < l:
-        return {"status": "insufficient_history", "n": int(len(series)), "min_bars": int(l)}
+    long_n = int(max(s + 1, long_ma_days))
+    if len(series) < long_n:
+        return {"status": "insufficient_history", "n": int(len(series)), "min_bars": int(long_n)}
 
     short_ma = float(sum(series[-s:])) / float(s)
-    long_ma = float(sum(series[-l:])) / float(l)
+    long_ma = float(sum(series[-long_n:])) / float(long_n)
     first = float(series[0]) if float(series[0]) > 0.0 else None
     last = float(series[-1])
     slope = float((last / first) - 1.0) if first else 0.0
     return {
         "status": "success",
         "short_ma_days": int(s),
-        "long_ma_days": int(l),
+        "long_ma_days": int(long_n),
         "short_ma": float(short_ma),
         "long_ma": float(long_ma),
         "slope": float(slope),

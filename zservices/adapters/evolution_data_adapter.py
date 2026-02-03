@@ -22,6 +22,7 @@ from share.types.business_types import TraderType
 from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zinfra.web_performance.smart_refresh_engine import get_unified_refresh_manager
 
+
 class EvolutionDataAdapter:
     """Adapter for evolution data operations.
 
@@ -129,6 +130,7 @@ class EvolutionDataAdapter:
                 convergence_status=str(summary.get("convergence_status", "")),
                 diversity_index=float(summary.get("diversity_index", 0.0)),
                 last_update=summary.get("last_update", datetime.now()),
+                metadata=dict(summary.get("metadata") or {}) if isinstance(summary.get("metadata"), dict) else {},
             )
         except Exception as e:
             self.logger.error(f"Failed to get summary stats: {e}")

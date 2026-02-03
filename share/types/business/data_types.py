@@ -470,10 +470,17 @@ StatusLevel = Literal["info", "warning", "error", "critical"]
 Priority = Literal["low", "medium", "high", "critical"]
 Environment = Literal["development", "testing", "staging", "production"]
 
+# 兼容层：DataType 标准化（用于迁移旧接口/旧枚举，避免各层重复实现映射逻辑）
+#
+# 约束：
+# - 仅做“类型输入 -> share.types.DataType”的规范化；不引入任何业务规则。
+# - 允许兼容旧 DataTypeEnum（通过 class-name / .name / .value 识别），用于平滑迁移。
+DataTypeLike = Any
 
 # 导出列表
 __all__ = [
     "DataType",
+    "normalize_data_type",
     "DataStatus",
     "HealthStatus",
     "TaskStatus",
@@ -524,3 +531,63 @@ class DataProcessingFields:
     processing_metadata: dict[str, Any] = field(default_factory=dict)
     error_details: str | None = None
     retry_count: int = 0
+
+
+def normalize_data_type(value: object, *, default: DataType | None = None) -> DataType:
+    """将多种输入（DataType / 旧 DataTypeEnum / str）标准化为 share.types.DataType。
+
+    设计意图：
+    - share.types.DataType 是系统的唯一权威数据类型枚举；
+    - 历史上存在 DataTypeEnum（zcore/zinfra）等旧枚举与字符串输入，为避免口径漂移，
+      在 share 层提供统一的兼容规范化函数，供上层/下层调用。
+
+    语义：
+    - 若 value 为 None 且提供 default，则返回 default；否则抛 ValueError。
+    - 若无法识别 value，抛 ValueError（fail-fast，避免“静默成功”的假能力）。
+    """
+
+    if value is None:
+        if default is not None:
+            return default
+        raise ValueError("data_type is required")
+
+    if isinstance(value, DataType):
+        return value
+
+    # 兼容字符串输入（包含历史别名）
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            if default is not None:
+                return default
+            raise ValueError("data_type is empty")
+        s_low = s.lower()
+        legacy_aliases: dict[str, DataType] = {
+            "stock": DataType.STOCK,
+            "fund": DataType.FUND_DATA,  # 旧枚举里 FUND -> fund_data
+            "fund_data": DataType.FUND_DATA,
+            "index": DataType.INDEX_DAILY,
+            "index_daily": DataType.INDEX_DAILY,
+            "news": DataType.NEWS,
+            "policy": DataType.POLICY,
+            "financial": DataType.STOCK_FUNDAMENTAL,  # 旧枚举里 FINANCIAL -> stock_fundamental
+        }
+        if s_low in legacy_aliases:
+            return legacy_aliases[s_low]
+        # 支持用枚举名（例如 "STOCK_FUNDAMENTAL"）
+        try:
+            return DataType[s.strip().upper()]
+        except Exception as e:
+            raise ValueError(f"Unknown data type: {value!r}") from e
+
+    # 兼容旧 DataTypeEnum：通过 class-name 与 .name/.value 识别（不引入 zcore/zinfra 依赖）
+    class_name = getattr(getattr(value, "__class__", None), "__name__", None)
+    if class_name == "DataTypeEnum":
+        enum_name = getattr(value, "name", None)
+        if isinstance(enum_name, str) and enum_name:
+            return normalize_data_type(enum_name, default=default)
+        enum_val = getattr(value, "value", None)
+        if isinstance(enum_val, str) and enum_val:
+            return normalize_data_type(enum_val, default=default)
+
+    raise ValueError(f"Unknown data type: {value!r}")

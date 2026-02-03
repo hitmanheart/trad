@@ -911,6 +911,29 @@ class DataUpdateSchedulerTrainingMixin:
                         "generated": False,
                         "error": str(exc),
                     }
+
+                # Raw snapshot 覆盖审计（facts-only，不触发下载）：即使本周离线评估跳过，
+                # 也可以周期性产出“近3年关键数据缺口”证据，便于排障与治理门禁消费。
+                try:
+                    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+                        OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST,
+                        generate_raw_snapshot_coverage_audit_report,
+                    )
+
+                    lookback_years = float(task.metadata.get("raw_snapshot_coverage_lookback_years", 3.0) or 3.0)
+                    audit = generate_raw_snapshot_coverage_audit_report(lookback_years=lookback_years, write=True)
+                    summ = audit.get("summary") if isinstance(audit.get("summary"), dict) else {}
+                    task.metadata["raw_snapshot_coverage_audit"] = {
+                        "generated": True,
+                        "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
+                        "status": str(audit.get("status") or ""),
+                        "missing_required_total": int(summ.get("missing_required_total", 0) or 0),
+                    }
+                except Exception as exc:  # pragma: no cover
+                    task.metadata["raw_snapshot_coverage_audit"] = {
+                        "generated": False,
+                        "error": str(exc),
+                    }
                 logger.info(
                     "[%s] TradingPlan 离线评估证据跳过（无新 window_end）: latest=%s last=%s",
                     trace_id,
@@ -951,6 +974,50 @@ class DataUpdateSchedulerTrainingMixin:
                 }
             except Exception as exc:  # pragma: no cover - 证据增强兜底
                 task.metadata["local_data_coverage"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
+
+            # Raw snapshot 覆盖审计（facts-only，不触发下载）：对关键按交易日落盘的原始快照做缺口审计。
+            # 不阻塞生产链路。
+            try:
+                from zservices.preflight.raw_snapshot_coverage_audit_service import (
+                    OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST,
+                    generate_raw_snapshot_coverage_audit_report,
+                )
+
+                lookback_years = float(task.metadata.get("raw_snapshot_coverage_lookback_years", 3.0) or 3.0)
+                audit = generate_raw_snapshot_coverage_audit_report(lookback_years=lookback_years, write=True)
+                summ = audit.get("summary") if isinstance(audit.get("summary"), dict) else {}
+                task.metadata["raw_snapshot_coverage_audit"] = {
+                    "generated": True,
+                    "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
+                    "status": str(audit.get("status") or ""),
+                    "missing_required_total": int(summ.get("missing_required_total", 0) or 0),
+                }
+            except Exception as exc:  # pragma: no cover - 证据增强兜底
+                task.metadata["raw_snapshot_coverage_audit"] = {
+                    "generated": False,
+                    "error": str(exc),
+                }
+
+            # Paper Trading 自反馈摘要（facts-only）：从 paper_trading_last 派生一个小型稳定 SSOT，
+            # 供晋升证据/风控晋升/自进化门禁消费；不影响建议生成主链路。
+            try:
+                from zservices.preflight.paper_trading_feedback_service import (
+                    OUT_LAST_DEFAULT as PAPER_FEEDBACK_LAST,
+                    generate_paper_trading_feedback_report,
+                )
+
+                pf = generate_paper_trading_feedback_report(write=True)
+                task.metadata["paper_trading_feedback"] = {
+                    "generated": True,
+                    "output_path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
+                    "status": str(pf.get("status") or ""),
+                    "window_end": str(((pf.get("paper") or {}) if isinstance(pf.get("paper"), dict) else {}).get("window_end") or ""),
+                }
+            except Exception as exc:  # pragma: no cover - 证据增强兜底
+                task.metadata["paper_trading_feedback"] = {
                     "generated": False,
                     "error": str(exc),
                 }

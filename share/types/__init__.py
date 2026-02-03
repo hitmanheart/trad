@@ -22,6 +22,7 @@ from .business import (
     DataStatus,
     DataStatusLevel,
     DataType,
+    normalize_data_type,
     MarketEnvironmentFields,
     # 市场相关
     MarketStatus,

@@ -1,0 +1,102 @@
+"""
+文件路径：tests/zservices/preflight/test_paper_trading_feedback_service.py
+文件名：test_paper_trading_feedback_service.py
+文件职责：覆盖 paper_trading_feedback 的最小语义（facts-only、小型 SSOT、缺失/解析）。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+def _write_json(path: Path, obj: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_paper_trading_feedback_missing_is_not_error(tmp_path: Path, monkeypatch) -> None:
+    from zservices.preflight.paper_trading_feedback_service import (
+        OUT_LAST_DEFAULT,
+        generate_paper_trading_feedback_report,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    out = generate_paper_trading_feedback_report(write=True)
+    assert out["facts_only"] is True
+    assert out["status"] == "missing"
+    assert Path(OUT_LAST_DEFAULT).exists()
+
+
+def test_paper_trading_feedback_ok_extracts_small_summary(tmp_path: Path, monkeypatch) -> None:
+    from zservices.preflight.paper_trading_feedback_service import generate_paper_trading_feedback_report
+
+    monkeypatch.chdir(tmp_path)
+    paper_last = tmp_path / "runtime_data" / "paper_trading_last.json"
+    _write_json(
+        paper_last,
+        {
+            "run_id": "deadbeef",
+            "generated_at": "2026-02-02T00:00:00Z",
+            "status": "ok",
+            "reasons": [],
+            "window_start": "2026-01-01",
+            "window_end": "2026-01-10",
+            "plan_coverage_ratio": 1.0,
+            "plan_days_expected": 10,
+            "plan_days_present": 10,
+            "plan_missing_days_count": 0,
+            "universe_size": 3,
+            "result": {
+                "metrics_basic": {
+                    "success": True,
+                    "total_return": 0.12,
+                    "sharpe_ratio": 1.1,
+                    "max_drawdown": -0.05,
+                },
+                "metrics_periodic": {
+                    "weekly": {"latest_period_return": 0.01, "wow_return_delta": 0.002},
+                    "monthly": {"latest_period_return": 0.02, "mom_return_delta": 0.003, "yoy_return_delta": None},
+                },
+                "portfolio_history": [{"date": "2026-01-01"}, {"date": "2026-01-10"}],
+            },
+        },
+    )
+
+    out = generate_paper_trading_feedback_report(write=False)
+    assert out["status"] == "ok"
+    assert out["paper"]["window_end"] == "2026-01-10"
+    assert out["metrics_basic"]["success"] is True
+    assert out["summary"]["portfolio_days"] == 1
+    assert "weekly_series" not in str(out)  # ensure we didn't copy the large series
+
+
+def test_paper_trading_feedback_partial_data_is_treated_as_ok(tmp_path: Path, monkeypatch) -> None:
+    from zservices.preflight.paper_trading_feedback_service import generate_paper_trading_feedback_report
+
+    monkeypatch.chdir(tmp_path)
+    paper_last = tmp_path / "runtime_data" / "paper_trading_last.json"
+    _write_json(
+        paper_last,
+        {
+            "run_id": "deadbeef",
+            "generated_at": "2026-02-02T00:00:00Z",
+            "status": "partial_data",
+            "reasons": [],
+            "window_start": "2026-01-01",
+            "window_end": "2026-01-10",
+            "plan_coverage_ratio": 1.0,
+            "plan_days_expected": 10,
+            "plan_days_present": 10,
+            "plan_missing_days_count": 0,
+            "universe_size": 3,
+            "result": {
+                "metrics_basic": {"success": True, "total_return": 0.12, "max_drawdown": -0.05},
+                "portfolio_history": [{"date": "2026-01-01"}, {"date": "2026-01-10"}],
+            },
+        },
+    )
+
+    out = generate_paper_trading_feedback_report(write=False)
+    assert out["status"] == "ok"
+    assert "warnings" in out

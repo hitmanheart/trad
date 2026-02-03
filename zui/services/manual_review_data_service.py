@@ -16,6 +16,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.governance.manual_review_ack_service import (
+    acknowledge as _acknowledge,
+    is_acknowledged as _is_acknowledged,
+)
+from zservices.governance.manual_review_item_ids import (
+    paper_auto_evolution_item_id,
+    promotion_evidence_autogen_preview_item_id,
+    promotion_evidence_item_id,
+)
+
 RUNTIME_DIR = Path("runtime_data")
 
 # ---- TradeGate: 离线对照报告（对比 preview recommendation vs backtest/实际表现） ----
@@ -31,6 +41,9 @@ STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST = (
 
 # ---- TradingPlan: 晋升/切换证据（例如 cap_factor governed artifacts 是否值得进入下一阶段） ----
 PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
+
+# ---- Paper lane: TradingPolicy 自动进化（强流程：必须人工 ack 才可 apply） ----
+PAPER_AUTO_EVOLUTION_LAST = RUNTIME_DIR / "paper_active" / "paper_auto_evolution_last.json"
 
 # ---- 审核确认（避免忘记人工介入） ----
 MANUAL_REVIEW_ACK_PATH = RUNTIME_DIR / "manual_review_ack.json"
@@ -92,42 +105,13 @@ def _load_ack() -> dict[str, Any]:
 
 
 def is_acknowledged(*, item_id: str) -> bool:
-    payload = _load_ack()
-    ack = payload.get("ack")
-    return isinstance(ack, dict) and item_id in ack
+    # Delegate to canonical zservices ack service (zui -> zservices allowed).
+    return bool(_is_acknowledged(item_id=str(item_id)))
 
 
 def acknowledge(*, item_id: str, note: str | None = None) -> bool:
-    try:
-        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-        payload = _load_ack()
-        ack = payload.setdefault("ack", {})
-        if not isinstance(ack, dict):
-            payload["ack"] = {}
-            ack = payload["ack"]
-        ack_at = _utc_now_iso()
-        ack[str(item_id)] = {"ack_at": ack_at, "note": str(note or "")}
-        MANUAL_REVIEW_ACK_PATH.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        # Evidence-only: promotion ack history is an append-only SSOT for replay/audit.
-        # It MUST NOT trigger any automatic switching/promotion.
-        try:
-            if str(item_id).startswith("promotion_evidence:"):
-                _append_jsonl(
-                    PROMOTION_ACK_HISTORY_JSONL,
-                    {
-                        "item_id": str(item_id),
-                        "acked_at": ack_at,
-                        "note": str(note or ""),
-                    },
-                )
-        except Exception:
-            pass
-        return True
-    except Exception:
-        return False
+    # Evidence-only ack. No behavior changes should be triggered here.
+    return bool(_acknowledge(item_id=str(item_id), note=note, source="ui"))
 
 
 def list_pending_manual_reviews() -> list[ManualReviewItem]:
@@ -228,12 +212,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             "propose_keep_default",
             "propose_pause_and_investigate",
         }:
-            report_id = (
-                str(pe.get("run_id") or "").strip()
-                or str(pe.get("generated_at") or "").strip()
-                or "last"
-            )
-            item_id = f"promotion_evidence:{report_id}"
+            item_id = promotion_evidence_item_id(pe)
             updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
             reason = str(rec.get("reason") or "").strip()
             summary = reason or "存在新的晋升/切换证据（需人工确认）"
@@ -274,12 +253,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             "propose_keep_default",
             "propose_pause_and_investigate",
         }:
-            report_id = (
-                str(pe.get("run_id") or "").strip()
-                or str(pe.get("generated_at") or "").strip()
-                or "last"
-            )
-            item_id = f"promotion_evidence:autogen_preview:{report_id}"
+            item_id = promotion_evidence_autogen_preview_item_id(pe)
             updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
             reason = str(rec_ap.get("reason") or "").strip()
             summary = reason or "存在新的 AutoGen preview 晋升证据（需人工确认）"
@@ -304,6 +278,28 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     page_key="promotion_review",
                     summary=summary,
                     detail_hint=str(PROMOTION_EVIDENCE_LAST).replace("\\", "/"),
+                )
+            )
+
+    # 5) Paper lane: TradingPolicy 自动进化（强流程：必须人工 ack 才可 apply）
+    pae = _read_json(PAPER_AUTO_EVOLUTION_LAST)
+    if isinstance(pae, dict) and pae:
+        status = str(pae.get("status") or "").strip().lower() or "unknown"
+        decision = pae.get("decision") if isinstance(pae.get("decision"), dict) else {}
+        if status in {"pending_review"} and str(decision.get("reason") or "") == "awaiting_manual_ack":
+            window_end = str(pae.get("window_end") or "").strip() or "unknown"
+            item_id = paper_auto_evolution_item_id(window_end=window_end)
+            updated = str(pae.get("generated_at") or "").strip() or _safe_mtime_iso(PAPER_AUTO_EVOLUTION_LAST)
+            items.append(
+                ManualReviewItem(
+                    item_id=item_id,
+                    title="Paper 自动进化：TradingPolicy 待人工确认",
+                    status="pending",
+                    severity="warning",
+                    updated_at_utc=updated,
+                    page_key="promotion_review",
+                    summary="存在新的 TradingPolicy paper 自动进化建议（需人工确认后才会落地到 paper_active）。",
+                    detail_hint=str(PAPER_AUTO_EVOLUTION_LAST).replace("\\", "/"),
                 )
             )
 

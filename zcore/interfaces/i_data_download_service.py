@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any
 
+from share.types import DataType, normalize_data_type
 
 class DownloadMode(Enum):
     """下载模式枚举"""
@@ -16,14 +17,13 @@ class DownloadMode(Enum):
     EXECUTE = "execute"  # 执行模式, 实际下载数据
 
 
-class DataTypeEnum(Enum):
-    """数据类型枚举"""
+def coerce_data_type(value: object | None, *, default: DataType = DataType.STOCK) -> DataType:
+    """兼容层：将 str/历史枚举对象输入统一规范化为 share.types.DataType。
 
-    STOCK = "stock"  # 股票数据
-    FUND_DATA = "fund_data"  # 资金数据（标准键名）
-    INDEX = "index"  # 指数数据
-    NEWS = "news"  # 新闻数据（预留）
-    FINANCIAL = "financial"  # 财报数据（预留）
+    约束：仅做类型规范化，不引入业务规则；未知值 fail-fast。
+    """
+
+    return normalize_data_type(value, default=default)
 
 
 class IDataDownloadService(ABC):
@@ -41,7 +41,7 @@ class IDataDownloadService(ABC):
     def trigger_unified_download(
         self,
         symbols: list[str] | None = None,
-        data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        data_type: DataType | str = DataType.STOCK,
         dry_run: bool = False,
         use_full_market: bool = True,
         trace_id: str | None = None,
@@ -51,7 +51,7 @@ class IDataDownloadService(ABC):
 
         Args:
             symbols: 指定标的代码列表, None时根据use_full_market决定范围
-            data_type: 数据类型
+            data_type: 数据类型（canonical: share.types.DataType；兼容 str/历史枚举对象输入）
             dry_run: 是否为预演模式
             use_full_market: 是否使用全市场数据
             trace_id: 追踪ID, 用于审计日志贯通
@@ -66,7 +66,7 @@ class IDataDownloadService(ABC):
     def dry_run_analysis(
         self,
         symbols: list[str] | None = None,
-        data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        data_type: DataType | str = DataType.STOCK,
         use_full_market: bool = True,
         **kwargs,
     ) -> dict[str, Any]:
@@ -76,7 +76,7 @@ class IDataDownloadService(ABC):
 
         Args:
             symbols: 指定标的代码列表
-            data_type: 数据类型
+            data_type: 数据类型（canonical: share.types.DataType；兼容 str/历史枚举对象输入）
             use_full_market: 是否使用全市场数据
             **kwargs: 其他参数
 
@@ -113,13 +113,13 @@ class IDataDownloadService(ABC):
     def validate_symbols(
         self,
         symbols: list[str],
-        data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        data_type: DataType | str = DataType.STOCK,
     ) -> dict[str, list[str]]:
         """验证标的代码有效性
 
         Args:
             symbols: 标的代码列表
-            data_type: 数据类型
+            data_type: 数据类型（canonical: share.types.DataType；兼容 str/历史枚举对象输入）
 
         Returns:
             验证结果字典, 包含valid和invalid两个列表
@@ -130,14 +130,14 @@ class IDataDownloadService(ABC):
     def estimate_download_resources(
         self,
         symbols: list[str],
-        data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        data_type: DataType | str = DataType.STOCK,
         date_range: dict[str, str] | None = None,
     ) -> dict[str, int | float]:
         """估算下载资需求
 
         Args:
             symbols: 标的代码列表
-            data_type: 数据类型
+            data_type: 数据类型（canonical: share.types.DataType；兼容 str/历史枚举对象输入）
             date_range: 日期范围, 格式: {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}
 
         Returns:

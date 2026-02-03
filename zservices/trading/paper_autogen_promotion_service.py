@@ -20,6 +20,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from zservices.governance.manual_review_ack_service import is_acknowledged
+from zservices.governance.manual_review_item_ids import promotion_evidence_autogen_preview_item_id
+
 RUNTIME_DIR = Path("runtime_data")
 ACTIVE_DIR = RUNTIME_DIR / "paper_active"
 HIST_DIR = ACTIVE_DIR / "paper_autogen_promotion_history"
@@ -350,6 +353,37 @@ def maybe_apply_paper_autogen_promotion(*, write: bool = True) -> dict[str, Any]
         "promotion_evidence_generated_at": str(pe.get("generated_at") or ""),
         "overrides": overrides,
     }
+
+    # Step-2 强流程（paper-only）：需要人工 ack 才允许落地 paper_active override。
+    required_item_id = promotion_evidence_autogen_preview_item_id(pe)
+    acked = bool(is_acknowledged(item_id=required_item_id))
+    out["manual_review"] = {
+        "required": True,
+        "item_id": str(required_item_id),
+        "acked": bool(acked),
+        "ack_service_ssot": "runtime_data/manual_review_ack.json",
+    }
+    if not acked:
+        out["status"] = "pending_review"
+        out["decision"] = "awaiting_manual_ack"
+        out["reason"] = "awaiting_manual_ack"
+        out["proposed"] = {
+            "traders": sorted(list(overrides.keys())),
+            "active_override_path": str(ACTIVE_OVERRIDE_PATH).replace("\\", "/"),
+        }
+        if write:
+            _atomic_write_json(STATE_LAST_PATH, out)
+            try:
+                ACTIVE_DIR.mkdir(parents=True, exist_ok=True)
+                HIST_DIR.mkdir(parents=True, exist_ok=True)
+                suffix = str(window_end or "unknown").replace(":", "_")
+                hist = HIST_DIR / f"{suffix}_{run_id}_paper_autogen_promotion_pending.json"
+                hist_payload = dict(out)
+                hist_payload["active_override_snapshot"] = active_payload
+                _atomic_write_json(hist, hist_payload)
+            except Exception:
+                pass
+        return out
 
     out["status"] = "ok"
     out["decision"] = "applied"

@@ -18,7 +18,6 @@ from strategies.moe.interfaces import (
     PerformanceFeedback,
     create_expert_prediction,
 )
-from zcore.evaluation import compute_trading_fitness
 
 logger = logging.getLogger(__name__)
 
@@ -541,21 +540,14 @@ class BaseEnvTrader(IExpertModel):
                             + evaluation.win_rate * 0.15
                         )
 
-                        # B-line diagnostics (monitoring-only): unified trading fitness score
-                        fitness = compute_trading_fitness(
-                            {
-                                "total_return": evaluation.total_return,
-                                "sharpe_ratio": evaluation.sharpe_ratio,
-                                "max_drawdown": evaluation.max_drawdown,
-                                "win_rate": evaluation.win_rate,
-                            }
-                        )
-                        fitness_score = float(fitness.score)
-                        fitness_status = str(fitness.status)
-                        fitness_policy_version = str(fitness.policy_version_id)
-                        fitness_missing_fields = list(
-                            (fitness.breakdown or {}).get("missing_fields", [])
-                        )
+                        # Layer boundary hard constraint:
+                        # - `strategies.ai_traders` is forbidden from importing zcore/zservices/... (Import Linter).
+                        # - Therefore we must not compute zcore's unified fitness here.
+                        # Behavior: mark fitness as no_data so selection falls back to composite_score.
+                        fitness_score = 0.0
+                        fitness_status = "no_data"
+                        fitness_policy_version = "fitness_v1"
+                        fitness_missing_fields = ["fitness_policy_unavailable_in_ai_traders_layer"]
 
                     model_evaluations.append(
                         {

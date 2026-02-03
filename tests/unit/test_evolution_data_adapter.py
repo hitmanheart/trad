@@ -125,6 +125,7 @@ class TestEvolutionDataAdapter:
                 "convergence_status": "converging",
                 "diversity_index": 0.75,
                 "last_update": datetime.now(),
+                "metadata": {"paper_trading_feedback": {"status": "ok", "window_end": "2026-01-10"}},
             }
 
         monitor.get_evolution_summary.side_effect = mock_get_evolution_summary
@@ -246,6 +247,8 @@ class TestEvolutionDataAdapter:
         assert isinstance(stats.active_tribes, list)
         assert stats.best_overall_fitness >= 0
         assert isinstance(stats.convergence_status, str)
+        assert isinstance(stats.metadata, dict)
+        assert "paper_trading_feedback" in stats.metadata
 
     def test_get_summary_stats_exception_handling(self, adapter, mock_evolution_monitor):
         """Test exception handling when getting summary statistics"""

@@ -219,6 +219,87 @@ def test_execution_sanity_rejected_count_rule_only_applies_to_small_samples(tmp_
 
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 
+
+def test_paper_trading_feedback_plan_chain_gap_overrides_recommendation(tmp_path: Path, monkeypatch) -> None:
+    """回归保护：当 paper 自反馈显示计划链路覆盖不足时，应暂停晋升建议（避免不可回放证据驱动进化）。"""
+
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(offline_eval_last, _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15))
+
+    # Provide offline-eval history to satisfy profitability gate (PASS).
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    # Inject paper feedback with low plan coverage ratio.
+    _write_json(
+        tmp_path / "runtime_data" / "paper_trading_feedback_last.json",
+        {
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "facts_only": True,
+            "status": "ok",
+            "paper": {"window_end": "2026-01-10", "paper_status": "ok", "reasons": []},
+            "summary": {"plan_coverage_ratio": 0.5, "portfolio_days": 60},
+            "metrics_basic": {"success": True, "total_return": 0.01, "max_drawdown": -0.20},
+        },
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    assert out["profitability_gate"]["status"] == "pass"
+    rec = out["recommendation"]
+    assert rec["decision"] == "propose_pause_and_investigate"
+    assert rec["reason"] == "paper_plan_chain_gap"
+
+
+def test_paper_trading_feedback_missing_does_not_block_by_default(tmp_path: Path, monkeypatch) -> None:
+    """回归保护：默认情况下 paper_trading_feedback 缺失不应阻断晋升建议（避免业务被卡住）。"""
+
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(offline_eval_last, _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15))
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rec = out["recommendation"]
+    assert rec["decision"] != "propose_pause_and_investigate"
+
+
+def test_paper_trading_feedback_missing_blocks_when_enforced(tmp_path: Path, monkeypatch) -> None:
+    """当配置 enforce_missing_feedback=true 时，paper feedback 缺失应暂停晋升建议。"""
+
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    # Enable enforcement in git-tracked-like config path (temp in test).
+    (tmp_path / "config" / "system").mkdir(parents=True, exist_ok=True)
+    _write_json(tmp_path / "config" / "system" / "paper_feedback_gate_config.json", {"enforce_missing_feedback": True})
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(offline_eval_last, _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15))
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rec = out["recommendation"]
+    assert rec["decision"] == "propose_pause_and_investigate"
+    assert rec["reason"] == "paper_trading_feedback_missing"
+
     monkeypatch.chdir(tmp_path)
     (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
 

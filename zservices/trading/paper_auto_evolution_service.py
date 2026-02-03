@@ -18,6 +18,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.paper_trading_feedback_service import load_paper_feedback_gate_config
+from zservices.governance.manual_review_ack_service import is_acknowledged
+from zservices.governance.manual_review_item_ids import paper_auto_evolution_item_id
+
 RUNTIME_DIR = Path("runtime_data")
 ACTIVE_DIR = RUNTIME_DIR / "paper_active"
 HIST_DIR = ACTIVE_DIR / "paper_auto_evolution_history"
@@ -25,6 +29,8 @@ HIST_DIR = ACTIVE_DIR / "paper_auto_evolution_history"
 TUNING_LAST_PATH = RUNTIME_DIR / "trading_policy_tuning_last.json"
 ACTIVE_POLICY_PATH = ACTIVE_DIR / "trading_policy_config.json"
 STATE_LAST_PATH = ACTIVE_DIR / "paper_auto_evolution_last.json"
+RAW_SNAPSHOT_COVERAGE_LAST = RUNTIME_DIR / "raw_snapshot_coverage_last.json"
+PAPER_FEEDBACK_LAST = RUNTIME_DIR / "paper_trading_feedback_last.json"
 
 CONFIG_PATH = Path("config/system/paper_auto_evolution_config.json")
 
@@ -257,6 +263,99 @@ def maybe_apply_paper_auto_evolution(
             _atomic_write_json(state_p, out)
         return out
 
+    # 数据缺口硬门禁（paper-only）：若 raw snapshot 覆盖审计已存在且显示 required 缺口，
+    # 则跳过自动进化，避免在“数据不完整”时自我强化噪声。
+    try:
+        cov = _safe_read_json_dict(RAW_SNAPSHOT_COVERAGE_LAST)
+        if isinstance(cov, dict) and cov:
+            out["inputs"]["raw_snapshot_coverage_audit_path"] = str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/")
+            out["inputs"]["raw_snapshot_coverage_status"] = str(cov.get("status") or "")
+            summ = cov.get("summary") if isinstance(cov.get("summary"), dict) else {}
+            missing_required = int(summ.get("missing_required_total", 0) or 0)
+            out["inputs"]["raw_snapshot_coverage_missing_required_total"] = missing_required
+            if str(cov.get("status") or "") != "success":
+                out["decision"] = {"apply": False, "reason": "raw_snapshot_coverage_audit_not_success"}
+                out["status"] = "skipped"
+                if write:
+                    _atomic_write_json(state_p, out)
+                return out
+            if missing_required > 0:
+                out["decision"] = {"apply": False, "reason": f"raw_snapshot_coverage_missing_required:{missing_required}"}
+                out["status"] = "skipped"
+                if write:
+                    _atomic_write_json(state_p, out)
+                return out
+    except Exception:
+        # evidence-only guard; do not block paper evolution if audit is missing/broken
+        pass
+
+    # Paper self-feedback gate（paper-only）：若已存在 paper_trading_feedback_last.json 且显示
+    # 非 ok / 计划链路覆盖不足，则跳过自动进化，避免用“不可回放/链路有缺口”的反馈驱动进化。
+    try:
+        pf_cfg = load_paper_feedback_gate_config()
+        pf_min_cov = float(pf_cfg.get("min_plan_coverage_ratio", 0.90) or 0.90)
+        pf_min_days = int(pf_cfg.get("min_portfolio_days", 20) or 20)
+        pf_enforce_missing = bool(pf_cfg.get("enforce_missing_feedback", False))
+
+        if pf_enforce_missing and not PAPER_FEEDBACK_LAST.exists():
+            out["inputs"]["paper_trading_feedback_path"] = str(PAPER_FEEDBACK_LAST).replace("\\", "/")
+            out["inputs"]["paper_trading_feedback_status"] = "missing"
+            out["inputs"]["paper_trading_feedback_enforce_missing"] = True
+            out["decision"] = {"apply": False, "reason": "paper_trading_feedback_missing"}
+            out["status"] = "skipped"
+            if write:
+                _atomic_write_json(state_p, out)
+            return out
+
+        pf = _safe_read_json_dict(PAPER_FEEDBACK_LAST)
+        if isinstance(pf, dict) and pf:
+            out["inputs"]["paper_trading_feedback_path"] = str(PAPER_FEEDBACK_LAST).replace("\\", "/")
+            p_status = str(pf.get("status") or "")
+            out["inputs"]["paper_trading_feedback_status"] = p_status
+            summ = pf.get("summary") if isinstance(pf.get("summary"), dict) else {}
+            cov_ratio = summ.get("plan_coverage_ratio")
+            out["inputs"]["paper_trading_plan_coverage_ratio"] = cov_ratio
+            pdays = int(summ.get("portfolio_days", 0) or 0)
+            out["inputs"]["paper_trading_portfolio_days"] = pdays
+            out["inputs"]["paper_trading_feedback_min_plan_coverage_ratio"] = float(pf_min_cov)
+            out["inputs"]["paper_trading_feedback_min_portfolio_days"] = int(pf_min_days)
+
+            if p_status and p_status != "ok":
+                out["decision"] = {"apply": False, "reason": f"paper_trading_feedback_not_ok:{p_status}"}
+                out["status"] = "skipped"
+                if write:
+                    _atomic_write_json(state_p, out)
+                return out
+
+            try:
+                if cov_ratio is not None and float(cov_ratio) < float(pf_min_cov):
+                    out["decision"] = {
+                        "apply": False,
+                        "reason": f"paper_plan_chain_gap:{float(cov_ratio):.6f}<{float(pf_min_cov):.6f}",
+                    }
+                    out["status"] = "skipped"
+                    if write:
+                        _atomic_write_json(state_p, out)
+                    return out
+            except Exception:
+                out["decision"] = {"apply": False, "reason": "paper_trading_feedback_invalid_coverage"}
+                out["status"] = "skipped"
+                if write:
+                    _atomic_write_json(state_p, out)
+                return out
+
+            if pdays > 0 and pdays < int(pf_min_days):
+                out["decision"] = {
+                    "apply": False,
+                    "reason": f"paper_trading_feedback_insufficient_days:{pdays}<{int(pf_min_days)}",
+                }
+                out["status"] = "skipped"
+                if write:
+                    _atomic_write_json(state_p, out)
+                return out
+    except Exception:
+        pass
+
     report = _safe_read_json_dict(tuning_p)
     if not isinstance(report, dict):
         out["status"] = "error"
@@ -359,6 +458,39 @@ def maybe_apply_paper_auto_evolution(
         out["decision"] = {"apply": False, "reason": f"build_override_error:{exc}"}
         if write:
             _atomic_write_json(state_p, out)
+        return out
+
+    # Step-2 强流程（paper-only）：即便 gates 已通过，也必须先人工 ack，才允许写入 paper_active。
+    # 注意：ack 仅记录“人已审核”，不会触发任何生产链路切换。
+    item_id = paper_auto_evolution_item_id(window_end=window_end or "unknown")
+    acked = bool(is_acknowledged(item_id=item_id))
+    out["manual_review"] = {
+        "required": True,
+        "item_id": str(item_id),
+        "acked": bool(acked),
+        "ack_service_ssot": "runtime_data/manual_review_ack.json",
+    }
+    out["proposed_policy"] = {
+        "policy_version": str(override_cfg.get("policy_version") or ""),
+        "cash_shift": float(cash_shift),
+        "turnover_scale": float(turnover_scale),
+        "entry_delta_shift": float(entry_delta_shift),
+    }
+    if not acked:
+        out["status"] = "pending_review"
+        out["decision"] = {"apply": False, "reason": "awaiting_manual_ack"}
+        if write:
+            _atomic_write_json(state_p, out)
+            try:
+                HIST_DIR.mkdir(parents=True, exist_ok=True)
+                hist = HIST_DIR / f"{window_end or 'unknown'}_{out['run_id']}_paper_auto_evolution.json"
+                _atomic_write_json(hist, out)
+                out["artifacts"] = {
+                    "state_last": str(state_p).replace("\\", "/"),
+                    "history": str(hist).replace("\\", "/"),
+                }
+            except Exception:
+                out["artifacts"] = {"state_last": str(state_p).replace("\\", "/")}
         return out
 
     out["status"] = "applied"

@@ -5,7 +5,8 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
-from zcore.interfaces.i_data_download_service import DataTypeEnum, DownloadMode
+from share.types import DataType
+from zcore.interfaces.i_data_download_service import DownloadMode
 
 
 class IUnifiedDataDownloader(ABC):
@@ -14,7 +15,7 @@ class IUnifiedDataDownloader(ABC):
     @abstractmethod
     async def download_data(
         self,
-        data_type: DataTypeEnum,
+        data_type: DataType,
         symbols: list[str],
         start_date: datetime,
         end_date: datetime,

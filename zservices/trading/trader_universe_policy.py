@@ -106,7 +106,6 @@ def rank_universe_for_trader(
     """Rank candidate universe by trader_type (no randomness, no fake data)."""
 
     tt = str(trader_type).lower()
-    base = df
     work = df
 
     if work.empty:

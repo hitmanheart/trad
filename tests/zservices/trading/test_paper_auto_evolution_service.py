@@ -82,6 +82,17 @@ def test_paper_auto_evolution_applies_when_gates_pass(tmp_path: Path, monkeypatc
         _minimal_tuning_report(window_end="2026-01-31", portfolio_days=58),
     )
 
+    # Step-2 强流程：需要人工 ack 才允许落地 paper_active。
+    _write_json(
+        Path("runtime_data/manual_review_ack.json"),
+        {
+            "version": 1,
+            "ack": {
+                "paper_auto_evolution:2026-01-31": {"ack_at": "2026-02-03T00:00:00+00:00", "note": "ok"},
+            },
+        },
+    )
+
     from zservices.trading.paper_auto_evolution_service import (
         ACTIVE_POLICY_PATH,
         STATE_LAST_PATH,
@@ -97,6 +108,27 @@ def test_paper_auto_evolution_applies_when_gates_pass(tmp_path: Path, monkeypatc
     assert isinstance(active, dict)
     assert "risk_level_defaults" in active
     assert str(active.get("policy_version") or "").endswith("_paper_auto_2026-01-31")
+
+
+def test_paper_auto_evolution_requires_manual_ack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """无 ack 时应进入 pending_review，且不写入 paper_active/trading_policy_config.json。"""
+
+    monkeypatch.chdir(tmp_path)
+    _write_json(Path("config/system/paper_auto_evolution_config.json"), {"enabled": True})
+    _write_json(
+        Path("runtime_data/trading_policy_tuning_last.json"),
+        _minimal_tuning_report(window_end="2026-02-14", portfolio_days=58),
+    )
+
+    from zservices.trading.paper_auto_evolution_service import (
+        ACTIVE_POLICY_PATH,
+        maybe_apply_paper_auto_evolution,
+    )
+
+    out = maybe_apply_paper_auto_evolution(write=True)
+    assert out.get("status") == "pending_review"
+    assert (out.get("decision") or {}).get("reason") == "awaiting_manual_ack"
+    assert ACTIVE_POLICY_PATH.exists() is False
 
 
 def test_paper_auto_evolution_skips_if_already_applied_for_same_window_end(

@@ -85,6 +85,17 @@ def test_paper_autogen_promotion_applies_when_gates_pass(tmp_path: Path, monkeyp
         },
     )
 
+    # Step-2 强流程：paper autogen promotion 依赖 promotion_evidence autogen preview 的独立 ack item。
+    _write_json(
+        Path("runtime_data/manual_review_ack.json"),
+        {
+            "version": 1,
+            "ack": {
+                "promotion_evidence:autogen_preview:promotion_evidence_stub": {"ack_at": "2026-02-03T00:00:00+00:00", "note": "ok"},
+            },
+        },
+    )
+
     from zservices.trading.paper_autogen_promotion_service import (
         ACTIVE_OVERRIDE_PATH,
         STATE_LAST_PATH,
@@ -126,6 +137,47 @@ def test_paper_autogen_promotion_skips_when_evidence_not_recommending(tmp_path: 
     out = maybe_apply_paper_autogen_promotion(write=False)
     assert out["decision"] == "no_action"
     assert out["reason"] == "evidence_not_recommending_promote"
+
+
+def test_paper_autogen_promotion_requires_manual_ack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """无 ack 时应进入 pending_review，且不写入 paper_active/trader_model_overrides.json。"""
+
+    monkeypatch.chdir(tmp_path)
+    _write_json(Path("config/system/paper_autogen_promotion_config.json"), {"enabled": True})
+    _write_json(
+        Path("runtime_data/promotion_evidence_last.json"),
+        {
+            "run_id": "promotion_evidence_stub",
+            "inputs": {"offline_eval_window_end": "2026-01-23"},
+            "autogen_preview_recommendation": {
+                "status": "pending_review",
+                "decision": "propose_promote_autogen_preview",
+                "profitability_gate_status": "pass",
+                "execution_sanity_status": "pass",
+                "blockers": [],
+                "min_traders_with_autogen_preview": 1,
+                "traders_with_autogen_preview": 1,
+            },
+            "rows": [{"trader_type": "stable", "autogen_preview_minus_cand_ret": 0.01, "reason": ""}],
+        },
+    )
+    _write_json(
+        Path("runtime_data/autogen_champions_last.json"),
+        {
+            "status": "success",
+            "generated_at": "2026-01-01T00:00:00Z",
+            "run_id": "autogen_stub",
+            "is_stub": False,
+            "champions_by_trader_type": {"stable": {"strategy_id": "s1", "parameters_summary": {"position_size": 0.1}}},
+        },
+    )
+
+    from zservices.trading.paper_autogen_promotion_service import ACTIVE_OVERRIDE_PATH, maybe_apply_paper_autogen_promotion
+
+    out = maybe_apply_paper_autogen_promotion(write=True)
+    assert out["status"] == "pending_review"
+    assert out["decision"] == "awaiting_manual_ack"
+    assert Path(ACTIVE_OVERRIDE_PATH).exists() is False
 
 
 def test_trader_signals_use_paper_autogen_override_when_present(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

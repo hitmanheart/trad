@@ -1022,6 +1022,10 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         try:
             from pathlib import Path
 
+            from zservices.preflight.paper_trading_feedback_service import (
+                OUT_LAST_DEFAULT as PAPER_FEEDBACK_LAST,
+                generate_paper_trading_feedback_report,
+            )
             from zservices.trading.trading_plan_offline_evaluation_service import (
                 generate_paper_trading_last_report,
             )
@@ -1030,8 +1034,6 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             should_run = True
             if last_path.exists():
                 try:
-                    import json
-
                     payload = json.loads(last_path.read_text(encoding="utf-8"))
                     if (
                         isinstance(payload, dict)
@@ -1051,6 +1053,12 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     retention_days=90,
                     write=True,
                 )
+            # Always (re)write a small feedback summary SSOT for governance consumption.
+            _ = generate_paper_trading_feedback_report(write=True)
+            task.metadata["paper_trading_feedback"] = {
+                "generated": True,
+                "output_path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
+            }
         except Exception as exc:  # pragma: no cover - best-effort only
             logger.warning(
                 "[%s] paper_trading 监控产物生成失败（将忽略，不影响主流程）: %s",
@@ -1058,6 +1066,10 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 exc,
                 exc_info=True,
             )
+            task.metadata["paper_trading_feedback"] = {
+                "generated": False,
+                "error": str(exc),
+            }
 
         # 读取 full_plan 进行汇总
         if not plan_files:

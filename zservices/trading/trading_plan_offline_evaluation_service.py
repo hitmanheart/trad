@@ -2966,11 +2966,7 @@ def generate_trading_policy_tuning_report(
             continue
 
         ph = res.get("portfolio_history") if isinstance(res, dict) else None
-        th = res.get("trade_history") if isinstance(res, dict) else None
-        oh = res.get("order_history") if isinstance(res, dict) else None
         portfolio_history = ph if isinstance(ph, list) else []
-        trade_history = th if isinstance(th, list) else []
-        order_history = oh if isinstance(oh, list) else []
 
         metrics = compute_basic_metrics(res if isinstance(res, dict) else {})
         exec_diag = _extract_execution_diagnostics(

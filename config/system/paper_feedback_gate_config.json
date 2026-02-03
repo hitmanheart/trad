@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "enforce_missing_feedback": true,
+  "min_plan_coverage_ratio": 0.9,
+  "min_portfolio_days": 20
+}

@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any
 
+from share.types import DataType, normalize_data_type
 
 class DownloadMode(Enum):
     """下载模式枚举"""
@@ -15,15 +16,13 @@ class DownloadMode(Enum):
     EXECUTE = "execute"  # 执行模式, 实际下载数据
 
 
-class DataTypeEnum(Enum):
-    """数据类型枚举"""
+def coerce_data_type(value: object | None, *, default: DataType = DataType.STOCK) -> DataType:
+    """兼容层：将 str/历史枚举对象输入统一规范化为 share.types.DataType。
 
-    STOCK = "stock"  # 股票数据
-    FUND = "fund"  # 基金数据 (包含保险、信托等)
-    FUND_DATA = "fund_data"  # 资金数据 (标准)
-    INDEX = "index"  # 指数数据
-    NEWS = "news"  # 新闻数据 (舆情)
-    FINANCIAL = "financial"  # 财报数据 (舆情)
+    约束：仅做类型规范化，不引入业务规则；未知值 fail-fast。
+    """
+
+    return normalize_data_type(value, default=default)
 
 
 class IDataDownloadService(ABC):
@@ -42,7 +41,7 @@ class IDataDownloadService(ABC):
     def trigger_unified_download(
         self,
         symbols: list[str] | None = None,
-        data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        data_type: DataType | str = DataType.STOCK,
         dry_run: bool = False,
         use_full_market: bool = True,
         trace_id: str | None = None,
@@ -67,7 +66,7 @@ class IDataDownloadService(ABC):
     def dry_run_analysis(
         self,
         symbols: list[str] | None = None,
-        data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        data_type: DataType | str = DataType.STOCK,
         use_full_market: bool = True,
         **kwargs,
     ) -> dict[str, Any]:
@@ -114,7 +113,7 @@ class IDataDownloadService(ABC):
     def validate_symbols(
         self,
         symbols: list[str],
-        data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        data_type: DataType | str = DataType.STOCK,
     ) -> dict[str, list[str]]:
         """验证标的代码有效性"""
         """
@@ -131,7 +130,7 @@ class IDataDownloadService(ABC):
     def estimate_download_resources(
         self,
         symbols: list[str],
-        data_type: DataTypeEnum = DataTypeEnum.STOCK,
+        data_type: DataType | str = DataType.STOCK,
         date_range: dict[str, str] | None = None,
     ) -> dict[str, int | float]:
         """预估下载资源需求"""

@@ -9,7 +9,7 @@ from datetime import date
 from typing import Any
 
 from share.types import DataType
-from zinfra.interfaces.i_data_download_service import DataTypeEnum, IDataDownloadService
+from zinfra.interfaces.i_data_download_service import IDataDownloadService, coerce_data_type
 
 logger = logging.getLogger(__name__)
 
@@ -67,34 +67,50 @@ class BaseDataDownloadService(IDataDownloadService, ABC):
 
     def trigger_unified_download(
         self,
-        symbols: list[str],
+        symbols: list[str] | None = None,
+        data_type: DataType | str = DataType.STOCK,
         dry_run: bool = False,
-        use_full_market: bool = False,
+        use_full_market: bool = True,
+        trace_id: str | None = None,
         **kwargs,
     ) -> dict[str, Any]:
         """触发统一下载
 
         Args:
-            symbols: 股票代码列表
+            symbols: 股票代码列表（None 时由 use_full_market 决定范围；具体行为由实现方定义）
+            data_type: 数据类型（canonical: share.types.DataType；兼容 str/历史枚举对象输入）
             dry_run: 是否为试运行
             use_full_market: 是否使用全市场数据
+            trace_id: 追踪ID（可选）
             **kwargs: 其他参数
 
         Returns:
             dict: 下载结果
 
         """
-        return self._trigger_unified_download_impl(symbols, dry_run, use_full_market, **kwargs)
+        # Backward-compat: historical signature was (symbols, dry_run=False, use_full_market=False, **kwargs)
+        # If callers still pass positional bools, shift them into the right slots.
+        if isinstance(data_type, bool):
+            legacy_dry_run = bool(data_type)
+            legacy_use_full_market = bool(dry_run) if isinstance(dry_run, bool) else bool(use_full_market)
+            data_type = DataType.STOCK
+            dry_run = legacy_dry_run
+            use_full_market = legacy_use_full_market
+
+        dt = coerce_data_type(data_type, default=DataType.STOCK)
+        return self._trigger_unified_download_impl(symbols, dt, dry_run, use_full_market, trace_id=trace_id, **kwargs)
 
     def dry_run_analysis(
         self,
-        symbols: list[str],
+        symbols: list[str] | None = None,
+        data_type: DataType | str = DataType.STOCK,
         use_full_market: bool = False,
         **kwargs,
     ) -> dict[str, Any]:
         """试运行分析
         Args:
             symbols: 股票代码列表
+            data_type: 数据类型（canonical: share.types.DataType；兼容 str/历史枚举对象输入）
             use_full_market: 是否使用全市场数据
             **kwargs: 其他参数
 
@@ -102,7 +118,13 @@ class BaseDataDownloadService(IDataDownloadService, ABC):
             dict: 分析结果
 
         """
-        return self._dry_run_analysis_impl(symbols, use_full_market, **kwargs)
+        # Backward-compat: historical signature was (symbols, use_full_market=False, **kwargs)
+        if isinstance(data_type, bool):
+            use_full_market = bool(data_type)
+            data_type = DataType.STOCK
+
+        dt = coerce_data_type(data_type, default=DataType.STOCK)
+        return self._dry_run_analysis_impl(symbols, dt, use_full_market, **kwargs)
 
     def get_download_status(self, task_id: str) -> dict[str, Any]:
         """获取下载状态
@@ -135,18 +157,21 @@ class BaseDataDownloadService(IDataDownloadService, ABC):
     def validate_symbols(
         self,
         symbols: list[str],
-        data_type: DataTypeEnum | None = None,
+        data_type: DataType | str = DataType.STOCK,
     ) -> dict[str, list[str]]:
         """验证股票代码"""
+        # fail-fast: unknown data_type should be rejected, not silently accepted.
+        coerce_data_type(data_type, default=DataType.STOCK)
         return {"valid": symbols, "invalid": []}
 
     def estimate_download_resources(
         self,
         symbols: list[str],
-        data_type: DataTypeEnum | None = None,
+        data_type: DataType | str = DataType.STOCK,
         date_range: dict[str, str] | None = None,
     ) -> dict[str, int | float]:
         """估算下载资源需求"""
+        coerce_data_type(data_type, default=DataType.STOCK)
         return {
             "estimated_time_minutes": len(symbols) * 0.1,
             "estimated_storage_mb": len(symbols) * 10,
@@ -195,9 +220,11 @@ class BaseDataDownloadService(IDataDownloadService, ABC):
 
     def _trigger_unified_download_impl(
         self,
-        symbols: list[str],
+        symbols: list[str] | None,
+        data_type: DataType,
         dry_run: bool = False,
         use_full_market: bool = False,
+        trace_id: str | None = None,
         **kwargs,
     ) -> dict[str, Any]:
         """统一下载实现（子类可重写）"""
@@ -205,15 +232,18 @@ class BaseDataDownloadService(IDataDownloadService, ABC):
 
     def _dry_run_analysis_impl(
         self,
-        symbols: list[str],
+        symbols: list[str] | None,
+        data_type: DataType,
         use_full_market: bool = False,
         **kwargs,
     ) -> dict[str, Any]:
         """试运行分析实现（子类可重写）"""
+        symbols2 = symbols or []
         return {
-            "symbols_count": len(symbols),
+            "symbols_count": len(symbols2),
+            "data_type": data_type.value,
             "use_full_market": use_full_market,
-            "estimated_time": len(symbols) * 0.1,
+            "estimated_time": len(symbols2) * 0.1,
             "message": "试运行分析功能需要在子类中实现",
         }
 
